@@ -10,19 +10,11 @@ import { App } from "../src/tui/App.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
 import { peekInRex } from "../src/tui/peek.ts";
 import { makeFakeLayout } from "./attachFixture.ts";
-import type { FakeProcess } from "./fakeDriver.ts";
-import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import { waitFor } from "./probe.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
 const OPENED_AT_CLOCK = Date.parse("2026-01-01T00:00:00Z");
-
-const piTurn = (process: FakeProcess, text: string) =>
-  Effect.gen(function* () {
-    yield* process.startTurn;
-    yield* process.endTurn("completed", text);
-    yield* process.handled;
-  });
 
 /** The frame without the ANSI styling Ink may add. */
 const plain = (frame: string | undefined) => (frame ?? "").replace(/\u001B\[[0-9;]*m/g, "");

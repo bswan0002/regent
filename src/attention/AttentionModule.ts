@@ -30,12 +30,10 @@ import {
   ATTENTION_OPENED,
   ATTENTION_RESOLVED,
   type AttentionItemView,
-  type AttentionRow,
   combine,
   openAttention,
-  openItems,
+  listItems,
   resolveAttention,
-  toItemView,
 } from "./attention.ts";
 import { configuredNotifier, type Notifier } from "./notify.ts";
 
@@ -256,20 +254,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
     queries: {
       [ATTENTION_LIST]: query(
         Schema.Struct({ all: Schema.optionalKey(Schema.Boolean) }),
-        ({ all }) =>
-          all !== true
-            ? openItems(sql).pipe(Effect.map((items) => ({ items })))
-            : sql<AttentionRow & { readonly project: string | null; readonly name: string | null }>`
-                SELECT a.*, t.project, t.name FROM attention_items a
-                LEFT JOIN threads t ON t.thread_id = a.thread_id
-                ORDER BY a.created_at, a.rowid
-              `.pipe(
-                Effect.map((rows) => ({
-                  items: rows.map((row) =>
-                    toItemView(row, row.project === null ? null : `${row.project}/${row.name}`),
-                  ),
-                })),
-              ),
+        ({ all }) => listItems(sql, all === true).pipe(Effect.map((items) => ({ items }))),
       ),
       [BEN_INBOX]: query(Schema.Struct({ all: Schema.optionalKey(Schema.Boolean) }), ({ all }) =>
         sql<BenMessageRow>`

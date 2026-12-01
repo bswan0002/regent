@@ -238,6 +238,18 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
 
 export type DelegateFixture = Effect.Success<ReturnType<typeof setupDelegate>>;
 
+/** Plays one pi turn on a prompt it was handed: start, then end with `text`. */
+export const piTurn = (
+  process: FakeProcess,
+  text: string,
+  outcome: "completed" | "interrupted" | "failed" = "completed",
+) =>
+  Effect.gen(function* () {
+    yield* process.startTurn;
+    yield* process.endTurn(outcome, text);
+    yield* process.handled;
+  });
+
 /**
  * Runs the plugin's hook script as Claude Code would, with `env` as the session's env. Resolves
  * with what it printed, which Claude Code reads as the hook's output.

@@ -12,6 +12,7 @@
 import { Box, Text, useApp, useInput } from "ink";
 import { createElement as h, useEffect, useMemo, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
+import type { TurnState } from "../headless/readModel.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import {
   applyFleetEvent,
@@ -46,7 +47,7 @@ export interface AppProps {
   readonly refreshMs?: number;
 }
 
-const STATE_COLORS: Readonly<Record<string, string>> = {
+const STATE_COLORS: Readonly<Record<TurnState, string>> = {
   working: "green",
   waiting: "cyan",
   "cut-off": "yellow",
@@ -54,19 +55,16 @@ const STATE_COLORS: Readonly<Record<string, string>> = {
   idle: "gray",
 };
 
-const colorOf = (state: string) => {
-  const color = STATE_COLORS[state];
-  return color === undefined ? {} : { color };
-};
+const colorOf = (state: TurnState) => ({ color: STATE_COLORS[state] });
 
-const HINTS = "↑↓ move  ←→ collapse  p project  a archived  ⏎ peek  q quit";
+const HINTS = "↑↓ move  ←→ collapse  space toggle  p project  a archived  ⏎ peek  q quit";
 
 interface Cells {
   readonly name: string;
   readonly role: string;
   readonly harness: string;
   readonly mode: string;
-  readonly state: string;
+  readonly state: TurnState;
   readonly inbox: string;
   readonly attention: string;
   readonly request: string;
@@ -94,7 +92,7 @@ const cellsOf = (row: Extract<Row, { kind: "thread" }>, now: number): Cells => {
   };
 };
 
-const HEADINGS: Cells = {
+const HEADINGS: Readonly<Record<keyof Cells, string>> = {
   name: "THREAD",
   role: "ROLE",
   harness: "HARNESS",
@@ -202,7 +200,7 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       Math.max(HEADINGS[column].length, ...cells.map((cell) => cell[column].length)),
     ]),
   ) as Record<(typeof COLUMNS)[number], number>;
-  const line = (cell: Cells) =>
+  const line = (cell: Readonly<Record<keyof Cells, string>>) =>
     COLUMNS.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
   const scope = project === null ? "all Projects" : `Project ${project}`;

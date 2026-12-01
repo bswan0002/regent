@@ -46,7 +46,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
-import { openItems, resolveAttention } from "../attention/attention.ts";
+import { listItems, resolveAttention } from "../attention/attention.ts";
 import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -692,7 +692,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     `;
     return {
       threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
-      attention: yield* openItems(sql),
+      attention: yield* listItems(sql),
     } satisfies Fleet<ThreadView>;
   });
 

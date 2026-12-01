@@ -53,30 +53,30 @@ export const fleetStream = Effect.fn("fleetStream")(function* <
   T extends { readonly id: string },
   E,
 >(changes: Stream.Stream<unknown>, read: Effect.Effect<Fleet<T>, E>, capacity: number) {
-  /** What the reader holds: each Thread's encoded row by id, and the encoded open list. */
-  let held = new Map<string, string>();
-  let heldAttention = "";
+  /** What the reader was sent: each Thread's encoded row by id, and the encoded open list. */
+  let sent = new Map<string, string>();
+  let sentAttention = "";
 
-  const hold = (fleet: Fleet<T>) => {
-    held = new Map(fleet.threads.map((thread) => [thread.id, encode(thread)]));
-    heldAttention = encode(fleet.attention);
+  const remember = (fleet: Fleet<T>) => {
+    sent = new Map(fleet.threads.map((thread) => [thread.id, encode(thread)]));
+    sentAttention = encode(fleet.attention);
   };
 
   const snapshot = read.pipe(
     Effect.map((fleet): FleetEvent<T> => {
-      hold(fleet);
+      remember(fleet);
       return { type: "snapshot", threads: fleet.threads, attention: fleet.attention };
     }),
   );
 
   const update = read.pipe(
     Effect.map((fleet): ReadonlyArray<FleetEvent<T>> => {
-      const threads = fleet.threads.filter((thread) => held.get(thread.id) !== encode(thread));
+      const threads = fleet.threads.filter((thread) => sent.get(thread.id) !== encode(thread));
       const present = new Set(fleet.threads.map((thread) => thread.id));
-      const removed = [...held.keys()].filter((id) => !present.has(id));
+      const removed = [...sent.keys()].filter((id) => !present.has(id));
       const attention = encode(fleet.attention);
-      const attentionChanged = attention !== heldAttention;
-      hold(fleet);
+      const attentionChanged = attention !== sentAttention;
+      remember(fleet);
       if (threads.length === 0 && removed.length === 0 && !attentionChanged) return [];
       return [
         {

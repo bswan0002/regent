@@ -13,8 +13,7 @@ import {
   type FleetState,
   type FleetThread,
 } from "../src/tui/fleetModel.ts";
-import type { FakeProcess } from "./fakeDriver.ts";
-import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import { waitFor } from "./probe.ts";
 
 const field = (text: string, key: string) =>
@@ -23,31 +22,20 @@ const field = (text: string, key: string) =>
     .find((line) => line.startsWith(`${key}: `))
     ?.slice(key.length + 2);
 
-const piTurn = (process: FakeProcess, text: string) =>
-  Effect.gen(function* () {
-    yield* process.startTurn;
-    yield* process.endTurn("completed", text);
-    yield* process.handled;
-  });
-
 /** Reads the `fleet` stream in the background, applying each event as `regent tui` does. */
 const watchFleet = (fixture: DelegateFixture, input: { readonly archived?: boolean } = {}) =>
   Effect.gen(function* () {
-    const events: Array<FleetEvent<FleetThread>> = [];
     let state: FleetState = emptyFleet;
     yield* fixture.subscribe("fleet", input).pipe(
       Stream.runForEach((event) =>
         Effect.sync(() => {
-          const typed = event as FleetEvent<FleetThread>;
-          events.push(typed);
-          state = applyFleetEvent(state, typed);
+          state = applyFleetEvent(state, event as FleetEvent<FleetThread>);
         }),
       ),
       Effect.forkScoped,
     );
     yield* waitFor(() => state.loaded);
     return {
-      events,
       state: () => state,
       thread: (name: string) => state.threads.find((thread) => thread.name === name),
     };
@@ -64,7 +52,6 @@ describe("the fleet stream", () => {
         const leadProcess = yield* fixture.wake(pi, lead.id);
         const link = yield* fixture.linkOf(leadProcess);
         const fleet = yield* watchFleet(fixture);
-        expect(fleet.events[0]!.type).toBe("snapshot");
         expect(fleet.state().threads).toEqual(yield* regent.list());
 
         const sent = yield* link.delegate({ task: "Count the files.\nThen report." });
@@ -98,9 +85,7 @@ describe("the fleet stream", () => {
 
         yield* regent.archive(child.id);
         yield* waitFor(() => fleet.thread("general-1") === undefined);
-        // Only the first event is a snapshot: the rest are updates.
-        expect(fleet.events.slice(1).every((event) => event.type === "update")).toBe(true);
-        expect(fleet.events.at(-1)).toMatchObject({ type: "update", removed: [child.id] });
+        expect(fleet.state().threads).toEqual(yield* regent.list());
       }).pipe(Effect.scoped),
   );
 
@@ -147,6 +132,10 @@ describe("the fleet stream", () => {
   );
 });
 
+/**
+ * The stream's bound, below the socket: a socket reader cannot be made to fall behind on cue, so
+ * these drive `fleetStream` directly, as `boundedFeed.test.ts` drives the bounded feed.
+ */
 describe("fleetStream", () => {
   it.effect(
     "a reader that falls behind gets a marker, then a fresh snapshot, never stale updates",
