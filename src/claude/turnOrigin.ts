@@ -20,8 +20,8 @@
  * Limit: in an Attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
  * reads as Ben here. The transcript row's `turnOrigin` settles it when the turn ends
  * (`transcript.ts`; `HeadlessModule` `benTurnEnded`): only then does a turn reset the Wake
- * budget, and one that was not Ben's becomes `harness`. A prompt typed while Stop hooks run gets
- * no `UserPromptSubmit` at all (#58); its turn takes its origin from that row alone.
+ * budget, and one that was not Ben's becomes `harness`. A turn with no `UserPromptSubmit` takes
+ * its origin from that row alone (`unstartedTurnOrigin`).
  */
 export type TurnOrigin = "ben" | "regent" | "continuation" | "subagent" | "harness";
 
@@ -44,4 +44,30 @@ export const claudeTurnOrigin = ({ prompt, delivered, attached }: OriginInput): 
   // A background task's notice reads the same Headless or Attached.
   if (text.startsWith("<task-notification")) return "harness";
   return attached ? "ben" : "harness";
+};
+
+export interface UnstartedInput {
+  /** Whether a delivery regent sent was waiting for its turn. */
+  readonly delivered: boolean;
+  /** Whether the session runs in an Attached TUI, where Ben types. */
+  readonly attached: boolean;
+  /** The transcript row's `turnOrigin` for the turn's prompt, if a row was read. */
+  readonly transcriptOrigin: string | undefined;
+}
+
+/**
+ * Who started a Claude turn whose `UserPromptSubmit` never arrived, seen only at its Stop: a lost
+ * hook, or a turn Claude started without one. A prompt Ben types while the last turn's Stop hooks
+ * run is one: Claude Code queues it and fires no `UserPromptSubmit` for it (#58).
+ *
+ * With no prompt text to read, only a transcript row saying `human` makes it Ben's. Without a
+ * row it is the Harness's, unlike a turn with a `UserPromptSubmit`, whose text stands.
+ */
+export const unstartedTurnOrigin = ({
+  delivered,
+  attached,
+  transcriptOrigin,
+}: UnstartedInput): TurnOrigin => {
+  if (delivered) return "regent";
+  return attached && transcriptOrigin === "human" ? "ben" : "harness";
 };

@@ -148,7 +148,7 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
-import { claudeTurnOrigin, type TurnOrigin } from "../claude/turnOrigin.ts";
+import { claudeTurnOrigin, type TurnOrigin, unstartedTurnOrigin } from "../claude/turnOrigin.ts";
 import { scrubbedEnv } from "../env.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -1125,7 +1125,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
 
   /**
    * A turn an Attached Claude TUI started without a delivery reads as Ben's by its text, but a
-   * scheduled wakeup or Monitor prompt reads the same (amendment 7 of #1). When the turn ends,
+   * scheduled wakeup or Monitor prompt reads the same (amendment 7 of #1). A turn with no
+   * `UserPromptSubmit` is Ben's only by its transcript row (#58). When the turn ends,
    * its transcript row says who it was: `human` resets the Wake budget, as Ben speaking does
    * (#7); anything else makes it the Harness's own turn. With no row to read, the text stands.
    */
@@ -1273,22 +1274,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             events.push(...ben.events);
           } else {
             if ((yield* turnByPrompt(threadId, promptId)) !== undefined) return {};
-            // A turn whose UserPromptSubmit never arrived: a lost hook, or a turn Claude
-            // started without one. Record it whole. A prompt Ben typed while the last turn's
-            // Stop hooks ran is one: Claude Code queued it and fired no UserPromptSubmit
-            // (#58), so its transcript row says whether he typed it.
+            // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`). Record it
+            // whole; if it was Ben's, it ends as his typed turns do.
             const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
               (delivery) => delivery.status === "sent",
             );
             if (sent !== undefined) closing = 1;
             const turnId = `${threadId}:${promptId}`;
-            const origin: TurnOrigin =
-              sent !== undefined
-                ? "regent"
-                : lease.holder_kind === "attached" &&
-                    payload.transcript?.origins[promptId] === "human"
-                  ? "ben"
-                  : "harness";
+            const origin = unstartedTurnOrigin({
+              delivered: sent !== undefined,
+              attached: lease.holder_kind === "attached",
+              transcriptOrigin: payload.transcript?.origins[promptId],
+            });
             events.push(
               ...interruptOpenTurn("another turn ended before it finished"),
               {
