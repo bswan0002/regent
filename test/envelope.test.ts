@@ -154,7 +154,7 @@ describe("the inline cap on Replies (#49, #145)", () => {
         requests,
       ),
     ).toContain(
-      "[regent: Truncated: this is 20000 bytes, and one delivery inlines at most 16000 bytes of Request outcomes, shared by its 2 outcomes. Read the rest with regent_request with request_id r-1.]",
+      "[regent: Truncated: this is 20000 bytes, and one delivery inlines at most 16000 bytes of Request outcomes, shared by the 2 in it. Read the rest with regent_request with request_id r-1.]",
     );
   });
 

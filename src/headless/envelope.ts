@@ -38,19 +38,20 @@ const prefixWithin = (text: string, bytes: number): string =>
   decoder.decode(encoder.encode(text).subarray(0, bytes)).replace(/\uFFFD$/u, "");
 
 /**
- * How many bytes of each ending the prompt inlines: each is first allowed an equal share of the
- * budget, and what a shorter one leaves unused goes to the longer ones (#145).
+ * How many bytes of each ending the prompt inlines, by the ending's place in the prompt: each is
+ * first allowed an equal share of the budget, and what a shorter one leaves unused goes to the
+ * longer ones (#145).
  */
-const allowances = (sizes: ReadonlyArray<number>): ReadonlyArray<number> => {
-  const allowed = sizes.slice();
+const allowances = (sizes: ReadonlyMap<number, number>): ReadonlyMap<number, number> => {
   let left = INLINE_ENDING_BYTES;
-  const shortestFirst = sizes.map((_, index) => index).sort((a, b) => sizes[a]! - sizes[b]!);
-  shortestFirst.forEach((index, rank) => {
-    const allowance = Math.min(sizes[index]!, Math.floor(left / (sizes.length - rank)));
-    allowed[index] = allowance;
-    left -= allowance;
-  });
-  return allowed;
+  const shortestFirst = [...sizes].sort(([, a], [, b]) => a - b);
+  return new Map(
+    shortestFirst.map(([place, size], rank) => {
+      const allowance = Math.min(size, Math.floor(left / (shortestFirst.length - rank)));
+      left -= allowance;
+      return [place, allowance];
+    }),
+  );
 };
 
 /**
@@ -58,17 +59,19 @@ const allowances = (sizes: ReadonlyArray<number>): ReadonlyArray<number> => {
  * inline budget, and the part of one past its allowance is cut, with a pointer to the full text.
  */
 const capEndings = (messages: ReadonlyArray<EnvelopeMessage>): ReadonlyArray<EnvelopeMessage> => {
-  const isEnding = (message: EnvelopeMessage) =>
-    message.request_part === "ending" && message.request_id != null;
-  const sizes = messages.filter(isEnding).map((message) => encoder.encode(message.body).length);
+  const sizes = new Map(
+    messages.flatMap((message, place) =>
+      message.request_part === "ending" && message.request_id != null
+        ? [[place, encoder.encode(message.body).length] as const]
+        : [],
+    ),
+  );
   const allowed = allowances(sizes);
-  const shared = sizes.length > 1 ? `, shared by its ${sizes.length} outcomes` : "";
-  let ending = 0;
-  return messages.map((message) => {
-    if (!isEnding(message)) return message;
-    const size = sizes[ending]!;
-    const allowance = allowed[ending++]!;
-    if (size <= allowance) return message;
+  const shared = sizes.size > 1 ? `, shared by the ${sizes.size} in it` : "";
+  return messages.map((message, place) => {
+    const size = sizes.get(place);
+    const allowance = allowed.get(place);
+    if (size === undefined || allowance === undefined || size <= allowance) return message;
     const body = `${prefixWithin(message.body, allowance)}\n\n[regent: Truncated: this is ${size} bytes, and one delivery inlines at most ${INLINE_ENDING_BYTES} bytes of Request outcomes${shared}. Read the rest with regent_request with request_id ${message.request_id}.]`;
     return { ...message, body };
   });

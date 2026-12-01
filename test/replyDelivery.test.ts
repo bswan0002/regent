@@ -66,6 +66,36 @@ const endingsIn = (fixture: DelegateFixture, threadId: string) =>
       ),
     );
 
+/**
+ * The Parent's turn ends with Ben's Message on its way, so Replies with these bodies wait and go
+ * out together after it, steered into the turn that starts or in the prompt after it ends.
+ * Returns the Children and the one text that delivered both Replies.
+ */
+const twoRepliesTogether = (fixture: DelegateFixture, bodyA: string, bodyB: string) =>
+  Effect.gen(function* () {
+    const parent = yield* piParent(fixture);
+    yield* parent.process.startTurn;
+    const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
+    yield* parent.process.endTurn("completed", "Delegated.");
+    yield* parent.process.handled;
+    yield* fixture.regent.send(parent.thread.id, "Also check the tests.");
+    yield* waitFor(() => parent.process.prompts.length === 2);
+
+    yield* piTurn(a!.process, bodyA);
+    yield* piTurn(b!.process, bodyB);
+    yield* eventually(endingsIn(fixture, parent.thread.id), (endings) => endings.length === 2);
+    expect(parent.process.prompts).toHaveLength(2);
+
+    yield* piTurn(parent.process, "Checked.");
+    yield* waitFor(() => parent.process.prompts.length === 3 || parent.process.steers.length === 1);
+    const delivered = [
+      ...parent.process.prompts.slice(2),
+      ...parent.process.steers.map((s) => s.text),
+    ];
+    expect(delivered).toHaveLength(1);
+    return { a: a!, b: b!, text: delivered[0]! };
+  });
+
 describe("steer or queue", () => {
   it.effect("two Replies arriving together reach a busy pi Parent in one steer", () =>
     Effect.gen(function* () {
@@ -105,35 +135,10 @@ describe("steer or queue", () => {
   it.effect("Replies to a Parent with no turn running yet wait, and go out together", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const parent = yield* piParent(fixture);
-      yield* parent.process.startTurn;
-      const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
-      yield* parent.process.endTurn("completed", "Delegated.");
-      yield* parent.process.handled;
-      // Ben's Message is on its way to the Parent, but its turn has not started: nothing to
-      // steer into, so the Replies wait for the next prompt.
-      yield* fixture.regent.send(parent.thread.id, "Also check the tests.");
-      yield* waitFor(() => parent.process.prompts.length === 2);
-
-      yield* piTurn(a!.process, "Result A.");
-      yield* piTurn(b!.process, "Result B.");
-      yield* eventually(endingsIn(fixture, parent.thread.id), (endings) => endings.length === 2);
-      expect(parent.process.prompts).toHaveLength(2);
-
-      // Both wait in the Inbox now, so they go out together: steered into the turn that
-      // starts, if their delivery runs after it starts, or in the prompt after it ends.
-      yield* piTurn(parent.process, "Checked.");
-      yield* waitFor(
-        () => parent.process.prompts.length === 3 || parent.process.steers.length === 1,
-      );
-      const delivered = [
-        ...parent.process.prompts.slice(2),
-        ...parent.process.steers.map((s) => s.text),
-      ];
-      expect(delivered).toHaveLength(1);
-      expect(delivered[0]).toContain("2 Messages arrived");
-      expect(delivered[0]).toContain("Result A.");
-      expect(delivered[0]).toContain("Result B.");
+      const { text } = yield* twoRepliesTogether(fixture, "Result A.", "Result B.");
+      expect(text).toContain("2 Messages arrived");
+      expect(text).toContain("Result A.");
+      expect(text).toContain("Result B.");
     }).pipe(Effect.scoped),
   );
 
@@ -204,41 +209,25 @@ describe("the inline cap", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a very long Reply delivered with a short one leaves the short one whole", () =>
+  it.effect("two long Replies delivered together each keep a fair part inline", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const parent = yield* piParent(fixture);
-      yield* parent.process.startTurn;
-      const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
-      yield* parent.process.endTurn("completed", "Delegated.");
-      yield* parent.process.handled;
-      // Ben's Message is on its way, so both Replies wait and go out together after it.
-      yield* fixture.regent.send(parent.thread.id, "Also check the tests.");
-      yield* waitFor(() => parent.process.prompts.length === 2);
-      const long = "y".repeat(20_000);
-      yield* piTurn(a!.process, long);
-      yield* piTurn(b!.process, "Result B.");
-      yield* eventually(endingsIn(fixture, parent.thread.id), (endings) => endings.length === 2);
-
-      yield* piTurn(parent.process, "Checked.");
-      yield* waitFor(
-        () => parent.process.prompts.length === 3 || parent.process.steers.length === 1,
+      // The very long one arrives first; it once took the whole 16 KB and left a bare pointer.
+      const { a, b, text } = yield* twoRepliesTogether(
+        fixture,
+        "y".repeat(30_000),
+        "z".repeat(10_000),
       );
-      const delivered = [
-        ...parent.process.prompts.slice(2),
-        ...parent.process.steers.map((s) => s.text),
-      ];
-      expect(delivered).toHaveLength(1);
-      const prompt = delivered[0]!;
-      expect(prompt).toContain("2 Messages arrived");
-      // The 9-byte Reply leaves 15,991 bytes of the 16 KB for the long one, which arrived first.
-      expect(prompt).toContain(`replied to your Request ${b!.requestId} ("Task B.")`);
-      expect(prompt).toContain("Result B.");
-      expect(prompt).not.toContain(`regent_request with request_id ${b!.requestId}`);
-      expect(prompt).toContain(`${"y".repeat(15_991)}\n\n[regent: Truncated`);
-      expect(prompt).not.toContain("y".repeat(15_992));
-      expect(prompt).toContain("shared by its 2 outcomes");
-      expect(prompt).toContain(`regent_request with request_id ${a!.requestId}`);
+      expect(text).toContain("2 Messages arrived");
+      for (const [char, request] of [
+        ["y", a],
+        ["z", b],
+      ] as const) {
+        expect(text).toContain(`${char.repeat(8_000)}\n\n[regent: Truncated`);
+        expect(text).not.toContain(char.repeat(8_001));
+        expect(text).toContain(`regent_request with request_id ${request.requestId}.`);
+      }
+      expect(text).toContain("shared by the 2 in it");
     }).pipe(Effect.scoped),
   );
 });
