@@ -1,19 +1,76 @@
 /** pi's entry in the Harness registry (ADR-0010). */
+import * as Effect from "effect/Effect";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
+import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { piChecks } from "./doctor.ts";
-import { PI_ROLE_LAUNCH } from "./launch.ts";
+import { buildPiAttachLaunch, PI_ADAPTER_EXTENSION, PI_ROLE_LAUNCH } from "./launch.ts";
 
-export const PI_HARNESS: HarnessDefinition = {
-  name: "pi",
-  loadDriver: () => import("./PiDriver.ts").then((module) => module.makePiDriver()),
-  // pi is always born in RPC mode (#1, story 32).
-  born: { supported: ["headless"], default: "headless" },
-  // pi has no permission prompts: it records the mode only.
-  enforcesPermissionModes: false,
-  // The extension steers and stops turns while Attached (#1, stories 71-72).
-  steersWhileAttached: true,
-  subagentTool: undefined,
-  contextReinjection: "adapter",
-  roleLaunch: PI_ROLE_LAUNCH,
-  doctor: { checks: piChecks },
+export interface PiHarnessOptions {
+  /**
+   * The Adapter extension an Attached TUI loads. Defaults to the repo's. `null`: none, as on a
+   * test machine whose `pi` never runs.
+   */
+  readonly extensionPath?: string | null;
+}
+
+export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition => {
+  const extensionPath =
+    options.extensionPath === undefined
+      ? PI_ADAPTER_EXTENSION
+      : (options.extensionPath ?? undefined);
+  return {
+    name: "pi",
+    loadDriver: () => import("./PiDriver.ts").then((module) => module.makePiDriver()),
+    // RPC events report every turn.
+    turnLedger: "driver",
+    // pi is always born in RPC mode (#1, story 32).
+    born: { supported: ["headless"], default: "headless" },
+    birthCommand: undefined,
+    attach: {
+      style: "handoff",
+      createsSession: false,
+      // Ben's normal launcher, on the wrapper's PATH.
+      command: (spec) => ({
+        command: "pi",
+        args: buildPiAttachLaunch({
+          sessionPath: spec.sessionRef,
+          model: spec.model,
+          launchArgs: spec.launchArgs,
+          ...(extensionPath === undefined ? {} : { extensionPath }),
+        }),
+      }),
+    },
+    // pi's session file is its transcript.
+    transcript: {
+      // A prompt is a `message` entry from the user.
+      tip: (spec) =>
+        Effect.sync(() =>
+          transcriptTip(
+            spec.sessionRef,
+            (entry) =>
+              entry["type"] === "message" &&
+              (entry["message"] as { readonly role?: unknown } | undefined)?.role === "user",
+          ),
+        ),
+      // Esc ends the turn with an assistant message pi records as `aborted`.
+      endedByBen: (spec) =>
+        Effect.sync(() => {
+          const last = lastEntry(spec.sessionRef, (entry) => entry["type"] === "message");
+          const message = last?.["message"] as
+            | { readonly role?: unknown; readonly stopReason?: unknown }
+            | undefined;
+          return message?.role === "assistant" && message.stopReason === "aborted";
+        }),
+    },
+    // pi has no permission prompts: it records the mode only.
+    enforcesPermissionModes: false,
+    // The extension steers and stops turns while Attached (#1, stories 71-72).
+    steersWhileAttached: true,
+    subagentTool: undefined,
+    contextReinjection: "adapter",
+    roleLaunch: PI_ROLE_LAUNCH,
+    doctor: { checks: piChecks },
+  };
 };
+
+export const PI_HARNESS: HarnessDefinition = makePiHarness();

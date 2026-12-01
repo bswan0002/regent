@@ -391,7 +391,7 @@ describe("the transcript-tip check on resume", () => {
     Effect.gen(function* () {
       const daemon = yield* setupAttach();
       const { thread, process } = yield* leftIdle(daemon);
-      daemon.fake.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) + 60_000);
+      daemon.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) + 60_000);
 
       yield* daemon.regent.send(thread.id, "Carry on.");
 
@@ -415,7 +415,7 @@ describe("the transcript-tip check on resume", () => {
       // on the session during the outage, and regent restarts a minute later.
       yield* TestClock.adjust("1 minute");
       const next = yield* daemons.crash();
-      next.fake.setTranscriptTip(process.sessionRef, lastSeen + 30_000);
+      next.setTranscriptTip(process.sessionRef, lastSeen + 30_000);
 
       yield* next.regent.send(thread.id, "Carry on.");
 
@@ -448,7 +448,7 @@ describe("the transcript-tip check on resume", () => {
     Effect.gen(function* () {
       const daemon = yield* setupAttach();
       const { thread, process } = yield* leftIdle(daemon);
-      daemon.fake.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) - 1);
+      daemon.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) - 1);
 
       yield* daemon.regent.send(thread.id, "Carry on.");
 

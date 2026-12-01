@@ -1,7 +1,7 @@
 /**
- * Attach scenario (ticket #9): one Project (alpha) of one Harness, pi by default, whose fake
- * Driver carries the real Driver's TUI command line, with helpers that play the attached-run
- * wrapper over the socket and run regent's real pi extension in a fake pi.
+ * Attach scenario (ticket #9): one Project (alpha) of one Harness, pi by default, on a fake
+ * Driver, with helpers that play the attached-run wrapper over the socket and run regent's real
+ * pi extension in a fake pi. The TUI command lines are the registry entries' own.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures read the wrapper's launch file, as a wrapper does.
 import * as NodeFS from "node:fs";
@@ -16,9 +16,7 @@ import {
 } from "../src/adapters/pi/extension.ts";
 import { LaunchFile, type WrapperLaunch } from "../src/attach/AttachModule.ts";
 import type { LayoutRequest } from "../src/attach/Layout.ts";
-import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
-import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
-import type { HeadlessDriver } from "../src/headless/Driver.ts";
+import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
@@ -116,18 +114,19 @@ const makeFakePi = (sessionFile: string) => {
 };
 
 export interface AttachSetupOptions extends FakeDriverOptions {
+  /** Where each Claude session's transcript is (`WorldOptions`). */
+  readonly transcriptOf?: (sessionRef: string) => string;
+  /** Transcript tips from the start (`WorldOptions`). */
+  readonly transcriptTips?: Readonly<Record<string, number>>;
   /** Directories from an earlier Daemon, for restart tests. Fresh ones by default. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
   /**
    * The Project's Harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's TUI
-   * shares the Headless process (#60), with the real Codex Driver's command line.
+   * shares the Headless process (#60).
    */
   readonly harness?: "pi" | "claude" | "codex";
-  /**
-   * The TUI command line the Driver gives Attach. Defaults to a `pi` the tests never run, or
-   * the real Claude Driver's.
-   */
-  readonly tui?: HeadlessDriver["attachCommand"];
+  /** The TUI command line the Harness gives Attach. Defaults to its registry entry's. */
+  readonly tui?: HarnessAttach["command"];
   /** Appended to the Project file. */
   readonly projectToml?: string;
 }
@@ -136,23 +135,6 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
-    const claude = makeClaudeDriver({ claudePath: "claude" });
-    const codex = makeCodexDriver({ command: "codex" });
-    /** The fake Driver of the Project's Harness, with the real Driver's TUI command line. */
-    const withTui = (fake: HeadlessDriver): HeadlessDriver => ({
-      ...fake,
-      ...(harness === "claude" ? { attachCreatesSession: claude.attachCreatesSession! } : {}),
-      attachCommand:
-        options.tui ??
-        (harness === "claude"
-          ? claude.attachCommand!
-          : harness === "codex"
-            ? codex.attachCommand!
-            : (spec) => ({
-                command: "pi",
-                args: ["--session", spec.sessionRef, "--model", spec.model, ...spec.launchArgs],
-              })),
-    });
     const world = yield* makeWorld({
       ...(options.dirs === undefined ? {} : options.dirs),
       projects: {
@@ -162,7 +144,19 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         ...(harness === "codex" ? { sharesProcess: true } : {}),
         ...options,
       },
-      drivers: (fakes) => ({ [harness]: withTui(fakes[harness].driver) }),
+      ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
+      ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
+      drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
+      ...(options.tui === undefined
+        ? {}
+        : {
+            definitions: (builtIn) =>
+              builtIn.map((definition) =>
+                definition.name === harness && definition.attach !== undefined
+                  ? { ...definition, attach: { ...definition.attach, command: options.tui! } }
+                  : definition,
+              ),
+          }),
     });
     const fake = world[harness];
     const { layout, dispatch, query } = world;
@@ -260,6 +254,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
 
     return {
       fake,
+      setTranscriptTip: world.setTranscriptTip,
       layout,
       regent,
       notifier: world.notifier,

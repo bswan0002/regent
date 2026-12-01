@@ -516,13 +516,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (thread === undefined || thread.archived_at !== null) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
     }
-    const driver = harnesses.driver(thread.harness);
-    if (driver === undefined) {
+    const runnable = harnesses.runnable(thread.harness);
+    if (runnable === undefined) {
       return yield* new DriverError({
         operation: "start",
         detail: `regent has no Headless Driver for ${thread.harness}`,
       });
     }
+    const { definition: harness, driver } = runnable;
     const generation = SecureRandom.uuidV4Unsafe();
     // A session with turns must be resumed: one the Harness can no longer resume is lost (#14).
     const mustResume =
@@ -544,8 +545,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     });
     // Read before the process writes, for the divergence check (amendment 5 of #1).
     const tipAt =
-      mustResume && thread.session_ref !== null && driver.transcriptTip !== undefined
-        ? yield* driver.transcriptTip({ cwd: thread.cwd, sessionRef: thread.session_ref, env })
+      mustResume && thread.session_ref !== null && harness.transcript !== undefined
+        ? yield* harness.transcript.tip({ cwd: thread.cwd, sessionRef: thread.session_ref, env })
         : undefined;
     const scope = yield* Scope.make();
     const spawned = yield* driver
@@ -595,7 +596,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       generation,
       process: spawned,
       scope,
-      hookLedger: driver.turnLedger === "hooks",
+      hookLedger: harness.turnLedger === "hooks",
       exitReported: yield* Deferred.make<void>(),
       turns: 0,
       sessionChanges: 0,
@@ -739,10 +740,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     ) {
       return false;
     }
-    const driver = harnesses.driver(thread.harness);
-    if (driver === undefined) return false;
+    const runnable = harnesses.runnable(thread.harness);
+    if (runnable === undefined) return false;
     const outcome = yield* birth.birth(
-      driver,
+      runnable.definition.birthCommand,
       {
         threadId,
         cwd: thread.cwd,

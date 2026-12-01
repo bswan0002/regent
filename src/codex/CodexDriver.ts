@@ -78,7 +78,7 @@ import type {
 import { type AppServer, startAppServer } from "./appServer/transport.ts";
 import { CODEX_ADAPTER } from "./doctor.ts";
 import { CODEX_HARNESS } from "./harness.ts";
-import { buildAppServerArgs, buildAttachArgs } from "./launch.ts";
+import { buildAppServerArgs } from "./launch.ts";
 import { codexPolicy, parseCodexModel } from "./policy.ts";
 
 /** The name of regent's MCP server in the thread's config. */
@@ -256,12 +256,6 @@ const threadConfig = (
 };
 
 export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDriver => ({
-  turnLedger: "driver",
-  attachSharesProcess: true,
-  attachCommand: (spec) => ({
-    command: options.command ?? "codex",
-    args: buildAttachArgs(spec),
-  }),
   start: Effect.fn("CodexDriver.start")(function* (spec) {
     const { model, effort } = parseCodexModel(spec.model);
     const policy = codexPolicy(spec.permissionMode);
