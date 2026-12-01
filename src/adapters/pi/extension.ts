@@ -37,7 +37,6 @@ import * as Effect from "effect/Effect";
 import type { HarnessReminderKind } from "../../requests/reminder.ts";
 import * as Fiber from "effect/Fiber";
 import type { AdapterEvent } from "../adapterEvent.ts";
-import type { Dropped } from "../../engine/boundedFeed.ts";
 import type { AdapterFrame } from "../AdapterHub.ts";
 import * as AgentLink from "../AgentLink.ts";
 import { PI_HARNESS } from "../../pi/harness.ts";
@@ -286,9 +285,7 @@ export const makeExtension =
     /** regent aborted the running turn, for an interrupt-mode Message. */
     let regentAbort = false;
 
-    function onFrame(frame: AdapterFrame | Dropped) {
-      // Deliveries the Daemon's buffer dropped are not here to push.
-      if (frame.type === "dropped") return;
+    function onFrame(frame: AdapterFrame) {
       if (frame.type === "interrupt") {
         if (turnId === undefined) return;
         regentAbort = true;

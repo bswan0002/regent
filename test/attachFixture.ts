@@ -132,6 +132,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly tui?: HarnessAttach["command"];
   /** Appended to the Project file. */
   readonly projectToml?: string;
+  /** A smaller engine stream buffer (`WorldOptions`). */
+  readonly streamBuffer?: number;
 }
 
 export const setupAttach = (options: AttachSetupOptions = {}) =>
@@ -149,6 +151,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       },
       ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
       ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
+      ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
       ...(options.tui === undefined
         ? {}

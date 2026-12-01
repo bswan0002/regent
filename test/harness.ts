@@ -41,6 +41,8 @@ export interface BootOptions {
   readonly modules?: ReadonlyArray<ModuleFactory>;
   /** Plays an older or newer Daemon. */
   readonly versions?: Versions;
+  /** A smaller engine stream buffer, for a reader that falls behind. */
+  readonly streamBuffer?: number;
 }
 
 /** Boots a Daemon for the scope. Restart tests boot again on the same directory in a new scope. */
@@ -50,6 +52,7 @@ export const bootDaemon = (
   Daemon.start({
     stateDir: options.stateDir,
     ...(options.versions === undefined ? {} : { versions: options.versions }),
+    ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
   }).pipe(
     Effect.provideService(DaemonModules, options.modules ?? []),
     Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
