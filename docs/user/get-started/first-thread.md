@@ -1,3 +1,102 @@
 # Your first Thread
 
-Coming soon.
+This walkthrough starts a Claude Code Thread, watches it work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, [`regent doctor`](/get-started/doctor) passes for Claude Code and Rex, and Rex is open.
+
+## 1. Declare a Project
+
+A Thread belongs to a Project: a directory regent knows about. Create one file for it, `~/.config/regent/projects/demo.toml`:
+
+```toml
+root = "~/code/demo"
+
+[defaults]
+model = "sonnet"
+```
+
+The file name is the Project's name. `root` is the directory, and `defaults.model` is the model new Threads use. [Config files](/reference/config) lists the other keys.
+
+## 2. Start a Thread
+
+From inside the Project's directory, give regent a task:
+
+```sh
+cd ~/code/demo
+regent new "Add a README that explains how to run the tests"
+```
+
+```text
+Created Thread demo/claude-1 (…) from Role general: claude, model sonnet, Permission mode auto.
+Message … woke demo/claude-1, which runs a turn on it now.
+```
+
+The Thread is already working. No window opened: it runs Headless.
+
+## 3. See it in the list
+
+```sh
+regent list
+```
+
+```text
+NAME      PROJECT  HARNESS  MODE      TURN     INBOX  WAKE BUDGET
+claude-1  demo     claude   headless  working  0      20
+```
+
+`MODE` is `headless` or `attached`. `TURN` is `working` while the agent runs, then `idle` when it's done and waiting for you.
+
+## 4. Peek at it
+
+```sh
+regent peek claude-1
+```
+
+```text
+Peeking at demo/claude-1: working, pid 48213, 0 in Inbox. Ctrl-C stops.
+           tool Read {"file_path":"/Users/you/code/demo/package.json"}
+           tool Read done
+           tool Write {"file_path":"/Users/you/code/demo/README.md","content":"# demo\n\n## Running the tests…
+           tool Write done
+           I've added README.md with a "Running the tests" section.
+14:02:31 turn completed: I've added README.md with a "Running the tests" section.
+```
+
+Peek follows the Thread live. It never changes anything, so leave it open as long as you like. Press Ctrl-C to stop.
+
+## 5. Attach
+
+Take the Thread over in Claude Code itself:
+
+```sh
+regent attach claude-1
+```
+
+```text
+Attaching demo/claude-1: its TUI opens in Rex session demo.
+```
+
+A new Rex tab opens with Claude Code and the whole conversation so far. This is the ordinary Claude Code TUI: type to it, run its commands, and approve its tools as usual. `regent list` now shows the Thread as `attached`.
+
+If you Attach while the Thread is mid-turn, the TUI opens once the agent reaches a safe stopping point, and the TUI finishes the turn.
+
+## 6. Close the TUI
+
+Quit Claude Code as you normally would, for example with `/exit`. The Thread Detaches: `regent list` shows it `headless` again, with the conversation you just had.
+
+## 7. See it carry on
+
+Send the Thread another task without opening anything:
+
+```sh
+regent send claude-1 "Now add a CONTRIBUTING.md"
+```
+
+```text
+Message … woke demo/claude-1, which runs a turn on it now.
+```
+
+`regent peek claude-1` shows it working again, Headless, with everything from both the Headless turn and your TUI session in its context. Attach again whenever you want it back on screen.
+
+## Next
+
+- [Threads and Modes](/concepts/threads-and-modes) explains what you just saw.
+- [Delegate and walk away](/guides/delegate-and-walk-away) hands a Thread a bigger task.
