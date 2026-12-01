@@ -482,6 +482,32 @@ describe("the Wake budget and Parents", () => {
       expect((yield* regent.show(kid.id)).wakeBudgetLeft).toBe(1);
     }).pipe(Effect.scoped),
   );
+
+  // #103: a turn Ben types in a Codex TUI comes as the Driver's `turn-started`, not a Message.
+  it.effect(
+    "a turn Ben types to a Codex Parent releases what its Child held, and delivers it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
+        const { regent, codex } = fixture;
+        const thread = yield* regent.create("lead", { harness: "codex", model: "gpt-6-luna@low" });
+        const parent = yield* fixture.wake(codex, thread.id);
+        const link = yield* fixture.linkOf(parent);
+        yield* link.delegate({ task: "Work.", name: "kid" });
+        yield* piTurn(parent, "Waiting.");
+        const kid = yield* regent.show("kid");
+        const kidProcess = yield* fixture.processOf(codex, kid.id);
+        yield* waitFor(() => kidProcess.prompts.length === 1);
+        yield* piTurn(kidProcess, "half", "interrupted");
+        expect((yield* link.send({ to: "kid", body: "Also this." })).text).toMatch(/^Held:/);
+
+        yield* parent.startTurnByBen;
+        yield* parent.handled;
+        yield* waitFor(() => kidProcess.prompts.length === 2);
+        expect(kidProcess.prompts[1]).toContain("Also this.");
+        expect(yield* regent.show(kid.id)).toMatchObject({ wakeBudgetLeft: 1, heldCount: 0 });
+      }).pipe(Effect.scoped),
+  );
 });
 
 describe("Delegate across a Daemon crash", () => {
