@@ -21,7 +21,7 @@ const write = (path: string, content: string, mode?: number) => {
 };
 const writeJson = (path: string, value: unknown) => write(path, JSON.stringify(value, null, 2));
 
-const HOOK = (protocol: number) => `#!/usr/bin/perl\nmy $PROTOCOL = ${protocol};\n`;
+const hookScript = (protocol: number) => `#!/usr/bin/perl\nmy $PROTOCOL = ${protocol};\n`;
 /** As in plugins/regent/.mcp.json: a launcher inside the plugin, which finds the checkout. */
 const MCP = {
   mcpServers: {
@@ -70,13 +70,13 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   });
   const plugin = (dir: string) => {
     writeJson(NodePath.join(dir, ".claude-plugin", "plugin.json"), { name: "regent" });
-    write(NodePath.join(dir, "hooks", "regent-hook.pl"), HOOK(PROTOCOL_VERSION));
+    write(NodePath.join(dir, "hooks", "regent-hook.pl"), hookScript(PROTOCOL_VERSION));
     write(NodePath.join(dir, "channel", "regent-channel.pl"), "");
     writeJson(NodePath.join(dir, ".mcp.json"), MCP);
   };
   plugin(NodePath.join(repo, "plugins", "regent"));
   // Claude's cache entry for a local plugin: an old copy it no longer reads.
-  write(NodePath.join(installPath, "hooks", "regent-hook.pl"), HOOK(PROTOCOL_VERSION - 1));
+  write(NodePath.join(installPath, "hooks", "regent-hook.pl"), hookScript(PROTOCOL_VERSION - 1));
   write(NodePath.join(repo, "src", "adapters", "claude", "main.ts"), "");
   write(NodePath.join(repo, "src", "adapters", "pi", "extension.ts"), "");
 
@@ -110,6 +110,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   command("claude", "2.1.333 (Claude Code)");
   command("pi", "0.84.4");
   command("rex", "rex 0.1.0-preview.25\ncommit: b070aae");
+  command("perl", "");
 
   const project = (name: string, projectRoot: string) => {
     NodeFS.mkdirSync(projectRoot, { recursive: true });
@@ -297,7 +298,7 @@ describe("regent doctor", () => {
       const machine = yield* healthyMachine;
       write(
         NodePath.join(machine.repo, "plugins", "regent", "hooks", "regent-hook.pl"),
-        HOOK(PROTOCOL_VERSION - 1),
+        hookScript(PROTOCOL_VERSION - 1),
       );
       const mismatch = check(yield* runDoctor(machine.host), "adapter");
       expect(mismatch.status).toBe("fail");
@@ -350,7 +351,7 @@ describe("regent doctor", () => {
 
       write(
         NodePath.join(machine.installPath, "hooks", "regent-hook.pl"),
-        `${HOOK(PROTOCOL_VERSION)}# an older hook\n`,
+        `${hookScript(PROTOCOL_VERSION)}# an older hook\n`,
       );
       const stale = check(yield* runDoctor(machine.host), "adapter");
       expect(stale).toMatchObject({ status: "warn", fix: update });
@@ -365,7 +366,7 @@ describe("regent doctor", () => {
       const mcp = NodePath.join(machine.repo, "plugins", "regent", ".mcp.json");
       writeJson(mcp, {
         mcpServers: {
-          regent: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/../../server.ts"] },
+          regent: { command: "perl", args: ["${CLAUDE_PLUGIN_ROOT}/../../server.ts"] },
         },
       });
       const channel = check(yield* runDoctor(machine.host), "channel");
@@ -374,6 +375,13 @@ describe("regent doctor", () => {
 
       NodeFS.rmSync(mcp);
       expect(check(yield* runDoctor(machine.host), "channel")).toMatchObject({ status: "fail" });
+
+      writeJson(mcp, MCP);
+      NodeFS.rmSync(NodePath.join(machine.bin, "perl"));
+      const noPerl = check(yield* runDoctor(machine.host), "channel");
+      expect(noPerl.status).toBe("fail");
+      expect(noPerl.summary).toContain("`perl`, which is not on PATH");
+      machine.command("perl", "");
 
       writeJson(mcp, MCP);
       NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "claude", "main.ts"));

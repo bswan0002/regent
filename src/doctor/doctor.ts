@@ -13,6 +13,11 @@
  * - t3code's probe statuses are ready / warning / error per provider; regent's are ok / warn /
  *   fail per check, and only `fail` makes the command exit nonzero. Each check carries the
  *   exact command that fixes it.
+ * - `compareVersions` stands in for t3code's `compareSemverVersions`
+ *   (`packages/shared/src/semver.ts:97`): the versions compared here are plain `x.y.z`, so it
+ *   skips prerelease ordering.
+ * - `runCommand` follows `spawnAndCollect` but keeps no output byte cap: it runs only
+ *   `--version`-style commands, and the timeout bounds them.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Reads Claude's and regent's files synchronously; none of them is large.
 import * as NodeFS from "node:fs";
@@ -83,13 +88,9 @@ const managedSettingsPathFor = (platform: NodeJS.Platform): string =>
     : "/etc/claude-code/managed-settings.json";
 
 /** The host this process runs on. */
-export const currentHost = Effect.fn("doctor.currentHost")(function* (input: {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly home: string;
-  readonly nodeVersion: string;
-  readonly stateDir: string;
-  readonly configDir: string;
-}) {
+export const currentHost = Effect.fn("doctor.currentHost")(function* (
+  input: Omit<DoctorHost, "managedSettingsPath" | "repoRoot" | "piExtension">,
+) {
   const platform = yield* HostProcess.Platform;
   return {
     ...input,
@@ -174,6 +175,8 @@ const runCommand = (
   );
 };
 
+const firstLine = (output: string) => output.trim().split("\n")[0] ?? "";
+
 const describeRunFailure = (name: string, run: Exclude<CommandRun, { _tag: "Missing" }>) => {
   switch (run._tag) {
     case "TimedOut":
@@ -181,9 +184,9 @@ const describeRunFailure = (name: string, run: Exclude<CommandRun, { _tag: "Miss
     case "Failed":
       return `\`${name}\` could not be run: ${run.detail}`;
     case "Ran":
-      if (run.code === 0)
-        return `\`${name}\` printed no version: ${run.output.trim().split("\n")[0] ?? ""}`;
-      return `\`${name}\` exited with code ${run.code}: ${run.output.trim().split("\n")[0] ?? ""}`;
+      return run.code === 0
+        ? `\`${name}\` printed no version: ${firstLine(run.output)}`
+        : `\`${name}\` exited with code ${run.code}: ${firstLine(run.output)}`;
   }
 };
 
@@ -356,47 +359,39 @@ const nodeCheck = (host: DoctorHost): Check =>
         fix: `Install Node ${MIN_NODE_VERSION} or later, for example \`nvm install 24\`.`,
       };
 
-const claudeCheck = Effect.fn("doctor.claudeCheck")(function* (host: DoctorHost) {
-  const run = yield* runCommand(host, "claude", ["--version"]);
-  if (run._tag === "Missing") {
-    return {
-      id: "claude",
-      status: "fail",
-      summary: "Claude Code (`claude`) is not on PATH, so Claude Threads cannot run.",
-      fix: "Install Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`.",
-    } satisfies Check;
-  }
+/** A Harness CLI's version, or the check that fails because it has none. */
+const probeVersion = Effect.fn("doctor.probeVersion")(function* (
+  host: DoctorHost,
+  id: string,
+  missing: { readonly summary: string; readonly fix: string },
+) {
+  const run = yield* runCommand(host, id, ["--version"]);
+  if (run._tag === "Missing") return { id, status: "fail", ...missing } satisfies Check;
   const version = run._tag === "Ran" && run.code === 0 ? parseVersion(run.output) : undefined;
-  if (version === undefined) {
-    return {
-      id: "claude",
-      status: "fail",
-      summary: describeRunFailure("claude --version", run),
-      fix: "Run `claude --version` to see what is wrong, and reinstall Claude Code if it does not start.",
-    } satisfies Check;
-  }
+  if (version !== undefined) return version;
+  return {
+    id,
+    status: "fail",
+    summary: describeRunFailure(`${id} --version`, run),
+    fix: `Run \`${id} --version\` to see what is wrong, and reinstall it if it does not start.`,
+  } satisfies Check;
+});
+
+const claudeCheck = Effect.fn("doctor.claudeCheck")(function* (host: DoctorHost) {
+  const version = yield* probeVersion(host, "claude", {
+    summary: "Claude Code (`claude`) is not on PATH, so Claude Threads cannot run.",
+    fix: "Install Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`.",
+  });
+  if (typeof version !== "string") return version;
   return { id: "claude", status: "ok", summary: `Claude Code ${version}.` } satisfies Check;
 });
 
 const piCheck = Effect.fn("doctor.piCheck")(function* (host: DoctorHost) {
-  const run = yield* runCommand(host, "pi", ["--version"]);
-  if (run._tag === "Missing") {
-    return {
-      id: "pi",
-      status: "fail",
-      summary: "pi (`pi`) is not on PATH, so pi Threads cannot run.",
-      fix: `Install pi ${MIN_PI_VERSION} or later and put it on PATH.`,
-    } satisfies Check;
-  }
-  const version = run._tag === "Ran" && run.code === 0 ? parseVersion(run.output) : undefined;
-  if (version === undefined) {
-    return {
-      id: "pi",
-      status: "fail",
-      summary: describeRunFailure("pi --version", run),
-      fix: "Run `pi --version` to see what is wrong, and reinstall pi if it does not start.",
-    } satisfies Check;
-  }
+  const version = yield* probeVersion(host, "pi", {
+    summary: "pi (`pi`) is not on PATH, so pi Threads cannot run.",
+    fix: `Install pi ${MIN_PI_VERSION} or later and put it on PATH.`,
+  });
+  if (typeof version !== "string") return version;
   if (compareVersions(version, MIN_PI_VERSION) < 0) {
     return {
       id: "pi",
@@ -408,7 +403,11 @@ const piCheck = Effect.fn("doctor.piCheck")(function* (host: DoctorHost) {
   return { id: "pi", status: "ok", summary: `pi ${version}.` } satisfies Check;
 });
 
-/** The pi Driver loads the extension from this path with `-e` (`src/pi/PiDriver.ts`). */
+/**
+ * The pi Driver loads the extension from this checkout with `-e` (`src/pi/PiDriver.ts`), so it
+ * always has this build's protocol. Unlike the Claude plugin, there is no installed copy that
+ * could drift, and existence is the whole check.
+ */
 const piExtensionCheck = (host: DoctorHost): Check =>
   NodeFS.existsSync(host.piExtension)
     ? { id: "pi-extension", status: "ok", summary: `pi extension at ${host.piExtension}.` }
@@ -460,17 +459,18 @@ const updateFix = (marketplace: string) =>
   `claude plugin marketplace update ${marketplace} && claude plugin update ${PLUGIN}@${marketplace}`;
 
 /** Points Claude's regent marketplace at this checkout. */
-const readdFix = (host: DoctorHost, marketplace: string) =>
+const addThisCheckoutFix = (host: DoctorHost, marketplace: string) =>
   `claude plugin marketplace remove ${marketplace} && claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`;
 
-/** The folder Claude runs the plugin from, and whether that is a copy. */
+/** The folder Claude runs the plugin from, and the command that brings it up to date. */
 interface PluginFolder {
   readonly dir: string;
   readonly marketplace: Marketplace;
   readonly installed: InstalledPlugin;
+  readonly fix: string;
 }
 
-/** The Adapter plugin install, its protocol, and the channel entry it runs. */
+/** The install of the plugin that carries the Adapter, its protocol, and the channel entry it runs. */
 const claudePluginChecks = (
   host: DoctorHost,
 ): { readonly checks: ReadonlyArray<Check>; readonly marketplace: string } => {
@@ -484,7 +484,7 @@ const claudePluginChecks = (
           id: "claude-plugin",
           status: "fail",
           summary:
-            "regent's Claude Adapter plugin is not installed: Claude knows no marketplace that lists it. Attached and born-TUI Claude sessions get no channel or hooks.",
+            "regent's Claude plugin, which carries the Adapter, is not installed: Claude knows no marketplace that lists it. Attached and born-TUI Claude sessions get no channel or hooks.",
           fix: `claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`,
         },
       ],
@@ -514,6 +514,9 @@ const claudePluginChecks = (
         : installed.installPath,
     marketplace,
     installed,
+    fix: marketplace.local
+      ? addThisCheckoutFix(host, marketplace.name)
+      : updateFix(marketplace.name),
   };
   return {
     marketplace: marketplace.name,
@@ -536,8 +539,7 @@ const HOOK_PROTOCOL = /^my \$PROTOCOL = (\d+);$/m;
  * local plugin should be this checkout's, and a copied one should match its marketplace.
  */
 const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
-  const { dir, marketplace, installed } = folder;
-  const fix = marketplace.local ? readdFix(host, marketplace.name) : updateFix(marketplace.name);
+  const { dir, marketplace, installed, fix } = folder;
   const hook = readText(NodePath.join(dir, "hooks", "regent-hook.pl"));
   const protocol = hook === undefined ? undefined : HOOK_PROTOCOL.exec(hook)?.[1];
   if (protocol === undefined) {
@@ -571,7 +573,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     return {
       id: "adapter",
       status: "ok",
-      summary: `Adapter plugin protocol ${protocol}, from this checkout (build ${describeBuild(BUILD_VERSION)}).`,
+      summary: `Plugin protocol ${protocol}, from this checkout (build ${describeBuild(BUILD_VERSION)}).`,
     };
   }
   const source = marketplace.pluginSource ?? NodePath.join(marketplace.path, "plugins", PLUGIN);
@@ -593,7 +595,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
   return {
     id: "adapter",
     status: "ok",
-    summary: `Adapter plugin protocol ${protocol}, matching ${source}.`,
+    summary: `Plugin protocol ${protocol}, matching ${source}.`,
   };
 };
 
@@ -606,9 +608,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
 const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
   const mcpPath = NodePath.join(folder.dir, ".mcp.json");
   const mcp = readJson(mcpPath);
-  const fix = folder.marketplace.local
-    ? readdFix(host, folder.marketplace.name)
-    : updateFix(folder.marketplace.name);
+  const { fix } = folder;
   const servers = mcp._tag === "Read" && isRecord(mcp.value) ? mcp.value.mcpServers : undefined;
   const server = isRecord(servers) ? servers[PLUGIN] : undefined;
   if (!isRecord(server)) {
@@ -632,10 +632,22 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
   const args = Array.isArray(server.args)
     ? server.args.filter((arg): arg is string => typeof arg === "string")
     : [];
-  const command = typeof server.command === "string" ? [server.command] : [];
+  const command = typeof server.command === "string" ? expand(server.command) : "";
+  if (
+    command !== "" &&
+    !NodePath.isAbsolute(command) &&
+    findOnPath(command, host.env) === undefined
+  ) {
+    return {
+      id: "channel",
+      status: "fail",
+      summary: `The channel server runs \`${command}\`, which is not on PATH, so Attached Claude Threads get no Messages.`,
+      fix: `Install ${command} and put it on PATH.`,
+    };
+  }
   const channelServer = NodePath.join(host.repoRoot, "src", "adapters", "claude", "main.ts");
   const missing = [
-    ...[...command, ...args]
+    ...[command, ...args]
       .map(expand)
       .filter((value) => NodePath.isAbsolute(value))
       .map((value) => NodePath.normalize(value)),
@@ -702,6 +714,9 @@ const allowlistCheck = (host: DoctorHost, marketplace: string): Check => {
   };
 };
 
+const checkLogFix = (host: DoctorHost) =>
+  `Check ${statePaths(host.stateDir).log}, then \`regent daemon stop\`.`;
+
 /** Reads the Daemon's handshake without starting one: doctor diagnoses, it does not launch. */
 const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost) {
   const socket = statePaths(host.stateDir).socket;
@@ -746,7 +761,7 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
           id: "daemon",
           status: "fail",
           summary: `The Daemon on ${socket} closed the connection before its handshake.`,
-          fix: `Check ${statePaths(host.stateDir).log}, then \`regent daemon stop\`.`,
+          fix: checkLogFix(host),
         } satisfies Check;
     }
   }
@@ -755,7 +770,7 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
       id: "daemon",
       status: "fail",
       summary: `The Daemon on ${socket} did not answer within ${Duration.format(DAEMON_TIMEOUT)}.`,
-      fix: `Check ${statePaths(host.stateDir).log}, then \`regent daemon stop\`.`,
+      fix: checkLogFix(host),
     } satisfies Check;
   }
   const daemon = welcome.success.value;
