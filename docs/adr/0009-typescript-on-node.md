@@ -12,3 +12,5 @@ The Claude Agent SDK, which drives Headless Claude Threads, exists only in TypeS
 The thread-manager TUI is a client of the CLI and event stream, so its language stays open until it is built.
 
 Amended: the minimum is Node ≥ 24.15, the first Node 24 release whose bundled SQLite (3.51.3) has the WAL-reset fix that regent's worker-thread SQLite client needs (`docs/research/async-sqlite.md`).
+
+Amended (build step 4): the thread-manager TUI is Ink on Node, in this repo, as a client of the Daemon socket. It imports the protocol Schemas directly, so there is no second language and no duplicated protocol types. Claude Code's own TUI is built on Ink.
