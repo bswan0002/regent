@@ -109,10 +109,20 @@ import {
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
+import {
+  acknowledgeExpired,
+  APPROVAL_ANSWERED,
+  APPROVAL_EXPIRED,
+  APPROVAL_OPENED,
+  approvalProjectors,
+  cancelApprovals,
+  expireApprovals,
+} from "../approvals/approvals.ts";
+import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
 import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
-import type { Born, Harness } from "../threads/vocabulary.ts";
+import { type Born, type Harness, PermissionMode } from "../threads/vocabulary.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
 import { type HeadlessDrivers, lostReport } from "./Driver.ts";
@@ -149,6 +159,7 @@ const HEADLESS_DELIVER_EFFECT = "headless.deliver";
 const HEADLESS_STEER_EFFECT = "headless.steer";
 const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 const HEADLESS_STOP_EFFECT = "headless.stop";
+const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
 /** A delivery's start found the Thread's session lost (#14). */
 const SESSION_LOST = "session.lost";
 
@@ -295,7 +306,27 @@ const DeliveryFailedPayload = Schema.Struct({
   deliveryId: Schema.String,
   error: Schema.String,
 });
-const DialogCancelledPayload = Schema.Struct({ method: Schema.String, title: Schema.String });
+const DialogCancelledPayload = Schema.Struct({
+  method: Schema.String,
+  title: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+});
+
+/** How Ben reads what a Harness asked him, by the request's method. */
+const dialogText = (payload: typeof DialogCancelledPayload.Type): string => {
+  const title = payload.title === "" ? "" : `: ${payload.title}`;
+  const detail = payload.detail === undefined ? "" : `\n${payload.detail}`;
+  switch (payload.method) {
+    case "AskUserQuestion":
+      return `asked you a question${title}${detail}\nregent told it no one could answer now.`;
+    case "ExitPlanMode":
+      return `proposed a plan and waits for your go-ahead${detail}`;
+    case "MCP elicitation":
+      return `had an MCP server ask for your input${title}${detail}\nregent cancelled the request.`;
+    default:
+      return `asked for a person (a ${payload.method} dialog${title}), and regent cancelled it because the Thread runs Headless.`;
+  }
+};
 const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
 const HookPayload = Schema.Struct({
   event: Schema.String,
@@ -400,6 +431,28 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
       return { type: "wake-spent", at, count: payload["count"] };
     case WakeBudget.WAKE_RESET:
       return { type: "wake-reset", at };
+    case APPROVAL_OPENED:
+      return {
+        type: "approval-requested",
+        at,
+        approvalId: payload["approvalId"],
+        tool: payload["tool"],
+        input: payload["input"],
+      };
+    case APPROVAL_ANSWERED:
+      return {
+        type: "approval-answered",
+        at,
+        approvalId: payload["approvalId"],
+        decision: payload["decision"],
+      };
+    case APPROVAL_EXPIRED:
+      return {
+        type: "approval-expired",
+        at,
+        approvalId: payload["approvalId"],
+        reason: payload["reason"],
+      };
     default:
       return undefined;
   }
@@ -413,9 +466,11 @@ interface ArchiveContribution {
 
 /**
  * Headless's part of archiving a Thread, for `thread.archive`'s decider to commit in its own
- * transaction: cancel unfinished deliveries, fail the Inbox, and stop the process.
+ * transaction: cancel unfinished deliveries, fail the Inbox, cancel pending Approvals, and stop
+ * the process.
  */
 export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution")(function* (
+  sql: SqlClient.SqlClient,
   readModel: ReadModel.ReadModel,
   threadId: string,
   commandId: string,
@@ -437,11 +492,30 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
       },
     });
   }
+  // Its Approvals go with it, before the stop withdraws their calls.
+  events.push(...(yield* cancelApprovals(sql, threadId)));
   const effects: ReadonlyArray<NewEffect> = [
     { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
   ];
   return { events, effects, failedMessages } satisfies ArchiveContribution;
 });
+
+const ApplySettingsPayload = Schema.Struct({
+  model: Schema.optionalKey(Schema.String),
+  permissionMode: Schema.optionalKey(PermissionMode),
+});
+
+/**
+ * Headless's part of `regent set`, for `thread.set`'s decider to commit in its own transaction:
+ * the Thread's process, if one runs, takes the new settings live, or restarts to take them.
+ * Every later launch reads them from the Thread.
+ */
+export const settingsContribution = (
+  commandId: string,
+  settings: typeof ApplySettingsPayload.Type,
+): ReadonlyArray<NewEffect> => [
+  { id: `effect:settings:${commandId}`, type: HEADLESS_APPLY_SETTINGS_EFFECT, payload: settings },
+];
 
 export interface HeadlessModuleOptions {
   readonly configDir: string;
@@ -464,6 +538,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     configDir: options.configDir,
     socketPath: yield* DaemonSocketPath,
   });
+
+  const approvals = makeApprovalCommands({ sql, supervisor });
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
@@ -932,8 +1008,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     commandId: string,
     threadId: string,
     payload: typeof HookPayload.Type,
+    now: number,
   ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn("HeadlessModule.decideHook")(
-    function* (commandId, threadId, payload) {
+    function* (commandId, threadId, payload, now) {
       const { event, input } = payload;
       if (!isHookEvent(event)) return {};
       const thread = yield* threadById(threadId);
@@ -1060,24 +1137,39 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               { type: TURN_ENDED_EVENT, payload: { turnId, outcome, finalText } },
             );
           }
+          // An Approval still pending when its turn ends expires (amendment 9 of #1).
+          const expired = yield* expireApprovals(sql, commandId, now, {
+            threadId,
+            reason: "its turn ended",
+          });
           const next = yield* deliverWhenIdle(commandId, threadId, closing);
-          return { events: [...events, ...next.events], effects: next.effects };
+          return combine({ events }, expired, next);
         }
         case "SessionEnd":
-          return {
-            events: [
-              ...interruptOpenTurn("the session ended before it finished"),
-              // `/clear`: the SessionStart that follows carries the session's successor.
-              ...(hookString(input, "reason") === "clear"
-                ? [
-                    {
-                      type: SESSION_ENDING,
-                      payload: { sessionRef: sessionId, generation: lease.generation },
-                    },
-                  ]
-                : []),
-            ],
-          };
+          return combine(
+            {
+              events: [
+                ...interruptOpenTurn("the session ended before it finished"),
+                // `/clear`: the SessionStart that follows carries the session's successor.
+                ...(hookString(input, "reason") === "clear"
+                  ? [
+                      {
+                        type: SESSION_ENDING,
+                        payload: { sessionRef: sessionId, generation: lease.generation },
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            yield* expireApprovals(sql, commandId, now, {
+              threadId,
+              reason: "its session ended",
+            }),
+          );
+        case "PermissionRequest":
+          // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
+          // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks Ben.
+          return {};
         case "SubagentStart": {
           const agentId = hookString(input, "agent_id");
           if (agentId === undefined) return {};
@@ -1118,9 +1210,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     commandId: string,
     threadId: string,
     payload: typeof TurnResultPayload.Type,
+    now: number,
   ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn(
     "HeadlessModule.decideResult",
-  )(function* (commandId, threadId, payload) {
+  )(function* (commandId, threadId, payload, now) {
     const events: Array<NewEvent> = [];
     const claimed = new Set(payload.deliveryIds);
     // A delivery the turn consumed whose UserPromptSubmit never arrived.
@@ -1194,14 +1287,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       }
       events.push({ type: TURN_CHECKED, payload: { turnId: target.turn_id } });
     }
+    const expired = closesOpen
+      ? yield* expireApprovals(sql, commandId, now, { threadId, reason: "its turn ended" })
+      : { events: [], effects: [] };
     if (closesOpen || claimed.size > 0) {
       const stillOpen = (yield* readModel.openTurn(threadId)) !== undefined && !closesOpen;
       if (!stillOpen) {
         const next = yield* deliverWhenIdle(commandId, threadId, closing);
-        return { events: [...events, ...next.events], effects: next.effects };
+        return combine({ events }, expired, next);
       }
     }
-    return { events };
+    return combine({ events }, expired);
   });
 
   /** A Headless process or a birth's hidden TUI started: it takes the Lease. */
@@ -1281,13 +1377,21 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       if (threadId === undefined) return {};
       const held = yield* readModel.lease(threadId);
       if (held === undefined || held.generation !== payload.generation) return {};
+      // The process's calls died with it, so its Approvals can never be answered.
+      const orphaned = yield* expireApprovals(sql, commandId, now, {
+        threadId,
+        generation: payload.generation,
+        reason: `its Headless process exited (${payload.detail})`,
+      });
       const events: Array<NewEvent> = [
         {
           type: LEASE_RELEASED,
           payload: { generation: payload.generation, detail: payload.detail },
         },
         ...(yield* cutOpenTurn(threadId, payload.detail)),
+        ...orphaned.events,
       ];
+      const effects: Array<NewEffect> = [...orphaned.effects];
       const unfinished = yield* readModel.unfinishedDeliveries(threadId);
       const requeued = new Set<string>();
       // A prompt pi accepted but never started a turn for was never read: its Messages go
@@ -1323,9 +1427,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         );
       }
       // A scheduled delivery starts a new process itself.
-      if (unfinished.some((delivery) => delivery.status === "scheduled")) return { events };
+      if (unfinished.some((delivery) => delivery.status === "scheduled")) {
+        return { events, effects };
+      }
       const next = yield* deliverWaiting(commandId, threadId);
-      return { events: [...events, ...next.events], effects: next.effects };
+      return combine({ events, effects }, next);
     },
   );
 
@@ -1393,6 +1499,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   return {
     name: "headless",
     commands: {
+      ...approvals.commands,
       [MESSAGE_SEND]: command(SendPayload, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
@@ -1438,14 +1545,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // him stay open until he reads them, so `attention` and `inbox` always agree.
           const answered =
             sender === undefined
-              ? yield* resolveAttention(
-                  sql,
-                  {
-                    threadId,
-                    kinds: ["dialog-cancelled", "birth-fallback", "lost-session", "session-held"],
-                  },
-                  "Ben sent the Thread a Message.",
-                )
+              ? [
+                  ...(yield* resolveAttention(
+                    sql,
+                    {
+                      threadId,
+                      kinds: ["dialog-cancelled", "birth-fallback", "lost-session", "session-held"],
+                    },
+                    "Ben sent the Thread a Message.",
+                  )),
+                  // Ben has seen the expired Approval, so Continuation may run again.
+                  ...(yield* acknowledgeExpired(sql, threadId, "Ben sent the Thread a Message.")),
+                ]
               : [];
           return {
             events: [
@@ -1652,8 +1763,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               kind: "dialog-cancelled",
               threadId,
               causeKey: `dialog-cancelled:${threadId}`,
-              summary: `${describe(thread)} asked for a person (a ${payload.method} dialog${payload.title === "" ? "" : `: ${payload.title}`}), and regent cancelled it because the Thread runs Headless.`,
-              hint: `Tell the agent what it needs with \`regent send ${describe(thread)} "..."\`, which clears this.`,
+              summary: `${describe(thread)} ${dialogText(payload)}`,
+              hint:
+                payload.method === "ExitPlanMode"
+                  ? `Answer with \`regent send ${describe(thread)} "..."\`, which clears this. To let it implement the plan, first change its Permission mode with \`regent set ${describe(thread)} --permission-mode <mode>\`.`
+                  : `Tell the agent what it needs with \`regent send ${describe(thread)} "..."\`, which clears this.`,
             });
           }),
       ),
@@ -1821,21 +1935,31 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           };
         }),
       ),
-      [CLAUDE_HOOK]: command(HookPayload, ({ commandId, threadId, payload }) =>
+      [CLAUDE_HOOK]: command(HookPayload, ({ commandId, threadId, payload }, { now }) =>
         threadId === undefined
           ? reject("A hook event needs a Thread.")
-          : decideHook(commandId, threadId, payload),
+          : decideHook(commandId, threadId, payload, now),
       ),
-      [Supervisor.TURN_RESULT]: command(TurnResultPayload, ({ commandId, threadId, payload }) =>
-        threadId === undefined ? Effect.succeed({}) : decideResult(commandId, threadId, payload),
+      [Supervisor.TURN_RESULT]: command(
+        TurnResultPayload,
+        ({ commandId, threadId, payload }, { now }) =>
+          threadId === undefined
+            ? Effect.succeed({})
+            : decideResult(commandId, threadId, payload, now),
       ),
       // After a Daemon that ended without stopping its processes. Releases the Lease, cuts the
       // open turn, and puts undelivered Messages back in the Inbox without delivering them:
       // what to resume is crash recovery's call (#13).
-      [HEADLESS_RECOVER]: command(Schema.Struct({}), ({ threadId }) =>
+      [HEADLESS_RECOVER]: command(Schema.Struct({}), ({ commandId, threadId }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const events: Array<NewEvent> = [];
+          // The process that asked is gone, so its Approvals expire and hold Continuation (#13)
+          // until Ben speaks to the Thread (amendment 9 of #1).
+          const orphaned = yield* expireApprovals(sql, commandId, now, {
+            threadId,
+            reason: "the Daemon restarted",
+          });
           const held = yield* readModel.lease(threadId);
           if (held !== undefined && held.holder_kind !== "attached") {
             events.push({
@@ -1861,12 +1985,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               payload: { deliveryId: delivery.delivery_id, requeue },
             });
           }
-          return { events };
+          return combine({ events }, orphaned);
         }),
       ),
     },
     projectors: {
       ...WakeBudget.projectors(sql),
+      ...approvalProjectors(sql),
       [MESSAGE_QUEUED]: (event) => {
         const p = event.payload as {
           messageId: string;
@@ -2107,6 +2232,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       },
     },
     effects: {
+      ...approvals.effects,
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
       [HEADLESS_STEER_EFFECT]: deliveryEffect("steer"),
       // Stops the running turn for an interrupt-mode Message, then reports how it went. A
@@ -2126,12 +2252,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           };
         }),
       }),
+      // Process-bound: after a crash the process is gone, and the next launch reads the Thread.
+      [HEADLESS_APPLY_SETTINGS_EFFECT]: effect(ApplySettingsPayload, {
+        processBound: true,
+        execute: ({ threadId, payload }) =>
+          threadId === undefined ? Effect.void : supervisor.applySettings(threadId, payload),
+      }),
       [HEADLESS_STOP_EFFECT]: effect(Schema.Struct({}), {
         processBound: true,
         execute: ({ threadId }) =>
           threadId === undefined ? Effect.void : supervisor.stop(threadId),
       }),
     },
+    queries: approvals.queries,
     streams: {
       [THREAD_PEEK]: stream(Schema.Struct({ threadId: Schema.String }), ({ threadId }) =>
         Effect.gen(function* () {

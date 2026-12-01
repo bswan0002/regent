@@ -21,7 +21,7 @@ export const ATTENTION_RESOLVED = "attention.resolved";
 export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
 
 /**
- * The kinds raised so far. Later tickets add theirs (pending Approval).
+ * The kinds raised so far.
  */
 export type AttentionKind =
   /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
@@ -36,10 +36,21 @@ export type AttentionKind =
    */
   | "effect-failed"
   /**
-   * A Headless Harness asked for a person (a pi extension dialog) and regent cancelled it.
-   * Resolved when Ben next messages the Thread.
+   * A Headless Harness asked for a person in a way that is not an Approval (a pi extension
+   * dialog, Claude's AskUserQuestion or ExitPlanMode, an MCP elicitation), and regent answered it
+   * so the run never hangs. Resolved when Ben next messages the Thread.
    */
   | "dialog-cancelled"
+  /**
+   * A tool call waits for Ben's Approval (#12). Resolved when he answers it, or when it expires,
+   * is superseded by Attach, or its Thread is archived.
+   */
+  | "approval-pending"
+  /**
+   * An Approval expired before its tool call could run, so the Thread will not continue on its
+   * own. Resolved when Ben next messages the Thread, or archives it.
+   */
+  | "approval-expired"
   /**
    * A Thread's Wake budget is spent, so Messages from other Threads wait in its Inbox (#7).
    * Resolved when Ben speaks to the Thread or resets its budget.

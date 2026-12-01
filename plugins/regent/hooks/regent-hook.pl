@@ -5,7 +5,9 @@
 #
 # Inert unless regent launched this session: without REGENT_THREAD it exits at once. It never
 # writes to stdout, because Claude Code reads some hooks' stdout (UserPromptSubmit adds it to
-# the prompt), and it always exits 0, so a Daemon that is down never blocks a turn.
+# the prompt, and PermissionRequest takes it as an answer, which withdraws the request regent
+# would show Ben as an Approval), and it always exits 0, so a Daemon that is down never blocks a
+# turn.
 #
 # It speaks the Daemon socket protocol (src/protocol.ts): a hello frame, then one
 # `claude-hook` call, then it waits briefly for the result so that hook events reach the

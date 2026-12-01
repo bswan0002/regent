@@ -26,6 +26,7 @@ const HOOK_EVENTS = [
   "SubagentStart",
   "SubagentStop",
   "SessionEnd",
+  "PermissionRequest",
 ] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
 

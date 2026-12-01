@@ -17,6 +17,7 @@ import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION, StatusResult } from "../protocol.ts";
 import { doctorCommand } from "./doctor.ts";
 import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
+import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { threadCommands } from "./threads.ts";
 
@@ -66,7 +67,13 @@ const daemonCommand = Command.make("daemon").pipe(
 
 const cli = Command.make("regent").pipe(
   Command.withDescription("Orchestrate coding agents as durable Threads."),
-  Command.withSubcommands([...threadCommands, ...attentionCommands, doctorCommand, daemonCommand]),
+  Command.withSubcommands([
+    ...threadCommands,
+    ...attentionCommands,
+    ...approvalCommands,
+    doctorCommand,
+    daemonCommand,
+  ]),
 );
 
 const json = jsonRequested(process.argv.slice(2));

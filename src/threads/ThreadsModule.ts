@@ -23,9 +23,14 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
 import { resolveAttention } from "../attention/attention.ts";
+import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
-import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
+import {
+  archiveContribution,
+  type FailedMessage,
+  settingsContribution,
+} from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import {
@@ -45,6 +50,8 @@ export const THREAD_ARCHIVE = "thread.archive";
 export const THREAD_LIST = "thread.list";
 export const THREAD_SHOW = "thread.show";
 export const THREAD_RESOLVE = "thread.resolve";
+/** `regent set`: change a Thread's model or Permission mode. */
+export const THREAD_SET = "thread.set";
 
 /** Where a command was run, so a Thread or Project can be found from it. */
 const Where = {
@@ -64,6 +71,10 @@ const CreatePayload = Schema.Struct({
 });
 
 const RenamePayload = Schema.Struct({ name: Schema.String });
+const SetPayload = Schema.Struct({
+  model: Schema.optionalKey(Schema.String),
+  permissionMode: Schema.optionalKey(PermissionMode),
+});
 const ArchivePayload = Schema.Struct({});
 
 const ListInput = Schema.Struct({
@@ -81,6 +92,7 @@ type Where = { readonly cwd?: string; readonly project?: string };
 const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
 const THREAD_ARCHIVED = "thread.archived";
+const THREAD_SETTINGS_CHANGED = "thread.settings-changed";
 
 const CreatedEvent = Schema.Struct({
   threadId: Schema.String,
@@ -152,6 +164,8 @@ export interface MessageView {
 }
 
 export interface ThreadDetail extends ThreadView {
+  /** Approvals that wait for Ben, oldest first. */
+  readonly approvals: ReadonlyArray<ApprovalView>;
   readonly session: {
     /** The pi session file or Claude session id, once the first Headless start learned it. */
     readonly current: string | null;
@@ -172,6 +186,18 @@ export interface ThreadDetail extends ThreadView {
   readonly recentTurns: ReadonlyArray<TurnView>;
   /** Newest first. */
   readonly recentMessages: ReadonlyArray<MessageView>;
+}
+
+export interface SetResult {
+  readonly thread: ThreadView;
+  /** What changed, from what. */
+  readonly changed: ReadonlyArray<{
+    readonly setting: "model" | "permissionMode";
+    readonly from: string;
+    readonly to: string;
+  }>;
+  /** Set for a pi Thread's Permission mode, which pi records but does not enforce. */
+  readonly note?: string;
 }
 
 export interface ArchiveResult {
@@ -326,6 +352,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     );
     return {
       ...(yield* viewOf(row, settings)),
+      approvals: (yield* pendingApprovals(sql, row.thread_id)).map(toApprovalView),
       session: {
         current: row.session_ref,
         superseded: superseded.map((session) => session.session_ref),
@@ -603,6 +630,57 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
+      [THREAD_SET]: command(SetPayload, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          const { settings } = yield* loadValidConfig;
+          if (threadId === undefined) return yield* reject("Set needs a Thread.");
+          if (payload.model === undefined && payload.permissionMode === undefined) {
+            return yield* reject("Nothing to set. Pass --model, --permission-mode, or both.");
+          }
+          if (payload.model !== undefined && payload.model.trim() === "") {
+            return yield* reject("The model cannot be empty.");
+          }
+          const row = yield* threadById(threadId);
+          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          if (row.archived_at !== null) {
+            return yield* reject(
+              `Thread ${row.project}/${row.name} (${row.thread_id}) is archived, so its settings cannot change.`,
+            );
+          }
+          const model = payload.model ?? row.model;
+          const permissionMode = payload.permissionMode ?? row.permission_mode;
+          const changed: Array<SetResult["changed"][number]> = [];
+          if (model !== row.model) changed.push({ setting: "model", from: row.model, to: model });
+          if (permissionMode !== row.permission_mode) {
+            changed.push({
+              setting: "permissionMode",
+              from: row.permission_mode,
+              to: permissionMode,
+            });
+          }
+          const updated = { ...row, model, permission_mode: permissionMode };
+          const live = {
+            ...(model === row.model ? {} : { model }),
+            ...(permissionMode === row.permission_mode ? {} : { permissionMode }),
+          };
+          return {
+            events:
+              changed.length === 0
+                ? []
+                : [{ type: THREAD_SETTINGS_CHANGED, payload: { model, permissionMode } }],
+            effects: changed.length === 0 ? [] : settingsContribution(commandId, live),
+            result: {
+              thread: yield* viewOf(updated, settings),
+              changed,
+              ...(row.harness === "pi" && payload.permissionMode !== undefined
+                ? {
+                    note: "pi records the Permission mode but does not enforce it: pi has no permission prompts.",
+                  }
+                : {}),
+            } satisfies SetResult,
+          };
+        }),
+      ),
       [THREAD_ARCHIVE]: command(ArchivePayload, ({ commandId, threadId }, { now }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
@@ -614,7 +692,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
             );
           }
-          const headless = yield* archiveContribution(readModel, threadId, commandId);
+          const headless = yield* archiveContribution(sql, readModel, threadId, commandId);
           // Its causes went with it. Messages it sent Ben stay until he reads them.
           const resolved = yield* resolveAttention(
             sql,
@@ -627,6 +705,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 "dialog-cancelled",
                 "session-held",
                 "lost-session",
+                "approval-expired",
               ],
             },
             "The Thread was archived.",
@@ -665,6 +744,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               UPDATE threads SET name = ${renamed.name} WHERE thread_id = ${event.threadId!}
             `.pipe(Effect.catchIf(isLiveNameConflict, () => nameTaken(row!.project, renamed.name)));
       }),
+      [THREAD_SETTINGS_CHANGED]: (event) => {
+        const p = event.payload as { model: string; permissionMode: PermissionMode };
+        return sql`
+            UPDATE threads SET model = ${p.model}, permission_mode = ${p.permissionMode}
+            WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid);
+      },
       [THREAD_ARCHIVED]: (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}

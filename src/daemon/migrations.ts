@@ -335,6 +335,46 @@ const sessionChanges = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN session_seed TEXT`;
 });
 
+/**
+ * Approvals (ticket #12). A read model only: every row is written by a projector from an event.
+ * One row per tool call Claude asked about, keyed for Ben by a short id.
+ */
+const approvals = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE approvals (
+      approval_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      -- The Headless process that asked, and its id for the call.
+      generation TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      tool TEXT NOT NULL,
+      input_json TEXT NOT NULL,
+      suggestions_json TEXT NOT NULL,
+      title TEXT,
+      reason TEXT,
+      blocked_path TEXT,
+      status TEXT NOT NULL
+        CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'superseded', 'cancelled')),
+      -- For an approved one: 'once', or 'session' to allow it for the rest of the session.
+      scope TEXT,
+      deny_reason TEXT,
+      requested_at INTEGER NOT NULL,
+      answered_at INTEGER,
+      -- When the answer reached the process that asked.
+      delivered_at INTEGER,
+      -- Why it expired, was superseded, or was cancelled.
+      settled_reason TEXT,
+      -- When Ben spoke to the Thread after it expired, which lets Continuation run again.
+      acknowledged_at INTEGER
+    )
+  `;
+  yield* sql`
+    CREATE UNIQUE INDEX approvals_by_request ON approvals (thread_id, generation, request_id)
+  `;
+  yield* sql`CREATE INDEX approvals_by_thread ON approvals (thread_id, status)`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -344,4 +384,5 @@ export const migrations = {
   "6_attention": attention,
   "7_wake_budget": wakeBudget,
   "8_session_changes": sessionChanges,
+  "9_approvals": approvals,
 };
