@@ -14,6 +14,7 @@
  *   t3code's `DatabaseStorage.ts` job that runs `incremental_vacuum`. Freed pages are reused
  *   for new rows rather than returned to the disk.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the schema head synchronously before the SQLite client opens, as t3code's databaseMigrationHead.ts does.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
@@ -155,40 +156,39 @@ const setup = Effect.gen(function* () {
  * Opens the database for the scope, refusing one written by a newer build, then migrates it.
  * Run only while holding the ownership lock.
  */
-export const open = (
+export const open: (
   databasePath: string,
   /** Called once if the writer worker dies while the database is open. */
   onWriterExit: (error: DatabaseWriterExited) => void,
-): Effect.Effect<
+) => Effect.Effect<
   SqlClient.SqlClient,
   DatabaseTooNew | DatabaseDamaged | DatabaseOpenError,
   Scope.Scope
-> =>
-  Effect.gen(function* () {
-    const databaseHead = yield* Effect.try({
-      try: () => recordedHead(databasePath),
-      catch: openError(databasePath),
-    });
-    if (databaseHead > BUILD_MIGRATION_HEAD) {
-      return yield* new DatabaseTooNew({
-        databasePath,
-        databaseHead,
-        buildHead: BUILD_MIGRATION_HEAD,
-      });
-    }
-    // Reads and writes run on worker threads, so a slow disk delays them instead of freezing the socket.
-    const context = yield* Layer.build(
-      NodeSqliteClient.layer({
-        filename: databasePath,
-        readerWorker: true,
-        writerWorker: true,
-        onWriterExit: (detail) => onWriterExit(new DatabaseWriterExited({ databasePath, detail })),
-      }),
-    ).pipe(Effect.mapError(openError(databasePath)));
-    const sql = Context.get(context, SqlClient.SqlClient);
-    yield* setup.pipe(
-      Effect.provideService(SqlClient.SqlClient, sql),
-      Effect.mapError(openError(databasePath)),
-    );
-    return sql;
+> = Effect.fn("Database.open")(function* (databasePath, onWriterExit) {
+  const databaseHead = yield* Effect.try({
+    try: () => recordedHead(databasePath),
+    catch: openError(databasePath),
   });
+  if (databaseHead > BUILD_MIGRATION_HEAD) {
+    return yield* new DatabaseTooNew({
+      databasePath,
+      databaseHead,
+      buildHead: BUILD_MIGRATION_HEAD,
+    });
+  }
+  // Reads and writes run on worker threads, so a slow disk delays them instead of freezing the socket.
+  const context = yield* Layer.build(
+    NodeSqliteClient.layer({
+      filename: databasePath,
+      readerWorker: true,
+      writerWorker: true,
+      onWriterExit: (detail) => onWriterExit(new DatabaseWriterExited({ databasePath, detail })),
+    }),
+  ).pipe(Effect.mapError(openError(databasePath)));
+  const sql = Context.get(context, SqlClient.SqlClient);
+  yield* setup.pipe(
+    Effect.provideService(SqlClient.SqlClient, sql),
+    Effect.mapError(openError(databasePath)),
+  );
+  return sql;
+});

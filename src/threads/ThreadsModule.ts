@@ -15,7 +15,8 @@
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
  * leaves this case open; an exact, unique match is not a fuzzy match.
  */
-import * as NodeCrypto from "node:crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -85,6 +86,8 @@ const CreatedEvent = Schema.Struct({
   cwd: Schema.String,
 });
 const RenamedEvent = Schema.Struct({ name: Schema.String });
+const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
+const decodeRenamedEvent = Schema.decodeUnknownEffect(RenamedEvent);
 
 /** What `list` prints for each Thread, and the head of what `show` prints. */
 export interface ThreadView {
@@ -171,7 +174,8 @@ interface ThreadRow {
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-const iso = (millis: number | null) => (millis === null ? null : new Date(millis).toISOString());
+const iso = (millis: number | null) =>
+  millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));
 
 interface Runtime {
   readonly turnState: ReadModel.TurnState;
@@ -196,8 +200,8 @@ const toView = (
   turnState: runtime.turnState,
   inboxCount: runtime.inboxCount,
   wakeBudgetLeft: settings.wakeBudget,
-  createdAt: new Date(row.created_at).toISOString(),
-  archivedAt: row.archived_at === null ? null : new Date(row.archived_at).toISOString(),
+  createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
+  archivedAt: iso(row.archived_at),
 });
 
 const RECENT_TURNS = 5;
@@ -215,337 +219,339 @@ export interface ThreadsModuleOptions {
   readonly configDir: string;
 }
 
-export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
+export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory = Effect.fn(
+  "ThreadsModule.makeThreadsModule",
+)(function* (options) {
+  const sql = yield* SqlClient.SqlClient;
 
-    const loadConfig = Effect.sync(() => Config.load(options.configDir));
+  const loadConfig = Effect.sync(() => Config.load(options.configDir));
 
-    /** The config with valid Daemon settings, or a rejection naming what is wrong with `config.toml`. */
-    const loadValidConfig = loadConfig.pipe(
-      Effect.flatMap((config) => {
-        const settings = config.settings;
-        return "problem" in settings
-          ? reject(`Invalid config. ${Config.formatProblem(settings)}`)
-          : Effect.succeed({ config, settings });
-      }),
-    );
+  /** The config with valid Daemon settings, or a rejection naming what is wrong with `config.toml`. */
+  const loadValidConfig = loadConfig.pipe(
+    Effect.flatMap((config) => {
+      const settings = config.settings;
+      return "problem" in settings
+        ? reject(`Invalid config. ${Config.formatProblem(settings)}`)
+        : Effect.succeed({ config, settings });
+    }),
+  );
 
-    const readModel = ReadModel.make(sql);
+  const readModel = ReadModel.make(sql);
 
-    const runtimeOf = (threadId: string) =>
-      Effect.gen(function* () {
-        return {
-          turnState: yield* readModel.turnState(threadId),
-          inboxCount: (yield* readModel.inbox(threadId)).length,
-        } satisfies Runtime;
-      });
+  const runtimeOf = Effect.fn("ThreadsModule.runtimeOf")(function* (threadId: string) {
+    return {
+      turnState: yield* readModel.turnState(threadId),
+      inboxCount: (yield* readModel.inbox(threadId)).length,
+    } satisfies Runtime;
+  });
 
-    const viewOf = (row: ThreadRow, settings: Config.DaemonSettings) =>
-      runtimeOf(row.thread_id).pipe(Effect.map((runtime) => toView(row, settings, runtime)));
+  const viewOf = (row: ThreadRow, settings: Config.DaemonSettings) =>
+    runtimeOf(row.thread_id).pipe(Effect.map((runtime) => toView(row, settings, runtime)));
 
-    const detailOf = (row: ThreadRow, settings: Config.DaemonSettings) =>
-      Effect.gen(function* () {
-        const lease = yield* readModel.lease(row.thread_id);
-        const superseded = yield* sql<{ readonly session_ref: string }>`
+  const detailOf = Effect.fn("ThreadsModule.detailOf")(function* (
+    row: ThreadRow,
+    settings: Config.DaemonSettings,
+  ) {
+    const lease = yield* readModel.lease(row.thread_id);
+    const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
         `;
-        const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
-        const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
-        return {
-          ...(yield* viewOf(row, settings)),
-          session: {
-            current: row.session_ref,
-            superseded: superseded.map((session) => session.session_ref),
-          },
-          lease:
-            lease === undefined
-              ? null
-              : {
-                  holder: lease.holder_kind,
-                  pid: lease.pid,
-                  processStart: lease.process_start,
-                  since: iso(lease.acquired_at)!,
-                },
-          recentTurns: turns.map((turn) => ({
-            id: turn.turn_id,
-            origin: turn.origin,
-            status: turn.status,
-            startedAt: iso(turn.started_at)!,
-            endedAt: iso(turn.ended_at),
-            finalText: turn.final_text,
-          })),
-          recentMessages: messages.map((message) => ({
-            id: message.message_id,
-            sender: message.sender,
-            body: message.body,
-            deliveryMode: message.requested_mode,
-            outcome: message.outcome,
-            status: message.status,
-            createdAt: iso(message.created_at)!,
-            deliveredAt: iso(message.delivered_at),
-            failure: message.failure,
-          })),
-        } satisfies ThreadDetail;
-      });
+    const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
+    const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
+    return {
+      ...(yield* viewOf(row, settings)),
+      session: {
+        current: row.session_ref,
+        superseded: superseded.map((session) => session.session_ref),
+      },
+      lease:
+        lease === undefined
+          ? null
+          : {
+              holder: lease.holder_kind,
+              pid: lease.pid,
+              processStart: lease.process_start,
+              since: iso(lease.acquired_at)!,
+            },
+      recentTurns: turns.map((turn) => ({
+        id: turn.turn_id,
+        origin: turn.origin,
+        status: turn.status,
+        startedAt: iso(turn.started_at)!,
+        endedAt: iso(turn.ended_at),
+        finalText: turn.final_text,
+      })),
+      recentMessages: messages.map((message) => ({
+        id: message.message_id,
+        sender: message.sender,
+        body: message.body,
+        deliveryMode: message.requested_mode,
+        outcome: message.outcome,
+        status: message.status,
+        createdAt: iso(message.created_at)!,
+        deliveredAt: iso(message.delivered_at),
+        failure: message.failure,
+      })),
+    } satisfies ThreadDetail;
+  });
 
-    const threadById = (threadId: string) =>
-      sql<ThreadRow>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => rows[0]),
-      );
+  const threadById = (threadId: string) =>
+    sql<ThreadRow>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
 
-    const liveThreads = sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL`;
+  const liveThreads = sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL`;
 
-    const liveInProject = (project: string) =>
-      sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL AND project = ${project}`;
+  const liveInProject = (project: string) =>
+    sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL AND project = ${project}`;
 
-    const knownProjects = (config: Config.LoadedConfig) =>
-      sql<{ readonly project: string }>`SELECT DISTINCT project FROM threads`.pipe(
-        Effect.map((rows) => [
-          ...new Set([
-            ...config.projects.map((project) => project.name),
-            ...config.projectProblems.map((problem) => problem.project),
-            ...rows.map((row) => row.project),
-          ]),
+  const knownProjects = (config: Config.LoadedConfig) =>
+    sql<{ readonly project: string }>`SELECT DISTINCT project FROM threads`.pipe(
+      Effect.map((rows) => [
+        ...new Set([
+          ...config.projects.map((project) => project.name),
+          ...config.projectProblems.map((problem) => problem.project),
+          ...rows.map((row) => row.project),
         ]),
-      );
+      ]),
+    );
 
-    const unknownProject = (config: Config.LoadedConfig, name: string) =>
-      knownProjects(config).pipe(
-        Effect.flatMap((known) =>
-          reject(
-            `No Project named "${name}". Declare it in ${options.configDir}/projects/${name}.toml.${suggestionSuffix(didYouMean(name, known))}`,
-          ),
+  const unknownProject = (config: Config.LoadedConfig, name: string) =>
+    knownProjects(config).pipe(
+      Effect.flatMap((known) =>
+        reject(
+          `No Project named "${name}". Declare it in ${options.configDir}/projects/${name}.toml.${suggestionSuffix(didYouMean(name, known))}`,
         ),
+      ),
+    );
+
+  /**
+   * The Project a command applies to: `--project`, else the one whose directory holds the
+   * client's cwd. A name with only Threads and no config is still a scope for reads.
+   */
+  const currentProjectName = Effect.fn("ThreadsModule.currentProjectName")(function* (
+    config: Config.LoadedConfig,
+    where: Where,
+  ) {
+    if (where.project !== undefined) {
+      const known = yield* knownProjects(config);
+      if (!known.includes(where.project)) return yield* unknownProject(config, where.project);
+      return where.project;
+    }
+    if (where.cwd === undefined) return undefined;
+    return Config.projectNameAt(config, where.cwd);
+  });
+
+  /** A Project that can take new Threads: declared, and its file valid. */
+  const projectForNewThread = Effect.fn("ThreadsModule.projectForNewThread")(function* (
+    config: Config.LoadedConfig,
+    where: Where,
+  ) {
+    const disabled = (name: string) =>
+      config.projectProblems.find((problem) => problem.project === name);
+    const name =
+      where.project ??
+      (where.cwd === undefined ? undefined : Config.projectNameAt(config, where.cwd));
+    if (name !== undefined) {
+      const found = config.projects.find((project) => project.name === name);
+      if (found !== undefined) return found;
+      const problem = disabled(name);
+      if (problem !== undefined) {
+        return yield* reject(
+          `Project "${name}" is disabled by an invalid config file. ${Config.formatProblem(problem)}`,
+        );
+      }
+      return yield* unknownProject(config, name);
+    }
+    const disabledNote =
+      config.projectProblems.length === 0
+        ? ""
+        : ` These Project files are invalid, so their Projects are disabled: ${config.projectProblems.map(Config.formatProblem).join("; ")}`;
+    return yield* reject(
+      `${where.cwd ?? "This directory"} is not inside a Project's directory. Pass --project, or declare a Project in ${options.configDir}/projects/<name>.toml.${disabledNote}`,
+    );
+  });
+
+  /**
+   * Resolves `ref` as an exact id, then `project/name`, then `name` in the current Project
+   * (#1, "Thread record"). Names match live Threads only; ids match archived ones too.
+   * A miss fails with near names for the message; it never resolves to one.
+   */
+  const resolve = Effect.fn("ThreadsModule.resolve")(function* (
+    config: Config.LoadedConfig,
+    input: Where & { readonly ref: string },
+  ) {
+    const { ref } = input;
+    if (isThreadId(ref)) {
+      const row = yield* threadById(ref.toLowerCase());
+      if (row === undefined) return yield* reject(`No Thread has id ${ref}.`);
+      return row;
+    }
+    const slash = ref.indexOf("/");
+    if (slash !== -1) {
+      const project = ref.slice(0, slash);
+      const name = ref.slice(slash + 1);
+      const known = yield* knownProjects(config);
+      if (!known.includes(project)) return yield* unknownProject(config, project);
+      const rows = yield* liveInProject(project);
+      const row = rows.find((candidate) => candidate.name === name);
+      if (row !== undefined) return row;
+      return yield* reject(
+        `No live Thread named "${name}" in Project "${project}".${suggestionSuffix(
+          didYouMean(
+            ref,
+            rows.map((candidate) => `${candidate.project}/${candidate.name}`),
+          ),
+        )}`,
       );
+    }
+    const current = yield* currentProjectName(config, input);
+    if (current !== undefined) {
+      const rows = yield* liveInProject(current);
+      const row = rows.find((candidate) => candidate.name === ref);
+      if (row !== undefined) return row;
+      return yield* reject(
+        `No live Thread named "${ref}" in Project "${current}".${suggestionSuffix(
+          didYouMean(
+            ref,
+            rows.map((candidate) => candidate.name),
+          ),
+        )}`,
+      );
+    }
+    const rows = yield* liveThreads;
+    const matches = rows.filter((candidate) => candidate.name === ref);
+    if (matches.length === 1) return matches[0]!;
+    if (matches.length > 1) {
+      return yield* reject(
+        `"${ref}" names a Thread in more than one Project: ${matches.map((row) => `${row.project}/${row.name}`).join(", ")}. Use project/name.`,
+      );
+    }
+    return yield* reject(
+      `No live Thread named "${ref}" in any Project.${suggestionSuffix(
+        didYouMean(
+          ref,
+          rows.flatMap((candidate) => [candidate.name, `${candidate.project}/${candidate.name}`]),
+        ),
+      )}`,
+    );
+  });
 
-    /**
-     * The Project a command applies to: `--project`, else the one whose directory holds the
-     * client's cwd. A name with only Threads and no config is still a scope for reads.
-     */
-    const currentProjectName = (config: Config.LoadedConfig, where: Where) =>
-      Effect.gen(function* () {
-        if (where.project !== undefined) {
-          const known = yield* knownProjects(config);
-          if (!known.includes(where.project)) return yield* unknownProject(config, where.project);
-          return where.project;
-        }
-        if (where.cwd === undefined) return undefined;
-        return Config.projectNameAt(config, where.cwd);
-      });
+  const nameTaken = (project: string, name: string) =>
+    reject(
+      `Project "${project}" already has a live Thread named "${name}". Pick another name, or rename or archive that Thread first.`,
+    );
 
-    /** A Project that can take new Threads: declared, and its file valid. */
-    const projectForNewThread = (config: Config.LoadedConfig, where: Where) =>
-      Effect.gen(function* () {
-        const disabled = (name: string) =>
-          config.projectProblems.find((problem) => problem.project === name);
-        const name =
-          where.project ??
-          (where.cwd === undefined ? undefined : Config.projectNameAt(config, where.cwd));
-        if (name !== undefined) {
-          const found = config.projects.find((project) => project.name === name);
-          if (found !== undefined) return found;
-          const problem = disabled(name);
-          if (problem !== undefined) {
+  return {
+    name: "threads",
+    commands: {
+      [THREAD_CREATE]: command(CreatePayload, ({ payload }, { now }) =>
+        Effect.gen(function* () {
+          const { config, settings } = yield* loadValidConfig;
+          const project = yield* projectForNewThread(config, payload);
+          const harness = payload.harness ?? project.defaults.harness ?? "claude";
+          const model = payload.model ?? project.defaults.model;
+          if (model === undefined || model.length === 0) {
             return yield* reject(
-              `Project "${name}" is disabled by an invalid config file. ${Config.formatProblem(problem)}`,
+              `No model for the new Thread. Pass --model, or set defaults.model in ${project.file}.`,
             );
           }
-          return yield* unknownProject(config, name);
-        }
-        const disabledNote =
-          config.projectProblems.length === 0
-            ? ""
-            : ` These Project files are invalid, so their Projects are disabled: ${config.projectProblems.map(Config.formatProblem).join("; ")}`;
-        return yield* reject(
-          `${where.cwd ?? "This directory"} is not inside a Project's directory. Pass --project, or declare a Project in ${options.configDir}/projects/<name>.toml.${disabledNote}`,
-        );
-      });
-
-    /**
-     * Resolves `ref` as an exact id, then `project/name`, then `name` in the current Project
-     * (#1, "Thread record"). Names match live Threads only; ids match archived ones too.
-     * A miss fails with near names for the message; it never resolves to one.
-     */
-    const resolve = (config: Config.LoadedConfig, input: Where & { readonly ref: string }) =>
-      Effect.gen(function* () {
-        const { ref } = input;
-        if (isThreadId(ref)) {
-          const row = yield* threadById(ref.toLowerCase());
-          if (row === undefined) return yield* reject(`No Thread has id ${ref}.`);
-          return row;
-        }
-        const slash = ref.indexOf("/");
-        if (slash !== -1) {
-          const project = ref.slice(0, slash);
-          const name = ref.slice(slash + 1);
-          const known = yield* knownProjects(config);
-          if (!known.includes(project)) return yield* unknownProject(config, project);
-          const rows = yield* liveInProject(project);
-          const row = rows.find((candidate) => candidate.name === name);
-          if (row !== undefined) return row;
-          return yield* reject(
-            `No live Thread named "${name}" in Project "${project}".${suggestionSuffix(
-              didYouMean(
-                ref,
-                rows.map((candidate) => `${candidate.project}/${candidate.name}`),
-              ),
-            )}`,
-          );
-        }
-        const current = yield* currentProjectName(config, input);
-        if (current !== undefined) {
-          const rows = yield* liveInProject(current);
-          const row = rows.find((candidate) => candidate.name === ref);
-          if (row !== undefined) return row;
-          return yield* reject(
-            `No live Thread named "${ref}" in Project "${current}".${suggestionSuffix(
-              didYouMean(
-                ref,
-                rows.map((candidate) => candidate.name),
-              ),
-            )}`,
-          );
-        }
-        const rows = yield* liveThreads;
-        const matches = rows.filter((candidate) => candidate.name === ref);
-        if (matches.length === 1) return matches[0]!;
-        if (matches.length > 1) {
-          return yield* reject(
-            `"${ref}" names a Thread in more than one Project: ${matches.map((row) => `${row.project}/${row.name}`).join(", ")}. Use project/name.`,
-          );
-        }
-        return yield* reject(
-          `No live Thread named "${ref}" in any Project.${suggestionSuffix(
-            didYouMean(
-              ref,
-              rows.flatMap((candidate) => [
-                candidate.name,
-                `${candidate.project}/${candidate.name}`,
-              ]),
-            ),
-          )}`,
-        );
-      });
-
-    const nameTaken = (project: string, name: string) =>
-      reject(
-        `Project "${project}" already has a live Thread named "${name}". Pick another name, or rename or archive that Thread first.`,
-      );
-
-    return {
-      name: "threads",
-      commands: {
-        [THREAD_CREATE]: command(CreatePayload, ({ payload }, { now }) =>
-          Effect.gen(function* () {
-            const { config, settings } = yield* loadValidConfig;
-            const project = yield* projectForNewThread(config, payload);
-            const harness = payload.harness ?? project.defaults.harness ?? "claude";
-            const model = payload.model ?? project.defaults.model;
-            if (model === undefined || model.length === 0) {
-              return yield* reject(
-                `No model for the new Thread. Pass --model, or set defaults.model in ${project.file}.`,
-              );
-            }
-            const permissionMode =
-              payload.permissionMode ?? project.defaults.permissionMode ?? DEFAULT_PERMISSION_MODE;
-            const live = yield* liveInProject(project.name);
-            const taken = new Set(live.map((row) => row.name));
-            let name = payload.name;
-            if (name === undefined) {
-              // Harness name plus the lowest free counter, until Roles name Threads.
-              let counter = 1;
-              while (taken.has(`${harness}-${counter}`)) counter++;
-              name = `${harness}-${counter}`;
-            } else {
-              const problem = nameProblem(name);
-              if (problem !== undefined) return yield* reject(problem);
-              if (taken.has(name)) return yield* nameTaken(project.name, name);
-            }
-            const created = {
-              threadId: NodeCrypto.randomUUID(),
-              project: project.name,
-              name,
-              harness,
-              model,
-              permissionMode,
-              cwd: project.root,
-            };
-            const row: ThreadRow = {
-              session_ref: null,
-              thread_id: created.threadId,
-              project: created.project,
-              name: created.name,
-              harness: created.harness,
-              model: created.model,
-              permission_mode: created.permissionMode,
-              cwd: created.cwd,
-              created_at: now,
-              archived_at: null,
-            };
-            return {
-              events: [{ type: THREAD_CREATED, payload: created }],
-              result: toView(row, settings),
-            };
-          }),
-        ),
-        [THREAD_RENAME]: command(RenamePayload, ({ threadId, payload }) =>
-          Effect.gen(function* () {
-            const { settings } = yield* loadValidConfig;
-            if (threadId === undefined) return yield* reject("Rename needs a Thread.");
-            const row = yield* threadById(threadId);
-            if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-            if (row.archived_at !== null) {
-              return yield* reject(
-                `Thread ${row.project}/${row.name} (${row.thread_id}) is archived and cannot be renamed.`,
-              );
-            }
-            const problem = nameProblem(payload.name);
+          const permissionMode =
+            payload.permissionMode ?? project.defaults.permissionMode ?? DEFAULT_PERMISSION_MODE;
+          const live = yield* liveInProject(project.name);
+          const taken = new Set(live.map((row) => row.name));
+          let name = payload.name;
+          if (name === undefined) {
+            // Harness name plus the lowest free counter, until Roles name Threads.
+            let counter = 1;
+            while (taken.has(`${harness}-${counter}`)) counter++;
+            name = `${harness}-${counter}`;
+          } else {
+            const problem = nameProblem(name);
             if (problem !== undefined) return yield* reject(problem);
-            const live = yield* liveInProject(row.project);
-            if (
-              live.some((other) => other.name === payload.name && other.thread_id !== row.thread_id)
-            ) {
-              return yield* nameTaken(row.project, payload.name);
-            }
-            return {
-              events:
-                payload.name === row.name
-                  ? []
-                  : [{ type: THREAD_RENAMED, payload: { name: payload.name } }],
-              result: {
-                ...(yield* viewOf({ ...row, name: payload.name }, settings)),
-                previousName: row.name,
-              },
-            };
-          }),
-        ),
-        [THREAD_ARCHIVE]: command(ArchivePayload, ({ threadId }, { now }) =>
-          Effect.gen(function* () {
-            const { settings } = yield* loadValidConfig;
-            if (threadId === undefined) return yield* reject("Archive needs a Thread.");
-            const row = yield* threadById(threadId);
-            if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-            if (row.archived_at !== null) {
-              return yield* reject(
-                `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
-              );
-            }
-            return {
-              events: [{ type: THREAD_ARCHIVED, payload: {} }],
-              cancelUnsettledEffects: { reason: "Thread archived." },
-              result: { archived: [toView({ ...row, archived_at: now }, settings)] },
-            };
-          }),
-        ),
-      },
-      projectors: {
-        [THREAD_CREATED]: (event) =>
-          Effect.gen(function* () {
-            const created = yield* Schema.decodeUnknownEffect(CreatedEvent)(event.payload).pipe(
-              Effect.orDie,
+            if (taken.has(name)) return yield* nameTaken(project.name, name);
+          }
+          const created = {
+            threadId: SecureRandom.uuidV4Unsafe(),
+            project: project.name,
+            name,
+            harness,
+            model,
+            permissionMode,
+            cwd: project.root,
+          };
+          const row: ThreadRow = {
+            session_ref: null,
+            thread_id: created.threadId,
+            project: created.project,
+            name: created.name,
+            harness: created.harness,
+            model: created.model,
+            permission_mode: created.permissionMode,
+            cwd: created.cwd,
+            created_at: now,
+            archived_at: null,
+          };
+          return {
+            events: [{ type: THREAD_CREATED, payload: created }],
+            result: toView(row, settings),
+          };
+        }),
+      ),
+      [THREAD_RENAME]: command(RenamePayload, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          const { settings } = yield* loadValidConfig;
+          if (threadId === undefined) return yield* reject("Rename needs a Thread.");
+          const row = yield* threadById(threadId);
+          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          if (row.archived_at !== null) {
+            return yield* reject(
+              `Thread ${row.project}/${row.name} (${row.thread_id}) is archived and cannot be renamed.`,
             );
-            yield* sql`
+          }
+          const problem = nameProblem(payload.name);
+          if (problem !== undefined) return yield* reject(problem);
+          const live = yield* liveInProject(row.project);
+          if (
+            live.some((other) => other.name === payload.name && other.thread_id !== row.thread_id)
+          ) {
+            return yield* nameTaken(row.project, payload.name);
+          }
+          return {
+            events:
+              payload.name === row.name
+                ? []
+                : [{ type: THREAD_RENAMED, payload: { name: payload.name } }],
+            result: {
+              ...(yield* viewOf({ ...row, name: payload.name }, settings)),
+              previousName: row.name,
+            },
+          };
+        }),
+      ),
+      [THREAD_ARCHIVE]: command(ArchivePayload, ({ threadId }, { now }) =>
+        Effect.gen(function* () {
+          const { settings } = yield* loadValidConfig;
+          if (threadId === undefined) return yield* reject("Archive needs a Thread.");
+          const row = yield* threadById(threadId);
+          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          if (row.archived_at !== null) {
+            return yield* reject(
+              `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
+            );
+          }
+          return {
+            events: [{ type: THREAD_ARCHIVED, payload: {} }],
+            cancelUnsettledEffects: { reason: "Thread archived." },
+            result: { archived: [toView({ ...row, archived_at: now }, settings)] },
+          };
+        }),
+      ),
+    },
+    projectors: {
+      [THREAD_CREATED]: Effect.fn("ThreadsModule.projectThreadCreated")(function* (event) {
+        const created = yield* decodeCreatedEvent(event.payload).pipe(Effect.orDie);
+        yield* sql`
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at
               ) VALUES (
@@ -553,55 +559,51 @@ export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory 
                 ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt}
               )
             `.pipe(
-              Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
-            );
-          }),
-        [THREAD_RENAMED]: (event) =>
-          Effect.gen(function* () {
-            const renamed = yield* Schema.decodeUnknownEffect(RenamedEvent)(event.payload).pipe(
-              Effect.orDie,
-            );
-            const row = yield* threadById(event.threadId!);
-            yield* sql`
+          Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
+        );
+      }),
+      [THREAD_RENAMED]: Effect.fn("ThreadsModule.projectThreadRenamed")(function* (event) {
+        const renamed = yield* decodeRenamedEvent(event.payload).pipe(Effect.orDie);
+        const row = yield* threadById(event.threadId!);
+        yield* sql`
               UPDATE threads SET name = ${renamed.name} WHERE thread_id = ${event.threadId!}
             `.pipe(Effect.catchIf(isLiveNameConflict, () => nameTaken(row!.project, renamed.name)));
-          }),
-        [THREAD_ARCHIVED]: (event) =>
-          sql`
+      }),
+      [THREAD_ARCHIVED]: (event) =>
+        sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
-      },
-      queries: {
-        [THREAD_RESOLVE]: query(RefInput, (input) =>
-          Effect.gen(function* () {
-            const { config, settings } = yield* loadValidConfig;
-            return yield* viewOf(yield* resolve(config, input), settings);
-          }),
-        ),
-        [THREAD_SHOW]: query(RefInput, (input) =>
-          Effect.gen(function* () {
-            const { config, settings } = yield* loadValidConfig;
-            return yield* detailOf(yield* resolve(config, input), settings);
-          }),
-        ),
-        [THREAD_LIST]: query(ListInput, (input) =>
-          Effect.gen(function* () {
-            const { config, settings } = yield* loadValidConfig;
-            const project =
-              input.all === true ? undefined : yield* currentProjectName(config, input);
-            const rows = yield* sql<ThreadRow>`
+    },
+    queries: {
+      [THREAD_RESOLVE]: query(RefInput, (input) =>
+        Effect.gen(function* () {
+          const { config, settings } = yield* loadValidConfig;
+          return yield* viewOf(yield* resolve(config, input), settings);
+        }),
+      ),
+      [THREAD_SHOW]: query(RefInput, (input) =>
+        Effect.gen(function* () {
+          const { config, settings } = yield* loadValidConfig;
+          return yield* detailOf(yield* resolve(config, input), settings);
+        }),
+      ),
+      [THREAD_LIST]: query(ListInput, (input) =>
+        Effect.gen(function* () {
+          const { config, settings } = yield* loadValidConfig;
+          const project = input.all === true ? undefined : yield* currentProjectName(config, input);
+          const rows = yield* sql<ThreadRow>`
               SELECT * FROM threads
               WHERE (${project ?? null} IS NULL OR project = ${project ?? null})
                 AND (${input.archived === true ? 1 : 0} = 1 OR archived_at IS NULL)
               ORDER BY project, created_at, rowid
             `;
-            return {
-              project: project ?? null,
-              threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
-              problems: config.projectProblems.map(Config.formatProblem),
-            } satisfies ListResult;
-          }),
-        ),
-      },
-    };
-  });
+          return {
+            project: project ?? null,
+            threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
+            problems: config.projectProblems.map(Config.formatProblem),
+          } satisfies ListResult;
+        }),
+      ),
+    },
+  };
+});

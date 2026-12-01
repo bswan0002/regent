@@ -1,7 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Path helpers are plain functions that callers use outside Effect.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as HostProcess from "./HostProcess.ts";
 
 /** Where the Daemon keeps its socket, lock, database, and log. One per user. */
 export const defaultStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -32,7 +34,7 @@ export const statePaths = (stateDir: string): StatePaths => ({
  * The longest Unix socket path, in bytes, the platform accepts: `sun_path` is 104 bytes on
  * macOS and the BSDs and 108 on Linux, including the terminating NUL.
  */
-const MAX_SOCKET_PATH_BYTES = process.platform === "linux" ? 107 : 103;
+const maxSocketPathBytes = (platform: NodeJS.Platform) => (platform === "linux" ? 107 : 103);
 
 export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
   "SocketPathTooLong",
@@ -48,9 +50,9 @@ export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
 }
 
 /** Fails before anything listens on or connects to a socket path the kernel would refuse. */
-export const checkSocketPath = (socketPath: string): Effect.Effect<void, SocketPathTooLong> => {
-  const bytes = Buffer.byteLength(socketPath);
-  return bytes > MAX_SOCKET_PATH_BYTES
-    ? Effect.fail(new SocketPathTooLong({ socketPath, bytes, limit: MAX_SOCKET_PATH_BYTES }))
-    : Effect.void;
-};
+export const checkSocketPath: (socketPath: string) => Effect.Effect<void, SocketPathTooLong> =
+  Effect.fn("paths.checkSocketPath")(function* (socketPath) {
+    const bytes = Buffer.byteLength(socketPath);
+    const limit = maxSocketPathBytes(yield* HostProcess.Platform);
+    if (bytes > limit) return yield* new SocketPathTooLong({ socketPath, bytes, limit });
+  });

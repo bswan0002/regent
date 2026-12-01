@@ -3,6 +3,7 @@
  * the process that held a Lease (amendment 5 of #1). t3code compares `ps -o lstart` with a
  * recorded start in the same way (`apps/server/src/legacyServerOwner.ts:4-34`, commit 73c1866).
  */
+// @effect-diagnostics nodeBuiltinImport:off -- processStart is a synchronous `ps` check, called from plain predicates.
 import * as NodeChildProcess from "node:child_process";
 
 /** The process's start time as `ps` prints it, or undefined when no such process exists. */

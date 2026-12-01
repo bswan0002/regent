@@ -1,0 +1,64 @@
+/**
+ * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
+ * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts`, `test/utils.ts`, and every file
+ * in `rules/` are copied verbatim, except that the tests name the plugin `regent` and
+ * `test/utils.ts` loads it from this folder with a `regent-oxlint-` temp prefix.
+ *
+ * Deviations from t3code, each with its reason:
+ * - The plugin is named `regent`, so its rules are `regent/<rule>`. The ticket (#23) asks for a
+ *   regent plugin, and a `t3code/` prefix would suggest the rules come from a t3code package.
+ * - It is a folder in the one regent package, not a workspace package with its own package.json,
+ *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
+ *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
+ * - It ports 13 of t3code's 37 rules. The rest are left out. Most check code regent lacks:
+ *   - React: `no-hookless-use-function`, `no-manual-memo`, `no-unreasoned-state-sync`,
+ *     `require-disposable-render`.
+ *   - Web app, browser tests, and DOM: `max-settings-description-length`,
+ *     `no-dom-test-environment`, `no-frame-waits-in-browser-tests`, `no-native-title-tooltip`,
+ *     `no-outset-state-indicators`, `no-raw-resize-observer`, `no-sparkles-icon`,
+ *     `no-unscoped-has`, `no-untranslated-copy`, `require-centered-scroll-gutter`.
+ *   - Mobile: `no-ambiguous-detail-navigation`, `no-hermes-unsupported-apis`,
+ *     `no-mobile-pull-request-glyph-literals`, `no-mobile-uniwind-theme-escape-hatches`,
+ *     `require-registered-list-scroll`.
+ *   - t3code's own packages and services: `no-layout-command-approval-writes`,
+ *     `no-raw-mcp-registration`, `no-rpc-permission-bypass`.
+ *   - Also left out: `no-low-value-comments`. Its 4-line limit on a comment rejects
+ *     the file headers in which AGENTS.md's Prior art rule has regent record what it copied and
+ *     how it deviates.
+ */
+import { definePlugin } from "@oxlint/plugins";
+
+import namespaceNodeImports from "./rules/namespace-node-imports.ts";
+import noEmDashCopy from "./rules/no-em-dash-copy.ts";
+import noGlobalProcessRuntime from "./rules/no-global-process-runtime.ts";
+import noInlineSchemaCompile from "./rules/no-inline-schema-compile.ts";
+import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-tests.ts";
+import noPollingLoopInTests from "./rules/no-polling-loop-in-tests.ts";
+import noRealTimeWaitInTests from "./rules/no-real-time-wait-in-tests.ts";
+import noTestInLoop from "./rules/no-test-in-loop.ts";
+import noTestTimeoutOrUnreasonedSkip from "./rules/no-test-timeout-or-unreasoned-skip.ts";
+import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
+import preferCatchTags from "./rules/prefer-catch-tags.ts";
+import preferEffectFn from "./rules/prefer-effect-fn.ts";
+import requireSuppressionReason from "./rules/require-suppression-reason.ts";
+
+export default definePlugin({
+  meta: {
+    name: "regent",
+  },
+  rules: {
+    "namespace-node-imports": namespaceNodeImports,
+    "no-em-dash-copy": noEmDashCopy,
+    "no-global-process-runtime": noGlobalProcessRuntime,
+    "no-inline-schema-compile": noInlineSchemaCompile,
+    "no-manual-effect-runtime-in-tests": noManualEffectRuntimeInTests,
+    "no-polling-loop-in-tests": noPollingLoopInTests,
+    "no-real-time-wait-in-tests": noRealTimeWaitInTests,
+    "no-test-in-loop": noTestInLoop,
+    "no-test-timeout-or-unreasoned-skip": noTestTimeoutOrUnreasonedSkip,
+    "no-wall-clock-in-tests": noWallClockInTests,
+    "prefer-catch-tags": preferCatchTags,
+    "prefer-effect-fn": preferEffectFn,
+    "require-suppression-reason": requireSuppressionReason,
+  },
+});

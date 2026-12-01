@@ -2,6 +2,7 @@
  * Behaviour regent adds to t3code's SQLite client (see the deviations in
  * `src/sqlite/NodeSqliteClient.ts`). t3code's own tests stay in `NodeSqliteClient.test.ts`.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures create real database files in a temporary directory.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

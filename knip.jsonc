@@ -6,5 +6,7 @@
   // ensureDaemon spawns the Daemon by path; the pi Driver tests spawn these fixtures by path.
   "entry": ["src/daemon/main.ts!", "test/fixtures/*.ts"],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
+  // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
+  "ignoreDependencies": ["@effect/language-service"],
   "ignoreIssues": { "src/sqlite/NodeSqliteClient.ts": ["exports"] },
 }

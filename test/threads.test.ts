@@ -1,6 +1,7 @@
 /**
  * Projects and Thread identity, driven over the Daemon socket as the CLI drives it.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config and Project files and directories.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -60,7 +61,7 @@ const makeRegent = (client: TestClient) => {
   const query = (name: string, input: unknown) =>
     client
       .call({ type: "query", name, input })
-      .pipe(Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error })));
+      .pipe(Effect.catchTags({ CallFailed: (failed) => Effect.succeed({ error: failed.error }) }));
   const create = (payload: Record<string, unknown>) =>
     dispatch("thread.create", payload).pipe(
       Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),

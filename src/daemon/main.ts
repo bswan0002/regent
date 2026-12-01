@@ -23,6 +23,7 @@ const productionModules = [
 ];
 
 const armGraceExit = () => {
+  // @effect-diagnostics-next-line globalTimers:off -- The grace exit must fire even when the Effect runtime is stuck, so it is a plain unref'd Node timer.
   setTimeout(() => {
     process.stderr.write(
       `regent Daemon did not shut down within ${Duration.format(STOP_GRACE)}; exiting.\n`,
@@ -52,12 +53,13 @@ const program = Effect.scoped(
   }),
 ).pipe(
   Effect.provideService(DaemonModules, productionModules),
-  Effect.catchTag("DaemonAlreadyRunning", (error) =>
-    Effect.sync(() => {
-      process.stderr.write(`${error.message}\n`);
-      process.exitCode = ALREADY_RUNNING_EXIT_CODE;
-    }),
-  ),
+  Effect.catchTags({
+    DaemonAlreadyRunning: (error) =>
+      Effect.sync(() => {
+        process.stderr.write(`${error.message}\n`);
+        process.exitCode = ALREADY_RUNNING_EXIT_CODE;
+      }),
+  }),
 );
 
 NodeRuntime.runMain(program);

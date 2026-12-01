@@ -3,9 +3,11 @@
  * so no model runs. These run on the live clock: they spawn real processes.
  */
 import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Spawns and kills real fake-pi and holder processes, and reads their log files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -55,9 +57,13 @@ const start = (sessionRef?: string) =>
 
 const untilTurnEnds = (events: Array<DriverEvent>, count = 1) =>
   Effect.gen(function* () {
-    const deadline = Date.now() + 10_000;
+    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- events arrive from a real subprocess into a plain array, which signals nothing to await.
     while (events.filter((event) => event.type === "turn-ended").length < count) {
-      if (Date.now() > deadline) return yield* Effect.die(new Error("no turn-ended"));
+      if ((yield* Clock.currentTimeMillis) > deadline) {
+        return yield* Effect.die(new Error("no turn-ended"));
+      }
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
       yield* Effect.sleep("5 millis");
     }
   });
@@ -119,6 +125,7 @@ describe("the pi Driver", () => {
       const { spawned, events } = yield* start();
       yield* spawned.prompt("follow-up");
       yield* untilTurnEnds(events);
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves a real subprocess sends no early turn-ended; an absence marks no event to await.
       yield* Effect.sleep("50 millis");
       expect(turnEvents(events)).toEqual([
         { type: "turn-started" },
@@ -187,8 +194,12 @@ describe("the pi Driver", () => {
 
       holder.kill("SIGKILL");
 
-      const deadline = Date.now() + 10_000;
-      while (isAlive(piPid) && Date.now() < deadline) yield* Effect.sleep("20 millis");
+      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- waits for the watchdog to kill a real pi process; nothing signals its exit to this test.
+      while (isAlive(piPid) && (yield* Clock.currentTimeMillis) < deadline) {
+        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
+        yield* Effect.sleep("20 millis");
+      }
       expect(isAlive(piPid)).toBe(false);
     }),
   );

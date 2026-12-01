@@ -3,6 +3,7 @@
  * socket protocol, with Layer-swappable modules and ports. `it.effect` supplies the
  * TestClock, so tests move time with `TestClock.adjust`.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures make real temporary state and config directories.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -16,7 +17,7 @@ import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
 import type { SocketPathTooLong } from "../src/paths.ts";
 import type { Call } from "../src/protocol.ts";
 
-/** Short, because socket paths have a small limit (`MAX_SOCKET_PATH_BYTES`). */
+/** Short, because socket paths have a small limit (`maxSocketPathBytes` in src/paths.ts). */
 export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
   Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"))),
   (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
@@ -75,7 +76,9 @@ export const connect = (
       dispatch: (command) =>
         connection
           .call({ type: "dispatch", command })
-          .pipe(Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error }))),
+          .pipe(
+            Effect.catchTags({ CallFailed: (failed) => Effect.succeed({ error: failed.error }) }),
+          ),
       subscribe: connection.subscribe,
     })),
   );

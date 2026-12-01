@@ -5,6 +5,7 @@
  * local-only and its clients include tiny hook commands and a pi extension with no Effect
  * runtime, so the transport is a Unix socket with hand-framed, Schema-checked NDJSON.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Unlinks a stale socket file synchronously before node:net listens, and again on release.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as Cause from "effect/Cause";
@@ -15,7 +16,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
-import type { Engine } from "../engine/Engine.ts";
+import type { DispatchError, Engine, InvalidPayload, UnknownQuery } from "../engine/Engine.ts";
+import type { CommandRejected } from "../engine/Module.ts";
 import { bounded } from "./boundedFeed.ts";
 import {
   BUILD_VERSION,
@@ -55,6 +57,7 @@ export interface ServerHandlers {
 
 const decodeHello = Schema.decodeUnknownExit(Schema.fromJsonString(Hello));
 const decodeCall = Schema.decodeUnknownExit(Schema.fromJsonString(CallFrame));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const errorCodes: Partial<Record<string, ErrorCode>> = {
   UnknownCommand: "unknown_command",
@@ -78,18 +81,21 @@ const toProtocolError = (cause: Cause.Cause<unknown>): ProtocolError => {
 };
 
 /** Listens until the scope closes. The caller must hold the ownership lock: it unlinks a stale socket. */
-export const listen = (
+export const listen: (
   socketPath: string,
   handlers: ServerHandlers,
-): Effect.Effect<void, SocketListenError, Scope.Scope> =>
-  Effect.gen(function* () {
+) => Effect.Effect<void, SocketListenError, Scope.Scope> = Effect.fn("SocketServer.listen")(
+  function* (socketPath, handlers) {
     const fibers = yield* FiberSet.make<unknown, unknown>();
     const runFork = yield* FiberSet.runtime(fibers)<never>();
     const sockets = new Set<NodeNet.Socket>();
 
     const handle = (
       call: Exclude<Call, { readonly type: "subscribe" }>,
-    ): Effect.Effect<unknown, unknown> => {
+    ): Effect.Effect<
+      unknown,
+      SqlError | DispatchError | UnknownQuery | InvalidPayload | CommandRejected
+    > => {
       switch (call.type) {
         case "status":
           return handlers.status;
@@ -116,10 +122,15 @@ export const listen = (
       };
       // Waits for the socket to take the frame, so a slow reader backs up into the bounded feed.
       const writeAndWait = (frame: unknown) =>
-        Effect.callback<void>((resume) => {
-          if (socket.destroyed) return resume(Effect.void);
-          socket.write(`${JSON.stringify(frame)}\n`, () => resume(Effect.void));
-        });
+        encodeJson(frame).pipe(
+          Effect.orDie,
+          Effect.flatMap((line) =>
+            Effect.callback<void>((resume) => {
+              if (socket.destroyed) return resume(Effect.void);
+              socket.write(`${line}\n`, () => resume(Effect.void));
+            }),
+          ),
+        );
       const subscribe = (id: string, name: string, input: unknown) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -239,4 +250,5 @@ export const listen = (
           server.close(() => resume(Effect.void));
         }).pipe(Effect.andThen(Effect.sync(() => NodeFS.rmSync(socketPath, { force: true })))),
     );
-  });
+  },
+);

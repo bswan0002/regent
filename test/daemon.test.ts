@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures make real state directories and socket paths.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";

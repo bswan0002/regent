@@ -88,139 +88,137 @@ export interface ConnectOptions {
 
 const decodeHelloResult = Schema.decodeUnknownExit(Schema.fromJsonString(HelloResult));
 const decodeResult = Schema.decodeUnknownExit(Schema.fromJsonString(ResultFrame));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const unreachableReason = (error: NodeJS.ErrnoException) =>
   error.code === "ENOENT" ? "absent" : error.code === "ECONNREFUSED" ? "refused" : "other";
 
-export const connect = (
+export const connect: (
   socketPath: string,
   options: ConnectOptions,
-): Effect.Effect<
+) => Effect.Effect<
   Connection,
   SocketPathTooLong | DaemonUnreachable | HandshakeRejected | ConnectionLost,
   Scope.Scope
-> =>
-  Effect.gen(function* () {
-    yield* checkSocketPath(socketPath);
-    const socket = yield* Effect.acquireRelease(
-      Effect.callback<NodeNet.Socket, DaemonUnreachable>((resume) => {
-        const socket = NodeNet.createConnection(socketPath);
-        const onError = (error: NodeJS.ErrnoException) =>
-          resume(
-            Effect.fail(
-              new DaemonUnreachable({
-                socketPath,
-                reason: unreachableReason(error),
-                detail: error.code ?? error.message,
-              }),
-            ),
-          );
-        socket.once("error", onError);
-        socket.once("connect", () => {
-          socket.off("error", onError);
-          resume(Effect.succeed(socket));
-        });
-      }),
-      (socket) => Effect.sync(() => socket.destroy()),
-    );
-    socket.setEncoding("utf8");
-    // Errors after connect surface as "close"; the listener keeps them from throwing.
-    socket.on("error", () => {});
-
-    const welcome = Deferred.makeUnsafe<Welcome, HandshakeRejected | ConnectionLost>();
-    const pending = new Map<string, Deferred.Deferred<unknown, CallFailed | ConnectionLost>>();
-    const streams = new Map<
-      string,
-      Queue.Queue<unknown, CallFailed | ConnectionLost | Cause.Done>
-    >();
-    let welcomed = false;
-    let nextId = 0;
-    const lost = new ConnectionLost({ socketPath });
-
-    socket.on(
-      "data",
-      makeLineSplitter((line) => {
-        if (!welcomed) {
-          welcomed = true;
-          const frame = decodeHelloResult(line);
-          if (frame._tag === "Failure") {
-            Deferred.doneUnsafe(welcome, Effect.fail(lost));
-          } else if (frame.value.type === "welcome") {
-            Deferred.doneUnsafe(welcome, Effect.succeed(frame.value));
-          } else {
-            Deferred.doneUnsafe(
-              welcome,
-              Effect.fail(new HandshakeRejected({ error: frame.value.error })),
-            );
-          }
-          return;
-        }
-        const frame = decodeResult(line);
-        if (frame._tag === "Failure") return;
-        const stream = streams.get(frame.value.id);
-        if (stream !== undefined) {
-          if ("event" in frame.value) {
-            Queue.offerUnsafe(stream, frame.value.event);
-            return;
-          }
-          streams.delete(frame.value.id);
-          if (frame.value.ok) Queue.endUnsafe(stream);
-          else
-            Queue.failCauseUnsafe(stream, Cause.fail(new CallFailed({ error: frame.value.error })));
-          return;
-        }
-        if ("event" in frame.value) return;
-        const waiter = pending.get(frame.value.id);
-        if (waiter === undefined) return;
-        pending.delete(frame.value.id);
-        Deferred.doneUnsafe(
-          waiter,
-          frame.value.ok
-            ? Effect.succeed(frame.value.result)
-            : Effect.fail(new CallFailed({ error: frame.value.error })),
+> = Effect.fn("Connection.connect")(function* (socketPath, options) {
+  yield* checkSocketPath(socketPath);
+  const socket = yield* Effect.acquireRelease(
+    Effect.callback<NodeNet.Socket, DaemonUnreachable>((resume) => {
+      const socket = NodeNet.createConnection(socketPath);
+      const onError = (error: NodeJS.ErrnoException) =>
+        resume(
+          Effect.fail(
+            new DaemonUnreachable({
+              socketPath,
+              reason: unreachableReason(error),
+              detail: error.code ?? error.message,
+            }),
+          ),
         );
-      }),
-    );
-    socket.on("close", () => {
-      Deferred.doneUnsafe(welcome, Effect.fail(lost));
-      for (const waiter of pending.values()) Deferred.doneUnsafe(waiter, Effect.fail(lost));
-      pending.clear();
-      for (const stream of streams.values()) Queue.failCauseUnsafe(stream, Cause.fail(lost));
-      streams.clear();
-    });
+      socket.once("error", onError);
+      socket.once("connect", () => {
+        socket.off("error", onError);
+        resume(Effect.succeed(socket));
+      });
+    }),
+    (socket) => Effect.sync(() => socket.destroy()),
+  );
+  socket.setEncoding("utf8");
+  // Errors after connect surface as "close"; the listener keeps them from throwing.
+  socket.on("error", () => {});
 
-    const write = (frame: unknown) => Effect.sync(() => socket.write(`${JSON.stringify(frame)}\n`));
+  const welcome = Deferred.makeUnsafe<Welcome, HandshakeRejected | ConnectionLost>();
+  const pending = new Map<string, Deferred.Deferred<unknown, CallFailed | ConnectionLost>>();
+  const streams = new Map<string, Queue.Queue<unknown, CallFailed | ConnectionLost | Cause.Done>>();
+  let welcomed = false;
+  let nextId = 0;
+  const lost = new ConnectionLost({ socketPath });
 
-    yield* write({
-      type: "hello",
-      protocol: options.protocol ?? PROTOCOL_VERSION,
-      build: options.build ?? BUILD_VERSION,
-      client: options.client,
-    });
-
-    return {
-      welcome: yield* Deferred.await(welcome),
-      call: (call) =>
-        Effect.suspend(() => {
-          if (socket.destroyed) return Effect.fail(lost);
-          const id = String(nextId++);
-          const waiter = Deferred.makeUnsafe<unknown, CallFailed | ConnectionLost>();
-          pending.set(id, waiter);
-          return write({ id, call }).pipe(Effect.andThen(Deferred.await(waiter)));
-        }),
-      subscribe: (name, input) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            if (socket.destroyed) return yield* Effect.fail(lost);
-            const id = String(nextId++);
-            const queue = yield* Queue.unbounded<
-              unknown,
-              CallFailed | ConnectionLost | Cause.Done
-            >();
-            streams.set(id, queue);
-            yield* write({ id, call: { type: "subscribe", name, input } });
-            return Stream.fromQueue(queue);
-          }),
-        ),
-    } satisfies Connection;
+  socket.on(
+    "data",
+    makeLineSplitter((line) => {
+      if (!welcomed) {
+        welcomed = true;
+        const frame = decodeHelloResult(line);
+        if (frame._tag === "Failure") {
+          Deferred.doneUnsafe(welcome, Effect.fail(lost));
+        } else if (frame.value.type === "welcome") {
+          Deferred.doneUnsafe(welcome, Effect.succeed(frame.value));
+        } else {
+          Deferred.doneUnsafe(
+            welcome,
+            Effect.fail(new HandshakeRejected({ error: frame.value.error })),
+          );
+        }
+        return;
+      }
+      const frame = decodeResult(line);
+      if (frame._tag === "Failure") return;
+      const stream = streams.get(frame.value.id);
+      if (stream !== undefined) {
+        if ("event" in frame.value) {
+          Queue.offerUnsafe(stream, frame.value.event);
+          return;
+        }
+        streams.delete(frame.value.id);
+        if (frame.value.ok) Queue.endUnsafe(stream);
+        else
+          Queue.failCauseUnsafe(stream, Cause.fail(new CallFailed({ error: frame.value.error })));
+        return;
+      }
+      if ("event" in frame.value) return;
+      const waiter = pending.get(frame.value.id);
+      if (waiter === undefined) return;
+      pending.delete(frame.value.id);
+      Deferred.doneUnsafe(
+        waiter,
+        frame.value.ok
+          ? Effect.succeed(frame.value.result)
+          : Effect.fail(new CallFailed({ error: frame.value.error })),
+      );
+    }),
+  );
+  socket.on("close", () => {
+    Deferred.doneUnsafe(welcome, Effect.fail(lost));
+    for (const waiter of pending.values()) Deferred.doneUnsafe(waiter, Effect.fail(lost));
+    pending.clear();
+    for (const stream of streams.values()) Queue.failCauseUnsafe(stream, Cause.fail(lost));
+    streams.clear();
   });
+
+  const write = (frame: unknown) =>
+    encodeJson(frame).pipe(
+      Effect.orDie,
+      Effect.flatMap((line) => Effect.sync(() => socket.write(`${line}\n`))),
+    );
+
+  yield* write({
+    type: "hello",
+    protocol: options.protocol ?? PROTOCOL_VERSION,
+    build: options.build ?? BUILD_VERSION,
+    client: options.client,
+  });
+
+  return {
+    welcome: yield* Deferred.await(welcome),
+    call: (call) =>
+      Effect.suspend(() => {
+        if (socket.destroyed) return Effect.fail(lost);
+        const id = String(nextId++);
+        const waiter = Deferred.makeUnsafe<unknown, CallFailed | ConnectionLost>();
+        pending.set(id, waiter);
+        return write({ id, call }).pipe(Effect.andThen(Deferred.await(waiter)));
+      }),
+    subscribe: (name, input) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          if (socket.destroyed) return yield* lost;
+          const id = String(nextId++);
+          const queue = yield* Queue.unbounded<unknown, CallFailed | ConnectionLost | Cause.Done>();
+          streams.set(id, queue);
+          yield* write({ id, call: { type: "subscribe", name, input } });
+          return Stream.fromQueue(queue);
+        }),
+      ),
+  } satisfies Connection;
+});

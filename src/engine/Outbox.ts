@@ -86,8 +86,8 @@ export interface Outbox {
   }) => Effect.Effect<{ readonly cancelled: number; readonly requeued: number }, SqlError>;
 }
 
-export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
-  Effect.gen(function* () {
+export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.fn("Outbox.make")(
+  function* (sql) {
     const available = yield* Queue.dropping<void>(64);
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
@@ -161,14 +161,13 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
                 AND ${effectTypes === undefined ? sql`1 = 1` : sql.in("effect_type", effectTypes)}
               RETURNING effect_id
             `.pipe(Effect.map((rows) => rows.map((row) => row.effect_id))),
-      signalCancellations: (effectIds) =>
-        Effect.gen(function* () {
-          for (const effectId of effectIds) {
-            const signal = cancellationSignals.get(effectId);
-            if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
-          }
-          if (effectIds.length > 0) yield* notifyAvailable;
-        }),
+      signalCancellations: Effect.fn("Outbox.signalCancellations")(function* (effectIds) {
+        for (const effectId of effectIds) {
+          const signal = cancellationSignals.get(effectId);
+          if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
+        }
+        if (effectIds.length > 0) yield* notifyAvailable;
+      }),
       notifyAvailable,
       awaitAvailable: Queue.take(available),
       claimNext: (workerId, now) =>
@@ -223,26 +222,29 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
           workerId,
           sql`status = 'failed', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = ${error}`,
         ),
-      reconcileAfterProcessLoss: ({ processBoundTypes, now }) =>
-        Effect.gen(function* () {
-          const cancelled =
-            processBoundTypes.length === 0
-              ? []
-              : yield* sql`
+      reconcileAfterProcessLoss: Effect.fn("Outbox.reconcileAfterProcessLoss")(function* ({
+        processBoundTypes,
+        now,
+      }) {
+        const cancelled =
+          processBoundTypes.length === 0
+            ? []
+            : yield* sql`
                   UPDATE effect_outbox
                   SET status = 'cancelled', claim_owner = NULL, completed_at = ${now}, updated_at = ${now},
                       last_error = 'Cancelled because the Daemon ended before the effect completed.'
                   WHERE status IN ('pending', 'running') AND ${sql.in("effect_type", processBoundTypes)}
                   RETURNING effect_id
                 `;
-          const requeued = yield* sql`
+        const requeued = yield* sql`
             UPDATE effect_outbox
             SET status = 'pending', claim_owner = NULL, available_at = ${now}, updated_at = ${now},
                 last_error = 'Requeued after the previous Daemon ended.'
             WHERE status = 'running'
             RETURNING effect_id
           `;
-          return { cancelled: cancelled.length, requeued: requeued.length };
-        }),
+        return { cancelled: cancelled.length, requeued: requeued.length };
+      }),
     } satisfies Outbox;
-  });
+  },
+);

@@ -15,9 +15,11 @@
  * kills a Daemon it started but did not connect to. The socket listens only once recovery
  * is done, so the first successful handshake means the Daemon is ready.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- The Daemon must outlive this CLI, and Effect's ChildProcess kills a child when its Scope closes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -86,10 +88,10 @@ export const connectOrStart = (
   Scope.Scope
 > =>
   Connection.connect(paths.socket, options).pipe(
-    Effect.catchTag("DaemonUnreachable", () =>
-      Effect.gen(function* () {
+    Effect.catchTags({
+      DaemonUnreachable: Effect.fn("ensureDaemon.startAndConnect")(function* () {
         const spawned = yield* spawnDaemon(paths);
-        const deadline = Date.now() + Duration.toMillis(READY_TIMEOUT);
+        const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(READY_TIMEOUT);
         while (true) {
           const attempt = yield* Effect.result(Connection.connect(paths.socket, options));
           if (attempt._tag === "Success") {
@@ -108,8 +110,7 @@ export const connectOrStart = (
             }
             return attempt.success;
           }
-          if (attempt.failure._tag !== "DaemonUnreachable")
-            return yield* Effect.fail(attempt.failure);
+          if (attempt.failure._tag !== "DaemonUnreachable") return yield* attempt.failure;
           const code = spawned.code;
           if (code !== undefined && code !== ALREADY_RUNNING_EXIT_CODE) {
             const tail = logTail(paths.log);
@@ -118,7 +119,7 @@ export const connectOrStart = (
               detail: `it exited with code ${code}${tail.length > 0 ? `:\n${tail}` : ""}`,
             });
           }
-          if (Date.now() > deadline) {
+          if ((yield* Clock.currentTimeMillis) > deadline) {
             return yield* new DaemonStartFailed({
               logPath: paths.log,
               detail: `it was not ready after ${Duration.format(READY_TIMEOUT)}`,
@@ -127,5 +128,5 @@ export const connectOrStart = (
           yield* Effect.sleep(POLL_INTERVAL);
         }
       }),
-    ),
+    }),
   );

@@ -3,6 +3,9 @@
  * against a temp state directory, so they cover the detached spawn, the lock race, and
  * the environment the Daemon actually runs with.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses against a temporary state directory.
+// @effect-diagnostics globalDate:off -- Times a real Daemon subprocess, which no TestClock reaches.
+// @effect-diagnostics globalTimers:off -- Waits real time for a subprocess that must not appear.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -105,12 +108,14 @@ describe("regent daemon", () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
     const { pid } = await statusOf(env);
 
+    // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real Daemon subprocess, which no TestClock reaches.
     const started = Date.now();
     const run = await runCli(["daemon", "stop", "--json"], env);
 
     expect(run.code).toBe(0);
     expect(JSON.parse(run.stdout)).toEqual({ stopped: true, pid });
     expect(isAlive(pid)).toBe(false);
+    // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real Daemon subprocess, which no TestClock reaches.
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
@@ -146,6 +151,7 @@ describe("regent daemon", () => {
 
     // No Daemon a racing CLI started may come up later, once the winner has stopped.
     await runCli(["daemon", "stop"], env);
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves no orphan Daemon starts later; an absence marks no event to await.
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });

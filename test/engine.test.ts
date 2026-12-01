@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqlite from "node:sqlite";
+import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -297,10 +298,11 @@ describe("engine storage", () => {
           payload: { key: "a" },
         }),
       );
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the dispatch blocks on SQLite's lock in the writer thread, which signals nothing to wait on.
       yield* Effect.sleep("100 millis");
-      const started = Date.now();
+      const started = yield* Clock.currentTimeMillis;
       const status = yield* client.call({ type: "status" });
-      const statusMs = Date.now() - started;
+      const statusMs = (yield* Clock.currentTimeMillis) - started;
       const writePending = write.pollUnsafe() === undefined;
       outside.exec("ROLLBACK");
       outside.close();
@@ -461,6 +463,8 @@ const historyTypes = (client: Client, threadId: string) =>
       ),
     );
 
+const realNow = TestClock.withLive(Clock.currentTimeMillis);
+
 const waitForHistory = (
   client: Client,
   threadId: string,
@@ -469,11 +473,11 @@ const waitForHistory = (
 ) =>
   Effect.gen(function* () {
     let types: ReadonlyArray<string> = [];
-    const deadline = Date.now() + 5_000;
+    const deadline = (yield* realNow) + 5_000;
     while (true) {
       types = yield* historyTypes(client, threadId);
       if (done(types)) return types;
-      if (Date.now() > deadline)
+      if ((yield* realNow) > deadline)
         return yield* Effect.die(new Error(`history stuck at ${types.join(", ")}`));
       yield* settle;
       if (options.advance !== undefined) yield* TestClock.adjust(options.advance);

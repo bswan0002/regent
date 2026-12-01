@@ -9,12 +9,13 @@
  * Deviation: t3code's thread CLI calls one tool per command. `rename` and `archive` here first
  * resolve the Thread with a query, because an engine command is addressed by Thread id.
  */
-import * as NodeCrypto from "node:crypto";
 import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import type * as Connection from "../client/Connection.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
@@ -54,37 +55,40 @@ const scopeOf = (project: Option.Option<string>) => ({
   ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
 });
 
+type CallError = Connection.CallFailed | Connection.ConnectionLost;
+
 interface DaemonClient {
-  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, unknown>;
+  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, CallError>;
   /** Dispatches with a fresh command id and returns the command's result. */
   readonly dispatch: (
     type: string,
     payload: unknown,
     threadId?: string,
-  ) => Effect.Effect<unknown, unknown>;
-  readonly subscribe: (name: string, input: unknown) => Stream.Stream<unknown, unknown>;
+  ) => Effect.Effect<unknown, CallError>;
+  readonly subscribe: (name: string, input: unknown) => Stream.Stream<unknown, CallError>;
 }
 
-const withDaemon = <A, E>(use: (daemon: DaemonClient) => Effect.Effect<A, E>) =>
-  Effect.gen(function* () {
-    const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
-    return yield* use({
-      query: (name, input) => connection.call({ type: "query", name, input }),
-      dispatch: (type, payload, threadId) =>
-        connection
-          .call({
-            type: "dispatch",
-            command: {
-              commandId: NodeCrypto.randomUUID(),
-              type,
-              ...(threadId === undefined ? {} : { threadId }),
-              payload,
-            },
-          })
-          .pipe(Effect.map((reply) => (reply as DispatchResult).result)),
-      subscribe: connection.subscribe,
-    });
-  }).pipe(Effect.scoped);
+const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
+  use: (daemon: DaemonClient) => Effect.Effect<A, E>,
+) {
+  const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+  return yield* use({
+    query: (name, input) => connection.call({ type: "query", name, input }),
+    dispatch: (type, payload, threadId) =>
+      connection
+        .call({
+          type: "dispatch",
+          command: {
+            commandId: SecureRandom.uuidV4Unsafe(),
+            type,
+            ...(threadId === undefined ? {} : { threadId }),
+            payload,
+          },
+        })
+        .pipe(Effect.map((reply) => (reply as DispatchResult).result)),
+    subscribe: connection.subscribe,
+  });
+}, Effect.scoped);
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
 
