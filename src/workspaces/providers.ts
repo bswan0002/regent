@@ -41,6 +41,7 @@ import {
   WorkspaceCommandFailed,
 } from "./git.ts";
 import type { WorkspaceSettings } from "./workspaceConfig.ts";
+import { requireWtGit } from "./wtGit.ts";
 
 /** How long a Workspace command or git run may take (#44: 10 minutes). */
 export const WORKSPACE_TIMEOUT_MS = 600_000;
@@ -349,9 +350,11 @@ const createWithCommand = Effect.fn("providers.createWithCommand")(function* (
     const path = paths.length === 1 ? paths[0]! : commonParent(paths);
     return yield* verifyCommandResult(plan, path, timeoutMs);
   }
+  const runEnv = { ...env, ...createEnv(plan) };
+  if (plan.preset === "wt") yield* requireWtGit({ cwd: plan.projectRoot, env: runEnv, timeoutMs });
   const { stdout } = yield* run(["sh", "-c", plan.create!], {
     cwd: plan.projectRoot,
-    env: { ...env, ...createEnv(plan) },
+    env: runEnv,
     timeoutMs,
     label:
       plan.preset === undefined

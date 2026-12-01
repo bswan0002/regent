@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { parseVersion } from "../version.ts";
 
 const COMMAND_TIMEOUT = Duration.seconds(5);
 
@@ -46,24 +47,6 @@ export interface DoctorHost {
   /** The regent checkout, where each Harness's Adapter lives. */
   readonly repoRoot: string;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Versions
-
-/** The first `x.y.z` in a CLI's output, as t3code's `parseGenericCliVersion`. */
-const parseVersion = (output: string): string | undefined =>
-  /\bv?(\d+\.\d+\.\d+)\b/.exec(output)?.[1];
-
-/** Negative when `a` is older. Compares `major.minor.patch`; a missing part counts as 0. */
-export const compareVersions = (a: string, b: string): number => {
-  const partsA = a.split(".").map(Number);
-  const partsB = b.split(".").map(Number);
-  for (let index = 0; index < 3; index++) {
-    const difference = (partsA[index] ?? 0) - (partsB[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-};
 
 // ---------------------------------------------------------------------------------------------
 // Running a command

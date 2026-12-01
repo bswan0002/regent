@@ -6,7 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import { type Check, compareVersions, type DoctorHost, probeVersion } from "../doctor/probe.ts";
+import { type Check, type DoctorHost, probeVersion } from "../doctor/probe.ts";
+import { compareVersions } from "../version.ts";
 
 /** The extension, relative to the checkout (`PI_ADAPTER_EXTENSION` in `./PiDriver.ts`). */
 const PI_EXTENSION = "src/adapters/pi/extension.ts";

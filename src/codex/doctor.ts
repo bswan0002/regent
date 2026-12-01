@@ -7,7 +7,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import { type Check, compareVersions, type DoctorHost, probeVersion } from "../doctor/probe.ts";
+import { type Check, type DoctorHost, probeVersion } from "../doctor/probe.ts";
+import { compareVersions } from "../version.ts";
 
 /**
  * The version the Codex spike ran (`docs/research/codex-spike-findings.md`): the app-server
