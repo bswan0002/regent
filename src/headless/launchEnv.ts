@@ -10,6 +10,10 @@
  *
  * A Role's `[launch] env` (#64) goes over the host env and under regent's variables, which a
  * Role cannot name (`../harness/roleLaunch.ts`).
+ *
+ * The scrub drops the starting pane's `REX_*` (#66). An attached TUI passes the `REX_*` of the
+ * block regent opened for it as `rexBlock`; they go over the host env and under the Role's env, so
+ * a Role that names a `REX_*` variable (Ben's explicit choice) still wins.
  */
 import { scrubbedEnv } from "../env.ts";
 import { REGENT_ROOT } from "../paths.ts";
@@ -23,8 +27,11 @@ export const launchEnv = (input: {
   readonly headless: boolean;
   /** The Role's `[launch] env`. */
   readonly roleEnv: Readonly<Record<string, string>>;
+  /** The `REX_*` of the Rex block the TUI runs in (`rexBlockEnv`), for an attached TUI. */
+  readonly rexBlock?: Readonly<Record<string, string>>;
 }): Record<string, string> =>
   scrubbedEnv(process.env, {
+    ...input.rexBlock,
     ...input.roleEnv,
     REGENT_THREAD: input.threadId,
     ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),

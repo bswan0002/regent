@@ -6,7 +6,9 @@
  * findings section C): `rex new` with a cwd and a command, `rex capture --trim` for the screen,
  * `rex send` then `rex send-key Enter` to type, and `rex kill` to close. Additions:
  * - The command runs under `env -i` with the launch's env, so the TUI gets exactly the env regent
- *   chose, whatever environment the Rex server has.
+ *   chose, whatever environment the Rex server has. The exception is the `REX_*` that Rex set for
+ *   the new block: `BLOCK_ENV_SCRIPT` carries them past `env -i`, so the TUI gets its own block's
+ *   identity, never the Daemon's starting pane's (#66; `src/env.ts` scrubs that from the launch).
  * - A gate: the wrapper shell writes its pid, then waits until regent opens the gate before it
  *   `exec`s the TUI (same pid). regent records the Lease with that pid first, so the TUI's first
  *   hook already finds its Lease (amendment 4 of #1).
@@ -22,6 +24,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import { REX_BLOCK_VARIABLES } from "../env.ts";
 import { isSameProcess, processStart } from "../headless/processIdentity.ts";
 
 export class HiddenTuiError extends Schema.TaggedError<HiddenTuiError>()("HiddenTuiError", {
@@ -82,6 +85,14 @@ export interface HiddenTui {
  * Writes the shell's pid, waits for the gate file, then becomes the TUI. `$1` pid file, `$2`
  * gate file; the rest is the TUI's argv.
  */
+/**
+ * Runs `env -i "$@"` with the block's own `REX_*` first, so the launch env's pairs in `"$@"` come
+ * after them. `${NAME+"NAME=$NAME"}` adds nothing for an unset variable.
+ */
+const BLOCK_ENV_SCRIPT = `exec /usr/bin/env -i ${REX_BLOCK_VARIABLES.map(
+  (name) => `\${${name}+"${name}=$${name}"}`,
+).join(" ")} "$@"`;
+
 const GATE_SCRIPT = [
   'printf "%s\\n" "$$" > "$1.tmp" && mv "$1.tmp" "$1" || exit 125',
   'while [ ! -e "$2" ]; do sleep 0.05; done',
@@ -167,8 +178,10 @@ export const makeRexHiddenTui = (options: RexHiddenTuiOptions = {}): HiddenTui =
         spec.cwd,
         "--json",
         "--",
-        "/usr/bin/env",
-        "-i",
+        "/bin/sh",
+        "-c",
+        BLOCK_ENV_SCRIPT,
+        "regent-birth-env",
         ...Object.entries(spec.env).map(([name, value]) => `${name}=${value}`),
         "/bin/sh",
         "-c",

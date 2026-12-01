@@ -1,0 +1,41 @@
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { launchEnv } from "../src/headless/launchEnv.ts";
+
+const base = { threadId: "t1", socketPath: "/s.sock", token: "tok" };
+const PANE = { REX_BLOCK: "block:pane", REX_SESSION: "session:pane", REX_SERVER: "unix:///pane" };
+
+describe("launchEnv", () => {
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const [name, value] of Object.entries(PANE)) {
+      saved[name] = process.env[name];
+      process.env[name] = value;
+    }
+  });
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  it("gives a Headless process none of the starting pane's REX_*", () => {
+    const env = launchEnv({ ...base, headless: true, roleEnv: {} });
+    expect(env["REX_BLOCK"]).toBeUndefined();
+    expect(env["REX_SESSION"]).toBeUndefined();
+    expect(env["REX_SERVER"]).toBeUndefined();
+    expect(env["REGENT_HEADLESS"]).toBe("1");
+  });
+
+  it("gives an attached TUI its own block's REX_*, which a Role's env may still override", () => {
+    const env = launchEnv({
+      ...base,
+      headless: false,
+      rexBlock: { REX_BLOCK: "block:own", REX_SERVER: "unix:///own" },
+      roleEnv: { REX_SERVER: "unix:///role" },
+    });
+    expect(env["REX_BLOCK"]).toBe("block:own");
+    expect(env["REX_SESSION"]).toBeUndefined();
+    expect(env["REX_SERVER"]).toBe("unix:///role");
+  });
+});
