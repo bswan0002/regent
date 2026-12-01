@@ -27,7 +27,8 @@ describe.skipIf(!LIVE)("the Rex hidden TUI", () => {
         argv: [
           process.execPath,
           "-e",
-          `require("node:fs").writeFileSync(${JSON.stringify(envFile)}, JSON.stringify(process.env)); setInterval(() => {}, 1000);`,
+          // Written whole, then renamed, so the file never shows half-written to the test.
+          `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(`${envFile}.tmp`)}, JSON.stringify(process.env)); fs.renameSync(${JSON.stringify(`${envFile}.tmp`)}, ${JSON.stringify(envFile)}); setInterval(() => {}, 1000);`,
         ],
         env: { PATH, LAUNCH_VAR: "yes" },
         transcriptPath: NodePath.join(dir, "transcript.jsonl"),
