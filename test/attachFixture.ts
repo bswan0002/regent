@@ -220,7 +220,10 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           layout: layout.layout,
           adapters,
         }),
-        makeRequestsModule({ configDir }),
+        makeRequestsModule({
+          configDir,
+          harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
+        }),
       ],
     });
     const client = yield* connect(daemon.socketPath);

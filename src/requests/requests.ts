@@ -31,6 +31,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { benReceives } from "../attention/AttentionModule.ts";
+import { openAttention, resolveAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 
@@ -116,6 +117,14 @@ const endRequest = Effect.fn("requests.endRequest")(function* (
   },
 ) {
   const { request } = input;
+  // Whichever ending commits first wins (#44, "Requests"): a later one, such as a Reply produced
+  // after a cancel, stays on its turn and is not delivered.
+  if ((yield* requestById(sql, request.request_id))?.state !== "open") return NOTHING();
+  const stalledResolved = yield* resolveAttention(
+    sql,
+    { causeKeys: [stalledCause(request.request_id)] },
+    `The Request ended: ${input.state}.`,
+  );
   const ended: NewEvent = {
     type: REQUEST_ENDED,
     payload: {
@@ -128,7 +137,7 @@ const endRequest = Effect.fn("requests.endRequest")(function* (
   };
   if (request.requester !== "ben") {
     return {
-      events: [ended],
+      events: [ended, ...stalledResolved],
       effects: [sendEffect(request.request_id, "ending", request.requester)],
     } satisfies Planned;
   }
@@ -137,7 +146,9 @@ const endRequest = Effect.fn("requests.endRequest")(function* (
     readonly project: string;
     readonly name: string;
   }>`SELECT thread_id, project, name FROM threads WHERE thread_id = ${request.responder}`)[0];
-  if (responder === undefined) return { events: [ended], effects: [] } satisfies Planned;
+  if (responder === undefined) {
+    return { events: [ended, ...stalledResolved], effects: [] } satisfies Planned;
+  }
   const received = yield* benReceives(sql, commandId, now, {
     messageId: `reply:${request.request_id}`,
     sender: responder,
@@ -148,7 +159,7 @@ const endRequest = Effect.fn("requests.endRequest")(function* (
         : `could not finish your Request ${request.request_id}`,
   });
   return {
-    events: [ended, ...received.events],
+    events: [ended, ...stalledResolved, ...received.events],
     effects: [...received.effects],
   } satisfies Planned;
 });
@@ -293,3 +304,81 @@ export const backgroundHolds = (tasks: unknown): boolean => {
     return !/bash|shell|command|monitor/i.test(kind);
   });
 };
+
+const stalledCause = (requestId: string) => `request-stalled:${requestId}`;
+
+/**
+ * The open Requests that have stalled (#44, "Requests"; #49): open at least `afterMs`, with a
+ * responder that is idle (no turn running, no delivery on its way) and with nothing holding its
+ * Reply (no open outgoing Request, Claude subagent, or background work its last turn reported),
+ * and no `request-stalled` item open for them yet.
+ */
+export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: number) =>
+  sql<RequestRow>`
+    SELECT r.* FROM requests r
+    JOIN threads t ON t.thread_id = r.responder AND t.archived_at IS NULL
+    WHERE r.state = 'open' AND r.created_at <= ${now - afterMs}
+      AND NOT EXISTS (
+        SELECT 1 FROM attention_items a
+        WHERE a.cause_key = 'request-stalled:' || r.request_id AND a.resolved_at IS NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM turns u WHERE u.thread_id = r.responder AND u.status = 'open'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM deliveries d
+        WHERE d.thread_id = r.responder AND d.status IN ('scheduled', 'sent')
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM requests o WHERE o.requester = r.responder AND o.state = 'open'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM subagents s WHERE s.thread_id = r.responder AND s.ended_at IS NULL
+      )
+      AND COALESCE((
+        SELECT u.background_pending FROM turns u WHERE u.thread_id = r.responder
+        ORDER BY u.started_at DESC, u.rowid DESC LIMIT 1
+      ), 0) = 0
+    ORDER BY r.rowid
+  `;
+
+/** Opens a `request-stalled` item for each Request that has stalled. */
+export const openStalled = Effect.fn("requests.openStalled")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
+  afterMs: number,
+) {
+  const planned: Planned = { events: [], effects: [] };
+  for (const request of yield* stalledRequests(sql, now, afterMs)) {
+    const names = yield* sql<{
+      readonly thread_id: string;
+      readonly project: string;
+      readonly name: string;
+    }>`
+      SELECT thread_id, project, name FROM threads
+      WHERE thread_id IN (${request.requester}, ${request.responder})
+    `;
+    const label = (id: string) => {
+      const row = names.find((candidate) => candidate.thread_id === id);
+      return row === undefined ? id : `${row.project}/${row.name}`;
+    };
+    const responder = label(request.responder);
+    const requester = request.requester === "ben" ? "Your" : `${label(request.requester)}'s`;
+    const minutes = Math.floor((now - request.created_at) / 60_000);
+    const raised = yield* openAttention(sql, commandId, now, {
+      kind: "request-stalled",
+      threadId: request.responder,
+      causeKey: stalledCause(request.request_id),
+      summary: `${requester} Request ${request.request_id} ("${firstLine(request.task)}") to ${responder} has been open ${minutes} minutes, and ${responder} is idle with nothing holding its Reply.`,
+      hint: `See where it stopped with \`regent show ${responder}\`, then nudge it with \`regent send ${responder} "..."\`. This clears when it starts a turn or the Request ends.`,
+    });
+    planned.events.push(...raised.events);
+    planned.effects.push(...raised.effects);
+  }
+  return planned;
+});
+
+/** The responder started a turn, so its Requests are no longer stalled (#49). */
+export const responderStarted = (sql: SqlClient.SqlClient, threadId: string) =>
+  resolveAttention(sql, { threadId, kinds: ["request-stalled"] }, "Its responder started a turn.");

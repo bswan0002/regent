@@ -266,6 +266,19 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
   });
 
   /**
+   * Whether regent can reach the Thread's running turn to steer or interrupt it: through its
+   * Headless process, or while Attached through a Harness that steers there (pi's Adapter, the
+   * Codex process the TUI shares).
+   */
+  const steerReachable = Effect.fn("decisions.steerReachable")(function* (
+    threadId: string,
+    steersWhileAttached: boolean,
+  ) {
+    const holder = (yield* readModel.lease(threadId))?.holder_kind;
+    return holder === "headless" || (holder === "attached" && steersWhileAttached);
+  });
+
+  /**
    * After a turn or delivery finishes: deliver what waited, if nothing else is under way.
    * `requeued` are Messages this same command puts back in the Inbox, `released` held ones it
    * releases, and `extra` a Message it adds. The prompt is one Wake, which the budget pays for
@@ -489,6 +502,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
       readonly requestId?: string;
       readonly requestPart?: RequestPart;
       readonly free: boolean;
+      /** Leave it in the Inbox for its caller to deliver, rather than Wake an idle Thread. */
+      readonly wake?: boolean;
     },
   ) {
     const queued = (outcome: SendOutcome): NewEvent => ({
@@ -505,6 +520,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
         ...(message.requestPart === undefined ? {} : { requestPart: message.requestPart }),
       },
     });
+    if (message.wake === false) {
+      return { outcome: "queued" as SendOutcome, events: [queued("queued")], effects: [] };
+    }
     const waits =
       (yield* inboxHeld(threadId)) ||
       !(yield* mayDeliver(threadId)) ||
@@ -642,6 +660,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     outcomeChange,
     steerRequeued,
     mayDeliver,
+    steerReachable,
     deliverWaiting,
     messagesOf,
     isUnfinished,

@@ -17,7 +17,7 @@ import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
+import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
@@ -38,6 +38,8 @@ export interface DelegateFixtureOptions {
   readonly roles?: Readonly<Record<string, string>>;
   /** Extra lines for `config.toml`. */
   readonly config?: string;
+  /** Options for the fake pi Driver. */
+  readonly pi?: FakeDriverOptions;
 }
 
 export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
@@ -62,7 +64,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     for (const [name, body] of Object.entries(options.roles ?? {})) {
       NodeFS.writeFileSync(NodePath.join(configDir, "roles", `${name}.toml`), body);
     }
-    const pi = makeFakeDriver();
+    const pi = makeFakeDriver(options.pi);
     const claude = makeFakeDriver({ turnLedger: "hooks" });
     const notifier = makeFakeNotifier();
     const harnesses = makeHarnessRegistry({ drivers: { pi: pi.driver, claude: claude.driver } });
@@ -73,7 +75,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
         makeHeadlessModule({ configDir, harnesses, hiddenTui: unusedHiddenTui }),
         makeAttentionModule({ configDir, notify: notifier.notify }),
         makeAdapterModule,
-        makeRequestsModule({ configDir }),
+        makeRequestsModule({ configDir, harnesses }),
       ],
     });
     const client = yield* connect(daemon.socketPath);
@@ -97,7 +99,12 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
           Effect.map((view) => view as { id: string; name: string }),
         ),
       /** A Message from Ben. */
-      send: (threadId: string, body: string) => dispatch("message.send", { body }, threadId),
+      send: (threadId: string, body: string, deliveryMode?: "queue" | "steer" | "interrupt") =>
+        dispatch(
+          "message.send",
+          { body, ...(deliveryMode === undefined ? {} : { deliveryMode }) },
+          threadId,
+        ),
       /** Ben's own Delegate, from the CLI. */
       delegate: (payload: Record<string, unknown>, parentId?: string) =>
         dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
