@@ -1,8 +1,9 @@
 ---
 name: implement
-description: "Implement a piece of work based on a spec or set of tickets."
-disable-model-invocation: true
+description: "Implement a ticket or spec end to end: test-first, typecheck, review, commit. Use when asked to implement a ticket, issue, or spec."
 ---
+
+<!-- Local change: made model-invocable so worktree workers can run it. Reapply after updating skills from mattpocock/skills. -->
 
 Implement the work described by the user in the spec or tickets.
 
