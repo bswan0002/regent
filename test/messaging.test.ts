@@ -74,7 +74,7 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a batch names each sender, agent or ben", () =>
+  it.effect("Messages delivered together each name their sender, agent or ben", () =>
     Effect.gen(function* () {
       const { regent, wake, linkOf } = yield* setupMessaging;
       const a = yield* regent.create("a");
