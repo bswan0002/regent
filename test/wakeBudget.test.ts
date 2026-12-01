@@ -9,8 +9,8 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { allot } from "../src/headless/wakeBudget.ts";
 import { shellIdentity } from "../src/cli/shellIdentity.ts";
-import { eventually, setupMessaging } from "./messagingFixture.ts";
-import { settle, waitFor } from "./probe.ts";
+import { setupMessaging } from "./messagingFixture.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
 
 const withBudget = (size: number) =>
   Effect.gen(function* () {

@@ -9,45 +9,12 @@ import { defaultConfigDir } from "../config/Config.ts";
 import { scrubProcessEnv } from "../env.ts";
 import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
-import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
-import { makeRexHiddenTui } from "../birth/HiddenTui.ts";
-import { loadHarnessRegistry } from "../harness/HarnessRegistry.ts";
-import * as AdapterHub from "../adapters/AdapterHub.ts";
-import { makeAdapterModule } from "../adapters/AdapterModule.ts";
-import { makeAttachModule } from "../attach/AttachModule.ts";
-import { makeRexLayout } from "../attach/Layout.ts";
-import { makeAttentionModule } from "../attention/AttentionModule.ts";
-import { makeRequestsModule } from "../requests/RequestsModule.ts";
-import { makeWorkspacesModule } from "../workspaces/WorkspacesModule.ts";
-import { makeThreadsModule } from "../threads/ThreadsModule.ts";
+import { composeDaemon, moduleList, productionPorts } from "./composition.ts";
 import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
 
-/** Domain modules the production Daemon runs, with every built-in Harness's real Driver. */
-const harnesses = await loadHarnessRegistry();
-/** Shared by Headless, which delivers through it, and Attach, where Adapters register. */
-const adapters = AdapterHub.make();
-
-const productionModules = [
-  makeThreadsModule({ configDir: defaultConfigDir(), harnesses }),
-  makeAttentionModule({ configDir: defaultConfigDir() }),
-  makeAdapterModule,
-  makeHeadlessModule({
-    configDir: defaultConfigDir(),
-    harnesses,
-    hiddenTui: makeRexHiddenTui(),
-    adapters,
-  }),
-  makeAttachModule({
-    configDir: defaultConfigDir(),
-    harnesses,
-    layout: makeRexLayout(),
-    adapters,
-  }),
-  makeRequestsModule({ configDir: defaultConfigDir(), harnesses }),
-  makeWorkspacesModule({ configDir: defaultConfigDir() }),
-];
+const productionModules = moduleList(composeDaemon(await productionPorts(defaultConfigDir())));
 
 const armGraceExit = () => {
   // @effect-diagnostics-next-line globalTimers:off -- The grace exit must fire even when the Effect runtime is stuck, so it is a plain unref'd Node timer.

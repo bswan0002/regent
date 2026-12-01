@@ -7,14 +7,11 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir, type TestClient } from "./harness.ts";
+import { tempStateDir } from "./harness.ts";
+import { makeWorld } from "./world.ts";
 
 interface Fixture {
+  readonly root: string;
   readonly configDir: string;
   /** A Project directory, already declared as Project `alpha`. */
   readonly alpha: string;
@@ -47,55 +44,29 @@ const makeFixture: Effect.Effect<Fixture, never, Scope.Scope> = Effect.gen(funct
     "beta",
     `root = "${beta}"\nrex_session = "b"\n[defaults]\nharness = "pi"\nmodel = "m"\n`,
   );
-  return { configDir, alpha, beta, outside: dir("outside"), writeProject, writeSettings };
+  return { root, configDir, alpha, beta, outside: dir("outside"), writeProject, writeSettings };
 });
 
-let commandCounter = 0;
-const nextCommandId = () => `cmd-${++commandCounter}`;
-
-const makeRegent = (client: TestClient) => {
-  const ok = (call: Parameters<TestClient["call"]>[0]) => client.call(call);
-  const dispatch = (type: string, payload: unknown, threadId?: string) =>
-    client.dispatch({
-      commandId: nextCommandId(),
-      type,
-      ...(threadId === undefined ? {} : { threadId }),
-      payload,
-    });
-  const query = (name: string, input: unknown) =>
-    client
-      .call({ type: "query", name, input })
-      .pipe(Effect.catchTags({ CallFailed: (failed) => Effect.succeed({ error: failed.error }) }));
-  const create = (payload: Record<string, unknown>) =>
-    dispatch("thread.create", payload).pipe(
-      Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
-    );
-  const resolveId = (ref: string, cwd?: string) =>
-    ok({ type: "query", name: "thread.resolve", input: { ref, ...(cwd ? { cwd } : {}) } }).pipe(
-      Effect.map((view) => (view as { id: string }).id),
-    );
-  return { dispatch, query, create, resolveId };
-};
-
-/** Threads and Headless, as the production Daemon boots them: archive's contract spans both. */
-const modulesFor = (fixture: Fixture) => [
-  makeThreadsModule({ configDir: fixture.configDir }),
-  makeHeadlessModule({
-    configDir: fixture.configDir,
-    harnesses: makeHarnessRegistry({
-      drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
-    }),
-    hiddenTui: unusedHiddenTui,
-  }),
-];
+/** Boots the Daemon on the fixture's config, with pi and Claude on fake Drivers. */
+const bootWorld = (fixture: Fixture, stateDir?: string) =>
+  makeWorld({
+    root: fixture.root,
+    ...(stateDir === undefined ? {} : { stateDir }),
+    drivers: ({ pi, claude }) => ({ pi: pi.driver, claude: claude.driver }),
+  });
 
 const boot = (fixture: Fixture, stateDir?: string) =>
   Effect.gen(function* () {
-    const daemon = yield* bootDaemon({
-      stateDir: stateDir ?? (yield* tempStateDir),
-      modules: modulesFor(fixture),
-    });
-    return makeRegent(yield* connect(daemon.socketPath));
+    const world = yield* bootWorld(fixture, stateDir);
+    return {
+      dispatch: world.dispatchReply,
+      query: world.tryQuery,
+      create: (payload: Record<string, unknown>) => world.dispatch("thread.create", payload),
+      resolveId: (ref: string, cwd?: string) =>
+        world
+          .query("thread.resolve", { ref, ...(cwd ? { cwd } : {}) })
+          .pipe(Effect.map((view) => (view as { id: string }).id)),
+    };
   });
 
 const setup = Effect.gen(function* () {
@@ -238,11 +209,7 @@ describe("regent new", () => {
   it.effect("returns the first Thread again for a repeated command id", () =>
     Effect.gen(function* () {
       const { fixture } = yield* setup;
-      const daemon = yield* bootDaemon({
-        stateDir: yield* tempStateDir,
-        modules: modulesFor(fixture),
-      });
-      const client = yield* connect(daemon.socketPath);
+      const { client } = yield* bootWorld(fixture);
       const command = {
         commandId: "same",
         type: "thread.create",

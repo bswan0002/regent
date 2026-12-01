@@ -16,81 +16,42 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
 import { DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { PROTOCOL_VERSION } from "../src/protocol.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { afterCommit, bootDaemon, connect, tempStateDir } from "./harness.ts";
+import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
+import { afterCommit, tempStateDir } from "./harness.ts";
 import { HOOK_SCRIPT, runHookScript } from "./hookScript.ts";
-import { settle, waitFor } from "./probe.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const MODEL = "claude-opus-5-5";
 
 const TEST_PATH = process.env["PATH"] ?? "";
-const realNow = TestClock.withLive(Clock.currentTimeMillis);
-const realPause = TestClock.withLive(Effect.sleep("5 millis"));
-
-let counter = 0;
-const nextId = () => `claude-cmd-${++counter}`;
 
 const setupWith = (
   wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine,
   fakeOptions: FakeDriverOptions = {},
 ) =>
   Effect.gen(function* () {
-    const root = yield* tempStateDir;
-    const configDir = NodePath.join(root, "config");
-    const alpha = NodePath.join(root, "alpha");
-    NodeFS.mkdirSync(alpha, { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n`,
-    );
-    const fake = makeFakeDriver({ ...fakeOptions, turnLedger: "hooks" });
-    const daemon = yield* bootDaemon({
-      stateDir: yield* tempStateDir,
-      modules: [
-        makeThreadsModule({ configDir }),
-        makeHeadlessModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { claude: fake.driver } }),
-          hiddenTui: unusedHiddenTui,
-        }).pipe(Effect.updateService(DaemonEngine, wrapEngine)),
-      ],
+    const world = yield* makeWorld({
+      projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n` },
+      claude: { ...fakeOptions, turnLedger: "hooks" },
+      drivers: ({ claude }) => ({ claude: claude.driver }),
+      instrument: (modules) => ({
+        ...modules,
+        headless: modules.headless.pipe(Effect.updateService(DaemonEngine, wrapEngine)),
+      }),
     });
-    const client = yield* connect(daemon.socketPath);
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(
-          Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
-        );
+    const alpha = world.dir("alpha");
     const regent = {
       create: (payload: Record<string, unknown> = { born: "headless" }) =>
-        dispatch("thread.create", { cwd: alpha, ...payload }).pipe(
-          Effect.map((view) => view as { id: string; name: string }),
-        ),
-      send: (threadId: string, body: string, mode?: string) =>
-        dispatch(
-          "message.send",
-          { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
-          threadId,
-        ),
-      show: (threadId: string) =>
-        client
-          .call({ type: "query", name: "thread.show", input: { ref: threadId } })
-          .pipe(Effect.map((detail) => detail as any)),
-      peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
+        world
+          .dispatch("thread.create", { cwd: alpha, ...payload })
+          .pipe(Effect.map((view) => view as { id: string; name: string })),
+      send: world.regent.send,
+      show: world.regent.show,
+      peek: world.regent.peek,
     };
-    return { alpha, fake, regent, socketPath: daemon.socketPath };
+    return { alpha, fake: world.claude, regent, socketPath: world.socketPath };
   });
 const setup = setupWith();
 
@@ -129,19 +90,6 @@ const hooksOf = (process: FakeProcess) => {
       }),
   };
 };
-
-const eventually = <A, E>(read: Effect.Effect<A, E>, check: (value: A) => boolean) =>
-  Effect.gen(function* () {
-    const deadline = (yield* realNow) + 5_000;
-    while (true) {
-      const value = yield* read;
-      if (check(value)) return value;
-      if ((yield* realNow) > deadline) {
-        return yield* Effect.die(new Error(`eventually timed out; last ${JSON.stringify(value)}`));
-      }
-      yield* realPause;
-    }
-  });
 
 /** A Thread woken by a first Message, with its process. */
 const woken = (fixture: Effect.Success<typeof setup>, body = "Say hello.") =>

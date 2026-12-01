@@ -8,8 +8,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { eventually, setupMessaging } from "./messagingFixture.ts";
-import { waitFor } from "./probe.ts";
+import { setupMessaging } from "./messagingFixture.ts";
+import { eventually, waitFor } from "./probe.ts";
 
 /** A Thread that ran one turn and whose process then exited, as after idle teardown. */
 const withPastTurn = Effect.gen(function* () {

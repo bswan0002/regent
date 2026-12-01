@@ -5,25 +5,20 @@
  * and exits the TUI. A fake Claude Driver stands in for the Agent SDK after birth.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
+// @effect-diagnostics nodeBuiltinImport:off -- Tests read real paths and run the real hook script.
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
-import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { ADAPTER_PLUGIN_DIR } from "../src/claude/ClaudeDriver.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { REGENT_ROOT } from "../src/paths.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { FAKE_CLAUDE, makeFakeDriver } from "./fakeDriver.ts";
-import { type FakeHiddenTuiOptions, type FakeTui, makeFakeHiddenTui } from "./fakeHiddenTui.ts";
-import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { FAKE_CLAUDE } from "./fakeDriver.ts";
+import type { FakeHiddenTuiOptions, FakeTui } from "./fakeHiddenTui.ts";
+import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
 import { eventually, waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const MODEL = "claude-opus-5-5";
 const TEST_PATH = process.env["PATH"] ?? "";
@@ -33,9 +28,6 @@ const TRUST_SCREEN = [
   "  2. No, exit",
 ].join("\n");
 
-let counter = 0;
-const nextId = () => `birth-cmd-${++counter}`;
-
 const setup = (
   tuiOptions: FakeHiddenTuiOptions = {},
   stateDir?: string,
@@ -43,55 +35,32 @@ const setup = (
   projectToml = "",
 ) =>
   Effect.gen(function* () {
-    const root = yield* tempStateDir;
-    const configDir = NodePath.join(root, "config");
-    const alpha = NodePath.join(root, "alpha");
-    NodeFS.mkdirSync(alpha, { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n${projectToml}`,
-    );
-    const fake = makeFakeDriver({ turnLedger: "hooks" });
-    const tui = makeFakeHiddenTui(tuiOptions);
-    const notifier = makeFakeNotifier();
-    const daemon = yield* bootDaemon({
-      stateDir: stateDir ?? (yield* tempStateDir),
-      modules: [
-        makeThreadsModule({ configDir }),
-        makeHeadlessModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { claude: fake.driver } }),
-          hiddenTui: tui.hiddenTui,
-        }),
-        makeAttentionModule({ configDir, notify: notifier.notify }),
-      ],
+    const world = yield* makeWorld({
+      projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n${projectToml}` },
+      ...(stateDir === undefined ? {} : { stateDir }),
+      drivers: ({ claude }) => ({ claude: claude.driver }),
+      hiddenTui: tuiOptions,
     });
-    const client = yield* connect(daemon.socketPath);
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(
-          Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
-        );
-    const query = (name: string, input: unknown) =>
-      client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
+    const { dispatch, query } = world;
+    const alpha = world.dir("alpha");
     const regent = {
       create: (payload: Record<string, unknown> = {}) =>
         dispatch("thread.create", { cwd: alpha, ...payload }).pipe(
           Effect.map((view) => view as { id: string; name: string }),
         ),
-      send: (threadId: string, body: string) => dispatch("message.send", { body }, threadId),
-      archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
-      show: (threadId: string) => query("thread.show", { ref: threadId }),
+      send: (threadId: string, body: string) => world.regent.send(threadId, body),
+      archive: world.regent.archive,
+      show: world.regent.show,
       attention: query("attention.list", {}).pipe(Effect.map((list) => list.items as Array<any>)),
     };
-    return { alpha, fake, tui, notifier, regent, socketPath: daemon.socketPath };
+    return {
+      alpha,
+      fake: world.claude,
+      tui: world.tui,
+      notifier: world.notifier,
+      regent,
+      socketPath: world.socketPath,
+    };
   });
 
 type Fixture = Effect.Success<ReturnType<typeof setup>>;

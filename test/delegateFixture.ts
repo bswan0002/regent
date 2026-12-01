@@ -1,9 +1,9 @@
 /**
- * A Daemon with one Project (alpha) whose Threads default to pi, a fake pi Driver and a fake
- * Claude Driver whose Turn ledger comes from hooks, and the Requests module: for Delegate and
- * implicit-Reply tests driven over the socket as the CLI and Adapters drive them (#48).
+ * Delegate scenario: one Project (alpha) whose Threads default to pi, for Delegate and
+ * implicit-Reply tests driven over the socket as the CLI and Adapters drive them (#48), with
+ * helpers that play a Claude process's hooks and a pi turn.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures make real git repos and run the real hook script.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -11,28 +11,14 @@ import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type * as Scope from "effect/Scope";
-import * as AgentLink from "../src/adapters/AgentLink.ts";
-import { makeAdapterModule } from "../src/adapters/AdapterModule.ts";
-import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
-import { makeWorkspacesModule } from "../src/workspaces/WorkspacesModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
-import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
+import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
-import { waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const PI_MODEL = "openai-codex/gpt-6.2-sol";
 const TEST_PATH = process.env["PATH"] ?? "";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-let counter = 0;
-const nextId = () => `delegate-cmd-${++counter}`;
 
 export interface DelegateFixtureOptions {
   /** Extra lines for alpha's Project file. */
@@ -81,63 +67,25 @@ const initRepo = (dir: string) => {
 export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
   Effect.gen(function* () {
     const root = options.dirs?.root ?? (yield* tempStateDir);
-    const configDir = NodePath.join(root, "config");
     const alpha = NodePath.join(root, "alpha");
     const fresh = !NodeFS.existsSync(alpha);
-    for (const dir of [
-      alpha,
-      NodePath.join(configDir, "projects"),
-      NodePath.join(configDir, "roles"),
-    ]) {
-      NodeFS.mkdirSync(dir, { recursive: true });
-    }
     const repos = typeof options.git === "object" ? options.git.repos : undefined;
     if (fresh && options.git !== undefined && options.git !== false) {
       if (repos === undefined) initRepo(alpha);
       else for (const repo of repos) initRepo(NodePath.join(alpha, repo));
     }
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n${repos === undefined ? "" : `repos = [${repos.map((repo) => `"${repo}"`).join(", ")}]\n`}${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
-    );
-    if (options.config !== undefined) {
-      NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), options.config);
-    }
-    for (const [name, body] of Object.entries(options.roles ?? {})) {
-      NodeFS.writeFileSync(NodePath.join(configDir, "roles", `${name}.toml`), body);
-    }
-    const pi = makeFakeDriver(options.pi);
-    const claude = makeFakeDriver({ turnLedger: "hooks" });
-    const codex = makeFakeDriver();
-    const notifier = makeFakeNotifier();
-    const harnesses = makeHarnessRegistry({
-      drivers: { pi: pi.driver, claude: claude.driver, codex: codex.driver },
+    const world = yield* makeWorld({
+      root,
+      ...(options.dirs === undefined ? {} : { stateDir: options.dirs.stateDir }),
+      projects: {
+        alpha: `${repos === undefined ? "" : `repos = [${repos.map((repo) => `"${repo}"`).join(", ")}]\n`}${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
+      },
+      ...(options.config === undefined ? {} : { config: options.config }),
+      ...(options.roles === undefined ? {} : { roles: options.roles }),
+      ...(options.pi === undefined ? {} : { pi: options.pi }),
+      ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
     });
-    const daemon = yield* bootDaemon({
-      stateDir: options.dirs?.stateDir ?? (yield* tempStateDir),
-      modules: [
-        makeThreadsModule({ configDir, harnesses }),
-        makeHeadlessModule({ configDir, harnesses, hiddenTui: unusedHiddenTui }),
-        makeAttentionModule({ configDir, notify: notifier.notify }),
-        makeAdapterModule,
-        makeRequestsModule({ configDir, harnesses }),
-        makeWorkspacesModule({ configDir, ...options.workspaces }),
-      ],
-    });
-    const client = yield* connect(daemon.socketPath);
-    const result = (reply: unknown) =>
-      "error" in (reply as object) ? reply : (reply as { result: unknown }).result;
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(Effect.map(result));
-    const query = (name: string, input: unknown) =>
-      client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
+    const { pi, claude, codex, dispatch, query } = world;
 
     const regent = {
       create: (name: string, payload: Record<string, unknown> = {}) =>
@@ -145,18 +93,11 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
           Effect.map((view) => view as { id: string; name: string }),
         ),
       /** A Message from Ben. */
-      send: (threadId: string, body: string, deliveryMode?: "queue" | "steer" | "interrupt") =>
-        dispatch(
-          "message.send",
-          { body, ...(deliveryMode === undefined ? {} : { deliveryMode }) },
-          threadId,
-        ),
+      send: world.regent.send,
       /** Ben's own Delegate, from the CLI. */
       delegate: (payload: Record<string, unknown>, parentId?: string) =>
-        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
-          Effect.map((value) => value as any),
-        ),
-      archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
+        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId),
+      archive: world.regent.archive,
       show: (ref: string) => query("thread.show", { project: "alpha", ref }),
       list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),
       requests: (all = false) =>
@@ -166,72 +107,40 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       answer: (questionId: string, answer: string) =>
         Effect.gen(function* () {
           const question = yield* query("request.get", { requestId: questionId });
-          return (yield* dispatch(
+          return yield* dispatch(
             "question.answer",
             { questionId, answer },
             question.requesterId ?? undefined,
-          )) as any;
+          );
         }),
       inbox: () =>
         query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages as Array<any>)),
       /** Waits until the Thread's Workspace is no longer being created or removed. */
       settled: (threadId: string) =>
-        client.subscribe("workspace.settled", { threadId }).pipe(
+        world.subscribe("workspace.settled", { threadId }).pipe(
           Stream.runHead,
           Effect.map((first) => (first as any).value as any),
         ),
       /** Ben's `regent workspace rm`. */
       removeWorkspace: (threadId: string, force = false) =>
         dispatch("workspace.remove", { force }, threadId),
-      attention: () =>
-        query("attention.list", { all: true }).pipe(Effect.map((list) => list.items as Array<any>)),
+      attention: () => world.regent.attention(true),
     };
-
-    /** The process of a Thread, once it has one. */
-    const processOf = (driver: typeof pi, threadId: string) =>
-      Effect.gen(function* () {
-        yield* waitFor(() => driver.processes.some((p) => p.spec.threadId === threadId));
-        return driver.processes.findLast((p) => p.spec.threadId === threadId)!;
-      });
-
-    /** Wakes a Thread with a Message from Ben, so it has a process and a Lease. */
-    const wake = (driver: typeof pi, threadId: string, body = "Start.") =>
-      Effect.gen(function* () {
-        yield* regent.send(threadId, body);
-        const process = yield* processOf(driver, threadId);
-        yield* waitFor(() => process.prompts.length > 0);
-        return process;
-      });
-
-    /** The Adapter of a running process, as the channel server or pi extension makes it. */
-    const linkOf = (process: FakeProcess): Effect.Effect<AgentLink.AgentLink, never, Scope.Scope> =>
-      Effect.acquireRelease(
-        Effect.sync(() =>
-          AgentLink.make({
-            socketPath: daemon.socketPath,
-            threadId: process.spec.threadId,
-            token: process.spec.env["REGENT_TOKEN"]!,
-            harness: process.spec.env["REGENT_HARNESS"] ?? "pi",
-            session: () => process.sessionRef,
-          }),
-        ),
-        (link) => link.close,
-      );
 
     return {
       pi,
       claude,
       codex,
-      notifier,
+      notifier: world.notifier,
       regent,
       dispatch,
       query,
-      subscribe: client.subscribe,
-      socketPath: daemon.socketPath,
-      wake,
-      processOf,
-      linkOf,
-      configDir,
+      subscribe: world.subscribe,
+      socketPath: world.socketPath,
+      wake: world.wake,
+      processOf: world.processOf,
+      linkOf: world.linkOf,
+      configDir: world.configDir,
       alpha,
     };
   });
