@@ -40,7 +40,10 @@ import {
 } from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
+  type DelegatedChild,
+  delegatedChildren,
   delegatePayload,
+  parseDelegateArgs,
   RoleList,
   ThreadDelegate,
   ThreadList,
@@ -115,46 +118,65 @@ const SEND_INPUT_SCHEMA = {
 
 const EMPTY_INPUT_SCHEMA = { type: "object", properties: {} } as const;
 
+const TARGET_PROPERTIES = {
+  task: {
+    type: "string",
+    description:
+      "Everything the Child needs: it starts with only this task, not your conversation.",
+  },
+  role: {
+    type: "string",
+    description: "A Role from regent_roles. Defaults to the Project's default Role.",
+  },
+  name: {
+    type: "string",
+    description: "The Child's Thread name. Defaults to the Role's name plus a counter.",
+  },
+  isolation: {
+    type: "string",
+    enum: ["shared", "isolated"],
+    description:
+      "shared: the Child works in your Workspace. isolated: its own. Defaults to the Role's.",
+  },
+  overrides: {
+    type: "object",
+    description:
+      "Role fields to change, only those the Role lets you override (regent_roles lists them).",
+    properties: {
+      harness: { type: "string" },
+      model: { type: "string" },
+      permission_mode: { type: "string" },
+      born: { type: "string", enum: ["tui", "headless"] },
+      layout: { type: "string" },
+    },
+  },
+} as const;
+
 const DELEGATE_INPUT_SCHEMA = {
   type: "object",
   properties: {
-    task: {
-      type: "string",
-      description:
-        "Everything the Child needs: it starts with only this task, not your conversation.",
-    },
-    role: {
-      type: "string",
-      description: "A Role from regent_roles. Defaults to the Project's default Role.",
-    },
+    ...TARGET_PROPERTIES,
     name: {
       type: "string",
-      description: "The Child's Thread name. Defaults to the Role's name plus a counter.",
+      description:
+        "The Child's Thread name, for one target. Defaults to the Role's name plus a counter.",
     },
-    isolation: {
+    targets: {
+      type: "array",
+      description:
+        "Several Children at once, one per target, sent as one Batch. task, role, isolation, and overrides above are every target's defaults; a target's own value wins.",
+      items: { type: "object", properties: TARGET_PROPERTIES },
+    },
+    wake: {
       type: "string",
-      enum: ["shared", "isolated"],
-      description:
-        "shared: the Child works in your Workspace. isolated: its own. Defaults to the Role's.",
-    },
-    overrides: {
-      type: "object",
-      description:
-        "Role fields to change, only those the Role lets you override (regent_roles lists them).",
-      properties: {
-        harness: { type: "string" },
-        model: { type: "string" },
-        permission_mode: { type: "string" },
-        born: { type: "string", enum: ["tui", "headless"] },
-        layout: { type: "string" },
-      },
+      enum: ["each"],
+      description: "How a Batch's Replies Wake you. each (the default): one Wake per Reply.",
     },
     client_request_id: {
       type: "string",
-      description: "Reuse it only to retry the same Delegate; a retry never creates two Children.",
+      description: "Reuse it only to retry the same Delegate; a retry never creates a Child twice.",
     },
   },
-  required: ["task"],
 } as const;
 
 const REQUEST_INPUT_SCHEMA = {
@@ -266,7 +288,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   {
     name: DELEGATE_TOOL,
     label: "regent delegate",
-    description: `Create a Child Thread from a Role with only this task, and send it a Request. Returns at once; the Child's final message comes back as its Reply and Wakes you. ${delegateGuidance(subagentTool)}`,
+    description: `Create a Child Thread from a Role with only this task, and send it a Request; with targets, several Children at once, one per target. Returns at once; each Child's final message comes back as its Reply and Wakes you. ${delegateGuidance(subagentTool)}`,
     promptSnippet: "Hand a task to a new Child Thread; its Reply Wakes you",
     inputSchema: DELEGATE_INPUT_SCHEMA,
     readOnly: false,
@@ -577,54 +599,33 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const delegate = Effect.fn("AgentLink.delegate")(function* (
     args: Readonly<Record<string, unknown>>,
   ) {
-    const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-    const task = text(args["task"]);
-    if (task === undefined || task.trim() === "") {
-      return failed("regent_delegate needs a `task` string.");
+    const parsed = parseDelegateArgs(args, "regent_delegate");
+    if ("problem" in parsed) return failed(parsed.problem);
+    const { defaults, targets } = parsed;
+    if (targets === undefined && (defaults.task === undefined || defaults.task.trim() === "")) {
+      return failed("regent_delegate needs a `task` string, or `targets`.");
+    }
+    const wake = args["wake"];
+    if (wake !== undefined && typeof wake !== "string") {
+      return failed("regent_delegate's wake must be a string.");
     }
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
-    const raw = args["overrides"];
-    const given = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-    const unknown = Object.keys(given).filter(
-      (key) => !["harness", "model", "permission_mode", "born", "layout"].includes(key),
-    );
-    if (unknown.length > 0) {
-      return failed(
-        `regent_delegate cannot override ${unknown.join(", ")}. Overridable fields: harness, model, permission_mode, born, layout (if the Role allows them).`,
-      );
-    }
-    const clientRequestId = text(args["client_request_id"]);
+    const clientRequestId = args["client_request_id"];
     const sent = yield* call((daemon) =>
-      daemon.dispatch(
-        ThreadDelegate,
-        delegatePayload({
-          task,
-          from,
-          role: text(args["role"]),
-          name: text(args["name"]),
-          isolation: text(args["isolation"]),
-          overrides: {
-            harness: text(given["harness"]),
-            model: text(given["model"]),
-            permissionMode: text(given["permission_mode"]),
-            born: text(given["born"]),
-            layout: text(given["layout"]),
-          },
-        }),
-        {
-          commandId: `agent:${options.threadId}:delegate:${clientRequestId ?? SecureRandom.uuidV4Unsafe()}`,
-          threadId: options.threadId,
-        },
-      ),
+      daemon.dispatch(ThreadDelegate, delegatePayload({ ...defaults, targets, wake, from }), {
+        commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
+        threadId: options.threadId,
+      }),
     );
     if (!sent.ok) return failed(sent.text);
     const started = sent.value;
     // An isolated Workspace is made after the Delegate commits: wait for it, or for why it failed.
     const link = yield* connection;
-    if (started.workspace.state === "creating" && link.state !== "connected") {
-      return failed(unavailable(link));
-    }
+    const creating = delegatedChildren(started).some(
+      (child) => child.workspace.state === "creating",
+    );
+    if (creating && link.state !== "connected") return failed(unavailable(link));
     const finished = yield* (
       link.state === "connected"
         ? finishDelegate(link.daemon.subscribe, started)
@@ -634,23 +635,41 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       const error = finished.failure;
       if (error._tag === "ConnectionLost") yield* drop;
       return failed(
-        error._tag === "WorkspaceFailed"
-          ? `regent_delegate failed, and no Child was created: ${error.reason}`
-          : `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`,
+        error._tag !== "WorkspaceFailed"
+          ? `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`
+          : "children" in started
+            ? `regent_delegate's Batch ${started.batchId} started, but not whole. ${error.reason} The other targets' Children are working; regent_request lists your open Requests.`
+            : `regent_delegate failed, and no Child was created: ${error.reason}`,
       );
     }
     const result = finished.success;
-    const child = result.thread;
+    const describeChild = (child: DelegatedChild, indent: string) => {
+      const thread = child.thread;
+      return [
+        `thread: ${thread.name}`,
+        `request_id: ${child.requestId}`,
+        `role: ${thread.role ?? "none"} (${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
+        `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,
+        ...(child.workspace.note === undefined ? [] : [`workspace_note: ${child.workspace.note}`]),
+      ].map((line, index) => (index === 0 ? line : `${indent}${line}`));
+    };
+    if (!("children" in result)) {
+      return ok(
+        [`status: ${result.status}`, ...describeChild(result, ""), `next: ${result.next}`].join(
+          "\n",
+        ),
+      );
+    }
     return ok(
       [
         `status: ${result.status}`,
-        `thread: ${child.name}`,
-        `request_id: ${result.requestId}`,
-        `role: ${child.role ?? "none"} (${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : `, stepped down from ${child.steppedDownFrom}, which is broader than yours`})`,
-        `workspace: ${result.workspace.path} (${result.workspace.isolation}${result.workspace.branch === null ? "" : `, branch ${result.workspace.branch}`})`,
-        ...(result.workspace.note === undefined
-          ? []
-          : [`workspace_note: ${result.workspace.note}`]),
+        `batch_id: ${result.batchId}`,
+        `wake: ${result.wake}`,
+        "children:",
+        ...result.children.flatMap((child) => {
+          const [first, ...rest] = describeChild(child, "  ");
+          return [`- ${first}`, ...rest];
+        }),
         `next: ${result.next}`,
       ].join("\n"),
     );

@@ -82,6 +82,7 @@ import {
   stalledRequests,
   REQUEST_DELIVER,
   REQUEST_ENDED,
+  BATCH_OPENED,
   REQUEST_OPENED,
   REQUEST_SEND_EFFECT,
   type RequestKind,
@@ -509,6 +510,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             requester: threadId,
             responder,
             task: text,
+            batch_id: null,
             state: "open",
             outcome: null,
             ended_by: null,
@@ -619,6 +621,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ),
     },
     projectors: {
+      [BATCH_OPENED]: (event) => {
+        const p = event.payload as { batchId: string; requester: string; wake: string };
+        return sql`
+          INSERT INTO batches (batch_id, requester, wake_policy, created_at)
+          VALUES (${p.batchId}, ${p.requester}, ${p.wake}, ${event.occurredAt})
+        `.pipe(Effect.asVoid);
+      },
       [REQUEST_OPENED]: (event) => {
         const p = event.payload as {
           requestId: string;
@@ -626,11 +635,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           requester: string;
           responder: string;
           task: string;
+          batchId?: string;
         };
         return sql`
-          INSERT INTO requests (request_id, kind, requester, responder, task, state, created_at)
+          INSERT INTO requests (
+            request_id, kind, requester, responder, task, state, batch_id, created_at
+          )
           VALUES (${p.requestId}, ${p.kind}, ${p.requester}, ${p.responder}, ${p.task}, 'open',
-            ${event.occurredAt})
+            ${p.batchId ?? null}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       },
       [REQUEST_ENDED]: (event) => {

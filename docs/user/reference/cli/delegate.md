@@ -2,26 +2,28 @@
 
 # regent delegate
 
-Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.
+Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.
 
 ```sh
-regent delegate [flags] <task>
+regent delegate [flags] [<task...>]
 ```
 
 ## Arguments
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `task` | `string` | The task. The Child starts with only this, as a Request. |
+| `task...` | `string, optional` | The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
+| `--wake` | `each \| all` | How a Batch's Replies reach you or the Parent: each, one at a time as they come. Defaults to each. Only each is available yet. |
 | `--role` | `string` | The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general. |
 | `--parent` | `string` | A Thread to be the Child's Parent: it gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox. |
-| `--name` | `string` | The Child's name. Defaults to the Role name plus a counter. |
+| `--name` | `string` | The Child's name, with one target only. Defaults to the Role name plus a counter. |
 | `--isolation` | `shared \| isolated` | shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's. |
 | `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's, else the Project's. |
 | `--model` | `string` | Model. Defaults to the Role's, else the Creator's, else the Project's. |

@@ -21,6 +21,7 @@ import { processStart } from "../src/headless/processIdentity.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { ThreadStop } from "../src/requests/operations.ts";
 import type { ThreadDelegate } from "../src/threads/operations.ts";
+import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
@@ -184,7 +185,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
       /** Ben's own Delegate (#48), under `parentId` when given. */
       delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "cwd">, parentId?: string) =>
-        dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId),
+        dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId).pipe(Effect.map(single)),
       query,
       peek: world.regent.peek,
       archive: world.regent.archive,
