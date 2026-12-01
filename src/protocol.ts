@@ -8,6 +8,11 @@
  * first gets any number of event frames with its `id`, and a result frame only if its stream
  * ends or fails.
  *
+ * The handshake frames (`hello`, `welcome`, and the error that answers `hello`) are the one
+ * part every version must read, because a client meets Daemons of other versions there. They
+ * only ever gain optional fields. A Daemon reports its versions and `activity` in both answers,
+ * so a newer CLI can tell whether restarting an older Daemon would cut off work.
+ *
  * "Call" and "result" name the transport on purpose: Request and Reply are domain terms
  * (Messages between Threads, see GLOSSARY.md).
  */
@@ -29,11 +34,24 @@ export const Hello = Schema.Struct({
 });
 export type Hello = typeof Hello.Type;
 
+/**
+ * What stopping the Daemon now would cut off: Threads with a Headless turn in progress (a turn
+ * open, or a delivery not yet taken by the Harness), and Leases held by a handoff (`birth`, or a
+ * TUI still `attached`).
+ */
+export const DaemonActivity = Schema.Struct({
+  turns: Schema.Number,
+  handoffs: Schema.Number,
+});
+export type DaemonActivity = typeof DaemonActivity.Type;
+
+/** Optional, because Daemons from before #25 do not send it. */
 export const Welcome = Schema.Struct({
   type: Schema.Literal("welcome"),
   protocol: Schema.Number,
   build: Schema.String,
   pid: Schema.Number,
+  activity: Schema.optionalKey(DaemonActivity),
 });
 export type Welcome = typeof Welcome.Type;
 
@@ -120,11 +138,17 @@ export const ResultFrame = Schema.Union([
 ]);
 export type ResultFrame = typeof ResultFrame.Type;
 
+/** The error that answers `hello`. The Daemon's fields are optional: Daemons from before #25 omit them. */
+const HelloError = Schema.Struct({
+  type: Schema.Literal("error"),
+  error: ProtocolError,
+  protocol: Schema.optionalKey(Schema.Number),
+  build: Schema.optionalKey(Schema.String),
+  activity: Schema.optionalKey(DaemonActivity),
+});
+
 /** The first frame the Daemon writes: `welcome`, or an error that ends the connection. */
-export const HelloResult = Schema.Union([
-  Welcome,
-  Schema.Struct({ type: Schema.Literal("error"), error: ProtocolError }),
-]);
+export const HelloResult = Schema.Union([Welcome, HelloError]);
 export type HelloResult = typeof HelloResult.Type;
 
 export const StatusResult = Schema.Struct({
@@ -147,6 +171,33 @@ export const protocolMismatchMessage = (daemon: number, client: number): string 
   (daemon < client
     ? "Run `regent daemon stop`, then retry so a current Daemon starts."
     : "Update this client to the regent version the Daemon runs, or stop the Daemon with a matching `regent daemon stop`.");
+
+/** A protocol and build version pair, as a Daemon or client runs it. */
+export interface Versions {
+  readonly protocol: number;
+  readonly build: string;
+}
+
+export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BUILD_VERSION };
+
+/**
+ * Orders two `major.minor.patch` builds: negative when `a` is older. Prerelease and build
+ * suffixes are ignored. Builds that do not parse are unordered and compare as 0, so the CLI
+ * never restarts a Daemon it cannot prove older.
+ */
+export const compareBuilds = (a: string, b: string): number => {
+  const parse = (build: string) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(build);
+    return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+  };
+  const left = parse(a);
+  const right = parse(b);
+  if (left === undefined || right === undefined) return 0;
+  for (let index = 0; index < 3; index++) {
+    if (left[index] !== right[index]) return left[index]! - right[index]!;
+  }
+  return 0;
+};
 
 /** Splits a byte stream into LF-terminated lines. Splits on LF only, as t3code's pi RPC framing does. */
 export const makeLineSplitter = (onLine: (line: string) => void) => {

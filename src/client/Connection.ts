@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import {
   BUILD_VERSION,
   type ClientKind,
+  DaemonActivity,
   HelloResult,
   makeLineSplitter,
   PROTOCOL_VERSION,
@@ -41,6 +42,14 @@ export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()(
   "HandshakeRejected",
   {
     error: ProtocolError,
+    /** The Daemon's own report, from Daemons that send one (#25 on). */
+    daemon: Schema.optionalKey(
+      Schema.Struct({
+        protocol: Schema.Number,
+        build: Schema.String,
+        activity: Schema.optionalKey(DaemonActivity),
+      }),
+    ),
   },
 ) {
   override get message(): string {
@@ -145,9 +154,23 @@ export const connect: (
         } else if (frame.value.type === "welcome") {
           Deferred.doneUnsafe(welcome, Effect.succeed(frame.value));
         } else {
+          const { error, protocol, build, activity } = frame.value;
           Deferred.doneUnsafe(
             welcome,
-            Effect.fail(new HandshakeRejected({ error: frame.value.error })),
+            Effect.fail(
+              new HandshakeRejected({
+                error,
+                ...(protocol === undefined || build === undefined
+                  ? {}
+                  : {
+                      daemon: {
+                        protocol,
+                        build,
+                        ...(activity === undefined ? {} : { activity }),
+                      },
+                    }),
+              }),
+            ),
           );
         }
         return;

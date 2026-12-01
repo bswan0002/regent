@@ -13,12 +13,18 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { coreModule } from "../engine/coreModule.ts";
 import * as Engine from "../engine/Engine.ts";
 import { DaemonEngine, DaemonModules, DaemonSocketPath } from "../engine/Module.ts";
 import * as Worker from "../engine/Worker.ts";
 import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
-import { BUILD_VERSION, PROTOCOL_VERSION, type StatusResult } from "../protocol.ts";
+import {
+  currentVersions,
+  type DaemonActivity,
+  type StatusResult,
+  type Versions,
+} from "../protocol.ts";
 import * as Database from "./Database.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
@@ -27,6 +33,8 @@ import * as SocketServer from "./SocketServer.ts";
 
 export interface DaemonConfig {
   readonly stateDir: string;
+  /** Overrides for tests that play an older or newer Daemon. */
+  readonly versions?: Versions;
 }
 
 export interface RunningDaemon {
@@ -51,6 +59,7 @@ export const start: (
   "Daemon.start",
 )(function* (config) {
   const paths = statePaths(config.stateDir);
+  const versions = config.versions ?? currentVersions;
   yield* checkSocketPath(paths.socket);
   NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
   yield* OwnershipLock.acquire(paths.lock);
@@ -104,13 +113,33 @@ export const start: (
     Effect.map((rows) => ({
       type: "status" as const,
       pid: process.pid,
-      protocol: PROTOCOL_VERSION,
-      build: BUILD_VERSION,
+      protocol: versions.protocol,
+      build: versions.build,
       threads: Number(rows[0]?.count ?? 0),
     })),
   );
+  const activity: Effect.Effect<DaemonActivity, SqlError> = sql<{
+    readonly turns: number;
+    readonly handoffs: number;
+  }>`
+      SELECT
+        (SELECT COUNT(*) FROM (
+          SELECT thread_id FROM turns WHERE status = 'open'
+          UNION
+          SELECT thread_id FROM deliveries WHERE status IN ('scheduled', 'sent')
+        )) AS turns,
+        (SELECT COUNT(*) FROM leases WHERE holder_kind IN ('birth', 'attached')) AS handoffs
+    `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => ({
+      turns: Number(rows[0]?.turns ?? 0),
+      handoffs: Number(rows[0]?.handoffs ?? 0),
+    })),
+  );
   yield* SocketServer.listen(paths.socket, {
+    versions,
     engine,
+    activity,
     status,
     requestStop: Deferred.succeed(stop, undefined).pipe(Effect.asVoid),
   });
@@ -121,8 +150,8 @@ export const start: (
     Effect.sync(() =>
       RuntimeRecord.write(paths.runtime, {
         pid: process.pid,
-        build: BUILD_VERSION,
-        protocol: PROTOCOL_VERSION,
+        build: versions.build,
+        protocol: versions.protocol,
         startedAt,
       }),
     ),

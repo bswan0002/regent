@@ -14,6 +14,16 @@
  * left alone it would take the lock once the winner stops and run as an orphan, so the CLI
  * kills a Daemon it started but did not connect to. The socket listens only once recovery
  * is done, so the first successful handshake means the Daemon is ready.
+ *
+ * A CLI from a newer build than the Daemon restarts it (#25), unless that would cut off work:
+ * the handshake reports the Daemon's versions and activity, so the check works across protocol
+ * versions. The restart is `regent daemon stop`'s path, then the normal start. Messages and turn
+ * records are durable in the database, and the Daemon runs recovery on start.
+ * Deviation from t3code, whose `t3 up` restarts a stale service after asking and warns that
+ * running agent turns will stop (`apps/server/src/cli/up.ts:297-330`): regent restarts without
+ * asking, so it refuses instead while a turn or handoff is in progress.
+ * A small window remains between the handshake's report and the stop, in which a Message can
+ * Wake the Thread; that turn is cut off, and its Messages stay in the database.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The Daemon must outlive this CLI, and Effect's ChildProcess kills a child when its Scope closes.
 import * as NodeChildProcess from "node:child_process";
@@ -22,12 +32,15 @@ import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import { ALREADY_RUNNING_EXIT_CODE } from "../daemon/OwnershipLock.ts";
 import { scrubbedEnv } from "../env.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
+import { compareBuilds, currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
 import * as Connection from "./Connection.ts";
+import { stopDaemon } from "./stopDaemon.ts";
 
 const DAEMON_ENTRY = NodePath.resolve(import.meta.dirname, "../daemon/main.ts");
 
@@ -47,6 +60,57 @@ export class DaemonStartFailed extends Schema.TaggedError<DaemonStartFailed>()(
   }
 }
 
+/** A Daemon older than this CLI that is busy, or cannot say whether it is, so it stays up. */
+export class DaemonRestartBlocked extends Schema.TaggedError<DaemonRestartBlocked>()(
+  "DaemonRestartBlocked",
+  {
+    daemonProtocol: Schema.Number,
+    daemonBuild: Schema.String,
+    clientProtocol: Schema.Number,
+    clientBuild: Schema.String,
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${this.daemonBuild}) than this CLI (protocol ${this.clientProtocol}, build ${this.clientBuild}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn or handoff is in progress, then retry.`;
+  }
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** Why the Daemon cannot restart now, or undefined if it can. */
+export const restartBlocker = (activity: DaemonActivity | undefined): string | undefined => {
+  if (activity === undefined) {
+    return "it does not report whether a turn is in progress";
+  }
+  const reasons = [
+    ...(activity.turns > 0
+      ? [
+          `${plural(activity.turns, "Thread has a Headless turn", "Threads have Headless turns")} in progress`,
+        ]
+      : []),
+    ...(activity.handoffs > 0
+      ? [`${plural(activity.handoffs, "handoff is", "handoffs are")} under way`]
+      : []),
+  ];
+  return reasons.length === 0 ? undefined : reasons.join(" and ");
+};
+
+/** How a CLI starts and stops the Daemon. Tests swap it for an in-process Daemon. */
+export interface DaemonLauncher {
+  readonly spawn: (paths: StatePaths) => Effect.Effect<Spawned>;
+  readonly stop: (
+    paths: StatePaths,
+    options: Connection.ConnectOptions,
+  ) => Effect.Effect<unknown, Effect.Error<ReturnType<typeof stopDaemon>>>;
+}
+
+/** A started Daemon process: `code` is set once it exits, and stays undefined while it runs. */
+export interface Spawned {
+  readonly pid: number | undefined;
+  readonly code: number | null | undefined;
+}
+
 const logTail = (logPath: string) => {
   try {
     return NodeFS.readFileSync(logPath, "utf8").trim().split("\n").slice(-5).join("\n");
@@ -56,7 +120,7 @@ const logTail = (logPath: string) => {
 };
 
 const spawnDaemon = (paths: StatePaths) =>
-  Effect.sync(() => {
+  Effect.sync((): Spawned => {
     NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     const log = NodeFS.openSync(paths.log, "a", 0o600);
     try {
@@ -79,9 +143,12 @@ const spawnDaemon = (paths: StatePaths) =>
     }
   });
 
-export const connectOrStart = (
+const processLauncher: DaemonLauncher = { spawn: spawnDaemon, stop: stopDaemon };
+
+const connectOrSpawn = (
   paths: StatePaths,
   options: Connection.ConnectOptions,
+  launcher: DaemonLauncher,
 ): Effect.Effect<
   Connection.Connection,
   DaemonStartFailed | SocketPathTooLong | Connection.HandshakeRejected | Connection.ConnectionLost,
@@ -90,7 +157,7 @@ export const connectOrStart = (
   Connection.connect(paths.socket, options).pipe(
     Effect.catchTags({
       DaemonUnreachable: Effect.fn("ensureDaemon.startAndConnect")(function* () {
-        const spawned = yield* spawnDaemon(paths);
+        const spawned = yield* launcher.spawn(paths);
         const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(READY_TIMEOUT);
         while (true) {
           const attempt = yield* Effect.result(Connection.connect(paths.socket, options));
@@ -130,3 +197,93 @@ export const connectOrStart = (
       }),
     }),
   );
+
+type Attempt = Effect.Effect<
+  Connection.Connection,
+  DaemonStartFailed | SocketPathTooLong | Connection.HandshakeRejected | Connection.ConnectionLost,
+  Scope.Scope
+>;
+
+/** The older Daemon a connection attempt met, with its activity, or undefined if it is current. */
+const staleDaemon = (
+  attempt: Effect.Success<Attempt> | Effect.Error<Attempt>,
+  client: Versions,
+): { readonly daemon: Versions; readonly activity: DaemonActivity | undefined } | undefined => {
+  if (!("_tag" in attempt)) {
+    const { welcome } = attempt;
+    return compareBuilds(welcome.build, client.build) < 0
+      ? { daemon: welcome, activity: welcome.activity }
+      : undefined;
+  }
+  if (
+    attempt._tag !== "HandshakeRejected" ||
+    attempt.error.code !== "protocol_mismatch" ||
+    attempt.daemon === undefined ||
+    attempt.daemon.protocol >= client.protocol
+  ) {
+    return undefined;
+  }
+  return { daemon: attempt.daemon, activity: attempt.daemon.activity };
+};
+
+/**
+ * Connects to the Daemon, starting it if none is listening, and restarting it first if it is
+ * older than this CLI and idle.
+ */
+export const connectOrStart: (
+  paths: StatePaths,
+  options: Connection.ConnectOptions,
+  launcher?: DaemonLauncher,
+) => Effect.Effect<
+  Connection.Connection,
+  | DaemonStartFailed
+  | DaemonRestartBlocked
+  | SocketPathTooLong
+  | Connection.HandshakeRejected
+  | Connection.ConnectionLost,
+  Scope.Scope
+> = Effect.fn("ensureDaemon.connectOrStart")(function* (
+  paths,
+  options,
+  launcher = processLauncher,
+) {
+  const client: Versions = {
+    protocol: options.protocol ?? currentVersions.protocol,
+    build: options.build ?? currentVersions.build,
+  };
+  // Its own scope, so a connection to a Daemon about to restart closes first.
+  const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+  const first = yield* Effect.result(
+    connectOrSpawn(paths, options, launcher).pipe(Scope.provide(scope)),
+  );
+  const stale = staleDaemon(first._tag === "Success" ? first.success : first.failure, client);
+  if (stale === undefined) {
+    return yield* first._tag === "Success"
+      ? Effect.succeed(first.success)
+      : Effect.fail(first.failure);
+  }
+  yield* Scope.close(scope, Exit.void);
+  const blocker = restartBlocker(stale.activity);
+  if (blocker !== undefined) {
+    return yield* new DaemonRestartBlocked({
+      daemonProtocol: stale.daemon.protocol,
+      daemonBuild: stale.daemon.build,
+      clientProtocol: client.protocol,
+      clientBuild: client.build,
+      reason: blocker,
+    });
+  }
+  yield* launcher.stop(paths, options).pipe(
+    Effect.mapError(
+      (error) =>
+        new DaemonRestartBlocked({
+          daemonProtocol: stale.daemon.protocol,
+          daemonBuild: stale.daemon.build,
+          clientProtocol: client.protocol,
+          clientBuild: client.build,
+          reason: `stopping it failed: ${error.message}`,
+        }),
+    ),
+  );
+  return yield* connectOrSpawn(paths, options, launcher);
+});
