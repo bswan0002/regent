@@ -82,6 +82,7 @@ import type { HeadlessDrivers } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
 import * as ReadModel from "./readModel.ts";
+import type { DeliveryKind } from "./readModel.ts";
 import * as Supervisor from "./Supervisor.ts";
 
 export const MESSAGE_SEND = "message.send";
@@ -136,6 +137,8 @@ export type MessageOutcome = SendOutcome | "steered" | "interrupted";
 export interface SendResult {
   readonly messageId: string;
   readonly outcome: SendOutcome;
+  /** Why the requested Delivery mode fell back to `queue`, when it did (story 73 of #1). */
+  readonly fallback?: string;
 }
 
 export interface FailedMessage {
@@ -373,7 +376,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const scheduleDelivery = (
     commandId: string,
     waiting: ReadonlyArray<string>,
-    kind: "prompt" | "steer" = "prompt",
+    kind: DeliveryKind = "prompt",
   ): { readonly events: Array<NewEvent>; readonly effects: Array<NewEffect> } => {
     if (waiting.length === 0) return { events: [], effects: [] };
     const deliveryId = `delivery:${commandId}`;
@@ -401,26 +404,43 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
    * - `interrupt` leaves the Message in the Inbox and stops the turn; the turn's end delivers
    *   the whole Inbox in arrival order, so it keeps its slot.
    */
+  interface RoutedSend {
+    readonly outcome: SendOutcome;
+    readonly events: ReadonlyArray<NewEvent>;
+    readonly effects: ReadonlyArray<NewEffect>;
+    readonly fallback?: string;
+  }
+
   const routeSend = Effect.fn("HeadlessModule.routeSend")(function* (input: {
     readonly commandId: string;
     readonly threadId: string;
     readonly messageId: string;
     readonly sender: string;
     readonly deliveryMode: DeliveryMode;
-  }) {
+  }): Effect.fn.Return<RoutedSend, SqlError> {
     const { commandId, threadId, messageId, sender, deliveryMode } = input;
-    const queued = { outcome: "queued" as SendOutcome, events: [], effects: [] };
+    const queued = (fallback?: string): RoutedSend => ({
+      outcome: "queued",
+      events: [],
+      effects: [],
+      ...(fallback === undefined ? {} : { fallback }),
+    });
     const open = yield* readModel.openTurn(threadId);
     const unfinished = yield* readModel.unfinishedDeliveries(threadId);
     if (open === undefined && unfinished.length === 0) {
       const delivery = scheduleDelivery(commandId, [...(yield* pendingIds(threadId)), messageId]);
-      return { outcome: "woke" as SendOutcome, ...delivery };
+      return { outcome: "woke", ...delivery } satisfies RoutedSend;
     }
-    if (deliveryMode === "queue" || open === undefined) return queued;
-    if ((yield* readModel.lease(threadId))?.holder_kind !== "headless") return queued;
+    if (deliveryMode === "queue") return queued();
+    if (open === undefined) {
+      return queued(`no turn is running yet to ${deliveryMode}, so it waits for the next one`);
+    }
+    if ((yield* readModel.lease(threadId))?.holder_kind !== "headless") {
+      return queued(`the Thread is not running Headless, so regent cannot ${deliveryMode} it`);
+    }
     if (deliveryMode === "interrupt") {
       return {
-        outcome: "interrupt-requested" as SendOutcome,
+        outcome: "interrupt-requested",
         events: [],
         effects: [
           {
@@ -429,15 +449,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload: { messageId },
           },
         ],
-      };
+      } satisfies RoutedSend;
     }
     for (const delivery of unfinished) {
-      if (delivery.kind === "steer") continue;
-      const inFlight = yield* messagesOf(delivery.delivery_id);
-      if (
-        inFlight.some((message) => message.sender === sender && message.status === "delivering")
-      ) {
-        return queued;
+      const inFlight = yield* deliveringOf(delivery.delivery_id);
+      // An unread steer is ahead in the Harness's steering queue, so a later steer cannot pass
+      // it. A late one now waits behind the turn like any prompt, so it could.
+      const unreadSteer =
+        delivery.kind === "steer" &&
+        inFlight.every((message) => message.outcome === "steer-requested");
+      if (!unreadSteer && inFlight.some((message) => message.sender === sender)) {
+        return queued(
+          `an earlier Message from ${sender} is queued behind the turn and would be overtaken`,
+        );
       }
     }
     const earlier = (yield* readModel.inbox(threadId)).filter(
@@ -449,10 +473,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       "steer",
     );
     return {
-      outcome: "steer-requested" as SendOutcome,
+      outcome: "steer-requested",
       events: [...outcomeChange(earlier, "steer-requested"), ...delivery.events],
       effects: delivery.effects,
-    };
+    } satisfies RoutedSend;
   });
 
   /** Records a later outcome on Messages, when it changes any of them. */
@@ -504,6 +528,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         SELECT * FROM messages WHERE delivery_id = ${deliveryId} ORDER BY rowid
       `;
 
+  const isUnfinished = (delivery: ReadModel.DeliveryRow | undefined) =>
+    delivery?.status === "scheduled" || delivery?.status === "sent";
+
+  /** A delivery's Messages still on their way: not yet delivered, failed, or put back. */
+  const deliveringOf = (deliveryId: string) =>
+    messagesOf(deliveryId).pipe(
+      Effect.map((messages) => messages.filter((message) => message.status === "delivering")),
+    );
+
   const deliveryById = (deliveryId: string) =>
     sql<ReadModel.DeliveryRow>`SELECT * FROM deliveries WHERE delivery_id = ${deliveryId}`.pipe(
       Effect.map((rows) => rows[0]),
@@ -540,9 +573,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     prompt: string,
   ) {
     for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
-      const messages = (yield* messagesOf(delivery.delivery_id)).filter(
-        (message) => message.status === "delivering",
-      );
+      const messages = yield* deliveringOf(delivery.delivery_id);
       if (messages.length === 0) continue;
       if (prompt.includes(formatPrompt(messages).trim())) return delivery.delivery_id;
     }
@@ -721,9 +752,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
       if (!claimed.has(delivery.delivery_id)) continue;
       closing++;
-      const messageIds = (yield* messagesOf(delivery.delivery_id))
-        .filter((message) => message.status === "delivering")
-        .map((message) => message.message_id);
+      const messageIds = (yield* deliveringOf(delivery.delivery_id)).map(
+        (message) => message.message_id,
+      );
       events.push({
         type: DELIVERY_SENT_EVENT,
         payload: { deliveryId: delivery.delivery_id, messageIds, done: true },
@@ -802,7 +833,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
    * steered into it. Idempotent: a delivery already handled by an earlier run, or cancelled,
    * is never prompted twice.
    */
-  const deliveryEffect = (kind: "prompt" | "steer") =>
+  const deliveryEffect = (kind: DeliveryKind) =>
     effect(DeliverEffectPayload, {
       processBound: true,
       execute: Effect.fn("HeadlessModule.executeDelivery")(function* ({
@@ -813,9 +844,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         if (threadId === undefined) return;
         const delivery = yield* deliveryById(payload.deliveryId);
         if (delivery === undefined || delivery.status !== "scheduled") return;
-        const messages = (yield* messagesOf(payload.deliveryId)).filter(
-          (message) => message.status === "delivering",
-        );
+        const messages = yield* deliveringOf(payload.deliveryId);
         if (messages.length === 0) return;
         const prompt = formatPrompt(messages);
         const sent = yield* Effect.result(
@@ -830,7 +859,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload: {
               deliveryId: payload.deliveryId,
               disposition: sent.success.disposition,
-              ...("late" in sent.success && sent.success.late ? { late: true } : {}),
+              ...(sent.success.late ? { late: true } : {}),
             },
           };
         }
@@ -887,16 +916,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ...routed.events,
             ],
             effects: routed.effects,
-            result: { messageId, outcome: routed.outcome } satisfies SendResult,
+            result: {
+              messageId,
+              outcome: routed.outcome,
+              ...(routed.fallback === undefined ? {} : { fallback: routed.fallback }),
+            } satisfies SendResult,
           };
         }),
       ),
       [DELIVERY_CONFIRM]: command(DeliverySentPayload, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
-          const delivering = (yield* messagesOf(payload.deliveryId)).filter(
-            (message) => message.status === "delivering",
-          );
+          const delivering = yield* deliveringOf(payload.deliveryId);
           const messageIds = delivering.map((message) => message.message_id);
           const events: Array<NewEvent> =
             payload.late === true && delivery?.status === "scheduled"
@@ -926,9 +957,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           if (delivery === undefined || delivery.status !== "scheduled") return {};
-          const messageIds = (yield* messagesOf(payload.deliveryId))
-            .filter((message) => message.status === "delivering")
-            .map((message) => message.message_id);
+          const messageIds = (yield* deliveringOf(payload.deliveryId)).map(
+            (message) => message.message_id,
+          );
           const failed: NewEvent = {
             type: DELIVERY_FAILED_EVENT,
             payload: { deliveryId: payload.deliveryId, messageIds, error: payload.error },
@@ -945,10 +976,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [Supervisor.STEER_READ]: command(DeliverEffectPayload, ({ payload }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
-          if (delivery?.status !== "sent" && delivery?.status !== "scheduled") return {};
-          const delivering = (yield* messagesOf(payload.deliveryId)).filter(
-            (message) => message.status === "delivering",
-          );
+          if (!isUnfinished(delivery)) return {};
+          const delivering = yield* deliveringOf(payload.deliveryId);
           return {
             events: [
               ...outcomeChange(delivering, "steered"),
@@ -970,9 +999,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           if (delivery?.status !== "sent") return {};
-          const delivering = (yield* messagesOf(payload.deliveryId)).filter(
-            (message) => message.status === "delivering",
-          );
+          const delivering = yield* deliveringOf(payload.deliveryId);
           return { events: steerRequeued(delivering) };
         }),
       ),
@@ -983,10 +1010,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ({ commandId, threadId, payload }) =>
           Effect.gen(function* () {
             const delivery = yield* deliveryById(payload.deliveryId);
-            if (delivery?.status !== "sent" && delivery?.status !== "scheduled") return {};
-            const delivering = (yield* messagesOf(payload.deliveryId)).filter(
-              (message) => message.status === "delivering",
-            );
+            if (!isUnfinished(delivery)) return {};
+            const delivering = yield* deliveringOf(payload.deliveryId);
             const events: Array<NewEvent> = [
               {
                 type: DELIVERY_CANCELLED,
@@ -1096,9 +1121,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // with a crash-loop cap, is crash recovery's (#13).
           for (const delivery of unfinished) {
             if (delivery.status !== "sent") continue;
-            const requeue = (yield* messagesOf(delivery.delivery_id)).filter(
-              (message) => message.status === "delivering",
-            );
+            const requeue = yield* deliveringOf(delivery.delivery_id);
             events.push(
               {
                 type: DELIVERY_CANCELLED,
@@ -1158,9 +1181,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // folded into this turn instead of starting its own.
           for (const delivery of unfinished) {
             if (delivery.status !== "sent") continue;
-            const messageIds = (yield* messagesOf(delivery.delivery_id))
-              .filter((message) => message.status === "delivering")
-              .map((message) => message.message_id);
+            const messageIds = (yield* deliveringOf(delivery.delivery_id)).map(
+              (message) => message.message_id,
+            );
             events.push({
               type: DELIVERY_SENT_EVENT,
               payload: { deliveryId: delivery.delivery_id, messageIds, done: true },
@@ -1197,9 +1220,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
             const requeue =
               delivery.status === "scheduled"
-                ? (yield* messagesOf(delivery.delivery_id))
-                    .filter((message) => message.status === "delivering")
-                    .map((message) => message.message_id)
+                ? (yield* deliveringOf(delivery.delivery_id)).map((message) => message.message_id)
                 : [];
             events.push({
               type: DELIVERY_CANCELLED,
@@ -1232,7 +1253,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         const p = event.payload as {
           deliveryId: string;
           messageIds: Array<string>;
-          kind?: "prompt" | "steer";
+          kind?: DeliveryKind;
         };
         yield* sql`
               INSERT INTO deliveries (delivery_id, thread_id, status, kind, created_at, updated_at)

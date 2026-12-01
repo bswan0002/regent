@@ -176,6 +176,27 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       if (stopReason === "error") failed = true;
     };
 
+    /**
+     * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
+     * (`steer`). Registered before the request: pi can echo a steer before its reply is read.
+     */
+    const offer = (text: string, streamingBehavior: "followUp" | "steer") => {
+      const ref = SecureRandom.uuidV4Unsafe();
+      const pending = streamingBehavior === "steer" ? pendingSteers : pendingPrompts;
+      pending.set(ref, text);
+      return connection.request({ type: "prompt", message: text, streamingBehavior }).pipe(
+        Effect.map((data) => {
+          const accepted = disposition(data);
+          if (accepted !== "queued") pending.delete(ref);
+          return { disposition: accepted, ref };
+        }),
+        Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
+        Effect.mapError(
+          toDriverError(streamingBehavior === "steer" ? "steer" : "deliver a prompt"),
+        ),
+      );
+    };
+
     const handle: (record: PiRpcRecord) => Effect.Effect<void> = Effect.fn("PiDriver.handle")(
       function* (record) {
         switch (record["type"]) {
@@ -281,26 +302,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       get sessionRef() {
         return sessionRef!;
       },
-      prompt: (text) =>
-        connection.request({ type: "prompt", message: text, streamingBehavior: "followUp" }).pipe(
-          Effect.map((data) => {
-            const ref = SecureRandom.uuidV4Unsafe();
-            const accepted = disposition(data);
-            if (accepted === "queued") pendingPrompts.set(ref, text);
-            return { disposition: accepted, ref };
-          }),
-          Effect.mapError(toDriverError("deliver a prompt")),
-        ),
-      steer: (text) =>
-        connection.request({ type: "prompt", message: text, streamingBehavior: "steer" }).pipe(
-          Effect.map((data) => {
-            const ref = SecureRandom.uuidV4Unsafe();
-            const accepted = disposition(data);
-            if (accepted === "queued") pendingSteers.set(ref, text);
-            return { disposition: accepted, ref };
-          }),
-          Effect.mapError(toDriverError("steer")),
-        ),
+      prompt: (text) => offer(text, "followUp"),
+      steer: (text) => offer(text, "steer"),
       interrupt: Effect.gen(function* () {
         abortRequested = true;
         // pi before 0.84.4 rejects clear_queue; then the abort alone still stops the turn.

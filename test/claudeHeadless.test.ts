@@ -536,6 +536,28 @@ describe("Delivery modes for a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("queues a steer sent after the turn's result, behind the sender's late steer", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* fixture.regent.send(thread.id, "Late one.", "steer");
+      yield* waitFor(() => process.steers.length === 1);
+      // The turn ends before Claude reads the steer: it now waits behind the turn as a prompt.
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => messageOf(detail, "Late one.")?.outcome === "queued",
+      );
+      expect(yield* fixture.regent.send(thread.id, "Next one.", "steer")).toMatchObject({
+        outcome: "queued",
+        fallback: expect.any(String),
+      });
+      yield* settle;
+      expect(process.steers).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("interrupts the running turn and delivers the Message as the next prompt", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;

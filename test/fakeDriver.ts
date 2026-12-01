@@ -27,6 +27,8 @@ export interface FakeProcess {
   interrupts: number;
   /** Acknowledges the interrupt waiting under `holdInterrupts`. */
   readonly ackInterrupt: Effect.Effect<void>;
+  /** Lets the steer waiting under `echoSteersEarly` return. */
+  readonly releaseSteer: Effect.Effect<void>;
   /** The Harness read a steer into the running turn. */
   readonly readSteer: (ref: string) => Effect.Effect<void>;
   /** The Harness dropped a prompt or steer unread. */
@@ -60,6 +62,11 @@ export interface FakeDriverOptions {
   readonly holdStops?: boolean;
   /** When set, `interrupt` waits for `ackInterrupt`, as a Harness that is slow to answer. */
   readonly holdInterrupts?: boolean;
+  /**
+   * When set, the Harness reads each steer before `steer` returns, which then waits for
+   * `releaseSteer`: the echo wins the race with the steer's own reply.
+   */
+  readonly echoSteersEarly?: boolean;
 }
 
 export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
@@ -80,6 +87,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         const events = yield* Queue.unbounded<DriverEvent, Cause.Done>();
         const exitDeferred = yield* Deferred.make<ProcessExit>();
         let interruptAck = yield* Deferred.make<void>();
+        let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
         const exit = (code: number) =>
           Effect.gen(function* () {
@@ -99,6 +107,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           steers: [],
           interrupts: 0,
           ackInterrupt: Effect.suspend(() => Deferred.succeed(interruptAck, undefined)),
+          releaseSteer: Effect.suspend(() => Deferred.succeed(steerRelease, undefined)),
           readSteer: (ref) => Queue.offer(events, { type: "steer-read", ref }).pipe(Effect.asVoid),
           dropInput: (ref) =>
             Queue.offer(events, { type: "input-dropped", ref }).pipe(Effect.asVoid),
@@ -142,9 +151,14 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           steer: (text: string) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "steer", detail: "exited" }))
-              : Effect.sync(() => {
+              : Effect.gen(function* () {
                   const ref = `steer-${fake.pid}-${fake.steers.length + 1}`;
                   fake.steers.push({ text, ref });
+                  if (options.echoSteersEarly === true) {
+                    yield* fake.readSteer(ref);
+                    yield* Deferred.await(steerRelease);
+                    steerRelease = yield* Deferred.make<void>();
+                  }
                   return { disposition: "queued" as const, ref };
                 }),
           interrupt: Effect.gen(function* () {

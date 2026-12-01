@@ -35,6 +35,7 @@ import {
   type DriverEvent,
   type HeadlessDrivers,
   type HeadlessProcess,
+  type TurnOutcome,
 } from "./Driver.ts";
 import { type InterruptResult, type Interrupter, makeInterrupter } from "./Interrupter.ts";
 import { hashToken, newToken } from "./launchToken.ts";
@@ -53,6 +54,15 @@ export const STEER_READ = "steer.read";
 export const STEER_LATE = "steer.late";
 /** The Harness dropped a delivery's prompt or steer unread: its Messages go back to the Inbox. */
 export const INPUT_DROPPED = "input.dropped";
+
+/**
+ * How the Harness took a delivery. `late`: it was meant as a steer, but no turn was running, so
+ * it went as a prompt after the running turn instead.
+ */
+export interface HandOff {
+  readonly disposition: "started" | "queued" | "handled";
+  readonly late: boolean;
+}
 
 /** How long pending background work may keep an idle process warm (amendment 12 of #1). */
 const PENDING_WORK_CAP = Duration.hours(4);
@@ -77,6 +87,14 @@ interface Live {
   readonly promptDeliveries: Map<string, string>;
   /** Steers the Harness holds for the running turn and has not read, to their delivery. */
   readonly pendingSteers: Map<string, string>;
+  /**
+   * Steer refs the Harness read or dropped before `steer` returned and registered them: the
+   * event pump runs on its own fiber, so the echo can win the race.
+   */
+  readonly earlyReads: Set<string>;
+  readonly earlyDrops: Set<string>;
+  /** How the last turn ended, so an interrupt can tell it stopped the turn from it ending. */
+  lastTurn: { readonly turnId: string; readonly outcome: TurnOutcome } | undefined;
   readonly interrupter: Interrupter;
   /** When the last turn ended or the last prompt went in, for the pending-work cap. */
   lastActiveAt: number;
@@ -200,7 +218,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
    * (Claude lists it in the result) was read. Any other is late: the Harness runs it as its next
    * prompt, so it becomes a queued delivery (amendment 3 of #1; t3code `ClaudeAdapterV2.ts:10360-10375`).
    */
-  const settleSteers = Effect.fn("Supervisor.settleSteers")(function* (
+  const settleSteersAtTurnEnd = Effect.fn("Supervisor.settleSteersAtTurnEnd")(function* (
     entry: Live,
     turnId: string,
     promptRefs: ReadonlyArray<string>,
@@ -242,7 +260,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (turnId === undefined) return;
     entry.openTurnId = undefined;
     entry.lastActiveAt = yield* Clock.currentTimeMillis;
-    yield* settleSteers(entry, turnId, event.promptRefs ?? []);
+    entry.lastTurn = { turnId, outcome: event.outcome };
+    yield* settleSteersAtTurnEnd(entry, turnId, event.promptRefs ?? []);
     const deliveryIds = new Set<string>();
     if (entry.turnDeliveryId !== undefined) deliveryIds.add(entry.turnDeliveryId);
     entry.turnDeliveryId = undefined;
@@ -273,7 +292,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     switch (event.type) {
       case "steer-read": {
         const deliveryId = entry.pendingSteers.get(event.ref);
-        if (deliveryId === undefined) return;
+        if (deliveryId === undefined) {
+          entry.earlyReads.add(event.ref);
+          return;
+        }
         entry.pendingSteers.delete(event.ref);
         return yield* report(`${generation}:steer-read:${event.ref}`, STEER_READ, threadId, {
           deliveryId,
@@ -282,7 +304,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       case "input-dropped": {
         const deliveryId =
           entry.pendingSteers.get(event.ref) ?? entry.promptDeliveries.get(event.ref);
-        if (deliveryId === undefined) return;
+        if (deliveryId === undefined) {
+          entry.earlyDrops.add(event.ref);
+          return;
+        }
         entry.pendingSteers.delete(event.ref);
         entry.promptDeliveries.delete(event.ref);
         if (entry.pendingDeliveryId === deliveryId) {
@@ -310,7 +335,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         const turnId = entry.openTurnId;
         if (turnId === undefined) return;
         entry.openTurnId = undefined;
-        yield* settleSteers(entry, turnId, event.promptRefs ?? []);
+        entry.lastTurn = { turnId, outcome: event.outcome };
+        yield* settleSteersAtTurnEnd(entry, turnId, event.promptRefs ?? []);
         // pi is idle, so a prompt it already accepted was read in this turn.
         if (entry.pendingAccepted) {
           entry.pendingDeliveryId = undefined;
@@ -416,6 +442,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       turnDeliveryId: undefined,
       promptDeliveries: new Map(),
       pendingSteers: new Map(),
+      earlyReads: new Set(),
+      earlyDrops: new Set(),
+      lastTurn: undefined,
       interrupter: makeInterrupter({
         interrupt: spawned.interrupt,
         // Waits until the exit is recorded: the exit cuts the turn and requeues unread prompts.
@@ -494,13 +523,26 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   });
 
   return {
-    deliver: (threadId: string, deliveryId: string, prompt: string) =>
-      lock.withLock(threadId, deliverLocked(threadId, deliveryId, prompt)),
+    deliver: (
+      threadId: string,
+      deliveryId: string,
+      prompt: string,
+    ): Effect.Effect<HandOff, DriverError> =>
+      lock.withLock(
+        threadId,
+        deliverLocked(threadId, deliveryId, prompt).pipe(
+          Effect.map(({ disposition }) => ({ disposition, late: false })),
+        ),
+      ),
     /**
      * Steers the prompt into the Thread's running turn. With no turn running (it ended, or the
      * process exited, before this ran) the steer is late, and goes as a queued prompt instead.
      */
-    steer: (threadId: string, deliveryId: string, prompt: string) =>
+    steer: (
+      threadId: string,
+      deliveryId: string,
+      prompt: string,
+    ): Effect.Effect<HandOff, DriverError> =>
       lock.withLock(
         threadId,
         Effect.gen(function* () {
@@ -512,9 +554,21 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           const accepted = yield* entry.process.steer(prompt);
           entry.lastActiveAt = yield* Clock.currentTimeMillis;
           switch (accepted.disposition) {
-            case "queued":
-              entry.pendingSteers.set(accepted.ref, deliveryId);
+            case "queued": {
+              const { ref } = accepted;
+              if (entry.earlyReads.delete(ref)) {
+                yield* report(`${entry.generation}:steer-read:${ref}`, STEER_READ, threadId, {
+                  deliveryId,
+                });
+              } else if (entry.earlyDrops.delete(ref)) {
+                yield* report(`${entry.generation}:dropped:${ref}`, INPUT_DROPPED, threadId, {
+                  deliveryId,
+                });
+              } else {
+                entry.pendingSteers.set(ref, deliveryId);
+              }
               return { disposition: "queued" as const, late: false };
+            }
             case "started":
               // The turn ended in the Harness before the steer arrived: it started its own.
               yield* cancelIdle(entry);
@@ -529,7 +583,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       ),
     /**
      * Interrupts the Thread's running turn, at once or at the next tool boundary. `idle`: no
-     * turn was running. Not under the Thread's lock: a boundary can be a long wait.
+     * turn was running, or it ended by itself first. Not under the Thread's lock: a boundary
+     * can be a long wait.
      */
     interrupt: (
       threadId: string,
@@ -537,8 +592,18 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     ): Effect.Effect<InterruptResult | "idle"> =>
       Effect.suspend(() => {
         const entry = live.get(threadId);
-        if (entry === undefined || entry.openTurnId === undefined) return Effect.succeed("idle");
-        return entry.interrupter.interrupt(options);
+        const turnId = entry?.openTurnId;
+        if (entry === undefined || turnId === undefined) return Effect.succeed("idle");
+        return entry.interrupter.interrupt(options).pipe(
+          // The turn ended by itself before the Harness took the interrupt.
+          Effect.map((result) =>
+            result === "interrupted" &&
+            entry.lastTurn?.turnId === turnId &&
+            entry.lastTurn.outcome !== "interrupted"
+              ? ("idle" as const)
+              : result,
+          ),
+        );
       }),
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */
     stop: (threadId: string) =>

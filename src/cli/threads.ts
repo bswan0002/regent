@@ -120,9 +120,9 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
     case "woke":
       return `Message ${sent.messageId} woke ${name}: its Headless process gets it now.`;
     case "queued":
-      return `Message ${sent.messageId} queued in ${name}'s Inbox: it is delivered when the current turn ends, with any other waiting Messages.`;
+      return `Message ${sent.messageId} queued in ${name}'s Inbox${sent.fallback === undefined ? "" : ` instead (${sent.fallback})`}: it is delivered when the current turn ends, with any other waiting Messages.`;
     case "steer-requested":
-      return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the Harness reads it; otherwise it goes back to the queue. ${later}`;
+      return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the Harness reads it; otherwise it goes back to the Inbox. ${later}`;
     case "interrupt-requested":
       return `Message ${sent.messageId} is interrupting ${name}'s running turn; it is delivered once the turn stops. ${later}`;
   }

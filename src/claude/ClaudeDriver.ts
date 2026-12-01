@@ -372,7 +372,9 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         inTurn = false;
         // A steer still unread is late: Claude runs it next, as a prompt of its own.
         pendingSteers.clear();
-        if (reading.outcome === "interrupted") interruptRequested = false;
+        // Whatever ended it, the turn an interrupt was asked for is over: a later steer's
+        // stray `aborted_*` result must not read as an interruption.
+        interruptRequested = false;
         return emit({
           type: "turn-ended",
           outcome: reading.outcome,

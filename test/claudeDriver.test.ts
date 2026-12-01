@@ -42,7 +42,7 @@ interface FakeQuery {
    * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
    * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
    */
-  interruptStyle: "throws" | "result";
+  interruptStyle: "throws" | "result" | "ignored";
 }
 
 /** A stand-in for the SDK's `query()`: one per Driver start. */
@@ -96,6 +96,7 @@ const makeFakeQuery = () => {
       // The SDK's iterator throws once interrupt() has cut the turn.
       interrupt: () => {
         fake.interrupts++;
+        if (fake.interruptStyle === "ignored") return Promise.resolve({ still_queued: [] });
         if (fake.interruptStyle === "result") {
           deliver({
             done: false,
@@ -295,6 +296,29 @@ describe("the Claude Driver", () => {
       yield* waitFor(() => turnEvents(events).length === 4);
       expect(turnEvents(events)[3]).toMatchObject({ outcome: "completed", finalText: "Done." });
       expect(fake.closed).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("forgets an interrupt once its turn ends normally", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      fake.interruptStyle = "ignored";
+      const first = yield* process.prompt("Nearly done.");
+      yield* process.interrupt;
+      // The turn finished before the interrupt reached it.
+      fake.push(result({ result: "Done.", user_message_uuids: [first.ref] }));
+      yield* waitFor(() => turnEvents(events).length === 2);
+      expect(turnEvents(events)[1]).toMatchObject({ outcome: "completed" });
+
+      yield* process.prompt("Next.");
+      // A later steer's extra mid-turn result is not an interruption.
+      fake.push(result({ terminal_reason: "aborted_streaming" }));
+      fake.push(result({ result: "Next done." }));
+      yield* waitFor(() => turnEvents(events).length === 4);
+      expect(turnEvents(events)[3]).toMatchObject({
+        outcome: "completed",
+        finalText: "Next done.",
+      });
     }).pipe(Effect.scoped),
   );
 
