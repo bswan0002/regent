@@ -174,7 +174,12 @@ export type CallFrame = typeof CallFrame.Type;
  * authentication: the socket is the user's, and the CLI refuses these in an agent's shell too
  * (`cli/shellIdentity.ts`).
  */
-export const BEN_ONLY_COMMANDS: ReadonlySet<string> = new Set(["approval.answer", "thread.set"]);
+export const BEN_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "approval.answer",
+  "thread.set",
+  // `regent workspace rm`: only Ben discards a kept Workspace.
+  "workspace.remove",
+]);
 
 export const ErrorCode = Schema.Literals([
   "protocol_mismatch",

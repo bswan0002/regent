@@ -94,16 +94,53 @@ const sendEffect = (requestId: string, part: RequestPart, to: string): NewEffect
   payload: { requestId, to },
 });
 
-/** Records a new Request and sends it to its responder. */
-export const openRequest = (input: {
-  readonly requestId: string;
-  readonly kind: RequestKind;
-  readonly requester: string;
-  readonly responder: string;
-  readonly task: string;
-}): Planned => ({
+/**
+ * Records a new Request and sends it to its responder. With `deferSend`, it is only recorded:
+ * a Child whose isolated Workspace is still being made gets it from `sendRequest` once the
+ * Workspace is ready (#53).
+ */
+export const openRequest = (
+  input: {
+    readonly requestId: string;
+    readonly kind: RequestKind;
+    readonly requester: string;
+    readonly responder: string;
+    readonly task: string;
+  },
+  options: { readonly deferSend?: boolean } = {},
+): Planned => ({
   events: [{ type: REQUEST_OPENED, payload: input }],
-  effects: [sendEffect(input.requestId, "request", input.responder)],
+  effects:
+    options.deferSend === true ? [] : [sendEffect(input.requestId, "request", input.responder)],
+});
+
+/** Sends an open Request that `openRequest` recorded with `deferSend` to its responder. */
+export const sendRequest = (request: RequestRow): Planned => ({
+  events: [],
+  effects: [sendEffect(request.request_id, "request", request.responder)],
+});
+
+/**
+ * Ends a Thread's open Requests as failed without telling the requester, for a Delegate whose
+ * Workspace could not be made: the caller already got the failure as the Delegate's own result,
+ * and no Thread remains to have served them (#44, story 107).
+ */
+export const dropRequestsTo = Effect.fn("requests.dropRequestsTo")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  reason: string,
+) {
+  const open = yield* openIncoming(sql, threadId);
+  return open.map((request): NewEvent => ({
+    type: REQUEST_ENDED,
+    payload: {
+      requestId: request.request_id,
+      state: "failed",
+      outcome: reason,
+      endedBy: "regent",
+      turnId: null,
+    },
+  }));
 });
 
 /**
@@ -275,7 +312,7 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
 });
 
 /** The open Requests a Thread is the responder of, served or still on their way. */
-const openIncoming = (sql: SqlClient.SqlClient, threadId: string) =>
+export const openIncoming = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
     SELECT * FROM requests WHERE responder = ${threadId} AND state = 'open' ORDER BY rowid
   `;

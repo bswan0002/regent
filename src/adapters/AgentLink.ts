@@ -65,6 +65,7 @@ import {
 } from "../requests/RequestsModule.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
 import type { StoppedThread } from "../requests/stop.ts";
+import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -637,7 +638,27 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       },
     });
     if (!sent.ok) return failed(sent.text);
-    const result = (sent.value as DispatchResult).result as DelegateResult;
+    const started = (sent.value as DispatchResult).result as DelegateResult;
+    // An isolated Workspace is made after the Delegate commits: wait for it, or for why it failed.
+    const link = yield* connection;
+    if (started.workspace.state === "creating" && link.state !== "connected") {
+      return failed(unavailable(link));
+    }
+    const finished = yield* (
+      link.state === "connected"
+        ? finishDelegate(link.connection.subscribe, started)
+        : Effect.succeed(started)
+    ).pipe(Effect.result);
+    if (finished._tag === "Failure") {
+      const error = finished.failure;
+      if (error._tag === "ConnectionLost") yield* drop;
+      return failed(
+        error._tag === "WorkspaceFailed"
+          ? `regent_delegate failed, and no Child was created: ${error.reason}`
+          : `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`,
+      );
+    }
+    const result = finished.success;
     const child = result.thread;
     return ok(
       [
@@ -645,7 +666,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         `thread: ${child.name}`,
         `request_id: ${result.requestId}`,
         `role: ${child.role ?? "none"} (${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : `, stepped down from ${child.steppedDownFrom}, which is broader than yours`})`,
-        `workspace: ${result.workspace.path} (${result.workspace.isolation})`,
+        `workspace: ${result.workspace.path} (${result.workspace.isolation}${result.workspace.branch === null ? "" : `, branch ${result.workspace.branch}`})`,
+        ...(result.workspace.note === undefined
+          ? []
+          : [`workspace_note: ${result.workspace.note}`]),
         `next: ${result.next}`,
       ].join("\n"),
     );

@@ -95,7 +95,14 @@ export type AttentionKind =
    * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
    * or a parentless Thread asked Ben. Resolved when the Question ends.
    */
-  | "question-unanswered";
+  | "question-unanswered"
+  /**
+
+   * Archiving a Thread kept its isolated Workspace, because it has uncommitted files or its branch
+   * is neither merged nor pushed, or because removing it failed (#53). Resolved when `regent
+   * workspace rm` removes it.
+   */
+  | "workspace-kept";
 
 export interface AttentionItemView {
   readonly id: string;

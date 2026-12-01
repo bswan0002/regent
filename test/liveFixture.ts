@@ -145,6 +145,8 @@ export interface LiveFixture {
     defaults: { readonly harness: "claude" | "pi"; readonly model: string },
     parent?: string,
   ) => string;
+  /** Adds TOML to a Project's file. */
+  readonly appendProject: (name: string, toml: string) => void;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
   readonly show: (ref: string) => Promise<any>;
@@ -271,6 +273,8 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       }
       return root;
     },
+    appendProject: (name, toml) =>
+      NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     regent,
     show,
     latestTurn,

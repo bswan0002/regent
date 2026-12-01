@@ -87,6 +87,53 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   requestAttentionAfterSeconds: 1800,
 };
 
+/** The Workspace providers (#44, "Workspace providers"). */
+const WorkspaceProviderName = Schema.Literals(["shared", "git-worktree", "command"]);
+type WorkspaceProviderName = typeof WorkspaceProviderName.Type;
+
+/** Built-in `command` providers. */
+export const WorkspacePreset = Schema.Literals(["wt"]);
+export type WorkspacePreset = typeof WorkspacePreset.Type;
+
+/** A branch prefix: git ref name segments, no leading or trailing slash. */
+const BranchPrefix = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/),
+);
+
+/** A Project file's `[workspace]` table. */
+const WorkspaceTable = Schema.Struct({
+  preset: Schema.optionalKey(WorkspacePreset),
+  /** A shell command that creates a Workspace and prints its path as its last stdout line. */
+  create: Schema.optionalKey(NonEmptyString),
+  /** A shell command that removes a Workspace. */
+  remove: Schema.optionalKey(NonEmptyString),
+  branch_prefix: Schema.optionalKey(BranchPrefix),
+  /** The ref an isolated Workspace starts from, instead of its Creator's HEAD. */
+  base: Schema.optionalKey(NonEmptyString),
+});
+
+/** A Repo's `.regent.toml`: the same keys minus commands, which only Ben's config may hold. */
+export const RepoFile = Schema.Struct({
+  workspace_provider: Schema.optionalKey(WorkspaceProviderName),
+  workspace: Schema.optionalKey(
+    Schema.Struct({
+      preset: Schema.optionalKey(WorkspacePreset),
+      branch_prefix: Schema.optionalKey(BranchPrefix),
+      base: Schema.optionalKey(NonEmptyString),
+    }),
+  ),
+});
+
+/** Workspace keys as one file sets them; unset keys are absent. */
+export interface WorkspaceKeys {
+  readonly provider?: WorkspaceProviderName;
+  readonly preset?: WorkspacePreset;
+  readonly create?: string;
+  readonly remove?: string;
+  readonly branchPrefix?: string;
+  readonly base?: string;
+}
+
 const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
@@ -104,6 +151,9 @@ const ProjectFile = Schema.Struct({
   default_role: Schema.optionalKey(Schema.String.check(Schema.isPattern(NAME_PATTERN))),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
+  /** How isolated Workspaces are made (#44, "Workspace providers"). */
+  workspace_provider: Schema.optionalKey(WorkspaceProviderName),
+  workspace: Schema.optionalKey(WorkspaceTable),
   /**
    * `[roles.<name>]` tables. Each is decoded when its Role is resolved, so a bad one disables
    * only that Role, not the Project (`../roles/Roles.ts`).
@@ -114,7 +164,7 @@ const ProjectFile = Schema.Struct({
 export interface Project {
   readonly name: string;
   readonly file: string;
-  /** The Project's directory, absolute and with symlinks resolved. Threads run here in this step. */
+  /** The Project's directory, absolute and with symlinks resolved. Shared Workspaces are here. */
   readonly root: string;
   /** Repo directories, absolute. A single-repo Project has its root as its one Repo. */
   readonly repos: ReadonlyArray<string>;
@@ -132,6 +182,11 @@ export interface Project {
   readonly limits: Partial<DelegationLimits>;
   /** The `[roles.<name>]` tables, undecoded. */
   readonly roleTables: Readonly<Record<string, unknown>>;
+  /**
+   * The file's Workspace keys: `workspace_provider` and the `[workspace]` table. A Repo's
+   * `.regent.toml` fills in the keys this leaves unset (`../workspaces/workspaceConfig.ts`).
+   */
+  readonly workspace: WorkspaceKeys;
 }
 
 /** A Project file too broken to use. Its `root` is kept when readable, so its directory still names it. */
@@ -313,6 +368,16 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
         : { maxLiveChildren: value.max_live_children }),
     },
     roleTables: value.roles ?? {},
+    workspace: {
+      ...(value.workspace_provider === undefined ? {} : { provider: value.workspace_provider }),
+      ...(value.workspace?.preset === undefined ? {} : { preset: value.workspace.preset }),
+      ...(value.workspace?.create === undefined ? {} : { create: value.workspace.create }),
+      ...(value.workspace?.remove === undefined ? {} : { remove: value.workspace.remove }),
+      ...(value.workspace?.branch_prefix === undefined
+        ? {}
+        : { branchPrefix: value.workspace.branch_prefix }),
+      ...(value.workspace?.base === undefined ? {} : { base: value.workspace.base }),
+    },
   };
 };
 
@@ -356,8 +421,8 @@ const contains = (root: string, candidate: string) => {
  * scoped to it and refused, never widened to every Project.
  *
  * Deviation: t3code also maps a path inside a git worktree to the repository's other
- * checkouts. regent's Threads run in the Project's own directory until Workspace providers
- * arrive, so that waits for them.
+ * checkouts. regent does not yet, so a command run inside an isolated Workspace (a sibling of
+ * the Repo) needs `--project`; agents' tools name their Project from their Thread instead.
  */
 export const projectNameAt = (config: LoadedConfig, cwd: string): string | undefined => {
   const target = realDirectory(cwd) ?? NodePath.resolve(cwd);
