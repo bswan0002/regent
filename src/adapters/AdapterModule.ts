@@ -1,9 +1,13 @@
 /**
  * Adapter handshakes (ticket #6; #1 story 57, amendment 14). Every Adapter opens its connection
- * with a `hello` that carries its protocol and build versions and its identity. When either
- * version differs from the Daemon's, the socket refuses it, the Adapter goes inert, and this
- * module raises an Attention item naming the fix. A later Adapter for the Thread that matches
- * resolves the item: its cause has cleared.
+ * with a `hello` that carries its protocol and build versions and its identity. When its protocol
+ * differs from the Daemon's, the socket refuses it, the Adapter goes inert, and this module
+ * raises an Attention item naming the fix. A later Adapter for the Thread that matches resolves
+ * the item: its cause has cleared.
+ *
+ * A differing build alone is not refused, only logged once by the socket: Ben's installed plugin
+ * runs code from his checkout, so every pull would otherwise make new sessions' Adapters inert
+ * until the Daemon restarted, breaking the tools just when they are used.
  *
  * t3code refuses an incompatible client with a structured `orchestration_protocol_incompatible`
  * error (`apps/server/src/environment.ts:13-23`, commit 73c1866) and has no Attention model.
@@ -40,7 +44,7 @@ export const handshakeCommand = (
   hello: Hello & { readonly adapter: AdapterIdentity },
   daemon: { readonly protocol: number; readonly build: string },
 ) => {
-  const matches = hello.protocol === daemon.protocol && hello.build === daemon.build;
+  const matches = hello.protocol === daemon.protocol;
   const { threadId, token, session, harness } = hello.adapter;
   return {
     commandId: `adapter:${threadId}:${connectionId}`,
@@ -95,7 +99,7 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
               threadId,
               causeKey: adapterMismatchCause(threadId),
               summary: `${label}'s ${payload.harness} Adapter runs protocol ${payload.adapterProtocol}, build ${payload.adapterBuild}; the Daemon runs protocol ${payload.daemonProtocol}, build ${payload.daemonBuild}. The Adapter is inert, so the agent cannot use regent_send or regent_threads.`,
-              hint: "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout. The item clears when a matching Adapter connects.",
+              hint: "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout. The item clears when an Adapter on the Daemon's protocol connects.",
             }),
           );
         }),

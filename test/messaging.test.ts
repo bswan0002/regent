@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import { configuredNotifier } from "../src/attention/notify.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { tempStateDir } from "./harness.ts";
@@ -233,7 +234,7 @@ describe("Messages to ben", () => {
 
 describe("Adapter handshakes", () => {
   it.effect(
-    "an Adapter on another protocol or build goes inert and raises one Attention item, which a matching Adapter resolves",
+    "an Adapter on another protocol goes inert and raises one Attention item, which a matching Adapter resolves",
     () =>
       Effect.gen(function* () {
         const { notifier, regent, wake, linkOf } = yield* setupMessaging;
@@ -250,19 +251,46 @@ describe("Adapter handshakes", () => {
           /^regent's Adapter is inert in this session/,
         );
 
-        // Another stale build does not stack a second item.
-        const otherBuild = yield* linkOf(processA, { build: "stale-build" });
-        expect(yield* otherBuild.handshake).toMatchObject({
-          state: "inert",
-          reason: expect.stringContaining("build stale-build"),
-        });
+        // Another stale Adapter does not stack a second item.
+        const newer = yield* linkOf(processA, { protocol: PROTOCOL_VERSION + 1 });
+        expect(yield* newer.handshake).toMatchObject({ state: "inert" });
         expect(yield* regent.attention()).toEqual([expect.objectContaining({ id: item.id })]);
 
         const current = yield* linkOf(processA);
         expect(yield* current.handshake).toEqual({ state: "connected" });
         expect(yield* regent.attention()).toEqual([]);
         expect(notifier.items).toHaveLength(1);
-        expect(BUILD_VERSION).not.toBe("stale-build");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "an Adapter on another build but the same protocol works normally, and the Daemon logs it once",
+    () =>
+      Effect.gen(function* () {
+        const lines: Array<string> = [];
+        const logger = Logger.make(({ message }) => {
+          lines.push((message as ReadonlyArray<unknown>).map(String).join(" "));
+        });
+        yield* Effect.gen(function* () {
+          const { notifier, regent, wake, linkOf } = yield* setupMessaging;
+          const a = yield* regent.create("a");
+          yield* regent.create("b");
+          const processA = yield* wake(a.id);
+
+          // As after a `git pull` with the Daemon still running.
+          const pulled = yield* linkOf(processA, { build: "newer-build" });
+          expect(yield* pulled.handshake).toEqual({ state: "connected" });
+          expect((yield* pulled.send({ to: "b", body: "hi" })).text).toMatch(/^Delivered: b/);
+          const again = yield* linkOf(processA, { build: "newer-build" });
+          expect(yield* again.handshake).toEqual({ state: "connected" });
+
+          expect(yield* regent.attention()).toEqual([]);
+          expect(notifier.items).toEqual([]);
+          expect(BUILD_VERSION).not.toBe("newer-build");
+        }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+        expect(
+          lines.filter((line) => line.includes("a different regent build than the Daemon")),
+        ).toHaveLength(1);
       }).pipe(Effect.scoped),
   );
 
@@ -270,7 +298,7 @@ describe("Adapter handshakes", () => {
     Effect.gen(function* () {
       const { notifier, regent, wake, linkOf } = yield* setupMessaging;
       const a = yield* regent.create("a");
-      const stale = yield* linkOf(yield* wake(a.id), { build: "stale-build" });
+      const stale = yield* linkOf(yield* wake(a.id), { protocol: PROTOCOL_VERSION - 1 });
       yield* stale.handshake;
       yield* notifier.next;
       yield* regent.archive(a.id);

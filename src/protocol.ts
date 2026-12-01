@@ -170,8 +170,6 @@ export type CallFrame = typeof CallFrame.Type;
 
 export const ErrorCode = Schema.Literals([
   "protocol_mismatch",
-  /** An Adapter whose build differs from the Daemon's. CLI and hook builds are not compared. */
-  "build_mismatch",
   "bad_frame",
   "unknown_command",
   "unknown_query",
@@ -238,10 +236,6 @@ export interface Versions {
 export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BUILD_VERSION };
 
 /** Splits a byte stream into LF-terminated lines. Splits on LF only, as t3code's pi RPC framing does. */
-export const buildMismatchMessage = (daemon: string, adapter: string): string =>
-  `The Daemon runs regent build ${daemon} and this Adapter runs build ${adapter}, so the Adapter stays inert. ` +
-  "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout.";
-
 export const makeLineSplitter = (onLine: (line: string) => void) => {
   let buffered = "";
   return (chunk: string) => {

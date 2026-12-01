@@ -23,7 +23,6 @@ import { handshakeCommand } from "../adapters/AdapterModule.ts";
 import { hookCommand } from "../claude/hooks.ts";
 import { bounded } from "./boundedFeed.ts";
 import {
-  buildMismatchMessage,
   type DaemonActivity,
   type ErrorCode,
   Hello,
@@ -94,6 +93,8 @@ export const listen: (
 ) => Effect.Effect<void, SocketListenError, Scope.Scope> = Effect.fn("SocketServer.listen")(
   function* (socketPath, handlers) {
     const fibers = yield* FiberSet.make<unknown, unknown>();
+    /** Adapter builds that differ from the Daemon's, each logged once. */
+    const loggedAdapterBuilds = new Set<string>();
     const runFork = yield* FiberSet.runtime(fibers)<never>();
     const sockets = new Set<NodeNet.Socket>();
 
@@ -167,11 +168,24 @@ export const listen: (
             }
             const { versions } = handlers;
             const { protocol, build, client, adapter } = hello.value;
+            // Only the protocol must match. Ben's installed plugin runs code from his checkout,
+            // so after a pull an Adapter's build differs from a Daemon started earlier, and
+            // refusing it would break the tools until the Daemon restarted. A differing
+            // Adapter build is logged once per build instead.
             const protocolMismatch = protocol !== versions.protocol;
-            // Only an Adapter must match the Daemon's build: it runs regent's code inside a
-            // Harness, where a stale copy would half-work (#1, story 57).
-            const buildMismatch = client === "adapter" && build !== versions.build;
-            welcomed = !protocolMismatch && !buildMismatch;
+            welcomed = !protocolMismatch;
+            const firstOfBuild =
+              welcomed &&
+              client === "adapter" &&
+              build !== versions.build &&
+              !loggedAdapterBuilds.has(build);
+            if (firstOfBuild) loggedAdapterBuilds.add(build);
+            const logBuild = firstOfBuild
+              ? Effect.logWarning(
+                  "An Adapter runs a different regent build than the Daemon; it works, since the protocol matches",
+                  { adapterBuild: build, daemonBuild: versions.build, threadId: adapter?.threadId },
+                )
+              : Effect.void;
             const answer = Effect.result(handlers.activity).pipe(
               Effect.flatMap((activity) =>
                 Effect.sync(() => {
@@ -186,15 +200,10 @@ export const listen: (
                   }
                   write({
                     type: "error",
-                    error: protocolMismatch
-                      ? {
-                          code: "protocol_mismatch",
-                          message: protocolMismatchMessage(versions.protocol, protocol),
-                        }
-                      : {
-                          code: "build_mismatch",
-                          message: buildMismatchMessage(versions.build, build),
-                        },
+                    error: {
+                      code: "protocol_mismatch",
+                      message: protocolMismatchMessage(versions.protocol, protocol),
+                    },
                     ...report,
                   });
                   socket.end();
@@ -222,7 +231,8 @@ export const listen: (
                         }),
                       ),
                     );
-            runFork(recordHandshake.pipe(Effect.andThen(answer)));
+            // Logged before the answer, so it is in the log by the time the Adapter is welcomed.
+            runFork(logBuild.pipe(Effect.andThen(recordHandshake), Effect.andThen(answer)));
             return;
           }
           // A refused client's later lines are dropped while its refusal is on the way.

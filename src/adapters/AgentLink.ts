@@ -130,9 +130,11 @@ const describeOutcome = (target: string, sent: SendResult): string => {
     case "woke":
       return `Delivered: ${target} was idle and woke to read your Message (${sent.messageId}).`;
     case "queued":
-      return `Queued: ${target} is mid-turn and gets your Message (${sent.messageId}) when that turn ends, with any other waiting Messages.`;
-    default:
-      return `Sent to ${target} (${sent.messageId}): ${String(sent.outcome)}.`;
+      return `Queued: ${target} is mid-turn and gets your Message (${sent.messageId}) when that turn ends, with any other waiting Messages${sent.fallback === undefined ? "" : ` (${sent.fallback})`}.`;
+    case "steer-requested":
+      return `Steering: your Message (${sent.messageId}) is going into ${target}'s running turn. It counts as steered only once ${target} reads it; if not, ${target} gets it when the turn ends.`;
+    case "interrupt-requested":
+      return `Interrupting: ${target}'s running turn is being stopped, and your Message (${sent.messageId}) is delivered as soon as it stops.`;
   }
 };
 
@@ -179,10 +181,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     }
     yield* Scope.close(scope, Exit.void);
     const error = opened.failure;
-    if (
-      error._tag === "HandshakeRejected" &&
-      (error.error.code === "protocol_mismatch" || error.error.code === "build_mismatch")
-    ) {
+    if (error._tag === "HandshakeRejected" && error.error.code === "protocol_mismatch") {
       inert = error.error.message;
       return { state: "inert" as const, reason: inert };
     }
