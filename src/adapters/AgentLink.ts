@@ -31,7 +31,6 @@ import { BenReceive } from "../attention/operations.ts";
 import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
-import type { Dropped } from "../engine/boundedFeed.ts";
 import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
 import {
   DeliveryMode,
@@ -411,7 +410,7 @@ export interface AgentLink {
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
    * #1). It stops when a newer Adapter for the Thread takes over.
    */
-  readonly listen: (onFrame: (frame: AdapterFrame | Dropped) => void) => Effect.Effect<void>;
+  readonly listen: (onFrame: (frame: AdapterFrame) => void) => Effect.Effect<void>;
   /** Closes the connection. */
   readonly close: Effect.Effect<void>;
 }
@@ -905,9 +904,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     }
   });
 
-  const listen = Effect.fn("AgentLink.listen")(function* (
-    onFrame: (frame: AdapterFrame | Dropped) => void,
-  ) {
+  const listen = Effect.fn("AgentLink.listen")(function* (onFrame: (frame: AdapterFrame) => void) {
     let backoff = LISTEN_BACKOFF_START_MS;
     while (true) {
       const link = yield* connection;

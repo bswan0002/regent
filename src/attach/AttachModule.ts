@@ -827,37 +827,43 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     },
     streams: {
       // The Adapter of an Attached Thread's TUI registers here, and gets its deliveries.
-      [ADAPTER_DELIVERIES]: stream(AdapterDeliveries, ({ from }) =>
-        Effect.gen(function* () {
-          const thread = yield* authenticateAgent(sql, from);
-          const row = yield* anyAttachment(thread.thread_id);
-          if (row === undefined) {
-            return yield* reject(
-              `${thread.project}/${thread.name} is not Attached, so its Adapter gets no deliveries.`,
-            );
-          }
-          const frames = yield* options.adapters.register(thread.thread_id);
-          const connection = SecureRandom.uuidV4Unsafe();
-          const report = (type: string) =>
-            engine
-              .dispatch({
-                commandId: `${type}:${connection}`,
-                type,
-                threadId: thread.thread_id,
-                payload: { attachId: row.attach_id, connection },
-              })
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("An Adapter registration was not recorded", {
-                    threadId: thread.thread_id,
-                    cause: String(cause),
-                  }),
-                ),
+      [ADAPTER_DELIVERIES]: stream(
+        AdapterDeliveries,
+        ({ from }) =>
+          Effect.gen(function* () {
+            const thread = yield* authenticateAgent(sql, from);
+            const row = yield* anyAttachment(thread.thread_id);
+            if (row === undefined) {
+              return yield* reject(
+                `${thread.project}/${thread.name} is not Attached, so its Adapter gets no deliveries.`,
               );
-          yield* Effect.addFinalizer(() => report(ADAPTER_GONE));
-          yield* report(ADAPTER_LIVE);
-          return frames;
-        }),
+            }
+            const frames = yield* options.adapters.register(thread.thread_id);
+            const connection = SecureRandom.uuidV4Unsafe();
+            const report = (type: string) =>
+              engine
+                .dispatch({
+                  commandId: `${type}:${connection}`,
+                  type,
+                  threadId: thread.thread_id,
+                  payload: { attachId: row.attach_id, connection },
+                })
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("An Adapter registration was not recorded", {
+                      threadId: thread.thread_id,
+                      cause: String(cause),
+                    }),
+                  ),
+                );
+            yield* Effect.addFinalizer(() => report(ADAPTER_GONE));
+            yield* report(ADAPTER_LIVE);
+            return frames;
+          }),
+        // The hub's unbounded queue waits for the reader instead of dropping: a delivery dropped
+        // here would stay `sent` with nothing to finish it (#107). It grows only by the frames
+        // pushed while the reader stalls, as t3code's live buffers do (`ws.ts:3812`, 73c1866).
+        { boundsItself: true },
       ),
     },
   };
