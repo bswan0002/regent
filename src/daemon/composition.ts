@@ -1,9 +1,6 @@
 /**
  * The Daemon composition: its ports in, its domain modules out, in the order the engine runs
- * them. Production (`main.ts`) passes real adapters; the test world (`test/world.ts`) passes
- * fakes. t3code states its composition as one Layer graph (`apps/server/src/server.ts`); regent's
- * modules are a list of factories (`DaemonModules`), so here it is a function from ports to that
- * list.
+ * them. Production passes real adapters; the test world (`test/world.ts`) passes fakes.
  */
 import * as AdapterHub from "../adapters/AdapterHub.ts";
 import { makeAdapterModule } from "../adapters/AdapterModule.ts";
@@ -29,7 +26,7 @@ export interface DaemonPorts {
   readonly layout: LayoutExecutor;
   readonly hiddenTui: HiddenTui;
   readonly notify: Notifier;
-  /** Workspace command tuning. Tests shorten the timeout and put a fake `wt` on PATH. */
+  /** The Workspace command timeout and extra command environment. */
   readonly workspaces?: Omit<WorkspacesModuleOptions, "configDir">;
 }
 

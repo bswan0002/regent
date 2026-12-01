@@ -23,7 +23,7 @@ export const setupMessaging = Effect.gen(function* () {
         Effect.map((view) => view as { id: string; name: string }),
       ),
     /** A Message from Ben. */
-    send: (threadId: string, body: string) => world.regent.send(threadId, body),
+    send: world.regent.send,
     archive: world.regent.archive,
     show: world.regent.show,
     attention: world.regent.attention,

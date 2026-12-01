@@ -165,7 +165,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       drivers: (fakes) => ({ [harness]: withTui(fakes[harness].driver) }),
     });
     const fake = world[harness];
-    const { layout, client, dispatch, query } = world;
+    const { layout, dispatch, query } = world;
     const alpha = world.dir("alpha");
     const show = world.regent.show;
     const regent = {
@@ -209,21 +209,20 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
     /** Plays the wrapper the Layout was asked to run: its launch file, then its reports. */
     const wrapperFor = (request: LayoutRequest) => {
       const launch = decodeLaunchFile(NodeFS.readFileSync(request.argv[2]!, "utf8"));
-      const report = (type: string, payload: object) =>
-        client.dispatch({
-          commandId: `${type}:${launch.attachId}:${nextCommandId()}`,
+      const reportWith = (send: typeof world.dispatchReply) => (type: string, payload: object) =>
+        send(
           type,
-          threadId: launch.threadId,
-          payload: { attachId: launch.attachId, token: launch.token, ...payload },
-        });
+          { attachId: launch.attachId, token: launch.token, ...payload },
+          launch.threadId,
+          `${type}:${launch.attachId}:${nextCommandId()}`,
+        );
+      const report = reportWith(world.dispatchReply);
       const me = { pid: process.pid, processStart: processStart(process.pid)! };
       return {
         launch,
         ready: (block = "block:test") =>
-          report("attach.wrapper-ready", { ...me, block }).pipe(
-            Effect.map((reply: any) =>
-              "error" in reply ? reply : (reply.result as WrapperLaunch),
-            ),
+          reportWith(world.dispatch)("attach.wrapper-ready", { ...me, block }).pipe(
+            Effect.map((result) => result as WrapperLaunch),
           ),
         started: report("attach.started", me),
         /** Reports a TUI pid of its own choosing, such as one that is not running. */

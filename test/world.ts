@@ -1,9 +1,7 @@
 /**
- * The test world: the production Daemon composition (`src/daemon/composition.ts`) on fake ports,
- * booted on a temporary state directory and driven over its socket. Fake Drivers play pi, Claude
- * (whose Turn ledger comes from hooks), and Codex; a fake Layout, hidden TUI, and notifier play
- * Rex and the notify command. Scenario helpers (`messagingFixture.ts`, `delegateFixture.ts`,
- * `attachFixture.ts`) and the socket-level test files build on it.
+ * The test world: the production Daemon composition on fake ports, booted on a temporary state
+ * directory and driven over its socket. Scenario helpers and socket-level tests build on it.
+ * Results are `any` because the wire is untyped until the command catalogue (#99) types it.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The world writes real config and Project files.
 import * as NodeFS from "node:fs";
@@ -141,18 +139,24 @@ export const makeWorld = (options: WorldOptions = {}) =>
     const daemon = yield* bootDaemon({ stateDir, modules, ...versions });
     const client = yield* connect(daemon.socketPath, options.versions);
 
-    // `any`: results are untyped on the wire until the command catalogue (#99) types them.
     /** A dispatch's whole reply: its result and whether it replayed, or the error frame. */
-    const dispatchReply = (type: string, payload: unknown, threadId?: string) =>
+    const dispatchReply = (
+      type: string,
+      payload: unknown,
+      threadId?: string,
+      commandId = nextCommandId(),
+    ) =>
       client.dispatch({
-        commandId: nextCommandId(),
+        commandId,
         type,
         ...(threadId === undefined ? {} : { threadId }),
         payload,
       });
     /** A dispatch's result, or the error frame when it was rejected. */
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      dispatchReply(type, payload, threadId).pipe(Effect.map((reply) => resultOf(reply) as any));
+    const dispatch = (type: string, payload: unknown, threadId?: string, commandId?: string) =>
+      dispatchReply(type, payload, threadId, commandId).pipe(
+        Effect.map((reply) => resultOf(reply) as any),
+      );
     const query = (name: string, input: unknown) =>
       client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
     /** A query that returns the error frame instead of failing, for asserting rejections. */
