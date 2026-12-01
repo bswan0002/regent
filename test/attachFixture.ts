@@ -1,15 +1,12 @@
 /**
- * A Daemon for Attach tests (ticket #9): pi Threads on a fake Driver, a fake Layout that records
- * what it was asked to open and focus, and helpers that play the attached-run wrapper over the
- * socket and run regent's real pi extension in a fake pi.
+ * Attach scenario (ticket #9): one Project (alpha) of one Harness, pi by default, whose fake
+ * Driver carries the real Driver's TUI command line, with helpers that play the attached-run
+ * wrapper over the socket and run regent's real pi extension in a fake pi.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and read the wrapper's launch file, as a wrapper does.
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures read the wrapper's launch file, as a wrapper does.
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as AdapterHub from "../src/adapters/AdapterHub.ts";
-import { makeAdapterModule } from "../src/adapters/AdapterModule.ts";
 import {
   makeExtension,
   type PiContext,
@@ -17,63 +14,20 @@ import {
   type PiExtensionApi,
   type PiTool,
 } from "../src/adapters/pi/extension.ts";
-import { LaunchFile, makeAttachModule, type WrapperLaunch } from "../src/attach/AttachModule.ts";
-import type { LayoutExecutor, LayoutRequest, SplitRequest } from "../src/attach/Layout.ts";
-import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { LaunchFile, type WrapperLaunch } from "../src/attach/AttachModule.ts";
+import type { LayoutRequest } from "../src/attach/Layout.ts";
 import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
 import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
-import { makeWorkspacesModule } from "../src/workspaces/WorkspacesModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
+import { makeWorld, nextCommandId } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
 const CODEX_MODEL = "gpt-6-luna@low";
 const decodeLaunchFile = Schema.decodeUnknownSync(Schema.fromJsonString(LaunchFile));
-
-export interface FakeLayout {
-  readonly layout: LayoutExecutor;
-  readonly opens: Array<{ readonly request: LayoutRequest; readonly script: string | undefined }>;
-  readonly focuses: Array<string>;
-  readonly splits: Array<SplitRequest>;
-  /** Runs at each open, before it returns, to look at the world as the Layout sees it. */
-  onOpen: (() => void) | undefined;
-}
-
-/** A Layout executor that records its calls: the fake Rex executor. */
-export const makeFakeLayout = (): FakeLayout => {
-  const fake: FakeLayout = {
-    opens: [],
-    focuses: [],
-    splits: [],
-    onOpen: undefined,
-    layout: {
-      open: (request, script) =>
-        Effect.sync(() => {
-          fake.onOpen?.();
-          fake.opens.push({ request, script });
-        }),
-      focus: (block) =>
-        Effect.sync(() => {
-          fake.focuses.push(block);
-        }),
-      split: (request) =>
-        Effect.sync(() => {
-          fake.splits.push(request);
-        }),
-    },
-  };
-  return fake;
-};
 
 /** A fake pi API that regent's real extension loads into, as pi loads it. */
 const makeFakePi = (sessionFile: string) => {
@@ -161,9 +115,6 @@ const makeFakePi = (sessionFile: string) => {
   };
 };
 
-let counter = 0;
-const nextId = () => `attach-cmd-${++counter}`;
-
 export interface AttachSetupOptions extends FakeDriverOptions {
   /** Directories from an earlier Daemon, for restart tests. Fresh ones by default. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
@@ -183,27 +134,13 @@ export interface AttachSetupOptions extends FakeDriverOptions {
 
 export const setupAttach = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
-    const root = options.dirs?.root ?? (yield* tempStateDir);
-    const stateDir = options.dirs?.stateDir ?? (yield* tempStateDir);
-    const configDir = NodePath.join(root, "config");
-    const alpha = NodePath.join(root, "alpha");
-    NodeFS.mkdirSync(alpha, { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
     const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\nrex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
-    );
-    const fake = makeFakeDriver({
-      ...(harness === "claude" ? { turnLedger: "hooks" as const } : {}),
-      ...(harness === "codex" ? { sharesProcess: true } : {}),
-      ...options,
-    });
     const claude = makeClaudeDriver({ claudePath: "claude" });
     const codex = makeCodexDriver({ command: "codex" });
-    const driver: HeadlessDriver = {
-      ...fake.driver,
+    /** The fake Driver of the Project's Harness, with the real Driver's TUI command line. */
+    const withTui = (fake: HeadlessDriver): HeadlessDriver => ({
+      ...fake,
       ...(harness === "claude" ? { attachCreatesSession: claude.attachCreatesSession! } : {}),
       attachCommand:
         options.tui ??
@@ -215,51 +152,22 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
                 command: "pi",
                 args: ["--session", spec.sessionRef, "--model", spec.model, ...spec.launchArgs],
               })),
-    };
-    const layout = makeFakeLayout();
-    const notifier = makeFakeNotifier();
-    const adapters = AdapterHub.make();
-    const daemon = yield* bootDaemon({
-      stateDir,
-      modules: [
-        makeThreadsModule({ configDir }),
-        makeHeadlessModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
-          hiddenTui: unusedHiddenTui,
-          adapters,
-        }),
-        makeAttentionModule({ configDir, notify: notifier.notify }),
-        makeAdapterModule,
-        makeAttachModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
-          layout: layout.layout,
-          adapters,
-        }),
-        makeRequestsModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
-        }),
-        makeWorkspacesModule({ configDir }),
-      ],
     });
-    const client = yield* connect(daemon.socketPath);
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(
-          Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
-        );
-    const show = (threadId: string) =>
-      client
-        .call({ type: "query", name: "thread.show", input: { ref: threadId } })
-        .pipe(Effect.map((detail) => detail as any));
+    const world = yield* makeWorld({
+      ...(options.dirs === undefined ? {} : options.dirs),
+      projects: {
+        alpha: `rex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
+      },
+      [harness]: {
+        ...(harness === "codex" ? { sharesProcess: true } : {}),
+        ...options,
+      },
+      drivers: (fakes) => ({ [harness]: withTui(fakes[harness].driver) }),
+    });
+    const fake = world[harness];
+    const { layout, client, dispatch, query } = world;
+    const alpha = world.dir("alpha");
+    const show = world.regent.show;
     const regent = {
       /** A Claude Thread is born Headless unless `born` says otherwise: no hidden TUI here. */
       create: (name?: string, born?: "tui" | "headless", role?: string) =>
@@ -269,39 +177,21 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           ...(role === undefined ? {} : { role }),
           ...(harness === "claude" ? { born: born ?? "headless" } : {}),
         }).pipe(Effect.map((view) => view as { id: string })),
-      send: (threadId: string, body: string, mode?: string) =>
-        dispatch(
-          "message.send",
-          { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
-          threadId,
-        ).pipe(Effect.map((sent) => sent as any)),
+      send: world.regent.send,
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
       /** Ben's own Delegate (#48), under `parentId` when given. */
       delegate: (payload: Record<string, unknown>, parentId?: string) =>
-        dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId).pipe(
-          Effect.map((result) => result as any),
-        ),
-      query: (name: string, input: unknown) =>
-        client.call({ type: "query", name, input }).pipe(Effect.map((reply) => reply as any)),
-      peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
-      archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
+        dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId),
+      query,
+      peek: world.regent.peek,
+      archive: world.regent.archive,
       /** Ben's `regent stop` (#50). */
       stop: (threadId: string, payload: Record<string, unknown> = {}) =>
         dispatch("thread.stop", payload, threadId),
       show,
       /** Open Attention items. */
-      attention: client
-        .call({ type: "query", name: "attention.list", input: { all: false } })
-        .pipe(Effect.map((list) => (list as { items: Array<any> }).items)),
-      /** Each recent Message as [body, outcome, status], oldest first. */
-      messages: (threadId: string) =>
-        show(threadId).pipe(
-          Effect.map((detail) =>
-            [...detail.recentMessages]
-              .reverse()
-              .map((message: any) => [message.body, message.outcome, message.status]),
-          ),
-        ),
+      attention: world.regent.attention(),
+      messages: world.regent.messages,
     };
 
     /** A Thread with a Headless process that has run one turn and is idle. */
@@ -321,7 +211,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       const launch = decodeLaunchFile(NodeFS.readFileSync(request.argv[2]!, "utf8"));
       const report = (type: string, payload: object) =>
         client.dispatch({
-          commandId: `${type}:${launch.attachId}:${nextId()}`,
+          commandId: `${type}:${launch.attachId}:${nextCommandId()}`,
           type,
           threadId: launch.threadId,
           payload: { attachId: launch.attachId, token: launch.token, ...payload },
@@ -344,7 +234,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         env: {
           REGENT_THREAD: launch.threadId,
           REGENT_TOKEN: launch.token,
-          REGENT_SOCKET: daemon.socketPath,
+          REGENT_SOCKET: world.socketPath,
         },
       };
     };
@@ -373,7 +263,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       fake,
       layout,
       regent,
-      notifier,
+      notifier: world.notifier,
       idleThread,
       wrapperFor,
       attachRunning,
@@ -383,7 +273,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         makeExtension(env)(pi.api);
         return pi;
       },
-      socketPath: daemon.socketPath,
-      dirs: { root, stateDir },
+      socketPath: world.socketPath,
+      dirs: { root: world.root, stateDir: world.stateDir },
     };
   });

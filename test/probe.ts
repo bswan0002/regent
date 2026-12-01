@@ -179,10 +179,14 @@ export const waitFor = (
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** Reads until the value passes `check`, as `waitFor` does for a plain condition. */
+/**
+ * Reads until the value passes `check`, as `waitFor` does for a plain condition. With `advance`,
+ * also moves the TestClock forward that much on each poll.
+ */
 export const eventually = <A, E>(
   read: Effect.Effect<A, E>,
   check: (value: A) => boolean,
+  options: { readonly advance?: Duration.Input } = {},
 ): Effect.Effect<A, E> =>
   Effect.gen(function* () {
     const deadline = (yield* realNow) + 5_000;
@@ -194,6 +198,7 @@ export const eventually = <A, E>(
         return yield* Effect.die(new Error(`eventually timed out; last value ${shown}`));
       }
       yield* realPause;
+      if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
     }
   });
 

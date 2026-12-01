@@ -4,23 +4,18 @@
  * CLI drives it, with a fake Driver playing the third Harness.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config and Project files.
+// @effect-diagnostics nodeBuiltinImport:off -- A test writes a real Project file.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import type { HarnessDefinition } from "../src/harness/HarnessDefinition.ts";
 import { makeRoleLaunch } from "../src/harness/roleLaunch.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { Born, NAME_PATTERN } from "../src/threads/vocabulary.ts";
-import { makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const decodes = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
   Schema.decodeUnknownExit(schema)(value)._tag === "Success";
@@ -70,50 +65,24 @@ const FAKE_HARNESS: HarnessDefinition = {
   doctor: { checks: () => Effect.succeed([]) },
 };
 
-const makeFixture: Effect.Effect<{ configDir: string; alpha: string }, never, Scope.Scope> =
-  Effect.gen(function* () {
-    const root = yield* tempStateDir;
-    const configDir = NodePath.join(root, "config");
-    const alpha = NodePath.join(root, "alpha");
-    NodeFS.mkdirSync(alpha, { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n[defaults]\nmodel = "m"\n`,
-    );
-    return { configDir, alpha };
-  });
-
-let counter = 0;
-
 const setup = Effect.gen(function* () {
-  const fixture = yield* makeFixture;
-  const fake = makeFakeDriver();
-  const harnesses = makeHarnessRegistry({
+  const world = yield* makeWorld({
+    projects: { alpha: `[defaults]\nmodel = "m"\n` },
     definitions: [...BUILT_IN_HARNESSES, FAKE_HARNESS],
-    drivers: { fake: fake.driver },
+    // A fake Driver plays the third Harness, and is the only Driver the registry runs.
+    drivers: ({ pi }) => ({ fake: pi.driver }),
   });
-  const daemon = yield* bootDaemon({
-    stateDir: yield* tempStateDir,
-    modules: [
-      makeThreadsModule({ configDir: fixture.configDir, harnesses }),
-      makeHeadlessModule({ configDir: fixture.configDir, harnesses, hiddenTui: unusedHiddenTui }),
-    ],
-  });
-  const client = yield* connect(daemon.socketPath);
-  const dispatch = (type: string, payload: unknown, threadId?: string) =>
-    client
-      .dispatch({
-        commandId: `cmd-${++counter}`,
-        type,
-        ...(threadId === undefined ? {} : { threadId }),
-        payload,
-      })
-      .pipe(Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)));
+  const alpha = world.dir("alpha");
   const create = (payload: Record<string, unknown>) =>
-    dispatch("thread.create", { cwd: fixture.alpha, ...payload });
-  const list = client.call({ type: "query", name: "thread.list", input: { all: true } });
-  return { fixture, fake, dispatch, create, list };
+    world.dispatch("thread.create", { cwd: alpha, ...payload });
+  const list = world.query("thread.list", { all: true });
+  return {
+    fixture: { alpha, configDir: world.configDir },
+    fake: world.pi,
+    dispatch: world.dispatch,
+    create,
+    list,
+  };
 });
 
 describe("a Harness only the registry knows", () => {

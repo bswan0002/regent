@@ -4,36 +4,24 @@
  * The Adapter plugin's real hook script reports turn ends.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { APPROVAL_ANSWER } from "../src/approvals/ApprovalCommands.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { WORKSPACE_REMOVE } from "../src/workspaces/workspaces.ts";
 import { BEN_ONLY_COMMANDS } from "../src/protocol.ts";
 import { THREAD_SET } from "../src/threads/ThreadsModule.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
 import { command, type ModuleFactory, query } from "../src/engine/Module.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { eventually } from "./messagingFixture.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
+import { eventually, waitFor } from "./probe.ts";
+import { connect, tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
-import { waitFor } from "./probe.ts";
+import { makeWorld, nextCommandId } from "./world.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
-
-let counter = 0;
-const nextId = () => `approval-cmd-${++counter}`;
 
 /**
  * Plays Attach's decider (#10), which supersedes a pending Approval in its own transaction, and
@@ -62,57 +50,25 @@ const setup = (
   stateDir?: string,
 ) =>
   Effect.gen(function* () {
-    const root = yield* tempStateDir;
-    const configDir = NodePath.join(root, "config");
-    const alpha = NodePath.join(root, "alpha");
-    NodeFS.mkdirSync(alpha, { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
     const harness = options.harness ?? "claude";
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n[defaults]\nharness = "${harness}"\nmodel = "model-a"\n`,
-    );
-    const fake = makeFakeDriver({
-      ...(harness === "claude" ? { turnLedger: "hooks" } : {}),
-      ...options.driver,
+    const world = yield* makeWorld({
+      projects: { alpha: `[defaults]\nharness = "${harness}"\nmodel = "model-a"\n` },
+      ...(stateDir === undefined ? {} : { stateDir }),
+      [harness]: options.driver ?? {},
+      drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
+      probes: [attachProbe],
     });
-    const notifier = makeFakeNotifier();
-    const daemon = yield* bootDaemon({
-      stateDir: stateDir ?? (yield* tempStateDir),
-      modules: [
-        makeThreadsModule({ configDir }),
-        makeHeadlessModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { [harness]: fake.driver } }),
-          hiddenTui: unusedHiddenTui,
-        }),
-        makeAttentionModule({ configDir, notify: notifier.notify }),
-        attachProbe,
-      ],
-    });
-    const client = yield* connect(daemon.socketPath);
-    const result = (reply: unknown) =>
-      "error" in (reply as object) ? reply : (reply as { result: unknown }).result;
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(Effect.map(result));
-    const query_ = (name: string, input: unknown) =>
-      client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
+    const fake = world[harness];
+    const { dispatch, query: query_, notifier } = world;
+    const alpha = world.dir("alpha");
     const regent = {
       create: () =>
         dispatch("thread.create", { cwd: alpha, born: "headless" }).pipe(
           Effect.map((view) => view as { id: string; name: string }),
         ),
-      send: (threadId: string, body: string) => dispatch("message.send", { body }, threadId),
-      show: (threadId: string) => query_("thread.show", { ref: threadId }),
-      attention: (all = false) =>
-        query_("attention.list", { all }).pipe(Effect.map((list) => list.items as Array<any>)),
+      send: (threadId: string, body: string) => world.regent.send(threadId, body),
+      show: world.regent.show,
+      attention: world.regent.attention,
       /** As `regent approve` and `regent deny` do: find the Thread, then answer on it. */
       answer: (approvalId: string, payload: Record<string, unknown>) =>
         Effect.gen(function* () {
@@ -124,20 +80,14 @@ const setup = (
           );
         }),
       set: (threadId: string, payload: Record<string, unknown>) =>
-        dispatch("thread.set", payload, threadId).pipe(Effect.map((result) => result as any)),
+        dispatch("thread.set", payload, threadId),
       continuationBlocked: (threadId: string) =>
         query_("probe.continuation-blocked", { threadId }).pipe(
           Effect.map((blocked) => blocked as boolean),
         ),
     };
     /** Wakes the Thread, so it has a process. */
-    const wake = (threadId: string) =>
-      Effect.gen(function* () {
-        const before = fake.processes.length;
-        yield* regent.send(threadId, "Write the file.");
-        yield* waitFor(() => fake.processes.length > before && fake.latest.prompts.length > 0);
-        return fake.latest;
-      });
+    const wake = (threadId: string) => world.wake(fake, threadId, "Write the file.");
     /** Wakes the Thread and has its process ask for an Approval; returns the Approval's id. */
     const requestApproval = (threadId: string, requestId = "toolu_1") =>
       Effect.gen(function* () {
@@ -161,8 +111,8 @@ const setup = (
       dispatch,
       wake,
       requestApproval,
-      socketPath: daemon.socketPath,
-      configDir,
+      socketPath: world.socketPath,
+      configDir: world.configDir,
     };
   });
 
@@ -281,7 +231,7 @@ describe("an Approval", () => {
       for (const client of ["adapter", "hook"] as const) {
         const agent = yield* connect(fixture.socketPath, { client });
         const reply = yield* agent.dispatch({
-          commandId: nextId(),
+          commandId: nextCommandId(),
           type: "approval.answer",
           threadId: thread.id,
           payload: { approvalId, decision: "allow" },
@@ -615,7 +565,7 @@ describe("regent set", () => {
       const thread = yield* fixture.regent.create();
       const agent = yield* connect(fixture.socketPath, { client: "adapter" });
       const reply = yield* agent.dispatch({
-        commandId: nextId(),
+        commandId: nextCommandId(),
         type: "thread.set",
         threadId: thread.id,
         payload: { permissionMode: "bypassPermissions" },

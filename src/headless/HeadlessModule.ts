@@ -134,7 +134,7 @@ import {
 } from "../engine/Module.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
-import * as AdapterHub from "../adapters/AdapterHub.ts";
+import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
   acknowledgeExpired,
@@ -737,7 +737,7 @@ export interface HeadlessModuleOptions {
   /** The Harnesses it runs, with their Drivers. */
   readonly harnesses: HarnessRegistry;
   /** The live Adapters of Attached Threads, which deliveries to them go through (#9). */
-  readonly adapters?: AdapterHub.AdapterHub;
+  readonly adapters: AdapterHub.AdapterHub;
   /** Where Claude Threads born `tui` run their first turn (#11). */
   readonly hiddenTui: HiddenTui;
 }
@@ -762,7 +762,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     cutOpenTurn,
     deliverWhenIdle,
   } = decisions;
-  const adapters = options.adapters ?? AdapterHub.make();
+  const { adapters } = options;
   const supervisor = yield* Supervisor.make({
     sql,
     engine,

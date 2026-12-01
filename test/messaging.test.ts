@@ -12,8 +12,8 @@ import * as Logger from "effect/Logger";
 import { configuredNotifier } from "../src/attention/notify.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { tempStateDir } from "./harness.ts";
-import { eventually, setupMessaging } from "./messagingFixture.ts";
-import { waitFor } from "./probe.ts";
+import { setupMessaging } from "./messagingFixture.ts";
+import { eventually, waitFor } from "./probe.ts";
 
 describe("agent-to-agent messaging", () => {
   it.effect("two Headless Threads exchange Messages by name, and each Wakes the other", () =>

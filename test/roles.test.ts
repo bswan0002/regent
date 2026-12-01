@@ -8,69 +8,23 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import { makeAdapterModule } from "../src/adapters/AdapterModule.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
-let counter = 0;
-const nextId = () => `roles-cmd-${++counter}`;
+const project = (extra = "") => `${extra}\n[defaults]\nharness = "pi"\nmodel = "pi-model"\n`;
 
 const setup = Effect.gen(function* () {
-  const root = yield* tempStateDir;
-  const configDir = NodePath.join(root, "config");
-  const alpha = NodePath.join(root, "alpha");
-  for (const dir of [
-    alpha,
-    NodePath.join(configDir, "projects"),
-    NodePath.join(configDir, "roles"),
-  ]) {
-    NodeFS.mkdirSync(dir, { recursive: true });
-  }
-  const projectFile = NodePath.join(configDir, "projects", "alpha.toml");
-  const writeProject = (extra = "") =>
-    NodeFS.writeFileSync(
-      projectFile,
-      `root = "${alpha}"\n${extra}\n[defaults]\nharness = "pi"\nmodel = "pi-model"\n`,
-    );
-  writeProject();
-  const roleFile = (name: string) => NodePath.join(configDir, "roles", `${name}.toml`);
-  const writeRole = (name: string, toml: string) => NodeFS.writeFileSync(roleFile(name), toml);
-
-  const fake = makeFakeDriver();
-  const daemon = yield* bootDaemon({
-    stateDir: yield* tempStateDir,
-    modules: [
-      makeThreadsModule({ configDir }),
-      makeHeadlessModule({
-        configDir,
-        harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver, claude: fake.driver } }),
-        hiddenTui: unusedHiddenTui,
-      }),
-      makeAdapterModule,
-    ],
+  const world = yield* makeWorld({
+    projects: { alpha: project() },
+    drivers: ({ pi }) => ({ pi: pi.driver, claude: pi.driver }),
   });
-  const client = yield* connect(daemon.socketPath);
-  const dispatch = (type: string, payload: unknown, threadId?: string) =>
-    client
-      .dispatch({
-        commandId: nextId(),
-        type,
-        ...(threadId === undefined ? {} : { threadId }),
-        payload,
-      })
-      .pipe(
-        Effect.map((reply) =>
-          "error" in (reply as object) ? reply : (reply as { result: unknown }).result,
-        ),
-        Effect.map((value) => value as any),
-      );
-  const query = (name: string, input: unknown) =>
-    client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
+  const { dispatch, query } = world;
+  const fake = world.pi;
+  const alpha = world.dir("alpha");
+  const projectFile = NodePath.join(world.configDir, "projects", "alpha.toml");
+  const writeProject = (extra = "") => world.writeProject("alpha", project(extra));
+  const roleFile = (name: string) => NodePath.join(world.configDir, "roles", `${name}.toml`);
+  const writeRole = world.writeRole;
   const roles = () => query("role.list", { project: "alpha" });
   const create = (payload: Record<string, unknown>) =>
     dispatch("thread.create", { project: "alpha", ...payload });
