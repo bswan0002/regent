@@ -401,7 +401,7 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     } else if (input.started !== undefined) {
       if ((yield* readModel.turn(input.turnId)) !== undefined) return {};
       const { started } = input;
-      const deliveryId = yield* unfinishedDelivery(started.deliveryId);
+      const { deliveryId } = started;
       if (started.cutsOpen) {
         cut = open;
         events.push(...cutTurn(open, "another turn ended before it finished"));
@@ -414,7 +414,8 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
           promptId: started.promptId,
         })),
       );
-      if (deliveryId !== undefined) closing.add(deliveryId);
+      const unfinished = yield* unfinishedDelivery(deliveryId);
+      if (unfinished !== undefined) closing.add(unfinished);
       ending = {
         turn_id: input.turnId,
         origin: started.origin,
@@ -436,7 +437,7 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
             : { backgroundPending: input.backgroundPending }),
         },
       });
-      ben = yield* confirmBen(threadId, source, [cut, ending], input.typedBy);
+      ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       events.push(...ben.events);
       // A prompt the Harness accepted that folded into this turn was read in it, so this turn
       // serves its Request too.

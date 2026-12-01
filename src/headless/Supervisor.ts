@@ -111,11 +111,9 @@ interface Live {
   compactions: number;
   dialogs: number;
   /**
-   * The process's own view of its turn, which the Turn ledger cannot replace: the ledger learns
-   * of a turn only once its report commits, and for Claude from hooks on another channel. This
-   * view is what the process is doing now, so it keeps a process mid-turn from being stopped as
-   * idle when a report is in flight or a hook was lost, names the turn a Driver event or SDK
-   * result reports, and reads a turn the ledger has not seen yet as running (`turnRunning`).
+   * The process's own view of its turn, kept beside the Turn ledger: the ledger hears of a turn
+   * only once a report commits (for Claude, from hooks on another channel), and a process
+   * mid-turn must not be stopped as idle while that report is in flight or was lost.
    */
   openTurnId: string | undefined;
   /** The delivery whose prompt started the open turn. */

@@ -705,12 +705,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
 
   const approvals = makeApprovalCommands({ sql, supervisor });
   const ledger = TurnLedger.make(sql, decisions);
-  const translated = Object.assign(
-    {},
-    ...options.turnTranslators.map((translate) =>
-      translate({ sql, decisions, ledger, harnesses: options.harnesses }),
-    ),
-  ) as Record<string, CommandHandler>;
+  const translated: Record<string, CommandHandler> = {};
+  for (const translate of options.turnTranslators) {
+    const commands = translate({ sql, decisions, ledger, harnesses: options.harnesses });
+    for (const [type, handler] of Object.entries(commands)) {
+      // Two sources claiming one command would silently drop one's reports.
+      if (type in translated) throw new Error(`Two turn translators handle ${type}.`);
+      translated[type] = handler;
+    }
+  }
 
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
 

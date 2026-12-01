@@ -30,7 +30,6 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected, command, type Decision } from "../engine/Module.ts";
 import {
-  SESSION_CHANGED,
   SESSION_ENDING,
   SUBAGENT_ENDED,
   SUBAGENT_STARTED,
@@ -61,7 +60,8 @@ const CLAUDE_HOOKS: TurnSource = {
 /** A Headless process's hooks: its SDK result follows each Stop and decides the Reply. */
 const CLAUDE_HEADLESS_HOOKS: TurnSource = { ...CLAUDE_HOOKS, endCheckedLater: true };
 /** The SDK result, which is the check. */
-const CLAUDE_RESULT = CLAUDE_HOOKS;
+/** The SDK result: the check itself, with no account of who typed a prompt. */
+const CLAUDE_RESULT: TurnSource = { ...CLAUDE_HOOKS, confirmsBenAtEnd: false };
 
 const HookPayload = Schema.Struct({
   event: Schema.String,
@@ -180,14 +180,14 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, ledger, harnesses 
         thread.session_ending === thread.session_ref &&
         thread.session_ending_generation === lease.generation
       ) {
+        const changed = yield* ledger.record(commandId, threadId, now, CLAUDE_HOOKS, {
+          type: "session-changed",
+          sessionRef: sessionId,
+        });
         return {
-          events: [
-            {
-              type: SESSION_CHANGED,
-              payload: { sessionRef: sessionId, previous: thread.session_ref },
-            },
-            { type: SESSION_STARTED_EVENT, payload: { sessionId, source } },
-          ],
+          ...combine(changed, {
+            events: [{ type: SESSION_STARTED_EVENT, payload: { sessionId, source } }],
+          }),
           ...(yield* sessionStartOutput(thread, "clear")),
         };
       }

@@ -31,6 +31,7 @@ const boot = (harness: "pi" | "claude", config?: string) =>
     const turns = () =>
       show().pipe(
         Effect.map((detail) =>
+          // `any`: the wire is untyped until the command catalogue (#99).
           detail.recentTurns.map((turn: any) => [turn.origin, turn.status]).reverse(),
         ),
       );
