@@ -5,11 +5,12 @@
  * t3code has no counterpart for unique names or name resolution (prior-art comment on #1,
  * section 5), so those follow #1's "Thread record". Archive follows t3code's order
  * (`apps/server/src/orchestration-v2/Orchestrator.ts:4704-4747`, commit 73c1866): refuse an already archived Thread, cancel
- * its unsettled effects in the same transaction, and refuse later commands on it. The Headless
- * module amends the archive to stop the process and fail the Inbox (ticket #4). Refusing while
- * Attached arrives with Attach, and cascading to Children with Parents. Both extend the
- * decision, and the result already lists every Thread archived, so neither changes the
- * command's interface.
+ * its unsettled effects in the same transaction, and refuse later commands on it. The archive
+ * decider also calls Headless's `archiveContribution` to cancel deliveries, fail the Inbox, and
+ * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). Refusing
+ * while Attached arrives with Attach, and cascading to Children with Parents: each adds a call
+ * here, and the result already lists every Thread archived, so neither changes the command's
+ * interface.
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -23,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
 import * as Config from "../config/Config.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
+import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import {
   Born,
@@ -153,6 +155,13 @@ export interface ThreadDetail extends ThreadView {
   readonly recentTurns: ReadonlyArray<TurnView>;
   /** Newest first. */
   readonly recentMessages: ReadonlyArray<MessageView>;
+}
+
+export interface ArchiveResult {
+  /** Every Thread archived. */
+  readonly archived: ReadonlyArray<ThreadView>;
+  /** Messages that were waiting in the Inbox and will not be delivered. */
+  readonly failedMessages: ReadonlyArray<FailedMessage>;
 }
 
 export interface ListResult {
@@ -539,7 +548,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_ARCHIVE]: command(ArchivePayload, ({ threadId }, { now }) =>
+      [THREAD_ARCHIVE]: command(ArchivePayload, ({ commandId, threadId }, { now }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Archive needs a Thread.");
@@ -550,10 +559,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
             );
           }
+          const headless = yield* archiveContribution(readModel, threadId, commandId);
           return {
-            events: [{ type: THREAD_ARCHIVED, payload: {} }],
+            events: [{ type: THREAD_ARCHIVED, payload: {} }, ...headless.events],
+            effects: headless.effects,
             cancelUnsettledEffects: { reason: "Thread archived." },
-            result: { archived: [toView({ ...row, archived_at: now }, settings)] },
+            result: {
+              archived: [toView({ ...row, archived_at: now }, settings)],
+              failedMessages: headless.failedMessages,
+            } satisfies ArchiveResult,
           };
         }),
       ),
