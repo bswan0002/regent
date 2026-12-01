@@ -127,14 +127,21 @@ export const start: (
           SELECT thread_id FROM turns WHERE status = 'open'
           UNION
           SELECT thread_id FROM deliveries WHERE status IN ('scheduled', 'sent')
+          UNION
+          SELECT thread_id FROM subagents WHERE ended_at IS NULL
         )) AS turns,
         (SELECT COUNT(*) FROM leases WHERE holder_kind IN ('birth', 'attached')) AS attached
     `.pipe(
     NodeSqliteClient.readOnly,
-    Effect.map((rows) => ({
-      turns: Number(rows[0]?.turns ?? 0),
-      attached: Number(rows[0]?.attached ?? 0),
-    })),
+    Effect.flatMap((rows) =>
+      Effect.forEach(modules, (module) => module.busy ?? Effect.succeed(0)).pipe(
+        Effect.map((busy) => ({
+          turns: Number(rows[0]?.turns ?? 0),
+          attached: Number(rows[0]?.attached ?? 0),
+          background: busy.reduce((sum, count) => sum + count, 0),
+        })),
+      ),
+    ),
   );
   yield* SocketServer.listen(paths.socket, {
     versions,

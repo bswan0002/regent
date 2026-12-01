@@ -74,7 +74,7 @@ export class DaemonRestartBlocked extends Schema.TaggedError<DaemonRestartBlocke
   },
 ) {
   override get message(): string {
-    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${describeBuild(this.daemonBuild)}) than this CLI (protocol ${this.clientProtocol}, build ${describeBuild(this.clientBuild)}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn is in progress and no Thread is Attached, then retry.`;
+    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${describeBuild(this.daemonBuild)}) than this CLI (protocol ${this.clientProtocol}, build ${describeBuild(this.clientBuild)}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn or background work is in progress and no Thread is Attached, then retry.`;
   }
 }
 
@@ -94,8 +94,16 @@ export const restartBlocker = (activity: DaemonActivity | undefined): string | u
     ...(activity.attached > 0
       ? [`${plural(activity.attached, "Thread is", "Threads are")} Attached or being Attached`]
       : []),
+    ...(activity.background > 0
+      ? [
+          `${plural(activity.background, "Thread has", "Threads have")} Harness background work pending`,
+        ]
+      : []),
   ];
-  return reasons.length === 0 ? undefined : reasons.join(" and ");
+  if (reasons.length === 0) return undefined;
+  return reasons.length === 1
+    ? reasons[0]
+    : `${reasons.slice(0, -1).join(", ")} and ${reasons.at(-1)}`;
 };
 
 /** How a CLI starts and stops the Daemon. Tests swap it for an in-process Daemon. */
