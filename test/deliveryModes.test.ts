@@ -7,9 +7,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
@@ -289,8 +289,9 @@ describe("interrupt", () => {
       yield* settle;
       expect(process.stopRequested).toBe(false);
 
+      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
       yield* TestClock.adjust("15 seconds");
-      yield* waitFor(() => process.exited);
+      yield* waitFor(() => process.exited, { advance: "1 second" });
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
       expect(fake.latest.prompts).toEqual(["Urgent."]);
       const detail = yield* eventually(regent.show(thread.id), (detail) =>

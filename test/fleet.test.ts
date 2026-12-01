@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { fleetStream } from "../src/fleet/fleetStream.ts";
@@ -14,7 +15,7 @@ import {
   type FleetThread,
 } from "../src/tui/fleetModel.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
+import { eventually, waitFor } from "./probe.ts";
 
 const field = (text: string, key: string) =>
   text
@@ -41,6 +42,13 @@ const watchFleet = (fixture: DelegateFixture, input: { readonly archived?: boole
     };
   });
 
+/**
+ * Waits for the stream to catch up with what `regent list` reads now: the Daemon can commit a
+ * change the stream has not delivered yet.
+ */
+const listMatches = (fixture: DelegateFixture, fleet: { readonly state: () => FleetState }) =>
+  eventually(fixture.regent.list(), (listed) => Equal.equals(fleet.state().threads, listed));
+
 describe("the fleet stream", () => {
   it.effect(
     "starts from the snapshot regent list shows, then follows a Delegate, its Reply, and an archive",
@@ -52,7 +60,7 @@ describe("the fleet stream", () => {
         const leadProcess = yield* fixture.wake(pi, lead.id);
         const link = yield* fixture.linkOf(leadProcess);
         const fleet = yield* watchFleet(fixture);
-        expect(fleet.state().threads).toEqual(yield* regent.list());
+        yield* listMatches(fixture, fleet);
 
         const sent = yield* link.delegate({ task: "Count the files.\nThen report." });
         const requestId = field(sent.text, "request_id")!;
@@ -72,8 +80,8 @@ describe("the fleet stream", () => {
           mode: "headless",
           servedRequest: { requester: "lead", firstLine: "Count the files." },
         });
-        // What the stream built matches what `regent list` reads now.
-        expect(fleet.state().threads).toEqual(yield* regent.list());
+        // What the stream built matches what `regent list` reads.
+        yield* listMatches(fixture, fleet);
 
         yield* piTurn(childProcess, "There are 42.");
         yield* waitFor(() => leadProcess.prompts.length === 2);
@@ -85,7 +93,7 @@ describe("the fleet stream", () => {
 
         yield* regent.archive(child.id);
         yield* waitFor(() => fleet.thread("general-1") === undefined);
-        expect(fleet.state().threads).toEqual(yield* regent.list());
+        yield* listMatches(fixture, fleet);
       }).pipe(Effect.scoped),
   );
 

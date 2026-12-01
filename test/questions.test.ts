@@ -180,8 +180,12 @@ describe("Questions", () => {
       yield* piTurn(f.leadProcess, "Thinking about it.");
       expect(yield* unanswered(fixture)).toEqual([]);
 
-      yield* TestClock.adjust("61 seconds");
-      const [item] = yield* eventually(unanswered(fixture), (items) => items.length === 1);
+      // Step on each poll: the timer may not be scheduled yet when the clock first moves, and
+      // the summary names the time that passed, so the clock must not overshoot.
+      yield* TestClock.adjust("60 seconds");
+      const [item] = yield* eventually(unanswered(fixture), (items) => items.length === 1, {
+        advance: "1 second",
+      });
       expect(item).toMatchObject({
         thread: "alpha/worker",
         summary: `alpha/worker asked alpha/lead a Question (${asked.id}) that is still unanswered, because nobody answered it in 1 minute: Which port?`,
@@ -301,8 +305,11 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate({ config: "question_attention_after_seconds = 60\n" });
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
-      yield* TestClock.adjust("61 seconds");
-      yield* eventually(unanswered(fixture), (items) => items.length === 1);
+      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
+      yield* TestClock.adjust("60 seconds");
+      yield* eventually(unanswered(fixture), (items) => items.length === 1, {
+        advance: "1 second",
+      });
       yield* fixture.regent.archive(f.worker.id);
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({ state: "cancelled" });
       const [item] = yield* unanswered(fixture);
@@ -329,9 +336,11 @@ describe("Questions across a Daemon crash", () => {
       yield* image.restore;
       const next = yield* setupDelegate(options);
 
-      // Advance on each poll: the restarted Daemon may not have rescheduled the timer yet.
+      // The restarted Daemon may reschedule the timer after the clock first moves: step on
+      // each poll, without overshooting.
+      yield* TestClock.adjust("60 seconds");
       const [item] = yield* eventually(unanswered(next), (items) => items.length === 1, {
-        advance: "61 seconds",
+        advance: "1 second",
       });
       expect(item.summary).toContain(`(${asked.id}) that is still unanswered`);
       yield* next.regent.answer(asked.id, "8080.");

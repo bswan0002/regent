@@ -265,8 +265,8 @@ describe("a Headless pi Thread", () => {
         yield* TestClock.adjust("119 seconds");
         yield* settle;
         expect(first.stopRequested).toBe(false);
-        yield* TestClock.adjust("1 second");
-        yield* waitFor(() => first.stopRequested);
+        // Advance on each poll: the timer may have been scheduled after the first adjust.
+        yield* waitFor(() => first.stopRequested, { advance: "1 second" });
 
         // Asked to stop, but not exited: the Lease stays held.
         yield* settle;
