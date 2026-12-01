@@ -16,7 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import {
   command,
   CommandRejected,
@@ -36,13 +36,18 @@ import {
   resolveAttention,
 } from "./attention.ts";
 import type { Notifier } from "./notify.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
+import {
+  ATTENTION_LIST,
+  AttentionList,
+  BEN_INBOX,
+  BEN_INBOX_READ,
+  BEN_RECEIVE,
+  BenInbox,
+  BenInboxRead,
+  BenReceive,
+} from "./operations.ts";
 
-export const BEN_RECEIVE = "ben.receive";
-export const BEN_INBOX_READ = "ben.inbox.read";
-export const ATTENTION_LIST = "attention.list";
-export const BEN_INBOX = "ben.inbox";
-
-/** At Daemon start: the previous run's Daemon-wide effect failures are behind it. */
 const ATTENTION_DAEMON_STARTED = "attention.daemon-started";
 
 const BEN_MESSAGE_RECEIVED = "ben.message-received";
@@ -51,27 +56,11 @@ const BEN_MESSAGES_READ = "ben.messages-read";
 /** The cause key of a Message to `ben`'s Attention item. */
 const benMessageCause = (messageId: string) => `message-to-ben:${messageId}`;
 
-const ReceivePayload = Schema.Struct({
-  from: AgentCredentials,
-  body: Schema.String.check(Schema.isNonEmpty()),
+/** At Daemon start: the previous run's Daemon-wide effect failures are behind it. */
+const AttentionDaemonStarted = commandOperation(ATTENTION_DAEMON_STARTED, {
+  payload: Schema.Struct({}),
+  result: NoResult,
 });
-const ReadPayload = Schema.Struct({ messageIds: Schema.Array(Schema.String) });
-
-export interface BenMessageView {
-  readonly id: string;
-  /** The sending Thread as `project/name`. */
-  readonly from: string;
-  readonly fromThreadId: string;
-  readonly body: string;
-  readonly createdAt: string;
-  readonly readAt: string | null;
-}
-
-export interface BenReceiveResult {
-  readonly messageId: string;
-  /** Always `delivered`: Ben's Inbox takes every Message at once. */
-  readonly outcome: "delivered";
-}
 
 interface BenMessageRow {
   readonly message_id: string;
@@ -146,7 +135,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
   return {
     name: "attention",
     commands: {
-      [BEN_RECEIVE]: command(ReceivePayload, ({ commandId, threadId, payload }, { now }) =>
+      [BEN_RECEIVE]: command(BenReceive, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId !== payload.from.threadId) {
             return yield* reject("A Message to ben is addressed from its sending Thread.");
@@ -160,18 +149,18 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           });
           return {
             ...received,
-            result: { messageId, outcome: "delivered" } satisfies BenReceiveResult,
+            result: { messageId, outcome: "delivered" as const },
           };
         }),
       ),
-      [ATTENTION_DAEMON_STARTED]: command(Schema.Struct({}), () =>
+      [ATTENTION_DAEMON_STARTED]: command(AttentionDaemonStarted, () =>
         resolveAttention(
           sql,
           { threadId: null, kinds: ["effect-failed"] },
           "The Daemon restarted.",
         ).pipe(Effect.map((events) => ({ events }))),
       ),
-      [BEN_INBOX_READ]: command(ReadPayload, ({ payload }) =>
+      [BEN_INBOX_READ]: command(BenInboxRead, ({ payload }) =>
         Effect.gen(function* () {
           const unread = (yield* sql<{ readonly message_id: string }>`
             SELECT message_id FROM ben_messages WHERE read_at IS NULL
@@ -251,11 +240,10 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
       }),
     },
     queries: {
-      [ATTENTION_LIST]: query(
-        Schema.Struct({ all: Schema.optionalKey(Schema.Boolean) }),
-        ({ all }) => listItems(sql, all === true).pipe(Effect.map((items) => ({ items }))),
+      [ATTENTION_LIST]: query(AttentionList, ({ all }) =>
+        listItems(sql, all === true).pipe(Effect.map((items) => ({ items }))),
       ),
-      [BEN_INBOX]: query(Schema.Struct({ all: Schema.optionalKey(Schema.Boolean) }), ({ all }) =>
+      [BEN_INBOX]: query(BenInbox, ({ all }) =>
         sql<BenMessageRow>`
           SELECT m.*, t.project, t.name FROM ben_messages m
           LEFT JOIN threads t ON t.thread_id = m.sender_thread_id
@@ -263,7 +251,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           ORDER BY m.created_at, m.rowid
         `.pipe(
           Effect.map((rows) => ({
-            messages: rows.map((row): BenMessageView => ({
+            messages: rows.map((row) => ({
               id: row.message_id,
               from: row.project === null ? row.sender_thread_id : `${row.project}/${row.name}`,
               fromThreadId: row.sender_thread_id,

@@ -4,6 +4,8 @@
  * and pi extension tests.
  */
 import * as Effect from "effect/Effect";
+import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { ThreadCreate } from "../src/threads/operations.ts";
 import { makeWorld } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
@@ -18,17 +20,14 @@ export const setupMessaging = Effect.gen(function* () {
   const { dispatch, query } = world;
 
   const regent = {
-    create: (name: string, project = "alpha", extra: Record<string, unknown> = {}) =>
-      dispatch("thread.create", { project, name, ...extra }).pipe(
-        Effect.map((view) => view as { id: string; name: string }),
-      ),
+    create: (name: string, project = "alpha", extra: PayloadOf<typeof ThreadCreate> = {}) =>
+      dispatch("thread.create", { project, name, ...extra }),
     /** A Message from Ben. */
     send: world.regent.send,
     archive: world.regent.archive,
     show: world.regent.show,
     attention: world.regent.attention,
-    inbox: (all = false) =>
-      query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages as Array<any>)),
+    inbox: (all = false) => query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages)),
     readInbox: (messageIds: ReadonlyArray<string>) => dispatch("ben.inbox.read", { messageIds }),
   };
 

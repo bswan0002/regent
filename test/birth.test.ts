@@ -51,7 +51,7 @@ const setup = (
       send: (threadId: string, body: string) => world.regent.send(threadId, body),
       archive: world.regent.archive,
       show: world.regent.show,
-      attention: query("attention.list", {}).pipe(Effect.map((list) => list.items as Array<any>)),
+      attention: query("attention.list", {}).pipe(Effect.map((list) => list.items)),
     };
     return {
       alpha,
@@ -237,8 +237,8 @@ describe("a Claude Thread born in a hidden TUI", () => {
       expect(detail.lease).toMatchObject({ holder: "headless", pid: process.pid });
       const items = yield* fixture.regent.attention;
       expect(items).toMatchObject([{ kind: "birth-fallback", threadId: thread.id }]);
-      expect(items[0].summary).toContain(NodeFS.realpathSync(fixture.alpha));
-      expect(items[0].hint).toContain("never edits Claude's trust records");
+      expect(items[0]!.summary).toContain(NodeFS.realpathSync(fixture.alpha));
+      expect(items[0]!.hint).toContain("never edits Claude's trust records");
 
       // Born Headless now: later starts never open a TUI again.
       yield* process.exit(0);
@@ -298,8 +298,8 @@ describe("a Claude Thread born in a hidden TUI", () => {
         expect(fixture.fake.latest.spec.sessionRef).toBeUndefined();
         const items = yield* fixture.regent.attention;
         expect(items).toMatchObject([{ kind: "birth-fallback", threadId: thread.id }]);
-        expect(items[0].summary).toContain("Rex could not open a terminal");
-        expect(items[0].hint).toContain("regent doctor");
+        expect(items[0]!.summary).toContain("Rex could not open a terminal");
+        expect(items[0]!.hint).toContain("regent doctor");
       }).pipe(Effect.scoped),
   );
 

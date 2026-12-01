@@ -20,6 +20,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
+import { WorkspaceFind, WorkspaceRemove, WorkspaceSettled } from "./operations.ts";
 import {
   command,
   CommandRejected,
@@ -84,7 +86,20 @@ const CleanedPayload = Schema.Struct({
   outcome: Schema.Literals(["removed", "kept"]),
   reason: Schema.optionalKey(Schema.String),
 });
-const RemovePayload = Schema.Struct({ force: Schema.optionalKey(Schema.Boolean) });
+const WorkspaceBegin = commandOperation(WORKSPACE_BEGIN, {
+  payload: Schema.Struct({ plan: WorkspacePlan }),
+  result: NoResult,
+});
+/** The create effect's report. */
+const WorkspaceCreated = commandOperation(WORKSPACE_CREATED, {
+  payload: CreatedPayload,
+  result: NoResult,
+});
+/** The cleanup effect's report. */
+const WorkspaceCleaned = commandOperation(WORKSPACE_CLEANED, {
+  payload: CleanedPayload,
+  result: NoResult,
+});
 const CleanupEffectPayload = Schema.Struct({
   threadId: Schema.String,
   force: Schema.Boolean,
@@ -103,11 +118,6 @@ interface Row {
   readonly workspace_state: WorkspaceState | null;
   readonly workspace_checkouts: string | null;
   readonly workspace_reason: string | null;
-}
-
-/** What `regent workspace rm` reports. */
-export interface RemoveResult extends WorkspaceStatus {
-  readonly thread: string;
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
@@ -252,7 +262,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
   return {
     name: "workspaces",
     commands: {
-      [WORKSPACE_BEGIN]: command(Schema.Struct({ plan: WorkspacePlan }), ({ threadId, payload }) =>
+      [WORKSPACE_BEGIN]: command(WorkspaceBegin, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Workspace belongs to a Thread.");
           const row = yield* rowOf(threadId);
@@ -260,7 +270,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           return { effects: [createEffect(threadId, payload.plan)] };
         }),
       ),
-      [WORKSPACE_CREATED]: command(CreatedPayload, ({ commandId, threadId, payload }) =>
+      [WORKSPACE_CREATED]: command(WorkspaceCreated, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Workspace belongs to a Thread.");
           const row = yield* rowOf(threadId);
@@ -294,7 +304,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           };
         }),
       ),
-      [WORKSPACE_REMOVE]: command(RemovePayload, ({ commandId, threadId, payload }) =>
+      [WORKSPACE_REMOVE]: command(WorkspaceRemove, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined)
             return yield* reject("Name the Thread whose Workspace to remove.");
@@ -326,11 +336,11 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               ...statusOf(row),
               state: "removing",
               thread: label(row),
-            } satisfies RemoveResult,
+            },
           };
         }),
       ),
-      [WORKSPACE_CLEANED]: command(CleanedPayload, ({ commandId, payload }, { now }) =>
+      [WORKSPACE_CLEANED]: command(WorkspaceCleaned, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
           const row = yield* rowOf(payload.threadId);
           if (row === undefined || row.workspace_state !== "removing") return {};
@@ -468,31 +478,29 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       }),
     },
     queries: {
-      [WORKSPACE_FIND]: query(
-        Schema.Struct({ ref: Schema.String, project: Schema.optionalKey(Schema.String) }),
-        ({ ref, project }) =>
-          Effect.gen(function* () {
-            const slash = ref.indexOf("/");
-            const [inProject, name] =
-              slash === -1 ? [project, ref] : [ref.slice(0, slash), ref.slice(slash + 1)];
-            const rows = isThreadId(ref)
-              ? yield* sql<Row>`SELECT * FROM threads WHERE thread_id = ${ref.toLowerCase()}`
-              : yield* sql<Row>`
+      [WORKSPACE_FIND]: query(WorkspaceFind, ({ ref, project }) =>
+        Effect.gen(function* () {
+          const slash = ref.indexOf("/");
+          const [inProject, name] =
+            slash === -1 ? [project, ref] : [ref.slice(0, slash), ref.slice(slash + 1)];
+          const rows = isThreadId(ref)
+            ? yield* sql<Row>`SELECT * FROM threads WHERE thread_id = ${ref.toLowerCase()}`
+            : yield* sql<Row>`
                   SELECT * FROM threads
                   WHERE name = ${name} AND (${inProject ?? null} IS NULL OR project = ${inProject ?? null})
                     AND workspace_provider IS NOT NULL AND workspace_provider <> 'shared'
                   ORDER BY archived_at IS NULL DESC, created_at DESC, rowid DESC
                 `;
-            const row = rows[0];
-            if (row === undefined) {
-              return yield* reject(`No Thread "${ref}" has an isolated Workspace.`);
-            }
-            return { ...statusOf(row), thread: label(row) };
-          }),
+          const row = rows[0];
+          if (row === undefined) {
+            return yield* reject(`No Thread "${ref}" has an isolated Workspace.`);
+          }
+          return { ...statusOf(row), thread: label(row) };
+        }),
       ),
     },
     streams: {
-      [WORKSPACE_SETTLED]: stream(Schema.Struct({ threadId: Schema.String }), ({ threadId }) =>
+      [WORKSPACE_SETTLED]: stream(WorkspaceSettled, ({ threadId }) =>
         Effect.gen(function* () {
           // Subscribe before reading, so a change between the two is not missed.
           const committed = yield* engine.subscribe;

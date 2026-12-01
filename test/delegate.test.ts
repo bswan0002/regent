@@ -62,7 +62,7 @@ describe("Delegate", () => {
         const requestId = field(reply.text, "request_id")!;
         yield* piTurn(parent.process, "Delegated.");
 
-        const child = (yield* regent.show("general-1")) as any;
+        const child = yield* regent.show("general-1");
         expect(child).toMatchObject({
           parent: parent.thread.id,
           creator: parent.thread.id,
@@ -121,7 +121,7 @@ describe("Delegate", () => {
       const second = yield* parent.link.delegate({ task: "Once.", client_request_id: "d-1" });
       expect(second.text).toBe(first.text);
       const threads = yield* fixture.regent.list();
-      expect(threads.map((thread: any) => thread.name)).toEqual(["lead", "general-1"]);
+      expect(threads.map((thread) => thread.name)).toEqual(["lead", "general-1"]);
     }).pipe(Effect.scoped),
   );
 
@@ -144,7 +144,7 @@ describe("Delegate", () => {
           (messages) => messages.length === 1,
         );
         expect(inbox[0]).toMatchObject({ from: "alpha/general-1" });
-        expect(inbox[0].body).toContain("It is short.");
+        expect(inbox[0]!.body).toContain("It is short.");
         const attention = yield* fixture.regent.attention();
         expect(attention).toContainEqual(
           expect.objectContaining({
@@ -456,7 +456,7 @@ describe("Delegate refusals", () => {
       expect(refused.text).toContain(
         "is not a git repository, so it cannot get an isolated Workspace",
       );
-      expect((yield* fixture.regent.list()).map((thread: any) => thread.name)).toEqual(["lead"]);
+      expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
     }).pipe(Effect.scoped),
   );
 });

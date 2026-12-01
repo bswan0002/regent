@@ -8,6 +8,7 @@
  * Reads read models and returns events and effects. Never writes.
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { Decision, NewEvent } from "../engine/Module.ts";
 import * as Decisions from "../headless/decisions.ts";
 
@@ -22,7 +23,10 @@ export const ATTACH_ADAPTER = "attach.adapter";
  * How a Detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
  * Headless process it shared (Codex), which runs on.
  */
-export type DetachOutcome = "continued" | "idle" | "held" | "shared";
+export const DetachResult = Schema.Struct({
+  outcome: Schema.Literals(["continued", "idle", "held", "shared"]),
+});
+type DetachOutcome = (typeof DetachResult.Type)["outcome"];
 
 /**
  * Detach: the TUI is gone (or never started). A TUI that shared the Headless process (Codex)
@@ -64,7 +68,7 @@ export const detach = Effect.fn("detach")(function* (
         },
       ],
       result: { outcome: "shared" satisfies DetachOutcome },
-    } satisfies Decision;
+    } satisfies Decision<typeof DetachResult.Type>;
   }
   const lease = yield* readModel.lease(threadId);
   if (lease?.generation === row.attach_id) {
@@ -89,7 +93,7 @@ export const detach = Effect.fn("detach")(function* (
         ...(held ? [] : [{ type: Decisions.INBOX_HELD, payload: {} }]),
       ],
       result: { outcome: "held" satisfies DetachOutcome },
-    } satisfies Decision;
+    } satisfies Decision<typeof DetachResult.Type>;
   }
   const continued =
     open !== undefined
@@ -115,7 +119,7 @@ export const detach = Effect.fn("detach")(function* (
       events: [...events, ...continued.events],
       effects: continued.effects,
       result: { outcome: "continued" satisfies DetachOutcome },
-    } satisfies Decision;
+    } satisfies Decision<typeof DetachResult.Type>;
   }
   // Ben left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
   // past the crash-loop cap, a stop.
@@ -125,7 +129,7 @@ export const detach = Effect.fn("detach")(function* (
       events: [...events, ...serving.events],
       effects: serving.effects,
       result: { outcome: (serving.continued ? "continued" : "held") satisfies DetachOutcome },
-    } satisfies Decision;
+    } satisfies Decision<typeof DetachResult.Type>;
   }
   const held = yield* decisions.inboxHeld(threadId);
   const next = yield* decisions.deliverWaiting(commandId, threadId, requeued.requeued, {
@@ -135,5 +139,5 @@ export const detach = Effect.fn("detach")(function* (
     events: [...events, ...next.events],
     effects: next.effects,
     result: { outcome: (held ? "held" : "idle") satisfies DetachOutcome },
-  } satisfies Decision;
+  } satisfies Decision<typeof DetachResult.Type>;
 });

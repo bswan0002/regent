@@ -56,7 +56,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { AdapterHub } from "../adapters/AdapterHub.ts";
-import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import {
@@ -72,6 +72,22 @@ import {
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
+import { DetachResult } from "./detach.ts";
+import {
+  ADAPTER_DELIVERIES,
+  AdapterDeliveries,
+  ATTACH_EXITED,
+  ATTACH_STARTED,
+  ATTACH_WRAPPER_READY,
+  AttachExited,
+  AttachStarted,
+  AttachWrapperReady,
+  THREAD_ATTACH,
+  ThreadAttach,
+  type AttachResult,
+  type WrapperLaunch,
+} from "./operations.ts";
 import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken, newToken } from "../headless/launchToken.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
@@ -81,11 +97,6 @@ import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
 import type { LayoutExecutor, LayoutRequest } from "./Layout.ts";
 
-export const THREAD_ATTACH = "thread.attach";
-export const ATTACH_WRAPPER_READY = "attach.wrapper-ready";
-export const ATTACH_STARTED = "attach.started";
-export const ATTACH_EXITED = "attach.exited";
-export const ADAPTER_DELIVERIES = "adapter.deliveries";
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
 const ATTACH_HANDED_OFF = Decisions.ATTACH_HANDED_OFF;
 const ATTACH_ABORT = Decisions.ATTACH_ABORT;
@@ -123,50 +134,6 @@ export const LaunchFile = Schema.Struct({
 export type LaunchFile = typeof LaunchFile.Type;
 const encodeLaunchFile = Schema.encodeEffect(Schema.fromJsonString(LaunchFile));
 
-export interface AttachResult {
-  /**
-   * `attaching`: the TUI opens once the Headless process has exited. `focused`: the Thread was
-   * already Attached, and its block was focused. `attached`: it was already Attached in a block
-   * regent does not know (its Layout's wrapper ran outside Rex), so nothing was focused.
-   * `pending`: an earlier Attach is still opening.
-   */
-  readonly outcome: "attaching" | "focused" | "attached" | "pending";
-  readonly thread: string;
-  /** The Headless turn was running, so it stops at its next tool boundary first. */
-  readonly midTurn: boolean;
-  readonly rexSession: string;
-}
-
-/** What the wrapper runs, from `attach.wrapper-ready`. */
-export interface WrapperLaunch {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-  readonly cwd: string;
-  /** The Role's `[launch] env` (#64), which the wrapper sets under regent's variables. */
-  readonly env: Readonly<Record<string, string>>;
-}
-
-const WrapperReport = {
-  attachId: Schema.String,
-  token: Schema.String,
-};
-const ReadyPayload = Schema.Struct({
-  ...WrapperReport,
-  pid: Schema.Number,
-  processStart: Schema.String,
-  /** The Rex block the wrapper runs in (`REX_BLOCK`), when it knows. */
-  block: Schema.optionalKey(Schema.String),
-});
-const StartedPayload = Schema.Struct({
-  ...WrapperReport,
-  pid: Schema.Number,
-  processStart: Schema.String,
-});
-const ExitedPayload = Schema.Struct({
-  ...WrapperReport,
-  code: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
-});
 const AttachIdPayload = Schema.Struct({ attachId: Schema.String });
 const HandedOffPayload = Schema.Struct({
   attachId: Schema.String,
@@ -174,8 +141,24 @@ const HandedOffPayload = Schema.Struct({
   interrupted: Schema.optionalKey(Schema.String),
 });
 const AbortPayload = Schema.Struct({ attachId: Schema.String, reason: Schema.String });
+const AttachHandedOff = commandOperation(ATTACH_HANDED_OFF, {
+  payload: HandedOffPayload,
+  result: Schema.NullOr(DetachResult),
+});
+const AttachAbort = commandOperation(ATTACH_ABORT, {
+  payload: AbortPayload,
+  result: Schema.NullOr(DetachResult),
+});
 const ServedPayload = Schema.Struct({ attachId: Schema.String, endpoint: Schema.String });
+/** A shared Attach's Headless process serves the TUI at an endpoint. */
+const AttachServed = commandOperation(Decisions.ATTACH_SERVED, {
+  payload: ServedPayload,
+  result: NoResult,
+});
 const AdapterPayload = Schema.Struct({ attachId: Schema.String, connection: Schema.String });
+/** The Adapter of an Attached Thread registered, or went away. */
+const AdapterLive = commandOperation(ADAPTER_LIVE, { payload: AdapterPayload, result: NoResult });
+const AdapterGone = commandOperation(ADAPTER_GONE, { payload: AdapterPayload, result: NoResult });
 
 /**
  * The `attached` Lease. Until the wrapper reports, it holds no process (pid 0): it only keeps
@@ -399,7 +382,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   return {
     name: "attach",
     commands: {
-      [THREAD_ATTACH]: command(Schema.Struct({}), ({ commandId, threadId }, { now }) =>
+      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
           const thread = yield* threadById(threadId);
@@ -431,8 +414,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 thread: describe(thread),
                 midTurn: false,
                 rexSession,
-              } satisfies AttachResult,
-            } satisfies Decision;
+              },
+            } satisfies Decision<AttachResult>;
           }
           if (options.harnesses.driver(thread.harness)?.attachCommand === undefined) {
             return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
@@ -471,8 +454,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 thread: describe(thread),
                 midTurn: false,
                 rexSession,
-              } satisfies AttachResult,
-            } satisfies Decision;
+              },
+            } satisfies Decision<AttachResult>;
           }
           // A Thread with no session yet is born in the TUI, under an id regent picks, when the
           // Harness can (#10, `regent new --attach`).
@@ -530,11 +513,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               thread: describe(thread),
               midTurn,
               rexSession,
-            } satisfies AttachResult,
-          } satisfies Decision;
+            },
+          } satisfies Decision<AttachResult>;
         }),
       ),
-      [ATTACH_HANDED_OFF]: command(HandedOffPayload, ({ commandId, threadId, payload }, { now }) =>
+      [ATTACH_HANDED_OFF]: command(AttachHandedOff, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -572,7 +555,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         }),
       ),
       // A shared Attach's Headless process runs: the Layout opens the TUI on its endpoint.
-      [Decisions.ATTACH_SERVED]: command(ServedPayload, ({ threadId, payload }) =>
+      [Decisions.ATTACH_SERVED]: command(AttachServed, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -589,7 +572,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           } satisfies Decision;
         }),
       ),
-      [ATTACH_WRAPPER_READY]: command(ReadyPayload, ({ threadId, payload }) =>
+      [ATTACH_WRAPPER_READY]: command(AttachWrapperReady, ({ threadId, payload }) =>
         Effect.gen(function* () {
           const { row, tokenHash } = yield* wrapperAttachment(threadId, payload, false);
           if (row.status !== "opening" || tokenHash !== null) {
@@ -640,11 +623,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               args: launch.args,
               cwd: settings.cwd,
               env: role.env,
-            } satisfies WrapperLaunch,
-          } satisfies Decision;
+            },
+          } satisfies Decision<WrapperLaunch>;
         }),
       ),
-      [ATTACH_STARTED]: command(StartedPayload, ({ commandId, threadId, payload }) =>
+      [ATTACH_STARTED]: command(AttachStarted, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const { row, tokenHash } = yield* wrapperAttachment(threadId, payload);
           if (row.status === "running") return {};
@@ -669,7 +652,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return { events: [...events, ...live.events], effects: live.effects };
         }),
       ),
-      [ATTACH_EXITED]: command(ExitedPayload, ({ commandId, threadId, payload }, { now }) =>
+      [ATTACH_EXITED]: command(AttachExited, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const { row } = yield* wrapperAttachment(threadId, payload);
           const how =
@@ -679,7 +662,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return yield* detach(decisions, commandId, now, row, `the TUI ${how}`);
         }),
       ),
-      [ATTACH_ABORT]: command(AbortPayload, ({ commandId, threadId, payload }, { now }) =>
+      [ATTACH_ABORT]: command(AttachAbort, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -687,7 +670,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return yield* detach(decisions, commandId, now, row, payload.reason);
         }),
       ),
-      [ADAPTER_LIVE]: command(AdapterPayload, ({ commandId, threadId, payload }) =>
+      [ADAPTER_LIVE]: command(AdapterLive, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -700,7 +683,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return { events: [...events, ...live.events], effects: live.effects };
         }),
       ),
-      [ADAPTER_GONE]: command(AdapterPayload, ({ threadId, payload }) =>
+      [ADAPTER_GONE]: command(AdapterGone, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -836,7 +819,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     },
     streams: {
       // The Adapter of an Attached Thread's TUI registers here, and gets its deliveries.
-      [ADAPTER_DELIVERIES]: stream(Schema.Struct({ from: AgentCredentials }), ({ from }) =>
+      [ADAPTER_DELIVERIES]: stream(AdapterDeliveries, ({ from }) =>
         Effect.gen(function* () {
           const thread = yield* authenticateAgent(sql, from);
           const row = yield* anyAttachment(thread.thread_id);

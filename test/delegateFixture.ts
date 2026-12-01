@@ -11,6 +11,9 @@ import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Option from "effect/Option";
+import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { ThreadCreate, ThreadDelegate } from "../src/threads/operations.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
@@ -88,20 +91,18 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     const { pi, claude, codex, dispatch, query } = world;
 
     const regent = {
-      create: (name: string, payload: Record<string, unknown> = {}) =>
-        dispatch("thread.create", { project: "alpha", name, born: "headless", ...payload }).pipe(
-          Effect.map((view) => view as { id: string; name: string }),
-        ),
+      create: (name: string, payload: PayloadOf<typeof ThreadCreate> = {}) =>
+        dispatch("thread.create", { project: "alpha", name, born: "headless", ...payload }),
       /** A Message from Ben. */
       send: world.regent.send,
       /** Ben's own Delegate, from the CLI. */
-      delegate: (payload: Record<string, unknown>, parentId?: string) =>
+      delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "project">, parentId?: string) =>
         dispatch("thread.delegate", { project: "alpha", ...payload }, parentId),
       archive: world.regent.archive,
       show: (ref: string) => query("thread.show", { project: "alpha", ref }),
       list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),
       requests: (all = false) =>
-        query("request.list", { all }).pipe(Effect.map((list) => list.requests as Array<any>)),
+        query("request.list", { all }).pipe(Effect.map((list) => list.requests)),
       request: (requestId: string) => query("request.get", { requestId }),
       /** As `regent answer` does: find the Question, then answer it on the Thread that asked. */
       answer: (questionId: string, answer: string) =>
@@ -113,13 +114,12 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
             question.requesterId ?? undefined,
           );
         }),
-      inbox: () =>
-        query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages as Array<any>)),
+      inbox: () => query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages)),
       /** Waits until the Thread's Workspace is no longer being created or removed. */
       settled: (threadId: string) =>
         world.subscribe("workspace.settled", { threadId }).pipe(
           Stream.runHead,
-          Effect.map((first) => (first as any).value as any),
+          Effect.map((first) => Option.getOrThrow(first)),
         ),
       /** Ben's `regent workspace rm`. */
       removeWorkspace: (threadId: string, force = false) =>

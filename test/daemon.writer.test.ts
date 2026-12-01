@@ -28,7 +28,7 @@ describe("Daemon database writer", () => {
     Effect.gen(function* () {
       const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir });
       const client = yield* connect(daemon.socketPath);
-      expect(yield* client.call({ type: "status" })).toMatchObject({ type: "status" });
+      expect(yield* client.status).toMatchObject({ type: "status" });
       const writer = writers.at(-1);
       expect(writer).toBeDefined();
 
@@ -47,14 +47,14 @@ describe("Daemon database writer", () => {
         Effect.gen(function* () {
           const daemon = yield* bootDaemon({ stateDir });
           const client = yield* connect(daemon.socketPath);
-          yield* client.call({ type: "stop" });
+          yield* client.stop;
           yield* daemon.untilStop;
         }),
       );
       // A clean close leaves a Daemon that can start again on the same directory.
       const again = yield* bootDaemon({ stateDir });
       const client = yield* connect(again.socketPath);
-      expect(yield* client.call({ type: "status" })).toMatchObject({ type: "status" });
+      expect(yield* client.status).toMatchObject({ type: "status" });
     }).pipe(Effect.scoped),
   );
 });

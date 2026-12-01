@@ -14,7 +14,7 @@ import { makeRexLayout } from "../attach/Layout.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import { defaultStateDir, REGENT_ROOT, statePaths } from "../paths.ts";
-import { FLEET } from "../threads/ThreadsModule.ts";
+import { Fleet } from "../threads/operations.ts";
 import { App } from "../tui/App.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { peekInRex } from "../tui/peek.ts";
@@ -46,9 +46,9 @@ export const tuiCommand = Command.make("tui", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
       if (json) {
-        const first = yield* connection.subscribe(FLEET, {}).pipe(Stream.runHead);
+        const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);
         return yield* printJson(first._tag === "Some" ? first.value : null);
       }
       const peek = peekInRex({
@@ -59,7 +59,7 @@ export const tuiCommand = Command.make("tui", { json: jsonFlag }).pipe(
       });
       const instance = render(
         createElement(App, {
-          feed: connectionFeed(connection.subscribe),
+          feed: connectionFeed(daemon.subscribe),
           peek,
           now: wallClock,
         }),

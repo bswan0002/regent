@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
 import { command, CommandRejected, type ModuleFactory } from "../engine/Module.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
 import type { AdapterIdentity, Hello } from "../protocol.ts";
 import { authenticateAgent, holdsLeaseToken } from "./agentIdentity.ts";
 
@@ -36,6 +37,15 @@ const MismatchPayload = Schema.Struct({
   adapterBuild: Schema.String,
   daemonProtocol: Schema.Number,
   daemonBuild: Schema.String,
+});
+/** An Adapter's handshake, recorded by the socket server: its versions matched, or not. */
+const AdapterConnected = commandOperation(ADAPTER_CONNECTED, {
+  payload: ConnectedPayload,
+  result: NoResult,
+});
+const AdapterMismatch = commandOperation(ADAPTER_MISMATCH, {
+  payload: MismatchPayload,
+  result: NoResult,
 });
 
 /** The command a handshake becomes, for an Adapter `hello` that names its Thread. */
@@ -70,7 +80,7 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
   return {
     name: "adapter",
     commands: {
-      [ADAPTER_CONNECTED]: command(ConnectedPayload, ({ threadId, payload }) =>
+      [ADAPTER_CONNECTED]: command(AdapterConnected, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           yield* authenticateAgent(sql, { threadId, ...payload });
@@ -84,7 +94,7 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
         }),
       ),
       // Only the token is checked: a refused Adapter may be too old to report its session.
-      [ADAPTER_MISMATCH]: command(MismatchPayload, ({ commandId, threadId, payload }, { now }) =>
+      [ADAPTER_MISMATCH]: command(AdapterMismatch, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           if (!(yield* holdsLeaseToken(sql, threadId, payload.token))) {

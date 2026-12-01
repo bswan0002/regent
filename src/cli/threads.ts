@@ -12,61 +12,41 @@
  */
 import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type * as Connection from "../client/Connection.ts";
+import type { DaemonClient } from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
-import type { DispatchResult } from "../engine/Engine.ts";
 import {
-  type BudgetResetResult,
   DeliveryMode,
-  MESSAGE_SEND,
+  MessageSend,
+  messagePayload,
+  type PeekEvent,
   type SendResult,
-  THREAD_PEEK,
-  WAKE_BUDGET_RESET,
-} from "../headless/HeadlessModule.ts";
+  ThreadPeek,
+  WakeBudgetReset,
+} from "../headless/operations.ts";
 import {
-  THREAD_ARCHIVE,
-  THREAD_CREATE,
-  THREAD_LIST,
-  THREAD_RENAME,
-  THREAD_RESOLVE,
-  THREAD_SET,
-  THREAD_SHOW,
-  ROLE_LIST,
-  THREAD_DELEGATE,
-  type DelegateResult,
-  type ArchiveResult,
-  type CreateResult,
-  type RoleListResult,
-  type SetResult,
-  type ListResult,
-  type ThreadDetail,
+  delegatePayload,
+  RoleList,
+  ThreadArchive,
+  ThreadCreate,
+  ThreadDelegate,
+  ThreadList,
+  ThreadRename,
+  ThreadResolve,
+  ThreadSet,
+  ThreadShow,
   type ThreadView,
-} from "../threads/ThreadsModule.ts";
-import { type AttachResult, THREAD_ATTACH } from "../attach/AttachModule.ts";
+} from "../threads/operations.ts";
+import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/awaitWorkspace.ts";
-import {
-  WORKSPACE_FIND,
-  WORKSPACE_REMOVE,
-  type WorkspaceStatus,
-} from "../workspaces/workspaces.ts";
-import {
-  type AnswerResult,
-  QUESTION_ANSWER,
-  REQUEST_GET,
-  REQUEST_LIST,
-  type RequestListResult,
-  type RequestView,
-  type StopResult,
-  THREAD_STOP,
-} from "../requests/RequestsModule.ts";
+import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
+import { QuestionAnswer, RequestGet, RequestList, ThreadStop } from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
 
@@ -85,39 +65,10 @@ const scopeOf = (project: Option.Option<string>) => ({
   ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
 });
 
-type CallError = Connection.CallFailed | Connection.ConnectionLost;
-
-interface DaemonClient {
-  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, CallError>;
-  /** Dispatches with a fresh command id and returns the command's result. */
-  readonly dispatch: (
-    type: string,
-    payload: unknown,
-    threadId?: string,
-  ) => Effect.Effect<unknown, CallError>;
-  readonly subscribe: (name: string, input: unknown) => Stream.Stream<unknown, CallError>;
-}
-
 const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
   use: (daemon: DaemonClient) => Effect.Effect<A, E>,
 ) {
-  const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
-  return yield* use({
-    query: (name, input) => connection.call({ type: "query", name, input }),
-    dispatch: (type, payload, threadId) =>
-      connection
-        .call({
-          type: "dispatch",
-          command: {
-            commandId: SecureRandom.uuidV4Unsafe(),
-            type,
-            ...(threadId === undefined ? {} : { threadId }),
-            payload,
-          },
-        })
-        .pipe(Effect.map((reply) => (reply as DispatchResult).result)),
-    subscribe: connection.subscribe,
-  });
+  return yield* use(yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" }));
 }, Effect.scoped);
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
@@ -153,16 +104,11 @@ const sendMessage = Effect.fn("cli/threads.sendMessage")(function* (
   body: string,
   mode?: DeliveryMode,
 ) {
-  const result = yield* daemon.dispatch(
-    MESSAGE_SEND,
-    {
-      body,
-      ...(mode === undefined ? {} : { deliveryMode: mode }),
-      ...(identity.kind === "agent" ? { from: identity.from } : {}),
-    },
-    thread.id,
+  return yield* daemon.dispatch(
+    MessageSend,
+    messagePayload({ body, mode, from: identity.kind === "agent" ? identity.from : undefined }),
+    { threadId: thread.id },
   );
-  return result as SendResult;
 });
 
 const describeSend = (thread: ThreadView, sent: SendResult) => {
@@ -240,7 +186,7 @@ const newCommand = Command.make("new", {
         Effect.gen(function* () {
           const optional = (key: string, value: Option.Option<string>) =>
             Option.match(value, { onNone: () => ({}), onSome: (inner) => ({ [key]: inner }) });
-          const thread = (yield* daemon.dispatch(THREAD_CREATE, {
+          const thread = yield* daemon.dispatch(ThreadCreate, {
             ...scopeOf(flags.project),
             ...optional("name", flags.name),
             ...optional("harness", flags.harness),
@@ -249,13 +195,11 @@ const newCommand = Command.make("new", {
             ...optional("born", flags.born),
             ...optional("role", flags.role),
             ...(identity.kind === "agent" ? { from: identity.from } : {}),
-          })) as CreateResult;
+          });
           const send = Option.isSome(flags.message)
             ? sendMessage(daemon, identity, thread, flags.message.value)
             : undefined;
-          const attach = daemon
-            .dispatch(THREAD_ATTACH, {}, thread.id)
-            .pipe(Effect.map((result) => result as AttachResult));
+          const attach = daemon.dispatch(ThreadAttach, {}, { threadId: thread.id });
           let sent: SendResult | undefined;
           let attached: AttachResult | undefined;
           if (flags.attach) {
@@ -307,11 +251,11 @@ const listCommand = Command.make("list", {
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const list = (yield* daemon.query(THREAD_LIST, {
+        const list = yield* daemon.query(ThreadList, {
           ...scopeOf(flags.project),
           all: flags.all,
           archived: flags.archived,
-        })) as ListResult;
+        });
         if (flags.json) return yield* printJson(list);
         for (const problem of list.problems) {
           yield* Effect.sync(() => process.stderr.write(`regent: Project disabled: ${problem}\n`));
@@ -351,10 +295,10 @@ const showCommand = Command.make("show", {
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const thread = (yield* daemon.query(THREAD_SHOW, {
+        const thread = yield* daemon.query(ThreadShow, {
           ...scopeOf(flags.project),
           ref: flags.thread,
-        })) as ThreadDetail;
+        });
         if (flags.json) return yield* printJson(thread);
         const none = "(none)";
         const firstLine = (text: string) => {
@@ -418,9 +362,7 @@ const showCommand = Command.make("show", {
 );
 
 const resolveThread = (daemon: DaemonClient, ref: string, project: Option.Option<string>) =>
-  daemon
-    .query(THREAD_RESOLVE, { ...scopeOf(project), ref })
-    .pipe(Effect.map((view) => view as ThreadView));
+  daemon.query(ThreadResolve, { ...scopeOf(project), ref });
 
 const renameCommand = Command.make("rename", {
   thread: threadArgument,
@@ -435,11 +377,11 @@ const renameCommand = Command.make("rename", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const renamed = (yield* daemon.dispatch(
-          THREAD_RENAME,
+        const renamed = yield* daemon.dispatch(
+          ThreadRename,
           { name: flags.name },
-          target.id,
-        )) as ThreadView & { readonly previousName: string };
+          { threadId: target.id },
+        );
         yield* flags.json
           ? printJson(renamed)
           : Console.log(
@@ -462,7 +404,7 @@ const archiveCommand = Command.make("archive", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const result = (yield* daemon.dispatch(THREAD_ARCHIVE, {}, target.id)) as ArchiveResult;
+        const result = yield* daemon.dispatch(ThreadArchive, {}, { threadId: target.id });
         if (flags.json) return yield* printJson(result);
         for (const thread of result.archived) {
           yield* Console.log(
@@ -501,8 +443,8 @@ const stopCommand = Command.make("stop", {
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const result = (yield* daemon.dispatch(
-            THREAD_STOP,
+          const result = yield* daemon.dispatch(
+            ThreadStop,
             {
               ...Option.match(flags.reason, {
                 onNone: () => ({}),
@@ -510,8 +452,8 @@ const stopCommand = Command.make("stop", {
               }),
               ...(identity.kind === "agent" ? { from: identity.from } : {}),
             },
-            target.id,
-          )) as StopResult;
+            { threadId: target.id },
+          );
           if (flags.json) return yield* printJson(result);
           for (const thread of result.stopped) {
             yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
@@ -546,8 +488,8 @@ const setCommand = Command.make("set", {
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const result = (yield* daemon.dispatch(
-            THREAD_SET,
+          const result = yield* daemon.dispatch(
+            ThreadSet,
             {
               ...Option.match(flags.model, {
                 onNone: () => ({}),
@@ -558,8 +500,8 @@ const setCommand = Command.make("set", {
                 onSome: (permissionMode) => ({ permissionMode }),
               }),
             },
-            target.id,
-          )) as SetResult;
+            { threadId: target.id },
+          );
           if (flags.json) return yield* printJson(result);
           const name = qualified(result.thread);
           yield* Console.log(
@@ -606,7 +548,7 @@ const attachCommand = Command.make("attach", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const result = (yield* daemon.dispatch(THREAD_ATTACH, {}, target.id)) as AttachResult;
+        const result = yield* daemon.dispatch(ThreadAttach, {}, { threadId: target.id });
         if (flags.json) return yield* printJson(result);
         yield* Console.log(describeAttach(result));
       }),
@@ -650,29 +592,43 @@ const sendCommand = Command.make("send", {
   ),
 );
 
-const clock = (at: unknown) => (typeof at === "string" ? at.slice(11, 19) : "        ");
+const clock = (at: string) => at.slice(11, 19);
 
 /** One Peek event as a line, or undefined to skip it. */
-const formatPeek = (event: Record<string, any>): string | undefined => {
+const formatPeek = (event: PeekEvent): string | undefined => {
+  if (event.type === "snapshot") {
+    return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox. Ctrl-C stops.`;
+  }
+  if (event.type === "activity") {
+    switch (event.kind) {
+      case "tool-started":
+        return `           tool ${event.tool} ${event.summary}`;
+      case "tool-ended":
+        return `           tool ${event.tool} ${event.isError ? "failed" : "done"}`;
+      case "text":
+        return `           ${event.text.replaceAll("\n", "\n           ")}`;
+      case "awaiting-tool-boundary":
+        return `           stopping the turn at its next tool boundary`;
+    }
+  }
+  if (event.type === "dropped")
+    return `           … ${event.count} event(s) dropped: Peek fell behind`;
   const time = clock(event.at);
-  const ids = (value: unknown) => (Array.isArray(value) ? value.length : 0);
   switch (event.type) {
-    case "snapshot":
-      return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox. Ctrl-C stops.`;
     case "message":
-      return `${time} Message from ${event.sender} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
+      return `${time} Message from ${event.sender} (${event.outcome}): ${event.body.split("\n")[0]}`;
     case "delivering":
-      return `${time} delivering ${ids(event.messageIds)} Message(s)`;
+      return `${time} delivering ${event.messageIds.length} Message(s)`;
     case "steering":
-      return `${time} steering ${ids(event.messageIds)} Message(s) into the running turn`;
+      return `${time} steering ${event.messageIds.length} Message(s) into the running turn`;
     case "outcome":
-      return `${time} ${ids(event.messageIds)} Message(s) now ${event.outcome}`;
+      return `${time} ${event.messageIds.length} Message(s) now ${event.outcome}`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":
-      return `${time} delivered ${ids(event.messageIds)} Message(s)`;
+      return `${time} delivered ${event.messageIds.length} Message(s)`;
     case "messages-failed":
-      return `${time} ${ids(event.messageIds)} Message(s) failed: ${event.reason}`;
+      return `${time} ${event.messageIds.length} Message(s) failed: ${event.reason}`;
     case "turn-started":
       return `${time} turn started (${event.origin})`;
     case "turn-ended":
@@ -687,19 +643,8 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
       return `${time} session ${event.previous} could not be resumed; the next start opens a new one`;
     case "session-held":
       return `${time} session ${event.sessionRef} could not be resumed but may be live: held`;
-    case "activity":
-      if (event.kind === "tool-started") return `           tool ${event.tool} ${event.summary}`;
-      if (event.kind === "tool-ended")
-        return `           tool ${event.tool} ${event.isError ? "failed" : "done"}`;
-      if (event.kind === "text")
-        return `           ${String(event.text).replaceAll("\n", "\n           ")}`;
-      if (event.kind === "awaiting-tool-boundary")
-        return `           stopping the turn at its next tool boundary`;
-      return undefined;
-    case "dropped":
-      return `           … ${event.count} event(s) dropped: Peek fell behind`;
     case "held":
-      return `${time} ${ids(event.messageIds)} Message(s) held: the Wake budget is spent`;
+      return `${time} ${event.messageIds.length} Message(s) held: the Wake budget is spent`;
     case "wake-spent":
       return `${time} Wake budget spent: ${event.count}`;
     case "wake-reset":
@@ -710,7 +655,8 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
       return `${time} Approval ${event.approvalId} ${event.decision === "allow" ? "approved" : "denied"}`;
     case "approval-expired":
       return `${time} Approval ${event.approvalId} expired: ${event.reason}`;
-    default:
+    case "subagent-started":
+    case "subagent-ended":
       return undefined;
   }
 };
@@ -727,10 +673,10 @@ const peekCommand = Command.make("peek", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        yield* daemon.subscribe(THREAD_PEEK, { threadId: target.id }).pipe(
+        yield* daemon.subscribe(ThreadPeek, { threadId: target.id }).pipe(
           Stream.runForEach((event) => {
             if (flags.json) return printJson(event);
-            const line = formatPeek(event as Record<string, any>);
+            const line = formatPeek(event);
             return line === undefined ? Effect.void : Console.log(line);
           }),
         );
@@ -774,11 +720,7 @@ const budgetCommand = Command.make("budget", {
                   `${name}: Wake budget ${budget.left} of ${budget.budget} left, ${budget.held} Message(s) held.${budget.held === 0 ? "" : ` \`regent budget ${name} --reset\` releases them.`}`,
                 );
           }
-          const reset = (yield* daemon.dispatch(
-            WAKE_BUDGET_RESET,
-            {},
-            target.id,
-          )) as BudgetResetResult;
+          const reset = yield* daemon.dispatch(WakeBudgetReset, {}, { threadId: target.id });
           yield* flags.json
             ? printJson({ thread: name, threadId: target.id, ...reset })
             : Console.log(
@@ -814,7 +756,7 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const list = (yield* daemon.query(ROLE_LIST, scopeOf(flags.project))) as RoleListResult;
+        const list = yield* daemon.query(RoleList, scopeOf(flags.project));
         if (flags.json) return yield* printJson(list);
         const lines: Array<string> = [
           list.project === null
@@ -909,39 +851,34 @@ const delegateCommand = Command.make("delegate", {
     Effect.flatMap(sender, (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
-          const optional = (key: string, value: Option.Option<string>) =>
-            Option.match(value, { onNone: () => ({}), onSome: (inner) => ({ [key]: inner }) });
           // An agent's shell delegates as that agent: its own Child, capped and limited.
           const parentId =
             identity.kind === "agent"
               ? identity.from.threadId
               : Option.isSome(flags.parent)
-                ? (
-                    (yield* daemon.query(THREAD_RESOLVE, {
-                      ...scopeOf(flags.project),
-                      ref: flags.parent.value,
-                    })) as ThreadView
-                  ).id
+                ? (yield* daemon.query(ThreadResolve, {
+                    ...scopeOf(flags.project),
+                    ref: flags.parent.value,
+                  })).id
                 : undefined;
-          const overrides = {
-            ...optional("harness", flags.harness),
-            ...optional("model", flags.model),
-            ...optional("permissionMode", flags.permissionMode),
-            ...optional("born", flags.born),
-          };
-          const started = (yield* daemon.dispatch(
-            THREAD_DELEGATE,
-            {
-              ...scopeOf(flags.project),
+          const started = yield* daemon.dispatch(
+            ThreadDelegate,
+            delegatePayload({
+              where: scopeOf(flags.project),
               task: flags.task,
-              ...optional("role", flags.role),
-              ...optional("name", flags.name),
-              ...optional("isolation", flags.isolation),
-              ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
-              ...(identity.kind === "agent" ? { from: identity.from } : {}),
-            },
-            parentId,
-          )) as DelegateResult;
+              role: Option.getOrUndefined(flags.role),
+              name: Option.getOrUndefined(flags.name),
+              isolation: Option.getOrUndefined(flags.isolation),
+              overrides: {
+                harness: Option.getOrUndefined(flags.harness),
+                model: Option.getOrUndefined(flags.model),
+                permissionMode: Option.getOrUndefined(flags.permissionMode),
+                born: Option.getOrUndefined(flags.born),
+              },
+              from: identity.kind === "agent" ? identity.from : undefined,
+            }),
+            parentId === undefined ? {} : { threadId: parentId },
+          );
           // An isolated Workspace is made after the Delegate commits: wait for it.
           const result = yield* finishDelegate(daemon.subscribe, started);
           if (flags.json) return yield* printJson(result);
@@ -976,10 +913,10 @@ const requestsCommand = Command.make("requests", {
     Effect.flatMap(sender, (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
-          const list = (yield* daemon.query(REQUEST_LIST, {
+          const list = yield* daemon.query(RequestList, {
             all: flags.all,
             ...(identity.kind === "agent" ? { from: identity.from } : {}),
-          })) as RequestListResult;
+          });
           if (flags.json) return yield* printJson(list);
           if (list.requests.length === 0) {
             return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
@@ -1029,15 +966,15 @@ const answerCommand = Command.make("answer", {
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const from = identity.kind === "agent" ? { from: identity.from } : {};
-          const question = (yield* daemon.query(REQUEST_GET, {
+          const question = yield* daemon.query(RequestGet, {
             requestId: flags.question,
             ...from,
-          })) as RequestView;
-          const result = (yield* daemon.dispatch(
-            QUESTION_ANSWER,
+          });
+          const result = yield* daemon.dispatch(
+            QuestionAnswer,
             { questionId: question.id, answer: flags.answer, ...from },
-            question.requesterId ?? undefined,
-          )) as AnswerResult;
+            question.requesterId === null ? {} : { threadId: question.requesterId },
+          );
           if (flags.json) return yield* printJson(result);
           yield* Console.log(
             `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
@@ -1067,14 +1004,18 @@ const workspaceRmCommand = Command.make("rm", {
       refuseUnless(benOnly(process.env, "remove a Workspace")),
       withDaemon((daemon) =>
         Effect.gen(function* () {
-          const found = (yield* daemon.query(WORKSPACE_FIND, {
+          const found = yield* daemon.query(WorkspaceFind, {
             ref: flags.thread,
             ...Option.match(flags.project, {
               onNone: () => ({}),
               onSome: (project) => ({ project }),
             }),
-          })) as WorkspaceStatus & { readonly thread: string };
-          yield* daemon.dispatch(WORKSPACE_REMOVE, { force: flags.force }, found.threadId);
+          });
+          yield* daemon.dispatch(
+            WorkspaceRemove,
+            { force: flags.force },
+            { threadId: found.threadId },
+          );
           const status = yield* settledWorkspace(daemon.subscribe, found.threadId);
           if (flags.json) yield* printJson({ ...status, thread: found.thread });
           if (status.state === "kept") {

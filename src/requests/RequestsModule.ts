@@ -60,7 +60,7 @@ import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.t
 import { pendingApprovals } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import { ancestorsOf, liveDescendants, type TreeThread } from "../threads/tree.ts";
-import { stopCascade, type StoppedThread } from "./stop.ts";
+import { stopCascade } from "./stop.ts";
 import {
   command,
   CommandRejected,
@@ -71,7 +71,7 @@ import {
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
-import { contextReminder, type HarnessReminderKind } from "./reminder.ts";
+import { contextReminder } from "./reminder.ts";
 import {
   endRequest,
   firstLine,
@@ -88,29 +88,27 @@ import {
   type RequestState,
   requestById,
 } from "./requests.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
+import {
+  QUESTION_ANSWER,
+  QUESTION_ASK,
+  QuestionAnswer,
+  QuestionAsk,
+  REQUEST_CANCEL,
+  REQUEST_CONTEXT,
+  REQUEST_GET,
+  REQUEST_LIST,
+  RequestCancel,
+  RequestContext,
+  RequestGet,
+  RequestList,
+  THREAD_STOP,
+  ThreadStop,
+} from "./operations.ts";
 
-/** `regent_ask`: a Thread asks its Parent, or Ben without one, a Question (#51). */
-export const QUESTION_ASK = "question.ask";
-/** `regent_answer` and `regent answer`: the Parent or Ben answers a Question; the first wins. */
-export const QUESTION_ANSWER = "question.answer";
 /** A Question's timer ran out: opens its Attention item if it is still open. */
 const QUESTION_OVERDUE = "question.overdue";
 const QUESTION_TIMER_EFFECT = "question.timer";
-/** Stops a Thread and everything below it (#50): `regent stop` and `regent_stop`. */
-export const THREAD_STOP = "thread.stop";
-/** Cancels a Request its requester no longer needs, stopping its responder (#50). */
-export const REQUEST_CANCEL = "request.cancel";
-
-/** One Request's full state, or the caller's open outgoing Requests. */
-export const REQUEST_GET = "request.get";
-/** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
-export const REQUEST_LIST = "request.list";
-/**
- * The context reminder an Adapter injects after its Harness compacts or starts a new session
- * (`reminder.ts`): pi's extension asks for it. `text` is null when there is nothing to keep.
- */
-export const REQUEST_CONTEXT = "request.context";
-
 /** Delivers every Request ending waiting in a Thread's Inbox: steered, prompted, or left. */
 const REQUEST_ENDINGS_DELIVER = "request.endings.deliver";
 const REQUEST_ENDINGS_EFFECT = "request.endings";
@@ -120,101 +118,28 @@ const REQUEST_STALLED_CHECK = "request.stalled.check";
 const STALLED_CHECK_INTERVAL = Duration.minutes(1);
 
 const DeliverPayload = Schema.Struct({ requestId: Schema.String });
-const AskPayload = Schema.Struct({ question: Schema.String, from: AgentCredentials });
-const AnswerPayload = Schema.Struct({
-  questionId: Schema.String,
-  answer: Schema.String,
-  /** The Parent answering. Absent: Ben. */
-  from: Schema.optionalKey(AgentCredentials),
-});
 const OverduePayload = Schema.Struct({ requestId: Schema.String });
-const StopPayload = Schema.Struct({
-  reason: Schema.optionalKey(Schema.String),
-  /** An agent stopping a Thread below it. Absent: Ben. */
-  from: Schema.optionalKey(AgentCredentials),
+const RequestDeliver = commandOperation(REQUEST_DELIVER, {
+  payload: DeliverPayload,
+  result: NoResult,
 });
-const CancelPayload = Schema.Struct({
-  requestId: Schema.String,
-  reason: Schema.optionalKey(Schema.String),
-  from: AgentCredentials,
+const QuestionOverdue = commandOperation(QUESTION_OVERDUE, {
+  payload: OverduePayload,
+  result: NoResult,
 });
-
-export interface StopResult {
-  /** Every Thread stopped, each Child before its Parent, the target last. */
-  readonly stopped: ReadonlyArray<StoppedThread>;
-  /** Every Request cancelled. */
-  readonly cancelled: ReadonlyArray<string>;
-}
-
-export interface CancelResult {
-  /** `cancelled`, or how the Request had already ended, with its outcome. */
-  readonly status: "cancelled" | "already replied" | "already failed" | "already cancelled";
-  readonly requestId: string;
-  readonly outcome: string | null;
-  readonly stopped: ReadonlyArray<StoppedThread>;
-}
+const RequestEndingsDeliver = commandOperation(REQUEST_ENDINGS_DELIVER, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+const RequestStalledCheck = commandOperation(REQUEST_STALLED_CHECK, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
 const SendEffectPayload = Schema.Struct({ requestId: Schema.String, to: Schema.String });
-
-const GetInput = Schema.Struct({
-  requestId: Schema.String,
-  /** An agent asking: it sees only Requests it sent or serves. Absent: Ben. */
-  from: Schema.optionalKey(AgentCredentials),
-});
-const ContextInput = Schema.Struct({
-  from: AgentCredentials,
-  kind: Schema.Literals(["compact", "clear"]) satisfies Schema.Codec<HarnessReminderKind>,
-});
-export interface ContextResult {
-  readonly text: string | null;
-}
-const ListInput = Schema.Struct({
-  from: Schema.optionalKey(AgentCredentials),
-  /** Ended Requests too. */
-  all: Schema.optionalKey(Schema.Boolean),
-});
-
-export interface RequestView {
-  readonly id: string;
-  readonly kind: RequestKind;
-  /** `ben`, or the requesting Thread as `project/name`. */
-  readonly requester: string;
-  readonly requesterId: string | null;
-  readonly responder: string;
-  readonly responderId: string;
-  readonly task: string;
-  readonly firstLine: string;
-  readonly state: RequestState;
-  /** The Reply, or why it failed or was cancelled, once it ended. */
-  readonly outcome: string | null;
-  readonly endedBy: string | null;
-  readonly createdAt: string;
-  readonly endedAt: string | null;
-  /** Seconds since it opened, to its end if it ended. */
-  readonly ageSeconds: number;
-}
-
-/** What `regent_ask` returns at once. */
-export interface AskResult {
-  readonly questionId: string;
-  /** Who was asked: the Parent as `project/name`, or `ben`. */
-  readonly to: string;
-  readonly next: string;
-}
-
-/** What answering a Question returns. */
-export interface AnswerResult {
-  readonly questionId: string;
-  /** The Thread that asked, as `project/name`. */
-  readonly child: string;
-}
 
 /** What `regent_ask` tells the asker to do next (#44, story 64). */
 const ASK_NEXT =
   "The answer will Wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.";
-
-export interface RequestListResult {
-  readonly requests: ReadonlyArray<RequestView>;
-}
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -344,7 +269,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const now = yield* Clock.currentTimeMillis;
     const named = yield* labels(rows.flatMap((row) => [row.requester, row.responder]));
     const label = (id: string) => (id === "ben" ? "ben" : (named.get(id) ?? id));
-    return rows.map((row): RequestView => ({
+    return rows.map((row) => ({
       id: row.request_id,
       kind: row.kind,
       requester: label(row.requester),
@@ -407,7 +332,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
        * agent only one below it in the Parent chain (stories 53-54).
        */
       [THREAD_STOP]: command(
-        StopPayload,
+        ThreadStop,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return yield* reject("Stop needs a Thread.");
@@ -439,7 +364,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               result: {
                 stopped: cascade.stopped,
                 cancelled: cascade.cancelled,
-              } satisfies StopResult,
+              },
             };
           }),
         {
@@ -453,7 +378,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
        * Reply that arrived first is never lost (story 56). The canceller is never Woken.
        */
       [REQUEST_CANCEL]: command(
-        CancelPayload,
+        RequestCancel,
         ({ commandId, payload }, { now }) =>
           Effect.gen(function* () {
             const by = yield* asker(payload.from);
@@ -470,7 +395,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                   requestId: request.request_id,
                   outcome: request.outcome,
                   stopped: [],
-                } satisfies CancelResult,
+                },
               };
             }
             const responder = yield* treeThread(request.responder);
@@ -491,7 +416,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                 requestId: request.request_id,
                 outcome: null,
                 stopped: cascade.stopped,
-              } satisfies CancelResult,
+              },
             };
           }),
         {
@@ -507,7 +432,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
        * Queues a Request at its responder, or its ending at its requester, whichever Thread this
        * is. Each part is queued once, by its Message id, so a re-run effect does nothing.
        */
-      [REQUEST_DELIVER]: command(DeliverPayload, ({ commandId, threadId, payload }, { now }) =>
+      [REQUEST_DELIVER]: command(RequestDeliver, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Request is delivered to a Thread.");
           const request = yield* requestById(sql, payload.requestId);
@@ -585,7 +510,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           };
         }),
       ),
-      [QUESTION_ASK]: command(AskPayload, ({ commandId, threadId, payload }, { now }) =>
+      [QUESTION_ASK]: command(QuestionAsk, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const asker = yield* authenticateAgent(sql, payload.from);
           if (asker.thread_id !== threadId) {
@@ -631,7 +556,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             return {
               events: [...opened.events, ...raised.events],
               effects: [...raised.effects],
-              result: { questionId: requestId, to: "ben", next: ASK_NEXT } satisfies AskResult,
+              result: { questionId: requestId, to: "ben", next: ASK_NEXT },
             };
           }
           const settings = loadSettings();
@@ -650,11 +575,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               questionId: requestId,
               to: `${parent.project}/${parent.name}`,
               next: ASK_NEXT,
-            } satisfies AskResult,
+            },
           };
         }),
       ),
-      [QUESTION_ANSWER]: command(AnswerPayload, ({ commandId, threadId, payload }, { now }) =>
+      [QUESTION_ANSWER]: command(QuestionAnswer, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const question = yield* requestById(sql, payload.questionId);
           if (question === undefined || question.kind !== "question") {
@@ -692,11 +617,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             result: {
               questionId: question.request_id,
               child: label(question.requester),
-            } satisfies AnswerResult,
+            },
           };
         }),
       ),
-      [QUESTION_OVERDUE]: command(OverduePayload, ({ commandId, payload }, { now }) =>
+      [QUESTION_OVERDUE]: command(QuestionOverdue, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
           const question = yield* requestById(sql, payload.requestId);
           if (question === undefined || question.state !== "open") return {};
@@ -710,12 +635,12 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           );
         }),
       ),
-      [REQUEST_ENDINGS_DELIVER]: command(Schema.Struct({}), ({ commandId, threadId }) =>
+      [REQUEST_ENDINGS_DELIVER]: command(RequestEndingsDeliver, ({ commandId, threadId }) =>
         threadId === undefined
           ? reject("Endings are delivered to a Thread.")
           : deliverEndings(commandId, threadId),
       ),
-      [REQUEST_STALLED_CHECK]: command(Schema.Struct({}), ({ commandId }, { now }) =>
+      [REQUEST_STALLED_CHECK]: command(RequestStalledCheck, ({ commandId }, { now }) =>
         openStalled(sql, commandId, now, stalledAfterMs(options.configDir)),
       ),
     },
@@ -780,7 +705,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       }),
     },
     queries: {
-      [REQUEST_GET]: query(GetInput, (input) =>
+      [REQUEST_GET]: query(RequestGet, (input) =>
         Effect.gen(function* () {
           const who = yield* asker(input.from);
           const request = yield* requestById(sql, input.requestId);
@@ -795,21 +720,21 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           return (yield* views([request]))[0]!;
         }),
       ),
-      [REQUEST_CONTEXT]: query(ContextInput, (input) =>
+      [REQUEST_CONTEXT]: query(RequestContext, (input) =>
         Effect.gen(function* () {
           const thread = yield* authenticateAgent(sql, input.from);
           // Only a Harness whose registry entry puts the context back through its Adapter.
           if (options.harnesses.get(thread.harness)?.contextReinjection !== "adapter") {
-            return { text: null } satisfies ContextResult;
+            return { text: null };
           }
           const text = yield* contextReminder(sql, options.harnesses, {
             threadId: thread.thread_id,
             kind: input.kind,
           });
-          return { text: text ?? null } satisfies ContextResult;
+          return { text: text ?? null };
         }),
       ),
-      [REQUEST_LIST]: query(ListInput, (input) =>
+      [REQUEST_LIST]: query(RequestList, (input) =>
         Effect.gen(function* () {
           const who = yield* asker(input.from);
           const all = input.all === true ? 1 : 0;
@@ -822,7 +747,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                   SELECT * FROM requests
                   WHERE requester = ${who} AND (${all} = 1 OR state = 'open') ORDER BY rowid
                 `;
-          return { requests: yield* views(rows) } satisfies RequestListResult;
+          return { requests: yield* views(rows) };
         }),
       ),
     },

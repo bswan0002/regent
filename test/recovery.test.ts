@@ -15,6 +15,7 @@ import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import { claudeSession, startChannel } from "./claudeSession.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
+import type { AttentionItemView } from "../src/attention/attention.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
@@ -70,7 +71,8 @@ const midTurn = (daemon: Running, body = "Long job.") =>
     return { thread, process };
   });
 
-const openKinds = (items: ReadonlyArray<any>) => items.map((item) => item.kind).sort();
+const openKinds = (items: ReadonlyArray<AttentionItemView>) =>
+  items.map((item) => item.kind).sort();
 
 describe("a Daemon that crashed", () => {
   it.effect(
@@ -115,7 +117,7 @@ describe("a Daemon that crashed", () => {
         next.regent.show(thread.id),
         (detail) => detail.recentTurns.length === 2,
       );
-      expect(detail.recentTurns.map((turn: any) => [turn.origin, turn.status])).toEqual([
+      expect(detail.recentTurns.map((turn) => [turn.origin, turn.status])).toEqual([
         ["continuation", "open"],
         ["regent", "interrupted"],
       ]);

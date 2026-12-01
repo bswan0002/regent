@@ -38,7 +38,7 @@
  * Deviations: pi's process is restarted when idle for a new model instead of calling `set_model`,
  * which needs pi's provider and model split apart; and pi's Permission mode is recorded only
  * (#1, "Approvals and Attention"), so changing it alone never touches the process. Only Ben may
- * set them (`protocol.ts` `BEN_ONLY_COMMANDS`), so an agent cannot widen its own mode.
+ * set them (`operations.ts` `ThreadSet` is Ben-only), so an agent cannot widen its own mode.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -47,7 +47,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
 import { listItems, resolveAttention } from "../attention/attention.ts";
-import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
+import { pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -69,11 +69,9 @@ import {
 import * as ReadModel from "../headless/readModel.ts";
 import {
   GENERAL_ROLE,
-  Isolation,
   listRoles,
   resolveRole,
   type RoleCreator,
-  type RoleList,
   type RoleOverrides,
 } from "../roles/Roles.ts";
 import * as Requests from "../requests/requests.ts";
@@ -91,6 +89,38 @@ import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { liveDescendants } from "./tree.ts";
 import {
+  type CreateResult,
+  type DelegateWorkspace,
+  FLEET,
+  Fleet as FleetStream,
+  ROLE_LIST,
+  RoleList as RoleListQuery,
+  type SetResult,
+  type ArchiveResult,
+  type DelegateResult,
+  type ListResult,
+  type RoleListResult,
+  type ServedRequest,
+  THREAD_ARCHIVE,
+  THREAD_CREATE,
+  THREAD_DELEGATE,
+  THREAD_LIST,
+  THREAD_RENAME,
+  THREAD_RESOLVE,
+  THREAD_SET,
+  THREAD_SHOW,
+  ThreadArchive,
+  ThreadCreate,
+  ThreadDelegate,
+  type ThreadDetail,
+  ThreadList,
+  ThreadRename,
+  ThreadResolve,
+  ThreadSet,
+  ThreadShow,
+  type ThreadView,
+} from "./operations.ts";
+import {
   Born,
   didYouMean,
   isThreadId,
@@ -99,97 +129,14 @@ import {
   suggestionSuffix,
 } from "./vocabulary.ts";
 
-export const THREAD_CREATE = "thread.create";
-export const THREAD_RENAME = "thread.rename";
-export const THREAD_ARCHIVE = "thread.archive";
-export const THREAD_LIST = "thread.list";
-/** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
-export const FLEET = "fleet";
+type Where = { readonly cwd?: string; readonly project?: string };
+
 /** Marks of committed events a `fleet` reader may fall behind by before a re-snapshot. */
 const FLEET_BUFFER = 1_000;
-export const THREAD_SHOW = "thread.show";
-export const THREAD_RESOLVE = "thread.resolve";
-/** `regent set`: change a Thread's model or Permission mode. */
-export const THREAD_SET = "thread.set";
-/** `regent roles`: the Roles a Project can use, with where each field came from. */
-export const ROLE_LIST = "role.list";
-/**
- * `regent_delegate` and `regent delegate` (#48): create a Child from a Role and send it a
- * Request, in one command. Addressed to the Parent's Thread, or to none for Ben's own Delegate.
- */
-export const THREAD_DELEGATE = "thread.delegate";
 
 /** What a Delegate tells its caller to do next (#44, story 3). */
 const DELEGATE_NEXT =
   "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
-
-/** Where a command was run, so a Thread or Project can be found from it. */
-const Where = {
-  /** The client's working directory. Inside a Project's directory it picks that Project. */
-  cwd: Schema.optionalKey(Schema.String),
-  /** A Project name. Overrides `cwd`. */
-  project: Schema.optionalKey(Schema.String),
-};
-
-const CreatePayload = Schema.Struct({
-  ...Where,
-  name: Schema.optionalKey(Schema.String),
-  harness: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
-  permissionMode: Schema.optionalKey(PermissionMode),
-  born: Schema.optionalKey(Born),
-  /** The Role to start from. Defaults to `general`. */
-  role: Schema.optionalKey(Schema.String),
-  /**
-   * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
-   * Role's `overridable` list limits the fields above. Absent: Ben, uncapped.
-   */
-  from: Schema.optionalKey(AgentCredentials),
-});
-
-const DelegatePayload = Schema.Struct({
-  ...Where,
-  task: Schema.String,
-  role: Schema.optionalKey(Schema.String),
-  name: Schema.optionalKey(Schema.String),
-  isolation: Schema.optionalKey(Isolation),
-  /** Role fields to override: an agent only those its Role's `overridable` lists. */
-  overrides: Schema.optionalKey(
-    Schema.Struct({
-      harness: Schema.optionalKey(Schema.String),
-      model: Schema.optionalKey(Schema.String),
-      permissionMode: Schema.optionalKey(PermissionMode),
-      born: Schema.optionalKey(Born),
-      layout: Schema.optionalKey(Schema.String),
-    }),
-  ),
-  /** The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited. */
-  from: Schema.optionalKey(AgentCredentials),
-});
-
-const RenamePayload = Schema.Struct({ name: Schema.String });
-const SetPayload = Schema.Struct({
-  model: Schema.optionalKey(Schema.String),
-  permissionMode: Schema.optionalKey(PermissionMode),
-});
-const ArchivePayload = Schema.Struct({});
-
-const ListInput = Schema.Struct({
-  ...Where,
-  /** Every Project, even when `cwd` is inside one. */
-  all: Schema.optionalKey(Schema.Boolean),
-  /** Include archived Threads. */
-  archived: Schema.optionalKey(Schema.Boolean),
-});
-
-const RefInput = Schema.Struct({ ...Where, ref: Schema.String });
-
-const FleetInput = Schema.Struct({
-  /** Include archived Threads. */
-  archived: Schema.optionalKey(Schema.Boolean),
-});
-
-type Where = { readonly cwd?: string; readonly project?: string };
 
 const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
@@ -226,200 +173,6 @@ const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
 const decodeRenamedEvent = Schema.decodeUnknownEffect(RenamedEvent);
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
-
-/** What `list` prints for each Thread, and the head of what `show` prints. */
-export interface ThreadView {
-  readonly id: string;
-  readonly name: string;
-  readonly project: string;
-  readonly harness: HarnessName;
-  readonly model: string;
-  readonly permissionMode: PermissionMode;
-  readonly cwd: string;
-  /** The Role it was created from, or null for a Thread from before Roles. */
-  readonly role: string | null;
-  /** Its Role's Layout script, which Attach opens it in, or null for the Project's Layout. */
-  readonly layout: string | null;
-  /** Its Parent's id, or null for a Thread with no Parent. */
-  readonly parent: string | null;
-  /** The Thread that created it, or `ben`; null for a Thread from before Delegate. */
-  readonly creator: string | null;
-  /** Its Workspace: its cwd, and how it was made. */
-  readonly workspace: {
-    readonly path: string;
-    readonly provider: string;
-    readonly branch: string | null;
-    /** Where an isolated Workspace is in its life; `ready` for a shared one. */
-    readonly state: WorkspaceState;
-    /** Why it failed or was kept. */
-    readonly reason: string | null;
-  };
-  /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
-  readonly mode: "headless" | "attached";
-  readonly turnState: ReadModel.TurnState;
-  /**
-   * A tool call waits for Ben's Approval (#12). A Parent sees its Child as blocked on it in
-   * `regent_threads`, and is not Woken for it (#51).
-   */
-  readonly blockedOnApproval: boolean;
-  /** Messages the Thread has not received yet, held ones included. */
-  readonly inboxCount: number;
-  /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
-  readonly heldCount: number;
-  /** The Request it serves, from the turn that delivered it until it ends (#44). */
-  readonly servedRequest: ServedRequest | null;
-  /** Its open Attention items. */
-  readonly attentionCount: number;
-  /** Unsolicited Messages that may still Wake the Thread before Ben next speaks to it. */
-  readonly wakeBudgetLeft: number;
-  /** The configured Wake budget. */
-  readonly wakeBudget: number;
-  readonly createdAt: string;
-  readonly archivedAt: string | null;
-}
-
-export interface ServedRequest {
-  readonly id: string;
-  /** `ben`, or the requesting Thread's name (`project/name` in another Project). */
-  readonly requester: string;
-  readonly firstLine: string;
-  readonly openedAt: string;
-}
-
-export interface TurnView {
-  readonly id: string;
-  /** Who started it: `regent` (a delivery), `ben`, or `harness` (the Harness by itself). */
-  readonly origin: ReadModel.TurnRow["origin"];
-  readonly status: ReadModel.TurnRow["status"];
-  readonly startedAt: string;
-  readonly endedAt: string | null;
-  readonly finalText: string | null;
-}
-
-export interface MessageView {
-  readonly id: string;
-  /** `ben`, or the sending Thread as `project/name`. */
-  readonly sender: string;
-  /** The sending Thread's id, or null for `ben`. */
-  readonly senderThreadId: string | null;
-  readonly body: string;
-  readonly deliveryMode: string;
-  /** What the send reported at once (`woke`, `queued`, `held`, ...), or a later change. */
-  readonly outcome: string;
-  /**
-   * Where it is now: `pending`, `held`, or `delivering` (in the Inbox), `delivered`, or
-   * `failed`.
-   */
-  readonly status: ReadModel.MessageRow["status"];
-  readonly createdAt: string;
-  readonly deliveredAt: string | null;
-  readonly failure: string | null;
-}
-
-export interface ThreadDetail extends ThreadView {
-  /** Approvals that wait for Ben, oldest first. */
-  readonly approvals: ReadonlyArray<ApprovalView>;
-  readonly session: {
-    /** The pi session file or Claude session id, once the first Headless start learned it. */
-    readonly current: string | null;
-    readonly superseded: ReadonlyArray<string>;
-    /**
-     * The session could not be resumed but may still be live, so the Thread waits for Ben to
-     * message it (#14). Absent otherwise.
-     */
-    readonly held?: true;
-  };
-  readonly lease: {
-    readonly holder: string;
-    readonly pid: number;
-    readonly processStart: string;
-    readonly since: string;
-  } | null;
-  /** The Attach in progress or in place (#9), or null while Headless. */
-  readonly attach: {
-    /** `handoff`: stopping the Headless process. `opening`: the Layout is opening the TUI. */
-    readonly status: "handoff" | "opening" | "running";
-    /** The Rex block the TUI runs in, once known. */
-    readonly block: string | null;
-    /** Whether the TUI's Adapter is connected, so Messages reach it. */
-    readonly adapter: boolean;
-    /**
-     * The TUI is a second client of the Headless process (Codex, ADR-0012), which keeps the
-     * Lease and delivers Messages: it has no Adapter of its own.
-     */
-    readonly shared: boolean;
-  } | null;
-  /** Newest first. */
-  readonly recentTurns: ReadonlyArray<TurnView>;
-  /** Newest first. */
-  readonly recentMessages: ReadonlyArray<MessageView>;
-}
-
-export interface SetResult {
-  readonly thread: ThreadView;
-  /** What changed, from what. */
-  readonly changed: ReadonlyArray<{
-    readonly setting: "model" | "permissionMode";
-    readonly from: string;
-    readonly to: string;
-  }>;
-  /** Set for a pi Thread's Permission mode, which pi records but does not enforce. */
-  readonly note?: string;
-}
-
-export interface ArchiveResult {
-  /** Every Thread archived. */
-  readonly archived: ReadonlyArray<ThreadView>;
-  /** Messages that were waiting in the Inbox and will not be delivered. */
-  readonly failedMessages: ReadonlyArray<FailedMessage>;
-}
-
-/** What `thread.create` returns: the new Thread, and whether its mode was stepped down. */
-export interface CreateResult extends ThreadView {
-  /** The Role's (or a default) mode, broader than the Creator's, that the Thread did not get. */
-  readonly steppedDownFrom?: PermissionMode;
-}
-
-export interface RoleListResult extends RoleList {
-  /** The Project whose Roles these are, or null for global Roles only. */
-  readonly project: string | null;
-  /**
-   * Set when the Project's file is invalid: the Project is disabled, so only global Roles are
-   * listed, as "file: key: problem".
-   */
-  readonly projectProblem?: string;
-}
-
-/** The Workspace a Delegate's Child works in. */
-export interface DelegateWorkspace {
-  /** For an isolated Workspace still `creating`, the planned or suggested path. */
-  readonly path: string;
-  readonly isolation: "shared" | "isolated";
-  readonly provider: string;
-  readonly branch: string | null;
-  /** `creating` until the provider has made it: clients wait on `workspace.settled`. */
-  readonly state: WorkspaceState;
-  /** For an isolated Workspace: what it starts from, and that uncommitted edits stay out. */
-  readonly note?: string;
-}
-
-/** What `thread.delegate` returns at once (#44, story 2). */
-export interface DelegateResult {
-  readonly status: "started";
-  /** The Child. */
-  readonly thread: CreateResult;
-  readonly requestId: string;
-  readonly workspace: DelegateWorkspace;
-  readonly next: string;
-}
-
-export interface ListResult {
-  /** The Project listed, or null for every Project. */
-  readonly project: string | null;
-  readonly threads: ReadonlyArray<ThreadView>;
-  /** Config problems that disabled a Project, as "file: key: problem". */
-  readonly problems: ReadonlyArray<string>;
-}
 
 interface ThreadRow {
   readonly thread_id: string;
@@ -1140,7 +893,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   return {
     name: "threads",
     commands: {
-      [THREAD_CREATE]: command(CreatePayload, ({ payload }, { now }) =>
+      [THREAD_CREATE]: command(ThreadCreate, ({ payload }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = yield* projectForNewThread(config, payload);
@@ -1168,7 +921,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_DELEGATE]: command(DelegatePayload, ({ threadId, payload }, { now }) =>
+      [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           // An agent delegates as itself, under its own lock; Ben with --parent under the
@@ -1271,7 +1024,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_RENAME]: command(RenamePayload, ({ threadId, payload }) =>
+      [THREAD_RENAME]: command(ThreadRename, ({ threadId, payload }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
@@ -1302,7 +1055,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_SET]: command(SetPayload, ({ commandId, threadId, payload }) =>
+      [THREAD_SET]: command(ThreadSet, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Set needs a Thread.");
@@ -1358,7 +1111,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       // Archive cascades (#44, story 61; #50): each live Child is archived, and so stopped,
       // before its Parent, all in this one transaction, under every archived Thread's lock.
       [THREAD_ARCHIVE]: command(
-        ArchivePayload,
+        ThreadArchive,
         ({ commandId, threadId }, { now }) =>
           Effect.gen(function* () {
             const { settings } = yield* loadValidConfig;
@@ -1473,7 +1226,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           `.pipe(Effect.asVoid),
     },
     queries: {
-      [ROLE_LIST]: query(Schema.Struct(Where), (input) =>
+      [ROLE_LIST]: query(RoleListQuery, (input) =>
         Effect.gen(function* () {
           const config = yield* loadConfig;
           const name = yield* currentProjectName(config, input);
@@ -1486,19 +1239,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           } satisfies RoleListResult;
         }),
       ),
-      [THREAD_RESOLVE]: query(RefInput, (input) =>
+      [THREAD_RESOLVE]: query(ThreadResolve, (input) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           return yield* viewOf(yield* resolve(config, input), settings);
         }),
       ),
-      [THREAD_SHOW]: query(RefInput, (input) =>
+      [THREAD_SHOW]: query(ThreadShow, (input) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           return yield* detailOf(yield* resolve(config, input), settings);
         }),
       ),
-      [THREAD_LIST]: query(ListInput, (input) =>
+      [THREAD_LIST]: query(ThreadList, (input) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = input.all === true ? undefined : yield* currentProjectName(config, input);
@@ -1513,7 +1266,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     },
     streams: {
       [FLEET]: stream(
-        FleetInput,
+        FleetStream,
         (input) =>
           Effect.gen(function* () {
             let { settings } = yield* loadValidConfig;

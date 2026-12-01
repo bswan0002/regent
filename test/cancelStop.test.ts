@@ -10,7 +10,7 @@ import * as Scope from "effect/Scope";
 import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
-import { crashImage, tempStateDir } from "./harness.ts";
+import { crashImage, rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
 /** Field `key` of a tool reply's `key: value` lines. */
@@ -306,8 +306,8 @@ describe("archive", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid, leaf } = yield* tree(fixture);
-      const result = (yield* fixture.regent.archive(lead.thread.id)) as any;
-      expect(result.archived.map((thread: any) => thread.name)).toEqual(["leaf", "mid", "lead"]);
+      const result = yield* fixture.regent.archive(lead.thread.id);
+      expect(result.archived.map((thread) => thread.name)).toEqual(["leaf", "mid", "lead"]);
       yield* waitFor(() => [lead, mid, leaf].every(({ process }) => process.stopRequested));
       expect(yield* fixture.regent.list()).toEqual([]);
       for (const request of [mid.requestId, leaf.requestId]) {
@@ -329,7 +329,7 @@ describe("archive", () => {
       yield* waitFor(() => kid.prompts.length === 1);
       yield* piTurn(kid, "Halfway.", "interrupted");
       yield* attachRunning(result.thread.id);
-      const refused = (yield* regent.archive(lead.id)) as any;
+      const refused = yield* rejected(regent.archive(lead.id));
       expect(refused.error.message).toMatch(
         /^Archiving alpha\/\S+ archives the Threads below it, and alpha\/kid is Attached\. Close its TUI, then archive it\.$/,
       );

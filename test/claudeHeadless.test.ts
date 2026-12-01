@@ -22,6 +22,8 @@ import { afterCommit, tempStateDir } from "./harness.ts";
 import { HOOK_SCRIPT, runHookScript } from "./hookScript.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
+import type { ThreadDetail } from "../src/threads/operations.ts";
 
 const MODEL = "claude-opus-5-5";
 
@@ -164,7 +166,7 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.fire("SessionEnd", { prompt_id: "p2", reason: "other" });
 
       const detail = yield* fixture.regent.show(thread.id);
-      expect(detail.recentTurns.map((turn: any) => [turn.origin, turn.status])).toEqual([
+      expect(detail.recentTurns.map((turn) => [turn.origin, turn.status])).toEqual([
         ["harness", "interrupted"],
         ["regent", "interrupted"],
       ]);
@@ -178,7 +180,7 @@ describe("a Headless Claude Thread", () => {
       const { thread, hooks } = yield* woken(fixture);
       const peek = yield* fixture.regent.peek(thread.id).pipe(
         Stream.filter(
-          (event: any) => event.type.startsWith("subagent") || event.type.startsWith("turn"),
+          (event) => event.type.startsWith("subagent") || event.type.startsWith("turn"),
         ),
         Stream.take(4),
         Stream.runCollect,
@@ -200,7 +202,9 @@ describe("a Headless Claude Thread", () => {
       expect(detail.recentTurns).toMatchObject([{ status: "completed", finalText: "Hi." }]);
       expect(detail.recentTurns).toHaveLength(1);
       const seen = yield* Fiber.join(peek);
-      expect([...seen].map((event: any) => [event.type, event.agentId ?? event.outcome])).toEqual([
+      const detailOf = (event: PeekEvent) =>
+        "agentId" in event ? event.agentId : "outcome" in event ? event.outcome : undefined;
+      expect([...seen].map((event) => [event.type, detailOf(event)])).toEqual([
         ["turn-started", undefined],
         ["subagent-started", "a1"],
         ["subagent-ended", "a1"],
@@ -228,7 +232,7 @@ describe("a Headless Claude Thread", () => {
           fixture.regent.show(thread.id),
           (detail) => detail.recentTurns.length === 5,
         );
-        expect(detail.recentTurns.map((turn: any) => turn.origin).toReversed()).toEqual([
+        expect(detail.recentTurns.map((turn) => turn.origin).toReversed()).toEqual([
           "regent",
           "continuation",
           "subagent",
@@ -272,16 +276,12 @@ describe("a Headless Claude Thread", () => {
       yield* process.handled;
       const detail = yield* show();
       expect(detail.turnState).toBe("idle");
-      expect(
-        detail.recentTurns.map((turn: any) => [turn.origin, turn.status, turn.finalText]),
-      ).toEqual([
+      expect(detail.recentTurns.map((turn) => [turn.origin, turn.status, turn.finalText])).toEqual([
         ["regent", "completed", "Done."],
         ["regent", "failed", "API Error: 429"],
         ["regent", "completed", "Hello."],
       ]);
-      expect(detail.recentMessages.every((message: any) => message.status === "delivered")).toBe(
-        true,
-      );
+      expect(detail.recentMessages.every((message) => message.status === "delivered")).toBe(true);
     }).pipe(Effect.scoped),
   );
 
@@ -323,7 +323,7 @@ describe("a Headless Claude Thread", () => {
         yield* hooks.stop("p4", "Thanks.");
 
         const detail = yield* fixture.regent.show(thread.id);
-        expect(detail.recentTurns.slice(0, 3).map((turn: any) => turn.origin)).toEqual([
+        expect(detail.recentTurns.slice(0, 3).map((turn) => turn.origin)).toEqual([
           "subagent",
           "harness",
           "continuation",
@@ -459,7 +459,7 @@ describe("a Headless Claude Thread", () => {
       });
       yield* hooks.prompt("p3", "Stale.");
       const after = yield* fixture.regent.show(thread.id);
-      expect(after.recentTurns.map((turn: any) => turn.status)).toEqual(["open", "completed"]);
+      expect(after.recentTurns.map((turn) => turn.status)).toEqual(["open", "completed"]);
     }).pipe(Effect.scoped),
   );
 
@@ -483,9 +483,7 @@ describe("a Headless Claude Thread", () => {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
       const peek = yield* fixture.regent.peek(thread.id).pipe(
-        Stream.filter((event: any) =>
-          ["turn-started", "activity", "turn-ended"].includes(event.type),
-        ),
+        Stream.filter((event) => ["turn-started", "activity", "turn-ended"].includes(event.type)),
         Stream.take(3),
         Stream.runCollect,
         Effect.forkScoped,
@@ -494,7 +492,7 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.prompt("p1", "Say hello.");
       yield* process.activity({ kind: "tool-started", tool: "Bash", summary: '{"command":"ls"}' });
       yield* hooks.stop("p1", "Hello.");
-      const seen = [...(yield* Fiber.join(peek))] as Array<any>;
+      const seen = [...(yield* Fiber.join(peek))];
       expect(seen.map((event) => event.type)).toEqual(["turn-started", "activity", "turn-ended"]);
       expect(seen[1]).toMatchObject({ kind: "tool-started", tool: "Bash" });
     }).pipe(Effect.scoped),
@@ -502,8 +500,8 @@ describe("a Headless Claude Thread", () => {
 });
 
 describe("Delivery modes for a Headless Claude Thread", () => {
-  const messageOf = (detail: any, body: string) =>
-    detail.recentMessages.find((message: any) => message.body === body);
+  const messageOf = (detail: ThreadDetail, body: string) =>
+    detail.recentMessages.find((message) => message.body === body);
 
   it.effect("keeps the turn open when the steer's own UserPromptSubmit reuses its prompt_id", () =>
     Effect.gen(function* () {
@@ -598,7 +596,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
         (detail) =>
           messageOf(detail, "One more thing.")?.outcome === "queued" &&
           detail.recentTurns.length === 1 &&
-          detail.recentTurns[0].status === "completed",
+          detail.recentTurns[0]!.status === "completed",
       );
 
       // Claude runs it as its next prompt; that turn delivers it.

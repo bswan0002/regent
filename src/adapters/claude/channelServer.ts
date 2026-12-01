@@ -35,6 +35,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { BUILD_VERSION } from "../../protocol.ts";
+import type { Dropped } from "../../engine/boundedFeed.ts";
 import type { AdapterFrame } from "../AdapterHub.ts";
 import * as AgentLink from "../AgentLink.ts";
 import { CLAUDE_HARNESS } from "../../claude/harness.ts";
@@ -134,7 +135,7 @@ export const makeChannelServer = (
   });
 
   /** Pushes a delivery to Claude Code. Interrupts never come: an Attached TUI cannot be stopped. */
-  const onFrame = (frame: AdapterFrame) => {
+  const onFrame = (frame: AdapterFrame | Dropped) => {
     if (frame.type !== "deliver") return;
     server
       .notification({

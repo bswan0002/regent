@@ -11,10 +11,12 @@ import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as Effect from "effect/Effect";
+import type { DeliveryMode } from "../src/headless/operations.ts";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
+import { rejected } from "./harness.ts";
 
 const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/main.ts");
 
@@ -77,7 +79,9 @@ describe("a Headless Codex Thread", () => {
       const created = yield* regent.create("cx", "alpha", CODEX);
       expect(created).toMatchObject({ harness: "codex", model: "gpt-6-luna@low" });
       expect(
-        yield* dispatch("thread.create", { project: "alpha", name: "cy", ...CODEX, born: "tui" }),
+        yield* rejected(
+          dispatch("thread.create", { project: "alpha", name: "cy", ...CODEX, born: "tui" }),
+        ),
       ).toMatchObject({ error: { message: expect.stringContaining("born Headless") } });
 
       const process = yield* wake(created.id);
@@ -89,7 +93,7 @@ describe("a Headless Codex Thread", () => {
   it.effect("queues, steers, and interrupts its running turn", () =>
     Effect.gen(function* () {
       const { regent, wake, dispatch } = yield* setupMessaging;
-      const send = (body: string, deliveryMode: string) =>
+      const send = (body: string, deliveryMode: DeliveryMode) =>
         dispatch("message.send", { body, deliveryMode }, cx.id);
       const cx = yield* regent.create("cx", "alpha", CODEX);
       const process = yield* wake(cx.id);
