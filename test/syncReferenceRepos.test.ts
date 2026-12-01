@@ -1,6 +1,7 @@
 /**
  * `pnpm sync:repos` (scripts/sync-reference-repos.sh) against a local upstream: it clones the
- * pinned commit read-only, without upstream's own `.repos/`, does nothing when rerun at the pin, and moves to a new pin.
+ * pinned commit read-only, without upstream's own `.repos/` or Claude instructions, does nothing
+ * when rerun at the pin, and moves to a new pin.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the sync script and git on temporary directories.
 import * as NodeChildProcess from "node:child_process";
@@ -45,7 +46,12 @@ const setup = () => {
   NodeFS.writeFileSync(NodePath.join(upstream, "README.md"), "first\n");
   NodeFS.mkdirSync(NodePath.join(upstream, ".repos"));
   NodeFS.writeFileSync(NodePath.join(upstream, ".repos", "vendored.txt"), "vendored\n");
-  git(upstream, ["add", "README.md", ".repos"]);
+  NodeFS.writeFileSync(NodePath.join(upstream, "CLAUDE.md"), "@AGENTS.md\n");
+  NodeFS.mkdirSync(NodePath.join(upstream, "app", ".claude"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(upstream, "app", "CLAUDE.md"), "app\n");
+  NodeFS.writeFileSync(NodePath.join(upstream, "app", ".claude", "settings.json"), "{}\n");
+  NodeFS.writeFileSync(NodePath.join(upstream, "app", "index.ts"), "\n");
+  git(upstream, ["add", "."]);
   git(upstream, ["commit", "-q", "-m", "first"]);
   const first = git(upstream, ["rev-parse", "HEAD"]);
   NodeFS.writeFileSync(NodePath.join(upstream, "README.md"), "second\n");
@@ -66,14 +72,17 @@ const setup = () => {
 };
 
 describe("sync-reference-repos", () => {
-  it("clones the pinned commit, with read-only files and without upstream's .repos/", () => {
+  it("clones the pinned commit read-only, without .repos/, CLAUDE.md, or .claude/", () => {
     const { first, clone, sync } = setup();
     sync(first);
     expect(git(clone, ["rev-parse", "HEAD"])).toBe(first);
     const readme = NodePath.join(clone, "README.md");
     expect(NodeFS.readFileSync(readme, "utf8")).toBe("first\n");
     expect(() => NodeFS.accessSync(readme, NodeFS.constants.W_OK)).toThrow();
-    expect(NodeFS.existsSync(NodePath.join(clone, ".repos"))).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(clone, "app", "index.ts"))).toBe(true);
+    for (const left of [".repos", "CLAUDE.md", "app/CLAUDE.md", "app/.claude"]) {
+      expect(NodeFS.existsSync(NodePath.join(clone, left)), left).toBe(false);
+    }
   });
 
   it("does nothing when rerun at the pin", () => {

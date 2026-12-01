@@ -10,6 +10,11 @@
 #   its own tree. A clone needs no commits in regent, and `git log` works inside it.
 # - t3code's own `.repos/` (its vendored Effect and Alchemy sources, most of its size) is left out
 #   with a sparse checkout, and the fetch is blobless, so only checked-out files are downloaded.
+# - Its `CLAUDE.md` files and `.claude/` directories are left out too: Claude Code loads them, as
+#   instructions and skills, when an agent reads files beside them, and they are t3code's, not
+#   regent's. t3code's AGENTS.md (which its CLAUDE.md imports) stays, for reading.
+# - Files are read-only (t3code's are not), so an agent's edit tool fails before it changes a
+#   reference file. The next sync also restores any edit.
 # - Shell, not Effect: one repo needs no CLI flags, version resolution, or typed errors.
 #
 # Overrides, for tests: REPOS_DIR (default: .repos at the repo root), T3CODE_URL, T3CODE_COMMIT.
@@ -18,7 +23,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repos_dir="${REPOS_DIR:-$root/.repos}"
 
-# The commit docs/research/t3code-vs-regent.md studied. Update both together.
+# The commit docs/research/t3code-vs-regent.md studied (73c1866). Update both together.
 t3code_url="${T3CODE_URL:-https://github.com/pingdotgg/t3code.git}"
 t3code_commit="${T3CODE_COMMIT:-73c1866fc8ff6106457c73ac6e3c21d659e33304}"
 
@@ -27,7 +32,7 @@ while IFS= read -r name; do unset "$name"; done < <(env | sed -n 's/^\(GIT_[A-Za
 
 # Writable files, for git to replace them, and back to read-only afterwards. Directories stay
 # writable, so `rm -rf` still removes the clone (with its worktree).
-set_files_writable() {
+chmod_files() {
   find "$1" -path "$1/.git" -prune -o -type f -exec chmod "$2" {} +
 }
 
@@ -50,7 +55,7 @@ sync_repo() {
   if [[ ! -d "$dir/.git" ]]; then
     git -C "$dir" init --quiet
   fi
-  set_files_writable "$dir" u+w
+  chmod_files "$dir" u+w
   git -C "$dir" remote remove origin 2>/dev/null || true
   git -C "$dir" remote add origin "$url"
   # Refresh the index first: chmod changes files' ctime, and sparse-checkout keeps any file whose
@@ -60,8 +65,8 @@ sync_repo() {
   git -C "$dir" fetch --quiet --depth=1 --filter=blob:none --no-tags origin "$commit"
   git -C "$dir" checkout --quiet --force --detach "$commit"
   git -C "$dir" clean --quiet -ffdx
-  set_files_writable "$dir" a-w
+  chmod_files "$dir" a-w
   echo "$id is at ${commit:0:12}."
 }
 
-sync_repo t3code "$t3code_url" "$t3code_commit" "/*" "!/.repos/"
+sync_repo t3code "$t3code_url" "$t3code_commit" "/*" "!/.repos/" "!CLAUDE.md" "!.claude/"
