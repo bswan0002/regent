@@ -37,7 +37,7 @@ import {
   type ThreadDetail,
   type ThreadView,
 } from "../threads/ThreadsModule.ts";
-import { Harness, PermissionMode } from "../threads/vocabulary.ts";
+import { Born, Harness, PermissionMode } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
 
 const projectFlag = Flag.String("project").pipe(
@@ -140,6 +140,12 @@ const newCommand = Command.make("new", {
     Flag.withDescription("Permission mode. Defaults to the Project's, else auto."),
     Flag.optional,
   ),
+  born: Flag.Literals("born", Born.literals).pipe(
+    Flag.withDescription(
+      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK or pi RPC).",
+    ),
+    Flag.optional,
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -156,6 +162,7 @@ const newCommand = Command.make("new", {
           ...optional("harness", flags.harness),
           ...optional("model", flags.model),
           ...optional("permissionMode", flags.permissionMode),
+          ...optional("born", flags.born),
         })) as ThreadView;
         const sent = Option.isSome(flags.message)
           ? yield* sendMessage(daemon, thread, flags.message.value)

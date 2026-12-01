@@ -25,6 +25,7 @@ import * as Config from "../config/Config.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import {
+  Born,
   DEFAULT_PERMISSION_MODE,
   didYouMean,
   Harness,
@@ -55,6 +56,7 @@ const CreatePayload = Schema.Struct({
   harness: Schema.optionalKey(Harness),
   model: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(PermissionMode),
+  born: Schema.optionalKey(Born),
 });
 
 const RenamePayload = Schema.Struct({ name: Schema.String });
@@ -84,6 +86,8 @@ const CreatedEvent = Schema.Struct({
   model: Schema.String,
   permissionMode: PermissionMode,
   cwd: Schema.String,
+  // Absent on Threads created before ticket #5, which were never born in a TUI.
+  born: Schema.optionalKey(Born),
 });
 const RenamedEvent = Schema.Struct({ name: Schema.String });
 const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
@@ -458,6 +462,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const permissionMode =
             payload.permissionMode ?? project.defaults.permissionMode ?? DEFAULT_PERMISSION_MODE;
+          // pi is always born in RPC mode (#1, story 32).
+          const born = payload.born ?? (harness === "claude" ? "tui" : "headless");
+          if (harness === "pi" && born === "tui") {
+            return yield* reject("pi Threads are always born Headless. Leave out --born tui.");
+          }
           const live = yield* liveInProject(project.name);
           const taken = new Set(live.map((row) => row.name));
           let name = payload.name;
@@ -479,6 +488,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             model,
             permissionMode,
             cwd: project.root,
+            born,
           };
           const row: ThreadRow = {
             session_ref: null,
@@ -553,10 +563,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         const created = yield* decodeCreatedEvent(event.payload).pipe(Effect.orDie);
         yield* sql`
               INSERT INTO threads (
-                thread_id, project, name, harness, model, permission_mode, cwd, created_at
+                thread_id, project, name, harness, model, permission_mode, cwd, created_at, born
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
-                ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt}
+                ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
+                ${created.born ?? "headless"}
               )
             `.pipe(
           Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),

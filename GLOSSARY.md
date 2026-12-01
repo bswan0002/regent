@@ -60,6 +60,12 @@ _Avoid_: Proceed, resume message, nudge
 **Turn ledger**:
 The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted.
 
+**Turn origin**:
+Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
+
+**Born**:
+How a **Thread**'s **Harness session** is created: in a hidden TUI that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi).
+
 **Lease**:
 The exclusive claim one process holds on a **Harness session**, so that no two processes ever write to it at once.
 _Avoid_: Lock

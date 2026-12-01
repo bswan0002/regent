@@ -16,6 +16,7 @@ await Effect.runPromise(
         threadId: "watchdog",
         cwd: process.cwd(),
         model: "fake/model",
+        permissionMode: "auto",
         sessionRef: undefined,
         env: process.env as Record<string, string>,
       });

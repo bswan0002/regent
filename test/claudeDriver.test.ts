@@ -1,0 +1,385 @@
+/**
+ * The Claude Driver against a fake Agent SDK `query()`. The fake starts a real child through
+ * the Driver's own spawn hook (so the pid, the watchdog, and exit are real), records the
+ * options and prompts it gets, and lets the test play the SDK's message stream.
+ */
+import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real transcript files and spawn real children.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import type {
+  Options,
+  query as sdkQuery,
+  SDKUserMessage,
+  SpawnedProcess,
+} from "@anthropic-ai/claude-agent-sdk";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import {
+  ADAPTER_PLUGIN_DIR,
+  claudeTranscriptPath,
+  makeClaudeDriver,
+  readResult,
+} from "../src/claude/ClaudeDriver.ts";
+import { CONTINUATION_TEXT, claudeTurnOrigin } from "../src/claude/turnOrigin.ts";
+import type { DriverEvent } from "../src/headless/Driver.ts";
+import { processStart } from "../src/headless/processIdentity.ts";
+import { tempStateDir } from "./harness.ts";
+import { waitFor } from "./probe.ts";
+
+const TEST_PATH = process.env["PATH"] ?? "";
+/** A scheduled wakeup far in the future. */
+const FAR_FUTURE = 4_102_444_800_000;
+
+interface FakeQuery {
+  options: Options | undefined;
+  readonly received: Array<SDKUserMessage>;
+  push: (message: unknown) => void;
+  interrupts: number;
+  closed: boolean;
+}
+
+/** A stand-in for the SDK's `query()`: one per Driver start. */
+const makeFakeQuery = () => {
+  const fake: FakeQuery = {
+    options: undefined,
+    received: [],
+    push: () => {},
+    interrupts: 0,
+    closed: false,
+  };
+  const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
+    fake.options = params.options;
+    // The fake CLI reads stdin until it closes, as a streaming CLI does.
+    const child: SpawnedProcess = params.options.spawnClaudeCodeProcess!({
+      command: "/bin/sh",
+      args: ["-c", "cat >/dev/null"],
+      cwd: params.options.cwd!,
+      env: params.options.env!,
+      signal: new AbortController().signal,
+    });
+    void (async () => {
+      for await (const message of params.prompt) fake.received.push(message);
+      child.stdin.end();
+    })();
+    const buffered: Array<IteratorResult<unknown>> = [];
+    const waiting: Array<{
+      resolve: (result: IteratorResult<unknown>) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    let failure: Error | undefined;
+    const deliver = (result: IteratorResult<unknown>) => {
+      const next = waiting.shift();
+      if (next === undefined) buffered.push(result);
+      else next.resolve(result);
+    };
+    fake.push = (message) => deliver({ done: false, value: message });
+    child.once("exit", () => deliver({ done: true, value: undefined }));
+    return {
+      next: () => {
+        if (failure !== undefined) return Promise.reject(failure);
+        const ready = buffered.shift();
+        if (ready !== undefined) return Promise.resolve(ready);
+        return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+      },
+      return: () => Promise.resolve({ done: true, value: undefined }),
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+      // The SDK's iterator throws once interrupt() has cut the turn.
+      interrupt: () => {
+        fake.interrupts++;
+        failure = new Error("Claude Code process aborted by user");
+        for (const next of waiting.splice(0)) next.reject(failure);
+        return Promise.resolve(undefined);
+      },
+      close: () => {
+        fake.closed = true;
+        child.kill("SIGKILL");
+      },
+    };
+  }) as unknown as typeof sdkQuery;
+  return { fake, query };
+};
+
+const result = (fields: Record<string, unknown> = {}) => ({
+  type: "result",
+  subtype: "success",
+  is_error: false,
+  result: "done",
+  terminal_reason: "completed",
+  ...fields,
+});
+
+const start = (options: { sessionRef?: string; configDir?: string } = {}) =>
+  Effect.gen(function* () {
+    const dir = yield* tempStateDir;
+    const cwd = NodeFS.realpathSync(dir);
+    const { fake, query } = makeFakeQuery();
+    const env = {
+      PATH: TEST_PATH,
+      REGENT_THREAD: "thread-1",
+      CLAUDE_CONFIG_DIR: options.configDir ?? NodePath.join(cwd, "claude-config"),
+    };
+    const driver = makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" });
+    const process_ = yield* driver.start({
+      threadId: "thread-1",
+      cwd,
+      model: "claude-opus-5-5",
+      permissionMode: "manual",
+      sessionRef: options.sessionRef,
+      env,
+    });
+    const events: Array<DriverEvent> = [];
+    yield* process_.events.pipe(
+      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+      Effect.forkScoped,
+    );
+    return { fake, process: process_, events, cwd, env };
+  });
+
+const turnEvents = (events: Array<DriverEvent>) =>
+  events.filter((event) => event.type === "turn-started" || event.type === "turn-ended");
+
+describe("the Claude Driver", () => {
+  it.effect("launches with the fixed options, the Adapter plugin, and a fresh session id", () =>
+    Effect.gen(function* () {
+      const { fake, process, cwd, env } = yield* start();
+      expect(fake.options).toMatchObject({
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        settingSources: ["user", "project", "local"],
+        permissionMode: "manual",
+        cwd,
+        pathToClaudeCodeExecutable: "/usr/local/bin/claude-fake",
+        model: "claude-opus-5-5",
+        env,
+        plugins: [{ type: "local", path: ADAPTER_PLUGIN_DIR }],
+        sessionId: process.sessionRef,
+      });
+      expect(fake.options?.resume).toBeUndefined();
+      expect(
+        NodeFS.existsSync(NodePath.join(ADAPTER_PLUGIN_DIR, ".claude-plugin", "plugin.json")),
+      ).toBe(true);
+      expect(process.processStart).toBe(processStart(process.pid));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resumes a session that has a transcript, and starts one that has none by id", () =>
+    Effect.gen(function* () {
+      const configDir = NodePath.join(yield* tempStateDir, "config");
+      const fresh = yield* start({ sessionRef: "11111111-1111-1111-1111-111111111111", configDir });
+      expect(fresh.fake.options).toMatchObject({
+        sessionId: "11111111-1111-1111-1111-111111111111",
+      });
+
+      const sessionId = "22222222-2222-2222-2222-222222222222";
+      const dir = NodeFS.realpathSync(yield* tempStateDir);
+      const transcript = claudeTranscriptPath({ CLAUDE_CONFIG_DIR: configDir }, dir, sessionId);
+      NodeFS.mkdirSync(NodePath.dirname(transcript), { recursive: true });
+      NodeFS.writeFileSync(transcript, "{}\n");
+      expect(transcript).toContain(dir.replace(/[^A-Za-z0-9]/g, "-"));
+      const { query, fake } = makeFakeQuery();
+      yield* makeClaudeDriver({ query, claudePath: "/bin/true" }).start({
+        threadId: "t",
+        cwd: dir,
+        model: "m",
+        permissionMode: "auto",
+        sessionRef: sessionId,
+        env: { PATH: TEST_PATH, CLAUDE_CONFIG_DIR: configDir },
+      });
+      expect(fake.options).toMatchObject({ resume: sessionId });
+      expect(fake.options?.sessionId).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("queues prompts after the running turn and reports the prompts a turn consumed", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const first = yield* process.prompt("Say hello.");
+      const second = yield* process.prompt("Then this.");
+      expect(first.disposition).toBe("started");
+      expect(second.disposition).toBe("queued");
+      yield* waitFor(() => fake.received.length === 2);
+      expect(fake.received[0]).toMatchObject({
+        type: "user",
+        message: { role: "user", content: "Say hello." },
+        priority: "later",
+        uuid: first.ref,
+      });
+
+      fake.push(result({ result: "Hello.", user_message_uuids: [first.ref] }));
+      fake.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: { content: [{ type: "text", text: "Next" }] },
+      });
+      fake.push(result({ result: "Next.", user_message_uuids: [second.ref] }));
+      yield* waitFor(() => turnEvents(events).length === 4);
+      expect(turnEvents(events)).toEqual([
+        { type: "turn-started" },
+        { type: "turn-ended", outcome: "completed", finalText: "Hello.", promptRefs: [first.ref] },
+        { type: "turn-started" },
+        { type: "turn-ended", outcome: "completed", finalText: "Next.", promptRefs: [second.ref] },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ignores the extra mid-turn result a steer produces", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      yield* process.prompt("Work.");
+      fake.push(result({ terminal_reason: "aborted_streaming" }));
+      fake.push(result({ result: "Worked." }));
+      yield* waitFor(() => turnEvents(events).length === 2);
+      expect(turnEvents(events)[1]).toMatchObject({ outcome: "completed", finalText: "Worked." });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts a turn Claude starts by itself", () =>
+    Effect.gen(function* () {
+      const { fake, events } = yield* start();
+      fake.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }],
+        },
+      });
+      fake.push({
+        type: "user",
+        parent_tool_use_id: null,
+        message: { content: [{ type: "tool_result", tool_use_id: "t1" }] },
+      });
+      fake.push(result());
+      yield* waitFor(() => turnEvents(events).length === 2);
+      expect(events.filter((event) => event.type === "activity")).toEqual([
+        {
+          type: "activity",
+          activity: { kind: "tool-started", tool: "Bash", summary: '{"command":"ls"}' },
+        },
+        { type: "activity", activity: { kind: "tool-ended", tool: "Bash", isError: false } },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("treats the iterator's exception after interrupt() as a normal cut-off", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      yield* process.prompt("A long task.");
+      yield* waitFor(() => fake.received.length === 1);
+      const exit = yield* process.stop;
+      expect(fake.interrupts).toBe(1);
+      expect(exit.code).toBe(0);
+      yield* waitFor(() => turnEvents(events).length === 2);
+      expect(turnEvents(events)[1]).toMatchObject({ type: "turn-ended", outcome: "interrupted" });
+      expect(processStart(process.pid)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops an idle process by ending its input, without an interrupt", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const stopped = yield* Effect.forkScoped(process.stop);
+      yield* Fiber.join(stopped);
+      expect(fake.interrupts).toBe(0);
+      expect(fake.closed).toBe(false);
+      expect(turnEvents(events)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports pending background tasks and scheduled wakeups", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const pendingWork = process.pendingWork!;
+      let markers = 0;
+      /** Reads pending work once the Driver has handled everything pushed before. */
+      const pendingAfterPushes = Effect.gen(function* () {
+        const text = `marker-${++markers}`;
+        fake.push({
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: { content: [{ type: "text", text }] },
+        });
+        yield* waitFor(() =>
+          events.some(
+            (event) =>
+              event.type === "activity" &&
+              event.activity.kind === "text" &&
+              event.activity.text === text,
+          ),
+        );
+        return yield* pendingWork;
+      });
+      expect(yield* pendingWork).toBe(false);
+      fake.push({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [
+          { task_id: "b1", task_type: "local_bash", description: "build" },
+          { task_id: "w1", task_type: "watcher", description: "watch", ambient: true },
+        ],
+      });
+      expect(yield* pendingAfterPushes).toBe(true);
+      fake.push({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [{ task_id: "w1", task_type: "watcher", description: "watch", ambient: true }],
+      });
+      expect(yield* pendingAfterPushes).toBe(false);
+
+      fake.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: { content: [{ type: "tool_use", id: "w", name: "ScheduleWakeup", input: {} }] },
+      });
+      fake.push({
+        type: "user",
+        parent_tool_use_id: null,
+        message: { content: [{ type: "tool_result", tool_use_id: "w" }] },
+        tool_use_result: { scheduledFor: FAR_FUTURE },
+      });
+      expect(yield* pendingAfterPushes).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("reading a Claude result", () => {
+  const read = (fields: Record<string, unknown>, interruptRequested = false) =>
+    readResult(result(fields) as never, interruptRequested);
+
+  it("classifies each result", () => {
+    expect(read({})).toMatchObject({ kind: "turn-ended", outcome: "completed", finalText: "done" });
+    expect(read({ is_error: true, result: "API Error: 500" })).toMatchObject({
+      outcome: "failed",
+      detail: "API Error: 500",
+    });
+    expect(read({ api_error_status: 429 })).toMatchObject({ outcome: "failed" });
+    expect(read({ terminal_reason: "aborted_tools" })).toEqual({ kind: "ignore" });
+    expect(read({ terminal_reason: "aborted_tools" }, true)).toMatchObject({
+      outcome: "interrupted",
+    });
+    expect(read({ subtype: "error_during_execution", errors: ["boom"] })).toMatchObject({
+      outcome: "failed",
+      detail: "boom",
+    });
+    expect(read({ subtype: "error_during_execution", errors: [] }, true)).toMatchObject({
+      outcome: "interrupted",
+    });
+  });
+});
+
+describe("a Claude turn's origin", () => {
+  it("is Ben only for an unmarked prompt in an Attached TUI", () => {
+    const origin = (prompt: string, delivered: boolean, attached: boolean) =>
+      claudeTurnOrigin({ prompt, delivered, attached });
+    expect(origin("Fix the bug.", false, true)).toBe("ben");
+    expect(origin("Fix the bug.", false, false)).toBe("harness");
+    expect(origin("<task-notification>build done</task-notification>", false, true)).toBe(
+      "harness",
+    );
+    expect(origin("Fix the bug.", true, true)).toBe("regent");
+    expect(origin(`${CONTINUATION_TEXT} …`, true, false)).toBe("continuation");
+    expect(origin('  <agent-message from="a1">done</agent-message>', false, true)).toBe("subagent");
+  });
+});

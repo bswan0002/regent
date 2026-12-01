@@ -25,6 +25,16 @@ export interface FakeProcess {
   exited: boolean;
   readonly startTurn: Effect.Effect<void>;
   readonly endTurn: (outcome?: TurnOutcome, finalText?: string) => Effect.Effect<void>;
+  /** A turn end that names the prompts it consumed, as Claude's SDK `result` does. */
+  readonly result: (options: {
+    readonly outcome: TurnOutcome;
+    readonly finalText?: string;
+    readonly promptRefs?: ReadonlyArray<string>;
+  }) => Effect.Effect<void>;
+  /** The `ref` each prompt got, in order. */
+  readonly promptRefs: Array<string>;
+  /** What `pendingWork` reports. */
+  pendingWork: boolean;
   readonly activity: (
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
@@ -34,6 +44,8 @@ export interface FakeProcess {
 }
 
 export interface FakeDriverOptions {
+  /** As Claude's Driver: the Turn ledger comes from hooks. */
+  readonly turnLedger?: "driver" | "hooks";
   /** When set, `stop` waits for the test to call `exit`, so it can watch the gap. */
   readonly holdStops?: boolean;
 }
@@ -46,6 +58,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let failStarts = 0;
 
   const driver: HeadlessDriver = {
+    ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
     start: (spec) =>
       Effect.gen(function* () {
         if (failStarts > 0) {
@@ -70,11 +83,20 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           spec,
           sessionRef,
           prompts: [],
+          promptRefs: [],
+          pendingWork: false,
           stopRequested: false,
           exited: false,
           startTurn: Queue.offer(events, { type: "turn-started" }).pipe(Effect.asVoid),
           endTurn: (outcome = "completed", finalText) =>
             Queue.offer(events, { type: "turn-ended", outcome, finalText }).pipe(Effect.asVoid),
+          result: ({ outcome, finalText, promptRefs }) =>
+            Queue.offer(events, {
+              type: "turn-ended",
+              outcome,
+              finalText,
+              promptRefs: promptRefs ?? [],
+            }).pipe(Effect.asVoid),
           activity: (activity) =>
             Queue.offer(events, { type: "activity", activity }).pipe(Effect.asVoid),
           changeSession: (ref) =>
@@ -90,10 +112,15 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           prompt: (text: string) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "deliver a prompt", detail: "exited" }))
-              : Effect.sync(() => {
+              : Effect.gen(function* () {
                   fake.prompts.push(text);
-                  return { disposition: "started" as const };
+                  const ref = `ref-${fake.pid}-${fake.prompts.length}`;
+                  fake.promptRefs.push(ref);
+                  // As the Claude Driver does: a prompt starts the Harness working.
+                  if (options.turnLedger === "hooks") yield* fake.startTurn;
+                  return { disposition: "started" as const, ref };
                 }),
+          pendingWork: Effect.sync(() => fake.pendingWork),
           events: Stream.fromQueue(events),
           exited: Deferred.await(exitDeferred),
           stop: Effect.gen(function* () {

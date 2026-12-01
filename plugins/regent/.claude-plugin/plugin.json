@@ -1,0 +1,5 @@
+{
+  "name": "regent",
+  "description": "regent's Claude Code Adapter: hooks that report turn boundaries to the regent Daemon. Inert unless regent launched the session.",
+  "version": "0.0.0"
+}

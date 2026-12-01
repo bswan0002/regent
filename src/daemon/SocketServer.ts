@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type { DispatchError, Engine, InvalidPayload, UnknownQuery } from "../engine/Engine.ts";
 import type { CommandRejected } from "../engine/Module.ts";
+import { hookCommand } from "../claude/hooks.ts";
 import { bounded } from "./boundedFeed.ts";
 import {
   BUILD_VERSION,
@@ -105,6 +106,8 @@ export const listen: (
           return handlers.engine.dispatch(call.command);
         case "query":
           return handlers.engine.query(call.name, call.input);
+        case "claude-hook":
+          return handlers.engine.dispatch(hookCommand(call));
       }
     };
 

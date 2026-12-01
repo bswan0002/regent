@@ -65,7 +65,28 @@ const SubscribeCall = Schema.Struct({
   input: Schema.optionalKey(Schema.Unknown),
 });
 
-export const Call = Schema.Union([StatusCall, StopCall, DispatchCall, QueryCall, SubscribeCall]);
+/**
+ * One Claude Code hook event, from the Adapter plugin's hook command. `input` is the hook's
+ * stdin as Claude wrote it. The Daemon turns it into an engine command whose id is derived
+ * from the event, so a duplicate event is ignored.
+ */
+const ClaudeHookCall = Schema.Struct({
+  type: Schema.Literal("claude-hook"),
+  threadId: Schema.String,
+  token: Schema.String,
+  event: Schema.String,
+  input: Schema.Unknown,
+});
+export type ClaudeHookCall = typeof ClaudeHookCall.Type;
+
+export const Call = Schema.Union([
+  StatusCall,
+  StopCall,
+  DispatchCall,
+  QueryCall,
+  SubscribeCall,
+  ClaudeHookCall,
+]);
 export type Call = typeof Call.Type;
 
 export const CallFrame = Schema.Struct({
