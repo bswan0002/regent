@@ -72,9 +72,11 @@ const BudgetResetResult = Schema.Struct({
 });
 export type BudgetResetResult = typeof BudgetResetResult.Type;
 
+/** Only Ben may reset it: the budget is a guardrail on agents, so none may lift its own. */
 export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
   payload: Schema.Struct({}),
   result: BudgetResetResult,
+  benOnly: true,
 });
 
 const at = { at: Schema.String };
