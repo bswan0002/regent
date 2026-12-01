@@ -66,6 +66,7 @@ interface Cells {
   readonly mode: string;
   readonly state: TurnState;
   readonly inbox: string;
+  readonly workspace: string;
   readonly attention: string;
   readonly request: string;
 }
@@ -84,6 +85,7 @@ const cellsOf = (row: Extract<Row, { kind: "thread" }>, now: number): Cells => {
       thread.heldCount === 0
         ? String(thread.inboxCount)
         : `${thread.inboxCount} (${thread.heldCount} held)`,
+    workspace: workspaceOf(thread),
     attention: thread.attentionCount === 0 ? "" : `!${thread.attentionCount}`,
     request:
       served === null
@@ -99,11 +101,29 @@ const HEADINGS: Readonly<Record<keyof Cells, string>> = {
   mode: "MODE",
   state: "STATE",
   inbox: "INBOX",
+  workspace: "WORKSPACE",
   attention: "!",
   request: "SERVING",
 };
 
-const COLUMNS = ["name", "role", "harness", "mode", "state", "inbox", "attention"] as const;
+const COLUMNS = [
+  "name",
+  "role",
+  "harness",
+  "mode",
+  "state",
+  "inbox",
+  "workspace",
+  "attention",
+] as const;
+
+/** An isolated Workspace's branch, and its state unless it is ready; blank for a shared one. */
+const workspaceOf = (thread: FleetThread) => {
+  const { workspace } = thread;
+  if (workspace.provider === "shared") return "";
+  const name = workspace.branch ?? workspace.provider;
+  return workspace.state === "ready" ? name : `${name} (${workspace.state})`;
+};
 
 export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
   const { exit } = useApp();
@@ -200,8 +220,12 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       Math.max(HEADINGS[column].length, ...cells.map((cell) => cell[column].length)),
     ]),
   ) as Record<(typeof COLUMNS)[number], number>;
+  // The Workspace column shows only when some row has an isolated Workspace.
+  const shown = COLUMNS.filter(
+    (column) => column !== "workspace" || cells.some((cell) => cell.workspace !== ""),
+  );
   const line = (cell: Readonly<Record<keyof Cells, string>>) =>
-    COLUMNS.map((column) => cell[column].padEnd(widths[column])).join("  ");
+    shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
   const scope = project === null ? "all Projects" : `Project ${project}`;
   const attentionCount = fleet.attention.length;
@@ -247,6 +271,16 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
         "  ",
         cell.inbox.padEnd(widths.inbox),
         "  ",
+        ...(shown.includes("workspace")
+          ? [
+              h(
+                Text,
+                cell.workspace.endsWith("(kept)") ? { color: "yellow" } : { dimColor: true },
+                cell.workspace.padEnd(widths.workspace),
+              ),
+              "  ",
+            ]
+          : []),
         h(Text, { color: "yellow", bold: true }, cell.attention.padEnd(widths.attention)),
         "  ",
         h(Text, { dimColor: true }, cell.request),

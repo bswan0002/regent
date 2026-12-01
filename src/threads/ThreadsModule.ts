@@ -679,6 +679,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   /**
    * The fleet: Threads in Project order, then by creation, and every open Attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
+   * Archived Threads are left out unless asked for, except one with an open Attention item, such
+   * as a kept Workspace (#53): what waits on Ben stays in sight.
    */
   const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
     settings: Config.DaemonSettings,
@@ -687,7 +689,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const rows = yield* sql<ThreadRow>`
       SELECT * FROM threads
       WHERE (${filter.project ?? null} IS NULL OR project = ${filter.project ?? null})
-        AND (${filter.archived ? 1 : 0} = 1 OR archived_at IS NULL)
+        AND (${filter.archived ? 1 : 0} = 1 OR archived_at IS NULL OR EXISTS (
+          SELECT 1 FROM attention_items a
+          WHERE a.thread_id = threads.thread_id AND a.resolved_at IS NULL
+        ))
       ORDER BY project, created_at, rowid
     `;
     return {

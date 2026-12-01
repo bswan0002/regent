@@ -903,6 +903,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         ...list.threads.map((thread) =>
           [
             `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (Ben answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
+            ...(thread.archivedAt === null ? [] : ["archived"]),
             ...(thread.role === null ? [] : [`role ${thread.role}`]),
             ...(thread.parent === null
               ? []

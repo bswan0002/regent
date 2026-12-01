@@ -3,6 +3,9 @@
  * `fleet` stream, with keys typed into it and Peek splits recorded by the fake Rex executor.
  */
 import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Leaves an untracked file in a real worktree.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
@@ -146,6 +149,31 @@ describe("regent tui", () => {
       yield* tui.press("p");
       yield* waitFor(() => tui.frame().includes("regent fleet · all Projects"));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps an archived Thread whose Workspace was kept in sight, with its branch and marker",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const { regent } = fixture;
+        const started = yield* regent.delegate({
+          task: "Work in your own checkout.",
+          isolation: "isolated",
+          name: "impl",
+        });
+        const settled = yield* regent.settled(started.thread.id);
+        const tui = yield* renderTui(fixture);
+        yield* waitFor(() => tui.row("impl")?.includes("regent/impl") === true);
+
+        NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
+        yield* regent.archive(started.thread.id);
+        // Archived Threads are hidden, but this one waits on Ben, so its row stays.
+        yield* waitFor(() => tui.row("impl")?.includes("(kept)") === true);
+        // Two items: the kept Workspace, and Ben's failed Request (archiving fails it).
+        expect(tui.frame()).toContain("Attention: 2 open");
+        expect(tui.row("impl")).toMatch(/\sarchived\s.*regent\/impl \(kept\)\s+!2$/);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("counts the open Attention items in the footer and marks their Thread", () =>
