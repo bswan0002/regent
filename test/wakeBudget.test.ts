@@ -205,6 +205,23 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("a reset leaves a stopped Thread's Inbox held until Ben speaks to it (#117)", () =>
+    Effect.gen(function* () {
+      const { regent, b, processB, fromA, dispatch } = yield* pair;
+      yield* dispatch("thread.stop", {}, b.id);
+      const stopped = /^Queued: .*the Thread was stopped, so Messages wait until Ben next speaks/;
+      expect((yield* fromA("one")).text).toMatch(stopped);
+
+      expect(yield* dispatch("wake.budget.reset", {}, b.id)).toEqual({ left: 2, released: 0 });
+      yield* settle;
+      expect(processB.prompts).toHaveLength(1);
+      expect((yield* fromA("two")).text).toMatch(stopped);
+      yield* settle;
+      expect(processB.prompts).toHaveLength(1);
+      expect(yield* regent.show(b.id)).toMatchObject({ inboxCount: 2 });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is reset only from Ben's CLI, never by an agent's Adapter or hook", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, finishTurn, dispatch, socketPath } = yield* pair;
