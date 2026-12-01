@@ -269,8 +269,8 @@ describe("Messages to an Attached pi Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #114: pi reports what Ben types as `input`, before any turn starts or when none does (pi
-  // queues it behind a running turn), so the ledger's `ben-spoke` alone releases what was held.
+  // #114: pi reports what Ben types as `input`, which may start no turn (pi queues input behind
+  // a running one). This test sends `input` alone, so only the ledger's `ben-spoke` can release.
   it.effect("input Ben types releases what the Thread's Child held, and delivers it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ config: "wake_budget = 1\n" });
