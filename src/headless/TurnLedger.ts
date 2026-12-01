@@ -258,7 +258,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
    * ended in this same command may have released an earlier hold: this stop holds it again.
    */
   const holdForBen = (threadId: string, ben: BenConfirmed) =>
-    inbox.hold(threadId, undefined, ben.spoke);
+    inbox.hold(threadId, { again: ben.spoke });
 
   /** Deliveries the Harness read in the turn that are still unfinished, marked sent. */
   const readDeliveries = Effect.fn("TurnLedger.readDeliveries")(function* (

@@ -488,11 +488,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const midTurn = open !== undefined && lease !== undefined;
           const attachId = SecureRandom.uuidV4Unsafe();
           // Deliveries whose effects this cancels go back to the Inbox, for the TUI's Adapter.
-          const scheduled = (yield* readModel.unfinishedDeliveries(threadId)).filter(
-            (delivery) => delivery.status === "scheduled",
-          );
-          const requeue = (yield* inbox.requeue(scheduled.map((delivery) => delivery.delivery_id)))
-            .events;
+          const requeue = (yield* inbox.requeue({ threadId, status: "scheduled" })).events;
           // The TUI asks Ben natively, so pending Approvals are superseded (#12). A call blocked
           // on one never reaches a tool boundary, so the yield interrupts at once instead.
           const superseded = yield* supersedeApprovals(sql, threadId);

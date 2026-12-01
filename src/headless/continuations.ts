@@ -90,7 +90,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   ) {
     const threadId = thread.thread_id;
     const label = `${thread.project}/${thread.name}`;
-    const held = yield* inbox.hold(threadId, "crash-loop");
+    const held = yield* inbox.hold(threadId, { reason: "crash-loop" });
     const raised = yield* openAttention(sql, commandId, now, {
       kind: "crash-loop",
       threadId,

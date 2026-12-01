@@ -43,6 +43,7 @@ import {
   SESSION_RELEASED,
   type ThreadRow,
 } from "./decisions.ts";
+import * as Decisions from "./decisions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import type { DeliveryMode } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
@@ -103,13 +104,8 @@ const holdFallback = (hold: InboxHoldReason) =>
       : "Ben stopped the Thread's last turn, so Messages wait until he next speaks to it";
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
-  const readModel = ReadModel.make(sql);
+  const { readModel, threadById, attachment } = Decisions.make(sql);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
-
-  const threadById = (threadId: string) =>
-    sql<ThreadRow>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
-      Effect.map((rows) => rows[0]),
-    );
 
   /** Why the Thread's Inbox is held until Ben next speaks to it, if it is. */
   const holdOf = (threadId: string) =>
@@ -122,15 +118,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    * progress holds Messages for the TUI. A shared one (Codex) leaves the Thread Headless.
    */
   const awaitingTui = (threadId: string) =>
-    sql<{ readonly status: string; readonly adapter: string | null }>`
-      SELECT status, adapter FROM attachments WHERE thread_id = ${threadId} AND shared = 0
-    `.pipe(
-      Effect.map((rows) => {
-        const attached = rows[0];
-        return (
-          attached !== undefined && (attached.status !== "running" || attached.adapter === null)
-        );
-      }),
+    attachment(threadId).pipe(
+      Effect.map(
+        (attached) =>
+          attached !== undefined && (attached.status !== "running" || attached.adapter === null),
+      ),
     );
 
   const messagesOf = (deliveryId: string) =>
@@ -665,10 +657,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    */
   const hold = Effect.fn("inbox.hold")(function* (
     threadId: string,
-    reason?: InboxHoldReason,
-    again = false,
+    options: { readonly reason?: InboxHoldReason; readonly again?: boolean } = {},
   ) {
-    if (!again && (yield* holdOf(threadId)) !== undefined) return [];
+    if (options.again !== true && (yield* holdOf(threadId)) !== undefined) return [];
+    const { reason } = options;
     return [
       { type: INBOX_HELD, payload: reason === undefined ? {} : { reason } },
     ] satisfies Array<NewEvent>;
