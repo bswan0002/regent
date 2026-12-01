@@ -1,7 +1,7 @@
 /**
  * Delegate with implicit Reply in a shared Workspace (#48), driven over the Daemon socket as the
- * CLI and the Adapters drive it. Fake Drivers play pi and Headless Claude; the Adapter plugin's
- * real hook script reports Claude's turns.
+ * CLI and the Adapters drive it. Fake Drivers play pi, Codex, and Headless Claude; the Adapter
+ * plugin's real hook script reports Claude's turns.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
