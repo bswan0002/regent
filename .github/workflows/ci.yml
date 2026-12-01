@@ -60,6 +60,10 @@ jobs:
       - name: Check unused code
         run: vp run knip:check
 
+      # VitePress fails the build on a dead internal link.
+      - name: Build docs site
+        run: vp run docs:build
+
       # Live tests (`.live.test`) skip unless REGENT_LIVE=1.
       - name: Test
         run: vp run test

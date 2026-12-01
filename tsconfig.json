@@ -20,5 +20,12 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "bin", "test", "oxlint-plugin-regent", "vite.config.ts"]
+  "include": [
+    "src",
+    "bin",
+    "test",
+    "oxlint-plugin-regent",
+    "vite.config.ts",
+    "docs/user/.vitepress"
+  ]
 }
