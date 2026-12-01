@@ -550,6 +550,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     };
     live.set(threadId, entry);
 
+    // One event at a time, each handled (its reports committed) before the next is pulled.
+    // Tests rely on this: the fake Driver's `handled` resolves when the pump pulls past an event.
     const pump = yield* spawned.events.pipe(
       Stream.runForEach((event) => onEvent(entry, event)),
       Effect.forkIn(fibers),

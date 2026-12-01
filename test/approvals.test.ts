@@ -456,7 +456,8 @@ describe("an Approval that can no longer be answered", () => {
       yield* fixture.regent.answer(approvalId, { decision: "allow" });
       yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Wrote it." });
       yield* waitFor(() => process.answers.length === 1);
-      expect((yield* fixture.regent.show(thread.id)).turnState).toBe("idle");
+      // The turn was open before the Stop hook, so idle comes from its end.
+      yield* eventually(fixture.regent.show(thread.id), (detail) => detail.turnState === "idle");
       expect(yield* fixture.regent.attention()).toEqual([]);
       expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
     }).pipe(Effect.scoped),

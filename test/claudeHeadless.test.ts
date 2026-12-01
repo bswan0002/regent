@@ -577,8 +577,11 @@ describe("Delivery modes for a Headless Claude Thread", () => {
         (detail) => messageOf(detail, "Also wave.")?.outcome === "steered",
       );
       yield* hooks.stop("p1", "Hello, waving.");
-      const detail = yield* fixture.regent.show(thread.id);
-      expect(detail.turnState).toBe("idle");
+      // The turn was open before the Stop hook, so idle comes from its end.
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => detail.turnState === "idle",
+      );
       expect(detail.recentTurns).toMatchObject([{ status: "completed" }]);
       expect(messageOf(detail, "Also wave.")).toMatchObject({ status: "delivered" });
     }).pipe(Effect.scoped),
