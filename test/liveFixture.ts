@@ -112,6 +112,27 @@ export const claudeChain = (rows: ReadonlyArray<Record<string, any>>): Chain =>
   );
 
 /**
+ * Each query source's tool names in a Claude Code transcript, sorted: the union over its
+ * `api-request` rows of the tools in the `api-request-shape` row each row's `shapeHash` names.
+ */
+export const claudeToolsBySource = (
+  rows: ReadonlyArray<Record<string, any>>,
+): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const shapes = new Map<string, ReadonlyArray<string>>(
+    rows
+      .filter((row) => row.type === "api-request-shape")
+      .map((row) => [row.shapeHash, row.shape.tools.map((tool: { name: string }) => tool.name)]),
+  );
+  const bySource = new Map<string, Set<string>>();
+  for (const row of rows.filter((row) => row.type === "api-request")) {
+    const names = bySource.get(row.querySource) ?? new Set<string>();
+    for (const name of shapes.get(row.shapeHash) ?? []) names.add(name);
+    bySource.set(row.querySource, names);
+  }
+  return new Map([...bySource].map(([source, names]) => [source, [...names].sort()]));
+};
+
+/**
  * The handoff spike's `pichain.ts`, on a pi session file: its entry tree, and how many session
  * headers it has. A second header means pi forked or restarted the session in the file.
  */

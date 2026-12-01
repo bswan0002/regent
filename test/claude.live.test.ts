@@ -24,6 +24,7 @@ import {
   CLAUDE_MODEL,
   claudeChain,
   claudeRows,
+  claudeToolsBySource,
   LINEAR,
   LIVE,
   type LiveFixture,
@@ -35,25 +36,6 @@ import {
 } from "./liveFixture.ts";
 
 const CLAUDE = { harness: "claude", model: CLAUDE_MODEL } as const;
-
-/**
- * Each query source's tool names, sorted: the union over its `api-request` rows of the tools in
- * the `api-request-shape` row its `shapeHash` names.
- */
-const toolsByQuerySource = (rows: ReadonlyArray<Record<string, any>>) => {
-  const shapes = new Map<string, ReadonlyArray<string>>(
-    rows
-      .filter((row) => row.type === "api-request-shape")
-      .map((row) => [row.shapeHash, row.shape.tools.map((tool: { name: string }) => tool.name)]),
-  );
-  const bySource = new Map<string, Set<string>>();
-  for (const row of rows.filter((row) => row.type === "api-request")) {
-    const names = bySource.get(row.querySource) ?? new Set<string>();
-    for (const name of shapes.get(row.shapeHash) ?? []) names.add(name);
-    bySource.set(row.querySource, names);
-  }
-  return new Map([...bySource].map(([source, names]) => [source, [...names].sort()]));
-};
 
 const sleepTurn = (seconds: number) =>
   `Run the shell command \`sleep ${seconds}\` with your Bash tool, in the foreground (not in the background), then reply with just: slept`;
@@ -141,11 +123,14 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         new Set(["repl_main_thread", "sdk"]),
       );
       expect(new Set(requests.map((row) => row.shapeHash)).size).toBe(1);
-      // The hidden TUI and the Headless turns send one tool set. Which optional tools a Claude
-      // Code release ships varies, so compare the sets rather than naming tools (#153).
-      const tools = toolsByQuerySource(rows);
-      expect(tools.get("repl_main_thread")!.length).toBeGreaterThan(0);
-      expect(tools.get("sdk")).toEqual(tools.get("repl_main_thread"));
+      // The session keeps the tool set of whichever side created it, so the TUI must have made
+      // the first request, and the Headless turns must send the TUI's tools. Which tools a Claude
+      // Code release ships varies, so compare the sets rather than naming tools (#153). The
+      // `shapeHash` check above may imply this, but what Claude Code hashes is undocumented.
+      expect(requests[0]!.querySource).toBe("repl_main_thread");
+      const toolsBySource = claudeToolsBySource(rows);
+      expect(toolsBySource.get("repl_main_thread")!.length).toBeGreaterThan(0);
+      expect(toolsBySource.get("sdk")).toEqual(toolsBySource.get("repl_main_thread"));
     },
     SCENARIO_TIMEOUT,
   );
