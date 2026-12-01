@@ -32,14 +32,18 @@ export interface BootOptions {
 }
 
 /** Boots a Daemon for the scope. Restart tests boot again on the same directory in a new scope. */
-export const bootDaemon = (options: BootOptions): Effect.Effect<TestDaemon, Daemon.DaemonStartError, Scope.Scope> =>
+export const bootDaemon = (
+  options: BootOptions,
+): Effect.Effect<TestDaemon, Daemon.DaemonStartError, Scope.Scope> =>
   Daemon.start({ stateDir: options.stateDir }).pipe(
     Effect.provideService(DaemonModules, options.modules ?? []),
     Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
   );
 
 export interface TestClient {
-  readonly call: (call: Call) => Effect.Effect<unknown, Connection.CallFailed | Connection.ConnectionLost>;
+  readonly call: (
+    call: Call,
+  ) => Effect.Effect<unknown, Connection.CallFailed | Connection.ConnectionLost>;
   /** A dispatch that returns the error frame instead of failing, for asserting rejections. */
   readonly dispatch: (command: {
     readonly commandId: string;
@@ -52,13 +56,20 @@ export interface TestClient {
 export const connect = (
   socketPath: string,
   options: Partial<Connection.ConnectOptions> = {},
-): Effect.Effect<TestClient, SocketPathTooLong | Connection.DaemonUnreachable | Connection.HandshakeRejected | Connection.ConnectionLost, Scope.Scope> =>
+): Effect.Effect<
+  TestClient,
+  | SocketPathTooLong
+  | Connection.DaemonUnreachable
+  | Connection.HandshakeRejected
+  | Connection.ConnectionLost,
+  Scope.Scope
+> =>
   Connection.connect(socketPath, { client: "cli", ...options }).pipe(
     Effect.map((connection) => ({
       call: connection.call,
       dispatch: (command) =>
-        connection.call({ type: "dispatch", command }).pipe(
-          Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error })),
-        ),
+        connection
+          .call({ type: "dispatch", command })
+          .pipe(Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error }))),
     })),
   );

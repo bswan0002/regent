@@ -60,7 +60,8 @@ const isDamagedDatabase = (error: unknown): boolean => {
   let cause: unknown = error;
   while (Predicate.isObject(cause) && !seen.has(cause)) {
     seen.add(cause);
-    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) return true;
+    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff))
+      return true;
     cause = cause.cause;
   }
   return false;
@@ -72,19 +73,25 @@ const openError = (databasePath: string) => (cause: unknown) =>
     : new DatabaseOpenError({ databasePath, cause });
 
 /** The writer worker died. It is never replaced, so the Daemon must end and a fresh one start. */
-export class DatabaseWriterExited extends Schema.TaggedError<DatabaseWriterExited>()("DatabaseWriterExited", {
-  databasePath: Schema.String,
-  detail: Schema.String,
-}) {
+export class DatabaseWriterExited extends Schema.TaggedError<DatabaseWriterExited>()(
+  "DatabaseWriterExited",
+  {
+    databasePath: Schema.String,
+    detail: Schema.String,
+  },
+) {
   override get message(): string {
     return `The regent Daemon's database writer for ${this.databasePath} stopped (${this.detail}), so no write can succeed. The Daemon is ending; the next regent command starts a fresh one.`;
   }
 }
 
-export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()("DatabaseOpenError", {
-  databasePath: Schema.String,
-  cause: Schema.Defect(),
-}) {
+export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()(
+  "DatabaseOpenError",
+  {
+    databasePath: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
   override get message(): string {
     return `Could not open the regent database at ${this.databasePath}: ${String(this.cause)}`;
   }
@@ -118,7 +125,9 @@ const setup = Effect.gen(function* () {
   yield* sql`PRAGMA busy_timeout = 5000;`;
   yield* sql`PRAGMA foreign_keys = ON;`;
   // Only an empty database can switch modes without an offline VACUUM.
-  const tables = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+  const tables = yield* sql<{
+    readonly count: number;
+  }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
   if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
   // FULL syncs the WAL on every commit, so a commit the Daemon has acknowledged (a turn
@@ -150,14 +159,22 @@ export const open = (
   databasePath: string,
   /** Called once if the writer worker dies while the database is open. */
   onWriterExit: (error: DatabaseWriterExited) => void,
-): Effect.Effect<SqlClient.SqlClient, DatabaseTooNew | DatabaseDamaged | DatabaseOpenError, Scope.Scope> =>
+): Effect.Effect<
+  SqlClient.SqlClient,
+  DatabaseTooNew | DatabaseDamaged | DatabaseOpenError,
+  Scope.Scope
+> =>
   Effect.gen(function* () {
     const databaseHead = yield* Effect.try({
       try: () => recordedHead(databasePath),
       catch: openError(databasePath),
     });
     if (databaseHead > BUILD_MIGRATION_HEAD) {
-      return yield* new DatabaseTooNew({ databasePath, databaseHead, buildHead: BUILD_MIGRATION_HEAD });
+      return yield* new DatabaseTooNew({
+        databasePath,
+        databaseHead,
+        buildHead: BUILD_MIGRATION_HEAD,
+      });
     }
     // Reads and writes run on worker threads, so a slow disk delays them instead of freezing the socket.
     const context = yield* Layer.build(
@@ -167,9 +184,7 @@ export const open = (
         writerWorker: true,
         onWriterExit: (detail) => onWriterExit(new DatabaseWriterExited({ databasePath, detail })),
       }),
-    ).pipe(
-      Effect.mapError(openError(databasePath)),
-    );
+    ).pipe(Effect.mapError(openError(databasePath)));
     const sql = Context.get(context, SqlClient.SqlClient);
     yield* setup.pipe(
       Effect.provideService(SqlClient.SqlClient, sql),

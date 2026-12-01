@@ -23,7 +23,8 @@ import type { OutboxRow } from "./Outbox.ts";
 export const EFFECT_FAILED_COMMAND = "effect.failed";
 const DEFAULT_MAX_ATTEMPTS = 5;
 
-const backoffMs = (attempt: number): number => Math.min(30_000, 100 * 2 ** Math.max(0, attempt - 1));
+const backoffMs = (attempt: number): number =>
+  Math.min(30_000, 100 * 2 ** Math.max(0, attempt - 1));
 
 export interface WorkerOptions {
   readonly workerId: string;
@@ -46,11 +47,19 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         commandId: `${row.effect_id}:failed`,
         type: EFFECT_FAILED_COMMAND,
         ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
-        payload: { effectId: row.effect_id, effectType: row.effect_type, error, attempts: row.attempt_count },
+        payload: {
+          effectId: row.effect_id,
+          effectType: row.effect_type,
+          error,
+          attempts: row.attempt_count,
+        },
       })
       .pipe(
         Effect.catchCause((cause) =>
-          Effect.logError("Could not report a failed effect", { effectId: row.effect_id, cause: Cause.pretty(cause) }),
+          Effect.logError("Could not report a failed effect", {
+            effectId: row.effect_id,
+            cause: Cause.pretty(cause),
+          }),
         ),
       );
 
@@ -67,16 +76,22 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           .pipe(
             // A refusal is the domain's answer, not a failed effect.
             Effect.catchTag("CommandRejected", (rejection) =>
-              Effect.logInfo("An effect's report was rejected", { effectId: row.effect_id, reason: rejection.reason }),
+              Effect.logInfo("An effect's report was rejected", {
+                effectId: row.effect_id,
+                reason: rejection.reason,
+              }),
             ),
             // The report's id derives from this effect's id, so a conflict means an earlier run of
             // this same effect already reported, and the Daemon died before settling it. The first
             // outcome stands, so settle this run as succeeded. Logged as a warning, because a
             // module whose re-runs report differently should know.
             Effect.catchTag("CommandIdConflict", () =>
-              Effect.logWarning("A re-run effect's outcome was already reported; keeping the first report", {
-                effectId: row.effect_id,
-              }),
+              Effect.logWarning(
+                "A re-run effect's outcome was already reported; keeping the first report",
+                {
+                  effectId: row.effect_id,
+                },
+              ),
             ),
             Effect.asVoid,
           );
@@ -94,7 +109,9 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     }
 
     // Arm cancellation before re-reading durable state, closing the read-to-registration race.
-    const cancellation = outbox.awaitCancellation(row.effect_id).pipe(Effect.as("cancelled" as const));
+    const cancellation = outbox
+      .awaitCancellation(row.effect_id)
+      .pipe(Effect.as("cancelled" as const));
     if ((yield* outbox.status(row.effect_id)) === "cancelled") {
       yield* outbox.clearCancellation(row.effect_id);
       return true;
@@ -135,7 +152,11 @@ export const make = (engine: Engine, options: WorkerOptions) => {
       yield* reportFinalFailure(row, error);
       yield* outbox.fail(row.effect_id, workerId, { error, now });
     } else {
-      yield* outbox.retry(row.effect_id, workerId, { error, availableAt: now + backoffMs(row.attempt_count), now });
+      yield* outbox.retry(row.effect_id, workerId, {
+        error,
+        availableAt: now + backoffMs(row.attempt_count),
+        now,
+      });
     }
     return true;
   });
@@ -150,7 +171,9 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         const attempt = yield* runOnce.pipe(
           Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
           Effect.catchCause((cause) =>
-            Effect.logWarning("Effect worker failed", { cause: Cause.pretty(cause) }).pipe(Effect.as("failed" as const)),
+            Effect.logWarning("Effect worker failed", { cause: Cause.pretty(cause) }).pipe(
+              Effect.as("failed" as const),
+            ),
           ),
           Effect.forkIn(scope),
         );
@@ -168,11 +191,15 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         }
         const next = yield* outbox.nextClaimableAt.pipe(Effect.orElseSucceed(() => undefined));
         const now = yield* Clock.currentTimeMillis;
-        const sleepMs = next === undefined ? livenessPollMs : Math.min(livenessPollMs, Math.max(1, next - now));
+        const sleepMs =
+          next === undefined ? livenessPollMs : Math.min(livenessPollMs, Math.max(1, next - now));
         yield* Effect.raceFirst(outbox.awaitAvailable, Effect.sleep(Duration.millis(sleepMs)));
       }
     });
-    yield* Effect.all(Array.from({ length: slots }, () => slot), { concurrency: "unbounded", discard: true });
+    yield* Effect.all(
+      Array.from({ length: slots }, () => slot),
+      { concurrency: "unbounded", discard: true },
+    );
   });
 
   return { runOnce, run };

@@ -72,7 +72,10 @@ export class CommandRejected extends Schema.TaggedError<CommandRejected>()("Comm
 export interface CommandHandler {
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   /** Reads read models and the clock only. No side effects: those go in `effects`. */
-  readonly decide: (command: Command, context: DecideContext) => Effect.Effect<Decision, CommandRejected | SqlError>;
+  readonly decide: (
+    command: Command,
+    context: DecideContext,
+  ) => Effect.Effect<Decision, CommandRejected | SqlError>;
 }
 
 /** A command an effect reports back with. Its id is derived from the effect id by the worker. */
@@ -112,14 +115,19 @@ export interface Module {
   readonly name: string;
   readonly commands?: Readonly<Record<string, CommandHandler>>;
   /** Applied in the command's transaction, in event order, keyed by event type. */
-  readonly projectors?: Readonly<Record<string, (event: StoredEvent) => Effect.Effect<void, SqlError>>>;
+  readonly projectors?: Readonly<
+    Record<string, (event: StoredEvent) => Effect.Effect<void, SqlError>>
+  >;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;
 }
 
 export const command = <A>(
   payload: Schema.Codec<A, any, never, never>,
-  decide: (command: Command<A>, context: DecideContext) => Effect.Effect<Decision, CommandRejected | SqlError>,
+  decide: (
+    command: Command<A>,
+    context: DecideContext,
+  ) => Effect.Effect<Decision, CommandRejected | SqlError>,
 ): CommandHandler => ({
   decodePayload: Schema.decodeUnknownEffect(payload),
   decide: decide as CommandHandler["decide"],

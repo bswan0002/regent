@@ -16,7 +16,8 @@ vi.mock("node:worker_threads", async (importOriginal) => {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(...args);
       const data = args[1]?.workerData as { requireWal?: boolean; frames?: number } | undefined;
-      if (data !== undefined && data.requireWal === false && data.frames === undefined) writers.push(this);
+      if (data !== undefined && data.requireWal === false && data.frames === undefined)
+        writers.push(this);
     }
   }
   return { ...actual, Worker: RecordedWorker };

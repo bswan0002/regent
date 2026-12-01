@@ -44,7 +44,9 @@ const isAlive = (pid: number) => {
 const daemonsFor = (stateDir: string): Array<number> =>
   NodeChildProcess.execFileSync("ps", ["-axeww", "-o", "pid=,command="], { encoding: "utf8" })
     .split("\n")
-    .filter((line) => line.includes("daemon/main.ts") && line.includes(`REGENT_STATE_DIR=${stateDir}`))
+    .filter(
+      (line) => line.includes("daemon/main.ts") && line.includes(`REGENT_STATE_DIR=${stateDir}`),
+    )
     .map((line) => Number(line.trim().split(/\s+/)[0]));
 
 const stateDirs: Array<string> = [];
@@ -65,7 +67,12 @@ const statusOf = async (env: Record<string, string>) => {
   const run = await runCli(["daemon", "status", "--json"], env);
   expect(run.stderr).toBe("");
   expect(run.code).toBe(0);
-  return JSON.parse(run.stdout) as { pid: number; build: string; protocol: number; threads: number };
+  return JSON.parse(run.stdout) as {
+    pid: number;
+    build: string;
+    protocol: number;
+    threads: number;
+  };
 };
 
 describe("regent daemon", () => {
@@ -84,7 +91,9 @@ describe("regent daemon", () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
-    expect(run.stdout).toMatch(/^regent Daemon running: pid \d+, version 0\.0\.0, protocol 1, 0 Threads\n$/);
+    expect(run.stdout).toMatch(
+      /^regent Daemon running: pid \d+, version 0\.0\.0, protocol 1, 0 Threads\n$/,
+    );
   });
 
   it("stop shuts the Daemon down within the grace period", async () => {
@@ -109,7 +118,12 @@ describe("regent daemon", () => {
   });
 
   it("explains a state directory too long for the socket, without a stack trace", async () => {
-    const env = { REGENT_STATE_DIR: NodePath.join(newStateDir(), "a-state-directory-name-long-enough-".repeat(3)) };
+    const env = {
+      REGENT_STATE_DIR: NodePath.join(
+        newStateDir(),
+        "a-state-directory-name-long-enough-".repeat(3),
+      ),
+    };
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(1);
     expect(run.stderr).toContain(NodePath.join(env.REGENT_STATE_DIR, "daemon.sock"));
@@ -141,13 +155,17 @@ describe("regent daemon", () => {
     const { pid } = await statusOf(env);
 
     // macOS and Linux `ps` print a process's environment after its command with `e`.
-    const ps = NodeChildProcess.execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    const ps = NodeChildProcess.execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+    });
     expect(ps).not.toContain("CLAUDECODE=");
     expect(ps).not.toContain("CLAUDE_CODE_SESSION_ID=");
     expect(ps).toContain("CLAUDE_CONFIG_DIR=/tmp/regent-test-claude-config");
 
     // Its own process group, so a signal to the starting terminal's group misses it.
-    const pgid = NodeChildProcess.execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim();
+    const pgid = NodeChildProcess.execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).trim();
     expect(Number(pgid)).toBe(pid);
   });
 });

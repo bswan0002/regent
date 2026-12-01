@@ -9,7 +9,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
-import { command, CommandRejected, effect, type ModuleFactory, query } from "../src/engine/Module.ts";
+import {
+  command,
+  CommandRejected,
+  effect,
+  type ModuleFactory,
+  query,
+} from "../src/engine/Module.ts";
 
 export interface ProbeCall {
   readonly effectId: string;
@@ -44,7 +50,13 @@ export const makeProbe = () => {
   const module: ModuleFactory = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    const execute = (claimed: { id: string; type: string; threadId: string | undefined; attempt: number; payload: typeof EffectPayload.Type }) =>
+    const execute = (claimed: {
+      id: string;
+      type: string;
+      threadId: string | undefined;
+      attempt: number;
+      payload: typeof EffectPayload.Type;
+    }) =>
       Effect.gen(function* () {
         const committed = yield* sql`
           SELECT 1 FROM events WHERE event_type = 'probe.started'
@@ -60,7 +72,9 @@ export const makeProbe = () => {
         });
         if (claimed.payload.hang === true && claimed.attempt === 1) return yield* Effect.never;
         if (claimed.attempt <= claimed.payload.failTimes) {
-          return yield* Effect.fail(new Error(`probe ${claimed.payload.key} failed attempt ${claimed.attempt}`));
+          return yield* Effect.fail(
+            new Error(`probe ${claimed.payload.key} failed attempt ${claimed.attempt}`),
+          );
         }
         return {
           type: "probe.done",
@@ -89,12 +103,15 @@ export const makeProbe = () => {
                     },
                   },
                 ],
-                ...(payload.cancelOthers === true ? { cancelUnsettledEffects: { reason: "Superseded." } } : {}),
+                ...(payload.cancelOthers === true
+                  ? { cancelUnsettledEffects: { reason: "Superseded." } }
+                  : {}),
                 result: { started: payload.key },
               }),
         ),
-        "probe.done": command(Schema.Struct({ key: Schema.String, attempt: Schema.Number }), ({ payload }) =>
-          Effect.succeed({ events: [{ type: "probe.done", payload }] }),
+        "probe.done": command(
+          Schema.Struct({ key: Schema.String, attempt: Schema.Number }),
+          ({ payload }) => Effect.succeed({ events: [{ type: "probe.done", payload }] }),
         ),
         "probe.cancel": command(Schema.Struct({}), () =>
           Effect.succeed({
@@ -118,7 +135,9 @@ export const makeProbe = () => {
           sql<{ readonly event_type: string; readonly payload_json: string }>`
             SELECT event_type, payload_json FROM events WHERE thread_id = ${threadId} ORDER BY sequence
           `.pipe(
-            Effect.map((rows) => rows.map((row) => ({ type: row.event_type, payload: JSON.parse(row.payload_json) }))),
+            Effect.map((rows) =>
+              rows.map((row) => ({ type: row.event_type, payload: JSON.parse(row.payload_json) })),
+            ),
           ),
         ),
       },

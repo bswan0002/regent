@@ -34,11 +34,14 @@ export const statePaths = (stateDir: string): StatePaths => ({
  */
 const MAX_SOCKET_PATH_BYTES = process.platform === "linux" ? 107 : 103;
 
-export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()("SocketPathTooLong", {
-  socketPath: Schema.String,
-  bytes: Schema.Number,
-  limit: Schema.Number,
-}) {
+export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
+  "SocketPathTooLong",
+  {
+    socketPath: Schema.String,
+    bytes: Schema.Number,
+    limit: Schema.Number,
+  },
+) {
   override get message(): string {
     return `The regent Daemon socket path ${this.socketPath} is ${this.bytes} bytes, longer than the ${this.limit} bytes a Unix socket path can have here. Set REGENT_STATE_DIR (or XDG_STATE_HOME) to a shorter directory.`;
   }

@@ -4,14 +4,10 @@
   "private": true,
   "description": "Harness-agnostic agent orchestrator",
   "license": "MIT",
-  "type": "module",
-  "engines": {
-    "node": ">=24.15"
-  },
-  "packageManager": "pnpm@12.25.1",
   "bin": {
     "regent": "./bin/regent.ts"
   },
+  "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",
     "typecheck": "tsc -p tsconfig.json",
@@ -29,8 +25,12 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "^24.19.4",
-    "typescript": "7.0.2",
     "knip": "6.34.0",
+    "typescript": "7.0.2",
     "vite-plus": "catalog:"
-  }
+  },
+  "engines": {
+    "node": ">=24.15"
+  },
+  "packageManager": "pnpm@12.25.1"
 }

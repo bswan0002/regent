@@ -39,7 +39,9 @@ const decodeStatus = Schema.decodeUnknownEffect(StatusResult);
 const decodeStop = Schema.decodeUnknownEffect(StopResult);
 
 const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
-  Command.withDescription("Start the Daemon if it is not running, then show its pid, version, and Thread count."),
+  Command.withDescription(
+    "Start the Daemon if it is not running, then show its pid, version, and Thread count.",
+  ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
       const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
@@ -57,9 +59,9 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
 /** Whether `pid` is a regent Daemon, so a stale `daemon.json` never gets another process signalled. */
 const isRegentDaemon = (pid: number) => {
   try {
-    return NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(
-      "daemon/main.ts",
-    );
+    return NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).includes("daemon/main.ts");
   } catch {
     return false;
   }
@@ -99,15 +101,21 @@ const requestStop = (paths: StatePaths) =>
   }).pipe(Effect.scoped);
 
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
-  Command.withDescription("Stop the Daemon, waiting for it to exit. Kills it if it outlasts the grace period."),
+  Command.withDescription(
+    "Stop the Daemon, waiting for it to exit. Kills it if it outlasts the grace period.",
+  ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
       const pid = yield* requestStop(statePaths(defaultStateDir()));
       if (pid === undefined) {
-        return yield* json ? printJson({ stopped: false }) : Console.log("regent Daemon is not running.");
+        return yield* json
+          ? printJson({ stopped: false })
+          : Console.log("regent Daemon is not running.");
       }
       yield* awaitExit(pid);
-      yield* json ? printJson({ stopped: true, pid }) : Console.log(`regent Daemon stopped (pid ${pid}).`);
+      yield* json
+        ? printJson({ stopped: true, pid })
+        : Console.log(`regent Daemon stopped (pid ${pid}).`);
     }),
   ),
 );

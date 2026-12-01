@@ -38,7 +38,9 @@ describe("NodeSqliteClient (regent changes)", () => {
         )`;
 
         // The deferred foreign key is checked at COMMIT, which fails.
-        const failed = yield* Effect.exit(sql.withTransaction(sql`INSERT INTO child (id, parent_id) VALUES (1, 99)`));
+        const failed = yield* Effect.exit(
+          sql.withTransaction(sql`INSERT INTO child (id, parent_id) VALUES (1, 99)`),
+        );
         expect(failed._tag).toBe("Failure");
 
         yield* sql.withTransaction(sql`INSERT INTO parent (id) VALUES (1)`);

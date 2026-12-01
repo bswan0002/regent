@@ -27,7 +27,9 @@ describe("Daemon", () => {
   it.effect("rejects a handshake with a mismatched protocol version, naming the fix", () =>
     Effect.gen(function* () {
       const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir });
-      const error = yield* Effect.flip(connect(daemon.socketPath, { protocol: PROTOCOL_VERSION + 1 }));
+      const error = yield* Effect.flip(
+        connect(daemon.socketPath, { protocol: PROTOCOL_VERSION + 1 }),
+      );
       expect(error._tag).toBe("HandshakeRejected");
       if (error._tag !== "HandshakeRejected") return;
       expect(error.error.code).toBe("protocol_mismatch");
@@ -64,21 +66,29 @@ describe("Daemon", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses to start when the socket path is too long for a Unix socket, naming the path and limit", () =>
-    Effect.gen(function* () {
-      const stateDir = NodePath.join(yield* tempStateDir, "a-state-directory-name-long-enough-".repeat(3));
-      const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
-      expect(error._tag).toBe("SocketPathTooLong");
-      expect(error.message).toContain(NodePath.join(stateDir, "daemon.sock"));
-      expect(error.message).toMatch(/\b10[37] bytes\b/);
-      expect(error.message).toContain("REGENT_STATE_DIR");
-    }).pipe(Effect.scoped),
+  it.effect(
+    "refuses to start when the socket path is too long for a Unix socket, naming the path and limit",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = NodePath.join(
+          yield* tempStateDir,
+          "a-state-directory-name-long-enough-".repeat(3),
+        );
+        const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
+        expect(error._tag).toBe("SocketPathTooLong");
+        expect(error.message).toContain(NodePath.join(stateDir, "daemon.sock"));
+        expect(error.message).toMatch(/\b10[37] bytes\b/);
+        expect(error.message).toContain("REGENT_STATE_DIR");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("refuses to start on a damaged database, saying how to recover", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
-      NodeFS.writeFileSync(statePaths(stateDir).database, "this is not a SQLite database, just text padded out ".repeat(100));
+      NodeFS.writeFileSync(
+        statePaths(stateDir).database,
+        "this is not a SQLite database, just text padded out ".repeat(100),
+      );
 
       const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
       expect(error._tag).toBe("DatabaseDamaged");
@@ -93,7 +103,9 @@ describe("Daemon", () => {
       yield* Effect.scoped(bootDaemon({ stateDir }));
       // A newer regent recorded a migration this build does not know.
       const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
-      db.exec("INSERT INTO regent_migrations (migration_id, name) VALUES (9999, 'from_the_future')");
+      db.exec(
+        "INSERT INTO regent_migrations (migration_id, name) VALUES (9999, 'from_the_future')",
+      );
       db.close();
 
       const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));

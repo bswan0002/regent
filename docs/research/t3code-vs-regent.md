@@ -108,7 +108,7 @@ A command is dispatched under a per-thread lock, decided, and committed. One SQL
 
 The effect worker claims outbox rows one at a time per thread in order, retries with backoff up to five attempts, and reports results by dispatching new commands (`EffectOutbox.ts:595-616`; `EffectWorker.ts`).
 
-`tmp-context.md` describes "commands decided without I/O". That is not what the code does. The decide step reads the projection store and the clock (`Orchestrator.ts:16478-16550`). It is free of *side effects*, not of I/O.
+`tmp-context.md` describes "commands decided without I/O". That is not what the code does. The decide step reads the projection store and the clock (`Orchestrator.ts:16478-16550`). It is free of _side effects_, not of I/O.
 
 `Orchestrator.ts` is 18,231 lines and `ProjectionStore.ts` 10,260. The `orchestration-v2` directory is about 98,700 lines without tests.
 
@@ -118,17 +118,17 @@ t3code added a workflow layer after the Task model: durable TypeScript scripts w
 
 ## 2. Goal by goal
 
-| Ben's goal | t3code | regent's proposal | Better for Ben |
-|---|---|---|---|
-| t3code's orchestration without its UI; Rex plus native TUIs | Headless only. The web and desktop apps are the front end. No native-TUI attach. | Headless with handoff, Lease, in-harness Adapters. | **regent**, by necessity. This is also regent's largest unproven piece. |
-| Configurable Rex layouts; open in a tab or a floating pane | Nothing comparable. Subagents open in a side panel of its own app. | Layout per Role, or a Rex script. | **regent**. t3code has nothing to borrow here. |
-| One-click implementor: Claude left, regent TUI right | A role is a prompt prefix. | A Role carries harness, launch settings, Permission mode, Layout, isolation, start mode. | **regent**. |
-| Worktrees optional and pluggable; multi-repo projects | Own `git worktree` code, plus `worktreeLayout.create` and `remove` scripts in `t3.json`; multi-repo supported. | Workspace provider: shared, git worktrees, or a user command. | **Even.** Borrow t3code's script contract (below). |
-| Agents form a DAG | A strict tree. Peers can message but nothing tracks the exchange. | A supervision tree plus a graph of Requests. | **regent**, with a caveat on what "DAG" means (below). |
-| "Spin up n researchers", role defaults with overrides, one consolidated message when all finish | The agent picks any model per call. The parent is woken per result. No all-of wait. | Role defaults, an override whitelist, Join. | **regent**. This is the clearest gap in t3code. |
-| Implementor in A starts an implementor in B that answers to B's orchestrator | `delegate_task` refuses other projects. `t3_thread_launch` works but nothing comes back. | Cross-project Child whose Parent is B's orchestrator. | **regent**. t3code's single edge cannot express it. |
-| Arbitrary workflows, no declarative layer yet | Added a scripted workflow engine later, separate from Tasks. | Primitives only. | **regent's restraint is right.** t3code's history suggests the layer does come eventually. |
-| Claude in Claude Code; Codex in pi | Claude through the Agent SDK; pi through RPC. Both within the terms. | The same, plus the TUIs. | **Even** on terms. |
+| Ben's goal                                                                                      | t3code                                                                                                         | regent's proposal                                                                        | Better for Ben                                                                             |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| t3code's orchestration without its UI; Rex plus native TUIs                                     | Headless only. The web and desktop apps are the front end. No native-TUI attach.                               | Headless with handoff, Lease, in-harness Adapters.                                       | **regent**, by necessity. This is also regent's largest unproven piece.                    |
+| Configurable Rex layouts; open in a tab or a floating pane                                      | Nothing comparable. Subagents open in a side panel of its own app.                                             | Layout per Role, or a Rex script.                                                        | **regent**. t3code has nothing to borrow here.                                             |
+| One-click implementor: Claude left, regent TUI right                                            | A role is a prompt prefix.                                                                                     | A Role carries harness, launch settings, Permission mode, Layout, isolation, start mode. | **regent**.                                                                                |
+| Worktrees optional and pluggable; multi-repo projects                                           | Own `git worktree` code, plus `worktreeLayout.create` and `remove` scripts in `t3.json`; multi-repo supported. | Workspace provider: shared, git worktrees, or a user command.                            | **Even.** Borrow t3code's script contract (below).                                         |
+| Agents form a DAG                                                                               | A strict tree. Peers can message but nothing tracks the exchange.                                              | A supervision tree plus a graph of Requests.                                             | **regent**, with a caveat on what "DAG" means (below).                                     |
+| "Spin up n researchers", role defaults with overrides, one consolidated message when all finish | The agent picks any model per call. The parent is woken per result. No all-of wait.                            | Role defaults, an override whitelist, Join.                                              | **regent**. This is the clearest gap in t3code.                                            |
+| Implementor in A starts an implementor in B that answers to B's orchestrator                    | `delegate_task` refuses other projects. `t3_thread_launch` works but nothing comes back.                       | Cross-project Child whose Parent is B's orchestrator.                                    | **regent**. t3code's single edge cannot express it.                                        |
+| Arbitrary workflows, no declarative layer yet                                                   | Added a scripted workflow engine later, separate from Tasks.                                                   | Primitives only.                                                                         | **regent's restraint is right.** t3code's history suggests the layer does come eventually. |
+| Claude in Claude Code; Codex in pi                                                              | Claude through the Agent SDK; pi through RPC. Both within the terms.                                           | The same, plus the TUIs.                                                                 | **Even** on terms.                                                                         |
 
 Notes on the rows that need them.
 
@@ -142,7 +142,7 @@ Notes on the rows that need them.
 
 **Workspaces.** t3code's `worktreeLayout` contract is worth copying nearly verbatim (`docs/user/multi-repo-projects.md:40-63`): `create` receives the project root, an empty target directory, a branch name, a base, and the selected repos as environment variables; it must be safe to run twice; `remove` is optional. That is the "user command such as wt" provider, already specified and battle-tested.
 
-**Approvals.** Both designs keep permission approvals with the human. t3code additionally lets a parent agent answer a child's *question*. regent's glossary has only Approval. Add the distinction, or a headless researcher that asks "which of these two repos?" blocks its whole subtree until Ben returns.
+**Approvals.** Both designs keep permission approvals with the human. t3code additionally lets a parent agent answer a child's _question_. regent's glossary has only Approval. Add the distinction, or a headless researcher that asks "which of these two repos?" blocks its whole subtree until Ben returns.
 
 ## 3. Request/Reply, Join, and the supervision tree versus the Task
 
@@ -164,10 +164,10 @@ The Task is one edge with one meaning, and completion is structural: the server 
 
 **"Answered" is ambiguous.** The proposed rule is: if a turn handled exactly one open Request, its final message is the Reply. Four ways it misfires:
 
-1. *The turn ends because the thread is waiting.* The thread receives a Request, starts researchers, registers a Join, and ends its turn with "waiting on three researchers". By the rule, that sentence is the Reply. t3code hit this and added `waiting_for_children`. Fix: the final message is the Reply only if the thread has no open outgoing Requests when the turn ends.
-2. *Steering.* A second Request steered into a running turn makes the count two, so nothing is implicit and both need explicit replies. The agent was not told this when the turn began.
-3. *The agent asks a clarifying question.* "Which branch did you mean?" as a final message is not an answer. It gets delivered as one.
-4. *Attached mode.* A Claude Code channel is an MCP server and does not see the transcript or turn boundaries. The implicit rule and the turn-end nudge both need a Stop hook in the Adapter. This is unverified; see section 6.
+1. _The turn ends because the thread is waiting._ The thread receives a Request, starts researchers, registers a Join, and ends its turn with "waiting on three researchers". By the rule, that sentence is the Reply. t3code hit this and added `waiting_for_children`. Fix: the final message is the Reply only if the thread has no open outgoing Requests when the turn ends.
+2. _Steering._ A second Request steered into a running turn makes the count two, so nothing is implicit and both need explicit replies. The agent was not told this when the turn began.
+3. _The agent asks a clarifying question._ "Which branch did you mean?" as a final message is not an answer. It gets delivered as one.
+4. _Attached mode._ A Claude Code channel is an MCP server and does not see the transcript or turn boundaries. The implicit rule and the turn-end nudge both need a Stop hook in the Adapter. This is unverified; see section 6.
 
 **Orphaned Requests.** Cases the design must decide:
 
@@ -179,8 +179,8 @@ The Task is one edge with one meaning, and completion is structural: the server 
 
 **Deadlock.** A true deadlock needs blocking waits. regent's Join is a registered continuation, not a blocked call: a thread waiting on a Join is idle and can be woken by a new Request. So A-waits-on-B while B-waits-on-A usually resolves, because B's Request wakes A. What remains:
 
-- *Semantic deadlock.* A cannot answer B without B's answer. No protocol fixes this, but the daemon can see it. The wait-for graph is tiny; on delivering a Request whose sender the recipient is itself waiting on, say so in the envelope: "you have an open Request to this thread".
-- *Livelock.* A and B keep asking each other. The Wake budget bounds it, and then it becomes the silent stall above.
+- _Semantic deadlock._ A cannot answer B without B's answer. No protocol fixes this, but the daemon can see it. The wait-for graph is tiny; on delivering a Request whose sender the recipient is itself waiting on, say so in the envelope: "you have an open Request to this thread".
+- _Livelock._ A and B keep asking each other. The Wake budget bounds it, and then it becomes the silent stall above.
 
 So the real failure is not deadlock but **stall without notice**, from an unanswered Request, a spent budget, or a pending Approval. All three need the same remedy: an attention item for Ben and a visible state on the Request.
 
@@ -204,7 +204,7 @@ The pure version, messages only with no tracked Requests, is what the relay spik
 
 Agents post work to a shared table and others claim it. Good for a pool of interchangeable workers and for visibility. Poor for Ben's case: he delegates to a specific Role with specific settings in a specific Workspace, and a board replaces a wake with polling.
 
-**Reject as the core.** But note the Request table *is* a board for reading: "open Requests in this project, who owes whom" is the natural main view of the regent TUI, and costs nothing extra.
+**Reject as the core.** But note the Request table _is_ a board for reading: "open Requests in this project, who owes whom" is the natural main view of the regent TUI, and costs nothing extra.
 
 ### Explicit workflow graphs
 
@@ -242,7 +242,7 @@ Build regent, with the following shape.
 - Request/Reply as the single completion mechanism, with Done on the Request.
 - The Parent tree for cancel, budget, and placement, separate from the Request graph.
 - Roles with an override whitelist. Agents never approve.
-- The transaction pattern: command, then events plus read models plus outbox in one SQLite transaction, then effects after commit, results returning as commands, stable command ids. Correct the briefing: the decide step reads state. It must not *write* or call out.
+- The transaction pattern: command, then events plus read models plus outbox in one SQLite transaction, then effects after commit, results returning as commands, stable command ids. Correct the briefing: the decide step reads state. It must not _write_ or call out.
 
 **Change**
 

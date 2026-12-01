@@ -24,10 +24,13 @@ export class DaemonAlreadyRunning extends Schema.TaggedError<DaemonAlreadyRunnin
   }
 }
 
-export class OwnershipLockError extends Schema.TaggedError<OwnershipLockError>()("OwnershipLockError", {
-  lockPath: Schema.String,
-  cause: Schema.Defect(),
-}) {
+export class OwnershipLockError extends Schema.TaggedError<OwnershipLockError>()(
+  "OwnershipLockError",
+  {
+    lockPath: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
   override get message(): string {
     return `Could not take the regent Daemon lock at ${this.lockPath}: ${String(this.cause)}`;
   }
@@ -41,7 +44,9 @@ const isSqliteBusy = (cause: unknown): boolean =>
   (cause.errcode & 0xff) === 5;
 
 /** Holds the lock until the scope closes. */
-export const acquire = (lockPath: string): Effect.Effect<void, DaemonAlreadyRunning | OwnershipLockError, Scope.Scope> =>
+export const acquire = (
+  lockPath: string,
+): Effect.Effect<void, DaemonAlreadyRunning | OwnershipLockError, Scope.Scope> =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
@@ -56,7 +61,9 @@ export const acquire = (lockPath: string): Effect.Effect<void, DaemonAlreadyRunn
         }
       },
       catch: (cause) =>
-        isSqliteBusy(cause) ? new DaemonAlreadyRunning({ lockPath }) : new OwnershipLockError({ lockPath, cause }),
+        isSqliteBusy(cause)
+          ? new DaemonAlreadyRunning({ lockPath })
+          : new OwnershipLockError({ lockPath, cause }),
     }),
     (db) => Effect.sync(() => db.close()),
   ).pipe(Effect.asVoid);
