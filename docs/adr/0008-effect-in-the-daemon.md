@@ -9,4 +9,4 @@ The Daemon's work is supervising child processes: interrupting turns, timeouts, 
 
 ## Consequences
 
-Effect code is dense. That weakens one of ADR-0005's reasons for TypeScript, that Ben can read the Daemon's code when debugging it. Ben accepted that cost.
+Effect code is dense. That weakens one of ADR-0009's reasons for TypeScript, that Ben can read the Daemon's code when debugging it. Ben accepted that cost.
