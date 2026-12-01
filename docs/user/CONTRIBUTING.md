@@ -15,7 +15,7 @@ Document what a user notices or decides, not how it works underneath.
 ## Word limits
 
 - A concept page has at most 600 words.
-- The whole site stays around 5,000–6,000 words.
+- The whole site stays around 5,000–6,000 words, not counting the generated CLI reference.
 
 If a page needs more than its budget, cut mechanics instead of raising the budget.
 
@@ -27,7 +27,7 @@ pnpm docs:preview   # serves that build locally
 pnpm docs:dev       # live-reloading dev server while you write
 ```
 
-A new page needs a sidebar entry in `.vitepress/config.ts`.
+A new page needs a sidebar entry in `.vitepress/config.ts`. CLI pages are the exception: the generator lists them.
 
 ## The CLI reference
 

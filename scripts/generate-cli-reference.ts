@@ -2,9 +2,7 @@
  * Generates the docs site's CLI reference (docs/user/reference/cli/) from the help text the CLI
  * prints: `regent --help`, then every subcommand's `--help`, nested ones included. One page per
  * top-level command, nested subcommands as sections of their parent's page, plus an index.
- *
- *   pnpm docs:cli          rewrite the pages
- *   pnpm docs:cli:check    fail if the committed pages differ from what the CLI prints
+ * `--check` writes nothing and fails if the committed pages differ.
  *
  * Prior art: bitshelf's generate-docs.sh, which renders its `usage` spec. regent's CLI is
  * `effect/cli`, which has no spec to export, so this reads the help text instead. t3code's
@@ -19,27 +17,28 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
-const OUT_DIR = NodePath.join(REPO, "docs/user/reference/cli");
+const SITE_PATH = "reference/cli";
+const OUT_DIR = NodePath.join(REPO, "docs/user", SITE_PATH);
 const REGENERATE = "pnpm docs:cli";
 
-export interface Row {
+interface Row {
   readonly name: string;
   /** A value's type or choices as help prints them; empty for a boolean flag. */
   readonly value: string;
   readonly description: string;
 }
 
-export interface Help {
+interface Help {
   readonly description: string;
   readonly usage: string;
   readonly arguments: ReadonlyArray<Row>;
   readonly flags: ReadonlyArray<Row>;
   readonly globalFlags: ReadonlyArray<Row>;
-  readonly subcommands: ReadonlyArray<{ readonly name: string; readonly description: string }>;
+  readonly subcommands: ReadonlyArray<Row>;
 }
 
 /** A command and its help, with its nested subcommands in the order help lists them. */
-export interface CommandDoc {
+interface CommandDoc {
   readonly path: ReadonlyArray<string>;
   readonly help: Help;
   readonly children: ReadonlyArray<CommandDoc>;
@@ -52,7 +51,9 @@ const sectionsOf = (text: string): Map<string, Array<string>> => {
   let current: Array<string> | undefined;
   for (const line of text.replace(ANSI, "").split("\n")) {
     if (/^[A-Z][A-Z ]*$/.test(line)) sections.set(line, (current = []));
-    else if (line.trim() !== "") current?.push(line.trim());
+    else if (/^ {2}\S/.test(line)) current?.push(line.trim());
+    // A row wrapped onto a second line would read as a broken row of its own.
+    else if (line.trim() !== "") throw new Error(`Unexpected help line: ${JSON.stringify(line)}`);
   }
   return sections;
 };
@@ -87,7 +88,7 @@ const parseRow = (line: string): Row => {
   return { name, value, description };
 };
 
-export const parseHelp = (text: string): Help => {
+const parseHelp = (text: string): Help => {
   const sections = sectionsOf(text);
   const get = (name: string) => sections.get(name) ?? [];
   return {
@@ -98,10 +99,12 @@ export const parseHelp = (text: string): Help => {
     globalFlags: get("GLOBAL FLAGS").map(parseRow),
     subcommands: get("SUBCOMMANDS").map((line) => {
       const [name, description] = columns(line);
-      return { name, description };
+      return { name, value: "", description };
     }),
   };
 };
+
+const pipes = (text: string) => text.replaceAll("|", "\\|");
 
 /** Escapes text for a Markdown table cell that VitePress compiles as a Vue template. */
 const cell = (text: string): string =>
@@ -109,21 +112,21 @@ const cell = (text: string): string =>
     .split(/(`[^`]*`)/)
     .map((part, i) =>
       i % 2 === 1
-        ? part.replaceAll("|", "\\|")
-        : part
-            .replaceAll("|", "\\|")
+        ? pipes(part)
+        : pipes(part)
             .replaceAll("<", "&lt;")
             .replaceAll(">", "&gt;")
             .replaceAll("{{", "&#123;&#123;"),
     )
     .join("");
 
-const code = (text: string) => (text === "" ? "" : `\`${text.replaceAll("|", "\\|")}\``);
+const code = (text: string) => (text === "" ? "" : `\`${pipes(text)}\``);
 
-const table = (heading: string, rows: ReadonlyArray<Row>): Array<string> =>
+const table = (section: string, heading: string, rows: ReadonlyArray<Row>): Array<string> =>
   rows.length === 0
     ? []
     : [
+        ...(section === "" ? [] : [section, ""]),
         `| ${heading} | Value | Description |`,
         "| --- | --- | --- |",
         ...rows.map(
@@ -153,10 +156,8 @@ const commandSection = (doc: CommandDoc, depth: number): Array<string> => {
     help.usage,
     "```",
     "",
-    ...(help.arguments.length > 0
-      ? [`${sub} Arguments`, "", ...table("Argument", help.arguments)]
-      : []),
-    ...(help.flags.length > 0 ? [`${sub} Flags`, "", ...table("Flag", help.flags)] : []),
+    ...table(`${sub} Arguments`, "Argument", help.arguments),
+    ...table(`${sub} Flags`, "Flag", help.flags),
     ...(help.subcommands.length > 0
       ? [
           `${sub} Subcommands`,
@@ -172,6 +173,8 @@ const commandSection = (doc: CommandDoc, depth: number): Array<string> => {
   ];
 };
 
+const pageOf = (doc: CommandDoc) => doc.path[0]!;
+
 const commandPage = (doc: CommandDoc): string =>
   [
     GENERATED(title(doc.path)),
@@ -181,9 +184,9 @@ const commandPage = (doc: CommandDoc): string =>
     "",
   ].join("\n");
 
-const indexLinks = (doc: CommandDoc, page: string, indent: string): Array<string> => [
-  `${indent}- [\`${title(doc.path)}\`](./${page}${doc.path.length > 1 ? `#${anchor(doc.path)}` : ""}): ${cell(doc.help.description)}`,
-  ...doc.children.flatMap((child) => indexLinks(child, page, `${indent}  `)),
+const indexLinks = (doc: CommandDoc, indent: string): Array<string> => [
+  `${indent}- [\`${title(doc.path)}\`](./${pageOf(doc)}${doc.path.length > 1 ? `#${anchor(doc.path)}` : ""}): ${cell(doc.help.description)}`,
+  ...doc.children.flatMap((child) => indexLinks(child, `${indent}  `)),
 ];
 
 const indexPage = (root: Help, commands: ReadonlyArray<CommandDoc>): string =>
@@ -202,13 +205,13 @@ const indexPage = (root: Help, commands: ReadonlyArray<CommandDoc>): string =>
     "",
     "## Commands",
     "",
-    ...commands.flatMap((doc) => indexLinks(doc, doc.path[0]!, "")),
+    ...commands.flatMap((doc) => indexLinks(doc, "")),
     "",
     "## Global flags",
     "",
     "Every command takes these.",
     "",
-    ...table("Flag", root.globalFlags),
+    ...table("", "Flag", root.globalFlags),
   ].join("\n");
 
 /** Renders the reference: file name to content, given the help each command path prints. */
@@ -229,12 +232,12 @@ export const renderReference = async (
   };
   const commands = await Promise.all(root.subcommands.map((s) => load([s.name])));
   const sidebar = commands.map((doc) => ({
-    text: doc.path[0],
-    link: `/reference/cli/${doc.path[0]}`,
+    text: pageOf(doc),
+    link: `/${SITE_PATH}/${pageOf(doc)}`,
   }));
   return new Map([
     ["index.md", indexPage(root, commands)],
-    ...commands.map((doc) => [`${doc.path[0]}.md`, commandPage(doc)] as const),
+    ...commands.map((doc) => [`${pageOf(doc)}.md`, commandPage(doc)] as const),
     // The site's sidebar lists the command pages from this file, in the order help lists them.
     ["sidebar.json", `${JSON.stringify(sidebar, null, 2)}\n`],
   ]);
@@ -271,29 +274,28 @@ const main = async () => {
   await NodeFSP.mkdir(OUT_DIR, { recursive: true });
   const existing = (await NodeFSP.readdir(OUT_DIR)).filter((file) => /\.(md|json)$/.test(file));
   const stale = existing.filter((file) => !pages.has(file));
-  const changed: Array<string> = [...stale];
+  const outdated: Array<string> = [];
   for (const [file, content] of pages) {
     const current = existing.includes(file)
       ? await NodeFSP.readFile(NodePath.join(OUT_DIR, file), "utf8")
       : undefined;
-    if (current !== content) changed.push(file);
+    if (current !== content) outdated.push(file);
   }
+  const changed = [...outdated, ...stale];
   if (check) {
     if (changed.length === 0) return;
     console.error(
-      `The CLI reference in docs/user/reference/cli/ is out of date: ${changed.join(", ")}.\nRun \`${REGENERATE}\` and commit the result.`,
+      `The CLI reference in docs/user/${SITE_PATH}/ is out of date: ${changed.join(", ")}.\nRun \`${REGENERATE}\` and commit the result.`,
     );
     process.exitCode = 1;
     return;
   }
   await Promise.all(stale.map((file) => NodeFSP.rm(NodePath.join(OUT_DIR, file))));
   await Promise.all(
-    changed
-      .filter((f) => pages.has(f))
-      .map((f) => NodeFSP.writeFile(NodePath.join(OUT_DIR, f), pages.get(f)!)),
+    outdated.map((file) => NodeFSP.writeFile(NodePath.join(OUT_DIR, file), pages.get(file)!)),
   );
   console.log(
-    changed.length === 0 ? "CLI reference is up to date." : `Wrote ${changed.join(", ")}.`,
+    changed.length === 0 ? "CLI reference is up to date." : `Updated ${changed.join(", ")}.`,
   );
 };
 
