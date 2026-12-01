@@ -99,7 +99,7 @@ The regent component loaded inside an **Attached** harness that delivers message
 _Avoid_: Plugin, bridge, relay
 
 **Driver**:
-The per-**Harness** part of regent that runs that harness **Headless** and launches it **Attached**.
+The per-**Harness** part of regent that starts a **Headless** process of that harness and talks to it. What regent knows about a harness without running it, such as how it is launched **Attached** or born in a hidden TUI, is on its registry entry, not its Driver.
 _Avoid_: Adapter (the Adapter lives inside the harness; the Driver lives in the Daemon), provider
 
 ## Orchestration

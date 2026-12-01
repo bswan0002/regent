@@ -12,7 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import type { DriverEvent, HeadlessProcess } from "../src/headless/Driver.ts";
-import { makePiDriver, PI_ADAPTER_EXTENSION } from "../src/pi/PiDriver.ts";
+import { PI_HARNESS } from "../src/pi/harness.ts";
+import { PI_ADAPTER_EXTENSION } from "../src/pi/launch.ts";
+import { makePiDriver } from "../src/pi/PiDriver.ts";
 import { tempStateDir } from "./harness.ts";
 
 const FAKE_PI = NodePath.join(import.meta.dirname, "fixtures", "fake-pi.ts");
@@ -162,7 +164,7 @@ describe("the pi Driver", () => {
         "-e",
         PI_ADAPTER_EXTENSION,
       ]);
-      const attach = makePiDriver({ command: FAKE_PI }).attachCommand!({
+      const attach = PI_HARNESS.attach!.command({
         cwd: "/w",
         model: "m",
         permissionMode: "auto",

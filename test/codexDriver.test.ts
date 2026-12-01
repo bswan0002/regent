@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { CODEX_MCP_SERVER, makeCodexDriver } from "../src/codex/CodexDriver.ts";
+import { makeCodexHarness } from "../src/codex/harness.ts";
 import { codexPolicy, parseCodexModel } from "../src/codex/policy.ts";
 import { ASK_REDIRECT, type DriverEvent } from "../src/headless/Driver.ts";
 import type { PermissionMode } from "../src/threads/vocabulary.ts";
@@ -502,10 +503,10 @@ describe("the Codex Driver", () => {
 
 describe("the Codex Driver with a TUI attached (#60)", () => {
   it("opens the TUI as a second client of the app-server, with the Thread's model", () => {
-    const driver = makeCodexDriver({ command: "/bin/codex" });
-    expect(driver.attachSharesProcess).toBe(true);
+    const harness = makeCodexHarness({ command: "/bin/codex" });
+    expect(harness.attach!.style).toBe("shared");
     expect(
-      driver.attachCommand!({
+      harness.attach!.command({
         cwd: "/work",
         model: "gpt-6-luna@low",
         permissionMode: "auto",

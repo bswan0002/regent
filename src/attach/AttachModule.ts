@@ -220,6 +220,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   const describe = (row: Decisions.ThreadRow) => `${row.project}/${row.name}`;
 
+  /** How a Harness Attaches, when regent can Attach it: it knows how, and runs the Harness. */
+  const attachOf = (harness: string) =>
+    options.harnesses.driver(harness) === undefined
+      ? undefined
+      : options.harnesses.get(harness)?.attach;
+
   /** What the TUI launch needs from the Thread record. */
   const launchSettings = (threadId: string) =>
     sql<{
@@ -434,7 +440,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               } satisfies AttachResult,
             } satisfies Decision;
           }
-          if (options.harnesses.driver(thread.harness)?.attachCommand === undefined) {
+          const attach = attachOf(thread.harness);
+          if (attach === undefined) {
             return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
           }
           if (project === undefined) {
@@ -444,7 +451,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           // Codex (ADR-0012): the TUI joins the Headless process, which keeps the Lease and its
           // turn. The process starts if none runs, and makes the session if there is none yet.
-          if (options.harnesses.driver(thread.harness)?.attachSharesProcess === true) {
+          if (attach.style === "shared") {
             const held = yield* readModel.lease(threadId);
             if (held !== undefined && held.holder_kind !== "headless") {
               return yield* reject(
@@ -478,7 +485,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // Harness can (#10, `regent new --attach`).
           let born: NewEvent | undefined;
           if (thread.session_ref === null) {
-            if (options.harnesses.driver(thread.harness)?.attachCreatesSession !== true) {
+            if (!attach.createsSession) {
               return yield* reject(
                 `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
               );
@@ -597,11 +604,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           const thread = (yield* threadById(row.thread_id))!;
           const settings = yield* launchSettings(row.thread_id);
-          const driver = options.harnesses.driver(thread.harness);
+          const attach = attachOf(thread.harness);
           // A session that never ran a turn (a Thread born by this Attach, or one `/clear` left
           // unused) holds no conversation to resume, so the TUI creates it.
           const newSession =
-            driver?.attachCreatesSession === true &&
+            attach?.createsSession === true &&
             (yield* sql`
               SELECT 1 FROM turns
               WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
@@ -611,7 +618,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             return yield* reject("The Headless process has not served this Attach yet.");
           }
           const role = roleLaunchSettings(settings.launch);
-          const launch = driver?.attachCommand?.({
+          const launch = attach?.command({
             cwd: settings.cwd,
             model: settings.model,
             permissionMode: settings.permission_mode,

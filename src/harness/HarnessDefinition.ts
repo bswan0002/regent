@@ -14,13 +14,17 @@
  *   capabilities: `born` modes, Permission mode enforcement, the subagent tool, context
  *   re-injection, and doctor checks (t3code's are its health probes).
  * - `loadDriver` imports the Driver on demand, so the CLI, which reads the registry for names
- *   and doctor checks, never loads a Harness SDK.
+ *   and doctor checks, never loads a Harness SDK. An entry and the helpers its facts use import
+ *   no Harness SDK (`test/harnessRegistry.test.ts` checks).
+ * - Every static fact about a Harness is here, as t3code's `metadata` sits beside `create`: the
+ *   Driver (t3code's `create`) only starts a Headless process and talks to it, so a test fake
+ *   replaces the process and nothing else.
  */
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { Check, DoctorHost } from "../doctor/probe.ts";
-import type { HeadlessDriver } from "../headless/Driver.ts";
-import type { Born } from "../threads/vocabulary.ts";
+import type { DriverError, HeadlessDriver } from "../headless/Driver.ts";
+import type { Born, PermissionMode } from "../threads/vocabulary.ts";
 
 /**
  * A Harness's registry key: what Thread records, config, the CLI, and the protocol call it. A
@@ -52,10 +56,124 @@ export interface HarnessDoctor {
   ) => ReadonlyArray<Check>;
 }
 
+/** A session's birth in a hidden TUI (#11): what the TUI runs its first turn on. */
+export interface BirthSpec {
+  /** The new session's id. */
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly model: string;
+  readonly permissionMode: PermissionMode;
+  /** The first turn's prompt. */
+  readonly prompt: string;
+  /** Already scrubbed, with the Role's `[launch] env` and regent's variables set. */
+  readonly env: Readonly<Record<string, string>>;
+  /**
+   * The Role's `[launch] args` (#64), checked against the Harness's `roleLaunch` when the Role
+   * was validated. The Driver maps them onto its launch.
+   */
+  readonly launchArgs: ReadonlyArray<string>;
+}
+
+export interface BirthCommand {
+  /** The TUI's command line, its executable first. */
+  readonly argv: ReadonlyArray<string>;
+  /** Where the TUI writes the session's transcript. */
+  readonly transcriptPath: string;
+}
+
+/** What the native TUI needs to continue a Thread's Harness session (#1, story 45). */
+export interface AttachSpec {
+  readonly cwd: string;
+  readonly model: string;
+  readonly permissionMode: PermissionMode;
+  readonly sessionRef: string;
+  /**
+   * The session does not exist yet: the TUI creates it under `sessionRef` (a Claude Thread
+   * Attached before its first turn, #10).
+   */
+  readonly newSession?: boolean;
+  /** The Role's `[launch] args` (#64). The wrapper sets its `[launch] env`. */
+  readonly launchArgs: ReadonlyArray<string>;
+  /**
+   * The running Headless process's `attachEndpoint`, which the TUI joins, for a Harness whose
+   * Attach style is `shared`.
+   */
+  readonly endpoint?: string;
+}
+
+/** A command line, run as is: no shell. */
+export interface CommandLine {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}
+
+/** Where a session's transcript is. */
+export interface TranscriptSpec {
+  readonly cwd: string;
+  readonly sessionRef: string;
+  /** The launch env, for where the Harness keeps its files (`CLAUDE_CONFIG_DIR`). */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/**
+ * Where a Thread's Turn ledger comes from:
+ * - `driver`: the Driver's own turn events (pi Headless, Codex).
+ * - `hooks`: the Adapter plugin's hooks (Claude, ADR-0007), so the same ledger serves Headless
+ *   and Attached sessions. The Driver's turn events then only keep the process warm and
+ *   cross-check the hooks (#1, "Turn ledger").
+ */
+export type TurnLedgerSource = "driver" | "hooks";
+
+/** How the Harness's native TUI takes over a Thread (Attach). */
+export interface HarnessAttach {
+  /**
+   * - `handoff`: the TUI takes the session over from the Headless process, which stops and
+   *   hands it the Lease (Claude, pi).
+   * - `shared`: the TUI joins the running Headless process as a second client (Codex,
+   *   ADR-0012). Attach then starts the process if none runs, hands the TUI its
+   *   `attachEndpoint`, and never stops it: no Lease handoff, and Detach is the TUI exiting.
+   */
+  readonly style: "handoff" | "shared";
+  /**
+   * The TUI can create a session under an id regent picks (Claude `--session-id`), so a Thread
+   * with no session yet can be Attached, and is born in the TUI (#10, `regent new --attach`).
+   */
+  readonly createsSession: boolean;
+  /** The TUI's command line, with regent's Adapter loaded. */
+  readonly command: (spec: AttachSpec) => CommandLine;
+}
+
+/** What regent reads from a session's transcript, without its process. Never fail. */
+export interface TranscriptReaders {
+  /**
+   * When the session's transcript last had a conversation entry, in epoch milliseconds, or
+   * undefined when it cannot tell. Read before a resume, for the divergence check (amendment 5
+   * of #1): a check that cannot read the file proves nothing.
+   */
+  readonly tip: (spec: TranscriptSpec) => Effect.Effect<number | undefined>;
+  /**
+   * Whether the session's transcript ends in Ben's stop (Esc in the TUI), for a TUI that closed
+   * while the Daemon was down, whose own report was lost (#13). False when it cannot tell.
+   */
+  readonly endedByBen: (spec: TranscriptSpec) => Effect.Effect<boolean>;
+}
+
 export interface HarnessDefinition {
   readonly name: HarnessName;
-  /** Builds the Headless Driver, which also launches the Harness Attached. */
+  /** Builds the Headless Driver, which runs the Harness's Headless processes. */
   readonly loadDriver: () => Promise<HeadlessDriver>;
+  readonly turnLedger: TurnLedgerSource;
+  /**
+   * How to run a birth in a hidden TUI. Defined exactly when the Harness's Threads can be born
+   * `tui`.
+   */
+  readonly birthCommand:
+    | ((spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>)
+    | undefined;
+  /** How the native TUI Attaches. Undefined: regent cannot Attach the Harness yet. */
+  readonly attach: HarnessAttach | undefined;
+  /** Undefined: regent cannot read the Harness's transcripts. */
+  readonly transcript: TranscriptReaders | undefined;
   /** The `born` modes a Thread may choose, and the one it gets when it chooses none. */
   readonly born: { readonly supported: ReadonlyArray<Born>; readonly default: Born };
   /**

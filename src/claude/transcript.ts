@@ -14,8 +14,10 @@
  * are recorded in the command (`hooks.ts`). t3code reads origins from the SDK stream
  * (`ClaudeAdapterV2.ts:6698-6721`, commit 73c1866) and has no TUI to read them from.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A bounded synchronous read of the transcript's tail, before a hook's command is dispatched.
+// @effect-diagnostics nodeBuiltinImport:off -- A bounded synchronous read of the transcript's tail, before a hook's command is dispatched, and the transcript's path.
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 /** How much of the transcript's end is read. A turn's own rows are near the end. */
 const TAIL_BYTES = 2 * 1024 * 1024;
@@ -106,4 +108,38 @@ export interface TranscriptFacts {
 export const transcriptFacts = (path: string): TranscriptFacts => {
   const lines = readTail(path);
   return { origins: promptOrigins(lines), userInterrupted: endsWithUserInterrupt(lines) };
+};
+
+/**
+ * Where Claude Code keeps a session's transcript: `<config>/projects/<cwd, non-alphanumerics as
+ * "-">/<session>.jsonl`, with the config directory from `CLAUDE_CONFIG_DIR` (t3code
+ * `claudeTranscriptState`, `ClaudeAdapterV2.ts:15529-15564`).
+ */
+export const claudeTranscriptPath = (
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+  sessionId: string,
+): string =>
+  NodePath.join(
+    env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(NodeOS.homedir(), ".claude"),
+    "projects",
+    cwd.replace(/[^A-Za-z0-9]/g, "-"),
+    `${sessionId}.jsonl`,
+  );
+
+/**
+ * A prompt in a Claude transcript: a user entry with text, not a tool result or Claude's own
+ * metadata. Only a process with the session open writes one, so it marks who wrote last.
+ */
+export const isClaudePrompt = (entry: Record<string, unknown>): boolean => {
+  if (entry["type"] !== "user" || entry["isMeta"] === true) return false;
+  const message = entry["message"];
+  if (typeof message !== "object" || message === null) return false;
+  const content = (message as { readonly content?: unknown }).content;
+  if (typeof content === "string") return true;
+  return (
+    Array.isArray(content) &&
+    content.some((block) => (block as { readonly type?: unknown })?.type === "text") &&
+    !content.some((block) => (block as { readonly type?: unknown })?.type === "tool_result")
+  );
 };

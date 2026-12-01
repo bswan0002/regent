@@ -11,14 +11,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
-import { ADAPTER_PLUGIN_DIR } from "../src/claude/ClaudeDriver.ts";
+import { ADAPTER_PLUGIN_DIR } from "../src/claude/launch.ts";
 import { REGENT_ROOT } from "../src/paths.ts";
-import { FAKE_CLAUDE } from "./fakeDriver.ts";
 import type { FakeHiddenTuiOptions, FakeTui } from "./fakeHiddenTui.ts";
 import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
 import { eventually, waitFor } from "./probe.ts";
-import { makeWorld } from "./world.ts";
+import { FAKE_CLAUDE, makeWorld } from "./world.ts";
 
 const MODEL = "claude-opus-5-5";
 const TEST_PATH = process.env["PATH"] ?? "";
