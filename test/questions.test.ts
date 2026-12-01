@@ -329,8 +329,10 @@ describe("Questions across a Daemon crash", () => {
       yield* image.restore;
       const next = yield* setupDelegate(options);
 
-      yield* TestClock.adjust("61 seconds");
-      const [item] = yield* eventually(unanswered(next), (items) => items.length === 1);
+      // Advance on each poll: the restarted Daemon may not have rescheduled the timer yet.
+      const [item] = yield* eventually(unanswered(next), (items) => items.length === 1, {
+        advance: "61 seconds",
+      });
       expect(item.summary).toContain(`(${asked.id}) that is still unanswered`);
       yield* next.regent.answer(asked.id, "8080.");
       const worker = yield* eventually(
