@@ -398,6 +398,26 @@ describe("the transcript-tip check on resume", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("stays quiet about the cut turn's own prompt, written just after its start", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread, process } = yield* midTurn(daemons.first);
+      // The Harness writes a turn's prompt row a few milliseconds after regent records the
+      // turn's start (pi: after `agent_start`; Claude: after `UserPromptSubmit`).
+      const promptWritten = (yield* Clock.currentTimeMillis) + 3;
+      yield* TestClock.adjust("1 minute");
+
+      const next = yield* daemons.crash({
+        transcriptTips: { [process.sessionRef]: promptWritten },
+      });
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.prompts[0]).toContain("Continue where you left off.");
+      expect((yield* next.regent.show(thread.id)).lease).not.toBeNull();
+      expect(yield* next.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stays quiet when the transcript ends before regent let go", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach();

@@ -117,6 +117,8 @@ export interface FakeDriverOptions {
    * Claude Driver does. Absent, the Driver has no `endedByBen`.
    */
   readonly transcriptOf?: (sessionRef: string) => string;
+  /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
+  readonly transcriptTips?: Readonly<Record<string, number>>;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -140,7 +142,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
   /** When each session's transcript last had an entry, as `transcriptTip` reports it. */
-  const tips = new Map<string, number>();
+  const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
   const startGate = Deferred.makeUnsafe<void>();
   const survivors: Array<number> = [];
   const realPid = () => {

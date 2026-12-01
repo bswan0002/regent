@@ -205,6 +205,14 @@ const RECENT_SESSION_WRITE_MS = 5 * 60_000;
 /** The seed's record of the Thread: at most this many entries, newest kept. */
 const SEED_ENTRIES = 40;
 const SEED_ENTRY_CHARS = 2_000;
+/**
+ * After a crash, how long past the old Daemon's last record of a Thread its Lease holder may
+ * still have written a prompt row of its own: a Harness writes a turn's prompt a few
+ * milliseconds after regent records the turn's start (pi after `agent_start`, Claude after
+ * `UserPromptSubmit`), and a dying process may be mid-write. A prompt later than this, while no
+ * Daemon ran, was written by something else (#13, the transcript-tip check).
+ */
+const CRASHED_HOLDER_WRITE_GRACE_MS = 5_000;
 /** Wall time, not the Daemon clock: the OS reaps the process on its own schedule. */
 const ORPHAN_EXIT_WAIT_MS = 5_000;
 export const THREAD_PEEK = "thread.peek";
@@ -2277,17 +2285,22 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           if (lease !== undefined && lease.holder_kind !== "attached") {
             // regent last knew the session when the last Daemon last recorded something for the
-            // Thread: a prompt written after that, while no Daemon ran, was not its process's.
+            // Thread, give or take its holder's own last writes: a prompt written later, while
+            // no Daemon ran, was not its process's.
             const lastSeen = (yield* sql<{ readonly occurred_at: number }>`
               SELECT occurred_at FROM events WHERE thread_id = ${threadId}
               ORDER BY sequence DESC LIMIT 1
             `)[0]?.occurred_at;
+            const leftAt =
+              lastSeen === undefined
+                ? undefined
+                : Math.min(now, lastSeen + CRASHED_HOLDER_WRITE_GRACE_MS);
             events.push({
               type: LEASE_RELEASED,
               payload: {
                 generation: lease.generation,
                 detail: "the previous Daemon ended",
-                ...(lastSeen === undefined ? {} : { leftAt: lastSeen }),
+                ...(leftAt === undefined ? {} : { leftAt }),
               },
             });
           }
