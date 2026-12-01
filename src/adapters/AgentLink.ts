@@ -15,14 +15,24 @@
  * link itself routes `ben` to Ben's Inbox command, where t3code has a separate `send_to_user`
  * tool. A Thread named `ben` stays reachable as `project/ben`.
  */
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { BEN_RECEIVE, type BenReceiveResult } from "../attention/AttentionModule.ts";
 import * as Connection from "../client/Connection.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
-import { DeliveryMode, MESSAGE_SEND, type SendResult } from "../headless/HeadlessModule.ts";
+import { ADAPTER_DELIVERIES } from "../attach/AttachModule.ts";
+import {
+  ADAPTER_EVENT,
+  type AdapterEvent,
+  DeliveryMode,
+  MESSAGE_SEND,
+  type SendResult,
+} from "../headless/HeadlessModule.ts";
+import type { AdapterFrame } from "./AdapterHub.ts";
 import {
   THREAD_LIST,
   THREAD_RESOLVE,
@@ -118,9 +128,27 @@ export interface AgentLink {
   /** Takes the tool call's arguments as the Harness passed them, and checks them. */
   readonly send: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly threads: Effect.Effect<ToolReply>;
+  /**
+   * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
+   * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
+   */
+  readonly report: (
+    event: AdapterEvent,
+    /** The session to prove the Thread with, when not the current one (a session switch). */
+    session?: string,
+  ) => Effect.Effect<void>;
+  /**
+   * Registers as the Attached Thread's live Adapter and hands each pushed frame to `onFrame`.
+   * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
+   * #1). It stops when a newer Adapter for the Thread takes over.
+   */
+  readonly listen: (onFrame: (frame: AdapterFrame) => void) => Effect.Effect<void>;
   /** Closes the connection. */
   readonly close: Effect.Effect<void>;
 }
+
+const LISTEN_BACKOFF_START_MS = 500;
+const LISTEN_BACKOFF_MAX_MS = 30_000;
 
 const ok = (text: string): ToolReply => ({ text, isError: false });
 const failed = (text: string): ToolReply => ({ text, isError: true });
@@ -304,6 +332,48 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
+  const report = Effect.fn("AgentLink.report")(function* (event: AdapterEvent, session?: string) {
+    const current = credentials();
+    const from = current === undefined || session === undefined ? current : { ...current, session };
+    if (from === undefined) return;
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `adapter-event:${options.threadId}:${SecureRandom.uuidV4Unsafe()}`,
+        type: ADAPTER_EVENT,
+        threadId: options.threadId,
+        payload: { from, event },
+      },
+    });
+    if (!sent.ok) {
+      yield* Effect.logWarning("regent: an Adapter report was not recorded", {
+        event: event.type,
+        reason: sent.text,
+      });
+    }
+  });
+
+  const listen = Effect.fn("AgentLink.listen")(function* (onFrame: (frame: AdapterFrame) => void) {
+    let backoff = LISTEN_BACKOFF_START_MS;
+    while (true) {
+      const link = yield* connection;
+      const from = credentials();
+      if (link.state === "inert") return;
+      if (link.state === "connected" && from !== undefined) {
+        const ended = yield* link.connection.subscribe(ADAPTER_DELIVERIES, { from }).pipe(
+          Stream.runForEach((frame) => Effect.sync(() => onFrame(frame as AdapterFrame))),
+          Effect.result,
+        );
+        // Ended cleanly: a newer Adapter for the Thread took over.
+        if (ended._tag === "Success") return;
+        if (ended.failure._tag === "ConnectionLost") yield* drop;
+        else backoff = LISTEN_BACKOFF_START_MS;
+      }
+      yield* Effect.sleep(Duration.millis(backoff));
+      backoff = Math.min(backoff * 2, LISTEN_BACKOFF_MAX_MS);
+    }
+  });
+
   return {
     handshake: connection.pipe(
       Effect.map((link): HandshakeState =>
@@ -312,6 +382,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     ),
     send,
     threads,
+    report,
+    listen,
     close: drop,
   } satisfies AgentLink;
 };

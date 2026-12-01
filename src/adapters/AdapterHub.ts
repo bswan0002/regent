@@ -1,0 +1,73 @@
+/**
+ * The live Adapters of Attached Threads, and the frames the Daemon pushes to them: deliveries
+ * and interrupts (#1, "In Attached mode the Daemon delivers through the Adapter").
+ *
+ * An Adapter registers by subscribing to the `adapter.deliveries` stream. One Adapter per Thread
+ * is live at a time: the newest registration wins, and an older one's stream ends (amendment 4
+ * of #1). t3code pushes to its provider sessions through its own adapter objects and has no
+ * in-harness Adapter to push to (prior-art comment on #1, section 11).
+ */
+import type * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+export type AdapterFrame =
+  /**
+   * A delivery's prompt. `followUp` waits for the running run, or starts one when idle; `steer`
+   * goes into the running one (pi `sendMessage` `deliverAs`).
+   */
+  | {
+      readonly type: "deliver";
+      readonly deliveryId: string;
+      readonly prompt: string;
+      readonly deliverAs: "followUp" | "steer";
+    }
+  /** Stop the running turn, for an interrupt-mode Message. */
+  | { readonly type: "interrupt" };
+
+interface Registration {
+  readonly id: number;
+  readonly queue: Queue.Queue<AdapterFrame, Cause.Done>;
+}
+
+export interface AdapterHub {
+  /** Makes this Adapter the Thread's live one until the scope closes. */
+  readonly register: (
+    threadId: string,
+  ) => Effect.Effect<Stream.Stream<AdapterFrame>, never, Scope.Scope>;
+  /** Pushes a frame to the Thread's live Adapter. False when it has none. */
+  readonly push: (threadId: string, frame: AdapterFrame) => Effect.Effect<boolean>;
+}
+
+export const make = (): AdapterHub => {
+  const live = new Map<string, Registration>();
+  let next = 0;
+  return {
+    register: (threadId) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const registration: Registration = {
+            id: next++,
+            queue: yield* Queue.unbounded<AdapterFrame, Cause.Done>(),
+          };
+          const previous = live.get(threadId);
+          live.set(threadId, registration);
+          if (previous !== undefined) yield* Queue.end(previous.queue);
+          return registration;
+        }),
+        (registration) =>
+          Effect.suspend(() => {
+            if (live.get(threadId)?.id === registration.id) live.delete(threadId);
+            return Queue.end(registration.queue);
+          }),
+      ).pipe(Effect.map((registration) => Stream.fromQueue(registration.queue))),
+    push: (threadId, frame) =>
+      Effect.suspend(() => {
+        const registration = live.get(threadId);
+        if (registration === undefined) return Effect.succeed(false);
+        return Queue.offer(registration.queue, frame);
+      }),
+  };
+};

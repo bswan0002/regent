@@ -66,6 +66,8 @@ const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
   rex_session: Schema.optionalKey(NonEmptyString),
+  /** A Rex script that opens Attached TUIs. Absent: a new tab in the Rex session. */
+  layout: Schema.optionalKey(NonEmptyString),
   defaults: Schema.optionalKey(
     Schema.Struct({
       harness: Schema.optionalKey(Harness),
@@ -83,6 +85,8 @@ export interface Project {
   /** Repo directories, absolute. A single-repo Project has its root as its one Repo. */
   readonly repos: ReadonlyArray<string>;
   readonly rexSession: string;
+  /** The Layout script, absolute, or undefined for the default Layout (a new Rex tab). */
+  readonly layout: string | undefined;
   readonly defaults: {
     readonly harness: Harness | undefined;
     readonly model: string | undefined;
@@ -229,12 +233,20 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
     }
     repos.push(real);
   }
+  let layout: string | undefined;
+  if (value.layout !== undefined) {
+    layout = NodePath.resolve(root, expandHome(value.layout));
+    if (!NodeFS.existsSync(layout)) {
+      return disabled({ file, key: "layout", problem: `${layout} does not exist` }, root);
+    }
+  }
   return {
     name,
     file,
     root,
     repos,
     rexSession: value.rex_session ?? name,
+    layout,
     defaults: {
       harness: value.defaults?.harness,
       model: value.defaults?.model,

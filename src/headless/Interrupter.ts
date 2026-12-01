@@ -31,21 +31,27 @@ export interface InterrupterOptions {
   readonly interrupt: Effect.Effect<void, DriverError>;
   /** Stops the process for good and resolves once it has exited. */
   readonly kill: Effect.Effect<void>;
+  /** Runs once an interrupt is waiting for a tool boundary, so Peek can show it. */
+  readonly onArmed?: Effect.Effect<void>;
   readonly ackTimeout?: Duration.Input;
   readonly boundaryTimeout?: Duration.Input;
 }
 
 export interface Interrupter {
+  /** `idle`: the turn ended by itself while waiting for a tool boundary. */
   readonly interrupt: (options?: {
     readonly atToolBoundary?: boolean;
-  }) => Effect.Effect<InterruptResult>;
+  }) => Effect.Effect<InterruptResult | "idle">;
   /** Call on every tool boundary the process reports. */
   readonly toolBoundary: Effect.Effect<void>;
+  /** Call when the running turn ends: an interrupt waiting for a boundary has nothing to stop. */
+  readonly turnEnded: Effect.Effect<void>;
 }
 
 export const makeInterrupter = (options: InterrupterOptions): Interrupter => {
   let inFlight: Deferred.Deferred<InterruptResult> | undefined;
-  let armed: Deferred.Deferred<void> | undefined;
+  /** Resolves true at a tool boundary, false when the turn ended first. */
+  let armed: Deferred.Deferred<boolean> | undefined;
 
   const fire: Effect.Effect<InterruptResult> = Effect.suspend(() => {
     if (inFlight !== undefined) return Deferred.await(inFlight);
@@ -79,22 +85,30 @@ export const makeInterrupter = (options: InterrupterOptions): Interrupter => {
 
   const atBoundary = Effect.suspend(() => {
     if (inFlight !== undefined) return Deferred.await(inFlight);
-    const boundary = armed ?? Deferred.makeUnsafe<void>();
+    const fresh = armed === undefined;
+    const boundary = armed ?? Deferred.makeUnsafe<boolean>();
     armed = boundary;
-    return Deferred.await(boundary).pipe(
+    return (fresh && options.onArmed !== undefined ? options.onArmed : Effect.void).pipe(
+      Effect.andThen(Deferred.await(boundary)),
       Effect.timeoutOption(options.boundaryTimeout ?? TOOL_BOUNDARY_TIMEOUT),
-      Effect.andThen(fire),
+      Effect.flatMap((reached): Effect.Effect<InterruptResult | "idle"> =>
+        reached._tag === "Some" && !reached.value ? Effect.succeed("idle") : fire,
+      ),
     );
   });
+
+  const release = (atBoundary: boolean) =>
+    Effect.suspend(() => {
+      if (inFlight !== undefined || armed === undefined) return Effect.void;
+      const boundary = armed;
+      armed = undefined;
+      return Deferred.succeed(boundary, atBoundary).pipe(Effect.asVoid);
+    });
 
   return {
     interrupt: (interruptOptions = {}) =>
       interruptOptions.atToolBoundary === true ? atBoundary : fire,
-    toolBoundary: Effect.suspend(() => {
-      if (inFlight !== undefined || armed === undefined) return Effect.void;
-      const boundary = armed;
-      armed = undefined;
-      return Deferred.succeed(boundary, undefined).pipe(Effect.asVoid);
-    }),
+    toolBoundary: release(true),
+    turnEnded: release(false),
   };
 };

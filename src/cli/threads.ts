@@ -1,5 +1,5 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `set`, `send`, `peek`, `budget`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`, `budget`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -41,6 +41,7 @@ import {
   type ThreadDetail,
   type ThreadView,
 } from "../threads/ThreadsModule.ts";
+import { type AttachResult, THREAD_ATTACH } from "../attach/AttachModule.ts";
 import { Born, Harness, PermissionMode } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
@@ -322,6 +323,11 @@ const showCommand = Command.make("show", {
                 ? none
                 : `${thread.lease.holder} process, pid ${thread.lease.pid}, since ${thread.lease.since}`
             }`,
+            ...(thread.attach === null
+              ? []
+              : [
+                  `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, Adapter ${thread.attach.adapter ? "connected" : "not connected"}`,
+                ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
             ...thread.recentTurns.map(
               (turn) =>
@@ -459,6 +465,43 @@ const setCommand = Command.make("set", {
   ),
 );
 
+const attachCommand = Command.make("attach", {
+  thread: threadArgument,
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless.",
+  ),
+  Command.withHandler((flags) =>
+    withDaemon((daemon) =>
+      Effect.gen(function* () {
+        const target = yield* resolveThread(daemon, flags.thread, flags.project);
+        const result = (yield* daemon.dispatch(THREAD_ATTACH, {}, target.id)) as AttachResult;
+        if (flags.json) return yield* printJson(result);
+        switch (result.outcome) {
+          case "focused":
+            return yield* Console.log(`${result.thread} is already Attached; focused its TUI.`);
+          case "attached":
+            return yield* Console.log(
+              `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`,
+            );
+          case "pending":
+            return yield* Console.log(
+              `${result.thread} is already being Attached; its TUI opens in Rex session ${result.rexSession} shortly.`,
+            );
+          case "attaching":
+            return yield* Console.log(
+              result.midTurn
+                ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens in Rex session ${result.rexSession} and continues the turn.`
+                : `Attaching ${result.thread}: its TUI opens in Rex session ${result.rexSession}.`,
+            );
+        }
+      }),
+    ),
+  ),
+);
+
 const sendCommand = Command.make("send", {
   thread: threadArgument,
   text: Argument.String("text").pipe(Argument.withDescription("The Message.")),
@@ -538,6 +581,8 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
         return `           tool ${event.tool} ${event.isError ? "failed" : "done"}`;
       if (event.kind === "text")
         return `           ${String(event.text).replaceAll("\n", "\n           ")}`;
+      if (event.kind === "awaiting-tool-boundary")
+        return `           stopping the turn at its next tool boundary`;
       return undefined;
     case "dropped":
       return `           … ${event.count} event(s) dropped: Peek fell behind`;
@@ -639,6 +684,7 @@ export const threadCommands = [
   showCommand,
   renameCommand,
   archiveCommand,
+  attachCommand,
   setCommand,
   sendCommand,
   peekCommand,

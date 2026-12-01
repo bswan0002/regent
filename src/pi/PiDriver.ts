@@ -53,7 +53,7 @@ import {
   SessionLost,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import { buildPiRpcLaunch } from "./launch.ts";
+import { buildPiAttachLaunch, buildPiRpcLaunch } from "./launch.ts";
 import {
   makePiRpcConnection,
   piRecordField,
@@ -132,6 +132,14 @@ export const PI_ADAPTER_EXTENSION = NodePath.resolve(
 );
 
 export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => ({
+  attachCommand: (spec) => ({
+    command: options.command ?? "pi",
+    args: buildPiAttachLaunch({
+      sessionPath: spec.sessionRef,
+      model: spec.model,
+      extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
+    }),
+  }),
   start: Effect.fn("PiDriver.start")(function* (spec) {
     if (spec.sessionRef !== undefined && spec.mustResume) {
       const file = spec.sessionRef;

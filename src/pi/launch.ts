@@ -25,3 +25,20 @@ export const buildPiRpcLaunch = (input: {
   input.model,
   ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];
+
+/**
+ * The `pi` TUI command line for Attach (#1, story 45): `pi --session <file>`, on the Thread's
+ * model, with regent's Adapter. pi restores the session's cwd itself (handoff spike, pi 1).
+ */
+export const buildPiAttachLaunch = (input: {
+  readonly sessionPath: string;
+  readonly model: string;
+  readonly extensionPath: string;
+}): ReadonlyArray<string> => [
+  "--session",
+  input.sessionPath,
+  "--model",
+  input.model,
+  "-e",
+  input.extensionPath,
+];

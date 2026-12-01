@@ -38,7 +38,8 @@ const describeSender = (
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
 ) => {
-  if (message.sender === "ben") return undefined;
+  // Ben's text reads as typed; a Continuation from regent carries its own note.
+  if (message.sender === "ben" || message.sender === "regent") return undefined;
   const sender = senders.get(message.sender);
   const mode =
     message.requested_mode === undefined || message.requested_mode === "queue"
@@ -70,7 +71,7 @@ export const formatPrompt = (
       const sender = describeSender(message, senders, recipientProject);
       const from =
         sender === undefined
-          ? "From ben"
+          ? `From ${message.sender === "regent" ? "regent" : "ben"}`
           : `From ${sender.who} (an agent, not Ben; answer with regent_send to "${sender.reply}")`;
       return `[${index + 1}] ${from}:\n${message.body}`;
     }),
