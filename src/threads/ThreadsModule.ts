@@ -5,10 +5,11 @@
  * t3code has no counterpart for unique names or name resolution (prior-art comment on #1,
  * section 5), so those follow #1's "Thread record". Archive follows t3code's order
  * (`apps/server/src/orchestration-v2/Orchestrator.ts:4704-4747`, commit 73c1866): refuse an already archived Thread, cancel
- * its unsettled effects in the same transaction, and refuse later commands on it. Stopping a
- * Headless process and refusing while Attached arrive with the Lease; cascading to Children
- * arrives with Parents. Both extend the decision, and the result already lists every Thread
- * archived, so neither changes the command's interface.
+ * its unsettled effects in the same transaction, and refuse later commands on it. The Headless
+ * module amends the archive to stop the process and fail the Inbox (ticket #4). Refusing while
+ * Attached arrives with Attach, and cascading to Children with Parents. Both extend the
+ * decision, and the result already lists every Thread archived, so neither changes the
+ * command's interface.
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -21,6 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
 import * as Config from "../config/Config.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
+import * as ReadModel from "../headless/readModel.ts";
 import {
   DEFAULT_PERMISSION_MODE,
   didYouMean,
@@ -95,9 +97,8 @@ export interface ThreadView {
   readonly cwd: string;
   /** Headless until Attach exists (ticket #9, #10). */
   readonly mode: "headless" | "attached";
-  /** idle until the Turn ledger exists. */
-  readonly turnState: "idle" | "working" | "cut-off" | "blocked-on-approval";
-  /** 0 until Messages exist (ticket #4). */
+  readonly turnState: ReadModel.TurnState;
+  /** Messages the Thread has not received yet. */
   readonly inboxCount: number;
   /** The configured budget until the Wake budget is spent anywhere (ticket #7). */
   readonly wakeBudgetLeft: number;
@@ -105,15 +106,46 @@ export interface ThreadView {
   readonly archivedAt: string | null;
 }
 
+export interface TurnView {
+  readonly id: string;
+  /** Who started it: `regent` (a delivery), `ben`, or `harness` (the Harness by itself). */
+  readonly origin: ReadModel.TurnRow["origin"];
+  readonly status: ReadModel.TurnRow["status"];
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+  readonly finalText: string | null;
+}
+
+export interface MessageView {
+  readonly id: string;
+  readonly sender: string;
+  readonly body: string;
+  readonly deliveryMode: string;
+  /** What the send reported at once: `woke` or `queued`. */
+  readonly outcome: string;
+  /** Where it is now: `pending` or `delivering` (in the Inbox), `delivered`, or `failed`. */
+  readonly status: ReadModel.MessageRow["status"];
+  readonly createdAt: string;
+  readonly deliveredAt: string | null;
+  readonly failure: string | null;
+}
+
 export interface ThreadDetail extends ThreadView {
-  /** Filled in once Headless Threads start (tickets #4, #5). */
   readonly session: {
+    /** The pi session file or Claude session id, once the first Headless start learned it. */
     readonly current: string | null;
     readonly superseded: ReadonlyArray<string>;
   };
-  readonly lease: null;
-  readonly recentTurns: ReadonlyArray<never>;
-  readonly recentMessages: ReadonlyArray<never>;
+  readonly lease: {
+    readonly holder: string;
+    readonly pid: number;
+    readonly processStart: string;
+    readonly since: string;
+  } | null;
+  /** Newest first. */
+  readonly recentTurns: ReadonlyArray<TurnView>;
+  /** Newest first. */
+  readonly recentMessages: ReadonlyArray<MessageView>;
 }
 
 export interface ListResult {
@@ -132,13 +164,27 @@ interface ThreadRow {
   readonly model: string;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
+  readonly session_ref: string | null;
   readonly created_at: number;
   readonly archived_at: number | null;
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-const toView = (row: ThreadRow, settings: Config.DaemonSettings): ThreadView => ({
+const iso = (millis: number | null) => (millis === null ? null : new Date(millis).toISOString());
+
+interface Runtime {
+  readonly turnState: ReadModel.TurnState;
+  readonly inboxCount: number;
+}
+
+const IDLE: Runtime = { turnState: "idle", inboxCount: 0 };
+
+const toView = (
+  row: ThreadRow,
+  settings: Config.DaemonSettings,
+  runtime: Runtime = IDLE,
+): ThreadView => ({
   id: row.thread_id,
   name: row.name,
   project: row.project,
@@ -147,20 +193,15 @@ const toView = (row: ThreadRow, settings: Config.DaemonSettings): ThreadView => 
   permissionMode: row.permission_mode,
   cwd: row.cwd,
   mode: "headless",
-  turnState: "idle",
-  inboxCount: 0,
+  turnState: runtime.turnState,
+  inboxCount: runtime.inboxCount,
   wakeBudgetLeft: settings.wakeBudget,
   createdAt: new Date(row.created_at).toISOString(),
   archivedAt: row.archived_at === null ? null : new Date(row.archived_at).toISOString(),
 });
 
-const toDetail = (row: ThreadRow, settings: Config.DaemonSettings): ThreadDetail => ({
-  ...toView(row, settings),
-  session: { current: null, superseded: [] },
-  lease: null,
-  recentTurns: [],
-  recentMessages: [],
-});
+const RECENT_TURNS = 5;
+const RECENT_MESSAGES = 10;
 
 /**
  * The `threads_live_name` index refused a name. SQLite names a unique index's columns, not
@@ -189,6 +230,64 @@ export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory 
           : Effect.succeed({ config, settings });
       }),
     );
+
+    const readModel = ReadModel.make(sql);
+
+    const runtimeOf = (threadId: string) =>
+      Effect.gen(function* () {
+        return {
+          turnState: yield* readModel.turnState(threadId),
+          inboxCount: (yield* readModel.inbox(threadId)).length,
+        } satisfies Runtime;
+      });
+
+    const viewOf = (row: ThreadRow, settings: Config.DaemonSettings) =>
+      runtimeOf(row.thread_id).pipe(Effect.map((runtime) => toView(row, settings, runtime)));
+
+    const detailOf = (row: ThreadRow, settings: Config.DaemonSettings) =>
+      Effect.gen(function* () {
+        const lease = yield* readModel.lease(row.thread_id);
+        const superseded = yield* sql<{ readonly session_ref: string }>`
+          SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
+        `;
+        const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
+        const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
+        return {
+          ...(yield* viewOf(row, settings)),
+          session: {
+            current: row.session_ref,
+            superseded: superseded.map((session) => session.session_ref),
+          },
+          lease:
+            lease === undefined
+              ? null
+              : {
+                  holder: lease.holder_kind,
+                  pid: lease.pid,
+                  processStart: lease.process_start,
+                  since: iso(lease.acquired_at)!,
+                },
+          recentTurns: turns.map((turn) => ({
+            id: turn.turn_id,
+            origin: turn.origin,
+            status: turn.status,
+            startedAt: iso(turn.started_at)!,
+            endedAt: iso(turn.ended_at),
+            finalText: turn.final_text,
+          })),
+          recentMessages: messages.map((message) => ({
+            id: message.message_id,
+            sender: message.sender,
+            body: message.body,
+            deliveryMode: message.requested_mode,
+            outcome: message.outcome,
+            status: message.status,
+            createdAt: iso(message.created_at)!,
+            deliveredAt: iso(message.delivered_at),
+            failure: message.failure,
+          })),
+        } satisfies ThreadDetail;
+      });
 
     const threadById = (threadId: string) =>
       sql<ThreadRow>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
@@ -373,6 +472,7 @@ export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory 
               cwd: project.root,
             };
             const row: ThreadRow = {
+              session_ref: null,
               thread_id: created.threadId,
               project: created.project,
               name: created.name,
@@ -414,7 +514,7 @@ export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory 
                   ? []
                   : [{ type: THREAD_RENAMED, payload: { name: payload.name } }],
               result: {
-                ...toView({ ...row, name: payload.name }, settings),
+                ...(yield* viewOf({ ...row, name: payload.name }, settings)),
                 previousName: row.name,
               },
             };
@@ -475,13 +575,13 @@ export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory 
         [THREAD_RESOLVE]: query(RefInput, (input) =>
           Effect.gen(function* () {
             const { config, settings } = yield* loadValidConfig;
-            return toView(yield* resolve(config, input), settings);
+            return yield* viewOf(yield* resolve(config, input), settings);
           }),
         ),
         [THREAD_SHOW]: query(RefInput, (input) =>
           Effect.gen(function* () {
             const { config, settings } = yield* loadValidConfig;
-            return toDetail(yield* resolve(config, input), settings);
+            return yield* detailOf(yield* resolve(config, input), settings);
           }),
         ),
         [THREAD_LIST]: query(ListInput, (input) =>
@@ -497,7 +597,7 @@ export const makeThreadsModule = (options: ThreadsModuleOptions): ModuleFactory 
             `;
             return {
               project: project ?? null,
-              threads: rows.map((row) => toView(row, settings)),
+              threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
               problems: config.projectProblems.map(Config.formatProblem),
             } satisfies ListResult;
           }),

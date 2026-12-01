@@ -9,13 +9,18 @@ import { defaultConfigDir } from "../config/Config.ts";
 import { scrubProcessEnv } from "../env.ts";
 import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
+import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
+import { makePiDriver } from "../pi/PiDriver.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
 
-/** Domain modules the production Daemon runs. Later tickets add Messages, the Lease, and the rest. */
-const productionModules = [makeThreadsModule({ configDir: defaultConfigDir() })];
+/** Domain modules the production Daemon runs, with the real Drivers. */
+const productionModules = [
+  makeThreadsModule({ configDir: defaultConfigDir() }),
+  makeHeadlessModule({ configDir: defaultConfigDir(), drivers: { pi: makePiDriver() } }),
+];
 
 const armGraceExit = () => {
   setTimeout(() => {

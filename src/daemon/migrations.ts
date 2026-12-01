@@ -94,7 +94,81 @@ const threadIdentity = Effect.gen(function* () {
   `;
 });
 
+/**
+ * Headless Threads, Messages, and the Lease (ticket #4). Read models only: every row is
+ * written by a projector from an event.
+ */
+const headless = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // A pi session file or a Claude session id. Null until the first Headless start.
+  yield* sql`ALTER TABLE threads ADD COLUMN session_ref TEXT`;
+  yield* sql`
+    CREATE TABLE superseded_sessions (
+      thread_id TEXT NOT NULL,
+      session_ref TEXT NOT NULL,
+      superseded_at INTEGER NOT NULL
+    )
+  `;
+  yield* sql`CREATE INDEX superseded_sessions_by_thread ON superseded_sessions (thread_id)`;
+  // One holder per Thread. Pid plus start time, so a reused pid never passes for the holder
+  // (amendment 5 of #1).
+  yield* sql`
+    CREATE TABLE leases (
+      thread_id TEXT PRIMARY KEY,
+      holder_kind TEXT NOT NULL CHECK (holder_kind IN ('headless', 'birth', 'attached')),
+      generation TEXT NOT NULL,
+      pid INTEGER NOT NULL,
+      process_start TEXT NOT NULL,
+      acquired_at INTEGER NOT NULL
+    )
+  `;
+  // A Message is in the Inbox while `pending` or `delivering` (assigned to a delivery that has
+  // not reached the Harness yet). Inbox order is rowid order.
+  yield* sql`
+    CREATE TABLE messages (
+      message_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      body TEXT NOT NULL,
+      requested_mode TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'delivering', 'delivered', 'failed')),
+      delivery_id TEXT,
+      created_at INTEGER NOT NULL,
+      delivered_at INTEGER,
+      failure TEXT
+    )
+  `;
+  yield* sql`CREATE INDEX messages_by_thread ON messages (thread_id, status)`;
+  // One prompt carrying a batch of Messages. Unfinished while `scheduled` or `sent`.
+  yield* sql`
+    CREATE TABLE deliveries (
+      delivery_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('scheduled', 'sent', 'done', 'failed', 'cancelled')),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `;
+  yield* sql`CREATE INDEX deliveries_by_thread ON deliveries (thread_id, status)`;
+  // The Turn ledger.
+  yield* sql`
+    CREATE TABLE turns (
+      turn_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK (origin IN ('regent', 'ben', 'harness')),
+      delivery_id TEXT,
+      status TEXT NOT NULL CHECK (status IN ('open', 'completed', 'interrupted', 'failed')),
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      final_text TEXT
+    )
+  `;
+  yield* sql`CREATE INDEX turns_by_thread ON turns (thread_id, started_at)`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
+  "3_headless": headless,
 };

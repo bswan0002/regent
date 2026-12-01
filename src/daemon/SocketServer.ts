@@ -10,10 +10,13 @@ import * as NodeNet from "node:net";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Engine } from "../engine/Engine.ts";
+import { bounded } from "./boundedFeed.ts";
 import {
   BUILD_VERSION,
   type ErrorCode,
@@ -39,6 +42,9 @@ export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
     return `The regent Daemon could not listen on ${this.socketPath}: ${String(this.cause)}`;
   }
 }
+
+/** Events a subscriber may fall behind by before newer ones are dropped with a marker. */
+const SUBSCRIPTION_BUFFER = 1_000;
 
 export interface ServerHandlers {
   readonly engine: Engine;
@@ -81,7 +87,9 @@ export const listen = (
     const runFork = yield* FiberSet.runtime(fibers)<never>();
     const sockets = new Set<NodeNet.Socket>();
 
-    const handle = (call: Call): Effect.Effect<unknown, unknown> => {
+    const handle = (
+      call: Exclude<Call, { readonly type: "subscribe" }>,
+    ): Effect.Effect<unknown, unknown> => {
       switch (call.type) {
         case "status":
           return handlers.status;
@@ -98,10 +106,29 @@ export const listen = (
       sockets.add(socket);
       socket.setEncoding("utf8");
       socket.on("error", () => {});
-      socket.on("close", () => sockets.delete(socket));
+      const subscriptions = new Set<Fiber.Fiber<unknown, unknown>>();
+      socket.on("close", () => {
+        sockets.delete(socket);
+        for (const fiber of subscriptions) runFork(Fiber.interrupt(fiber));
+      });
       const write = (frame: unknown, done?: () => void) => {
         if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`, done);
       };
+      // Waits for the socket to take the frame, so a slow reader backs up into the bounded feed.
+      const writeAndWait = (frame: unknown) =>
+        Effect.callback<void>((resume) => {
+          if (socket.destroyed) return resume(Effect.void);
+          socket.write(`${JSON.stringify(frame)}\n`, () => resume(Effect.void));
+        });
+      const subscribe = (id: string, name: string, input: unknown) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const source = yield* handlers.engine.stream(name, input);
+            const feed = yield* bounded(source, SUBSCRIPTION_BUFFER);
+            yield* Stream.runForEach(feed, (event) => writeAndWait({ id, event }));
+            return null;
+          }),
+        );
       let welcomed = false;
       socket.on(
         "data",
@@ -159,6 +186,22 @@ export const listen = (
             return;
           }
           const { id, call } = frame.value;
+          if (call.type === "subscribe") {
+            const fiber = runFork(
+              Effect.exit(subscribe(id, call.name, call.input)).pipe(
+                Effect.flatMap((exit) =>
+                  Effect.sync(() =>
+                    exit._tag === "Success"
+                      ? write({ id, ok: true, result: exit.value })
+                      : write({ id, ok: false, error: toProtocolError(exit.cause) }),
+                  ),
+                ),
+              ),
+            );
+            subscriptions.add(fiber);
+            fiber.addObserver(() => subscriptions.delete(fiber));
+            return;
+          }
           runFork(
             Effect.exit(handle(call)).pipe(
               Effect.flatMap((exit) =>

@@ -5,8 +5,11 @@
 import * as NodeNet from "node:net";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import {
   BUILD_VERSION,
   type ClientKind,
@@ -69,6 +72,11 @@ export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("Connec
 export interface Connection {
   readonly welcome: Welcome;
   readonly call: (call: Call) => Effect.Effect<unknown, CallFailed | ConnectionLost>;
+  /** A `subscribe` call's events. Ends if the Daemon ends the stream. */
+  readonly subscribe: (
+    name: string,
+    input: unknown,
+  ) => Stream.Stream<unknown, CallFailed | ConnectionLost>;
 }
 
 export interface ConnectOptions {
@@ -121,6 +129,10 @@ export const connect = (
 
     const welcome = Deferred.makeUnsafe<Welcome, HandshakeRejected | ConnectionLost>();
     const pending = new Map<string, Deferred.Deferred<unknown, CallFailed | ConnectionLost>>();
+    const streams = new Map<
+      string,
+      Queue.Queue<unknown, CallFailed | ConnectionLost | Cause.Done>
+    >();
     let welcomed = false;
     let nextId = 0;
     const lost = new ConnectionLost({ socketPath });
@@ -145,6 +157,19 @@ export const connect = (
         }
         const frame = decodeResult(line);
         if (frame._tag === "Failure") return;
+        const stream = streams.get(frame.value.id);
+        if (stream !== undefined) {
+          if ("event" in frame.value) {
+            Queue.offerUnsafe(stream, frame.value.event);
+            return;
+          }
+          streams.delete(frame.value.id);
+          if (frame.value.ok) Queue.endUnsafe(stream);
+          else
+            Queue.failCauseUnsafe(stream, Cause.fail(new CallFailed({ error: frame.value.error })));
+          return;
+        }
+        if ("event" in frame.value) return;
         const waiter = pending.get(frame.value.id);
         if (waiter === undefined) return;
         pending.delete(frame.value.id);
@@ -160,6 +185,8 @@ export const connect = (
       Deferred.doneUnsafe(welcome, Effect.fail(lost));
       for (const waiter of pending.values()) Deferred.doneUnsafe(waiter, Effect.fail(lost));
       pending.clear();
+      for (const stream of streams.values()) Queue.failCauseUnsafe(stream, Cause.fail(lost));
+      streams.clear();
     });
 
     const write = (frame: unknown) => Effect.sync(() => socket.write(`${JSON.stringify(frame)}\n`));
@@ -181,5 +208,19 @@ export const connect = (
           pending.set(id, waiter);
           return write({ id, call }).pipe(Effect.andThen(Deferred.await(waiter)));
         }),
+      subscribe: (name, input) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            if (socket.destroyed) return yield* Effect.fail(lost);
+            const id = String(nextId++);
+            const queue = yield* Queue.unbounded<
+              unknown,
+              CallFailed | ConnectionLost | Cause.Done
+            >();
+            streams.set(id, queue);
+            yield* write({ id, call: { type: "subscribe", name, input } });
+            return Stream.fromQueue(queue);
+          }),
+        ),
     } satisfies Connection;
   });

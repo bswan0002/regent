@@ -4,7 +4,9 @@
  * Every connection opens with a `hello` frame that carries the protocol and
  * build versions. The Daemon answers `welcome`, or `error` with code
  * `protocol_mismatch` and closes the connection. After that, each call carries a
- * client-chosen `id` and gets exactly one result frame with the same `id`.
+ * client-chosen `id` and gets exactly one result frame with the same `id`. A `subscribe` call
+ * first gets any number of event frames with its `id`, and a result frame only if its stream
+ * ends or fails.
  *
  * "Call" and "result" name the transport on purpose: Request and Reply are domain terms
  * (Messages between Threads, see GLOSSARY.md).
@@ -13,7 +15,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../package.json" with { type: "json" };
 
 /** Bump on any change a client of the previous version cannot read. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const BUILD_VERSION: string = packageJson.version;
 
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
@@ -56,7 +58,14 @@ const QueryCall = Schema.Struct({
   input: Schema.optionalKey(Schema.Unknown),
 });
 
-export const Call = Schema.Union([StatusCall, StopCall, DispatchCall, QueryCall]);
+/** A live stream, such as Peek. It runs until the client closes the connection. */
+const SubscribeCall = Schema.Struct({
+  type: Schema.Literal("subscribe"),
+  name: Schema.String,
+  input: Schema.optionalKey(Schema.Unknown),
+});
+
+export const Call = Schema.Union([StatusCall, StopCall, DispatchCall, QueryCall, SubscribeCall]);
 export type Call = typeof Call.Type;
 
 export const CallFrame = Schema.Struct({
@@ -86,6 +95,7 @@ export type ProtocolError = typeof ProtocolError.Type;
 export const ResultFrame = Schema.Union([
   Schema.Struct({ id: Schema.String, ok: Schema.Literal(true), result: Schema.Unknown }),
   Schema.Struct({ id: Schema.String, ok: Schema.Literal(false), error: ProtocolError }),
+  Schema.Struct({ id: Schema.String, event: Schema.Unknown }),
 ]);
 export type ResultFrame = typeof ResultFrame.Type;
 

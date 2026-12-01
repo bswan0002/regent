@@ -1,0 +1,95 @@
+/**
+ * The Driver port: how the Daemon runs one Harness Headless. One Driver per Harness; tests
+ * swap in a fake.
+ *
+ * Follows t3code's scoped provider session (`packages/provider-core/src/server/ProviderAdapter.ts:567-649`,
+ * commit 73c1866): opening a process is scoped, closing the scope stops it, and the process
+ * reports what happens through an events Stream. Deviations:
+ * - `stop` resolves on observed process exit, not on stream close (prior-art comment on #1,
+ *   section 6), because the Lease is released only on exit.
+ * - Events are normalized to regent's Turn ledger vocabulary, so the Daemon's turn and Inbox
+ *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
+ *   classification) stay inside the Driver.
+ * - `attachCommand`, `interrupt`, and steer arrive with Attach (#9, #10) and Delivery modes (#8).
+ */
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
+import type { Harness } from "../threads/vocabulary.ts";
+
+export class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
+  operation: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `The Headless process failed to ${this.operation}: ${this.detail}`;
+  }
+}
+
+export interface StartSpec {
+  readonly threadId: string;
+  readonly cwd: string;
+  readonly model: string;
+  /** The Harness session to resume, or undefined to create one. */
+  readonly sessionRef: string | undefined;
+  /** Already scrubbed, with regent's variables set. */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/** How a turn ended. A turn regent or Ben cut short is `interrupted`, never `failed`. */
+export type TurnOutcome = "completed" | "interrupted" | "failed";
+
+export type DriverEvent =
+  /** The Harness started working: on a delivered prompt, or by itself. */
+  | { readonly type: "turn-started" }
+  /** The Harness is idle again and will not continue on its own. */
+  | {
+      readonly type: "turn-ended";
+      readonly outcome: TurnOutcome;
+      readonly finalText: string | undefined;
+    }
+  /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
+  | { readonly type: "session-changed"; readonly sessionRef: string }
+  /** Live activity for Peek only. Not recorded. */
+  | {
+      readonly type: "activity";
+      readonly activity:
+        | { readonly kind: "tool-started"; readonly tool: string; readonly summary: string }
+        | { readonly kind: "tool-ended"; readonly tool: string; readonly isError: boolean }
+        | { readonly kind: "text"; readonly text: string };
+    };
+
+export interface ProcessExit {
+  readonly code: number | undefined;
+  readonly detail: string;
+}
+
+export interface HeadlessProcess {
+  readonly pid: number;
+  /** With the pid, identifies the process for the Lease. See `processIdentity.ts`. */
+  readonly processStart: string;
+  /** The Harness session this process writes, learned at start. */
+  readonly sessionRef: string;
+  /**
+   * Delivers a prompt the way `queue` mode means: it starts a turn when idle, or waits for the
+   * current one to finish. Resolves once the Harness has accepted it; `handled` means no turn
+   * will start for it (a command the Harness consumed).
+   */
+  readonly prompt: (
+    text: string,
+  ) => Effect.Effect<{ readonly disposition: "started" | "queued" | "handled" }, DriverError>;
+  /** Ends when the process exits. */
+  readonly events: Stream.Stream<DriverEvent>;
+  /** Resolves when the process has exited. */
+  readonly exited: Effect.Effect<ProcessExit>;
+  /** Asks the process to stop and resolves only once it has exited. */
+  readonly stop: Effect.Effect<ProcessExit>;
+}
+
+export interface HeadlessDriver {
+  /** The process lives until `stop`, its own exit, or the scope closing. */
+  readonly start: (spec: StartSpec) => Effect.Effect<HeadlessProcess, DriverError, Scope.Scope>;
+}
+
+export type HeadlessDrivers = Partial<Record<Harness, HeadlessDriver>>;

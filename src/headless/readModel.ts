@@ -1,0 +1,114 @@
+/**
+ * Reads of the Headless read models (Inbox, deliveries, Lease, Turn ledger) that the Headless
+ * module decides with and that `list`, `show`, and Peek display.
+ *
+ * t3code's counterpart is its `ProjectionStore` (`apps/server/src/orchestration-v2/ProjectionStore.ts`,
+ * commit 73c1866), whose projector upserts the rows these read. Deviation: t3code reads
+ * projections through one store service; regent's modules read their tables with plain SQL, as
+ * `ThreadsModule` does, so this is a set of queries rather than a service. Turn state and Inbox
+ * counts are derived from source rows, never stored (prior-art comment on #1, section 4).
+ */
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+export type TurnState = "idle" | "working" | "cut-off" | "blocked-on-approval";
+
+export interface MessageRow {
+  readonly message_id: string;
+  readonly thread_id: string;
+  readonly sender: string;
+  readonly body: string;
+  readonly requested_mode: string;
+  readonly outcome: string;
+  readonly status: "pending" | "delivering" | "delivered" | "failed";
+  readonly delivery_id: string | null;
+  readonly created_at: number;
+  readonly delivered_at: number | null;
+  readonly failure: string | null;
+}
+
+export interface TurnRow {
+  readonly turn_id: string;
+  readonly thread_id: string;
+  readonly origin: "regent" | "ben" | "harness";
+  readonly delivery_id: string | null;
+  readonly status: "open" | "completed" | "interrupted" | "failed";
+  readonly started_at: number;
+  readonly ended_at: number | null;
+  readonly final_text: string | null;
+}
+
+export interface LeaseRow {
+  readonly thread_id: string;
+  readonly holder_kind: "headless" | "birth" | "attached";
+  readonly generation: string;
+  readonly pid: number;
+  readonly process_start: string;
+  readonly acquired_at: number;
+}
+
+export interface DeliveryRow {
+  readonly delivery_id: string;
+  readonly thread_id: string;
+  readonly status: "scheduled" | "sent" | "done" | "failed" | "cancelled";
+}
+
+export const make = (sql: SqlClient.SqlClient) => {
+  const inbox = (threadId: string) =>
+    sql<MessageRow>`
+      SELECT * FROM messages
+      WHERE thread_id = ${threadId} AND status IN ('pending', 'delivering')
+      ORDER BY rowid
+    `;
+
+  const openTurn = (threadId: string) =>
+    sql<TurnRow>`
+      SELECT * FROM turns WHERE thread_id = ${threadId} AND status = 'open'
+    `.pipe(Effect.map((rows) => rows[0]));
+
+  const unfinishedDeliveries = (threadId: string) =>
+    sql<DeliveryRow>`
+      SELECT * FROM deliveries
+      WHERE thread_id = ${threadId} AND status IN ('scheduled', 'sent')
+      ORDER BY rowid
+    `;
+
+  const lease = (threadId: string) =>
+    sql<LeaseRow>`SELECT * FROM leases WHERE thread_id = ${threadId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
+  const recentTurns = (threadId: string, limit: number) =>
+    sql<TurnRow>`
+      SELECT * FROM turns WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT ${limit}
+    `;
+
+  const recentMessages = (threadId: string, limit: number) =>
+    sql<MessageRow>`
+      SELECT * FROM messages WHERE thread_id = ${threadId} ORDER BY rowid DESC LIMIT ${limit}
+    `;
+
+  /**
+   * Working while a turn is open or a delivery has not reached the Harness yet; cut off when the
+   * last turn was interrupted. Approvals arrive with #12.
+   */
+  const turnState = (threadId: string) =>
+    Effect.gen(function* () {
+      if ((yield* openTurn(threadId)) !== undefined) return "working" as const;
+      if ((yield* unfinishedDeliveries(threadId)).length > 0) return "working" as const;
+      const last = (yield* recentTurns(threadId, 1))[0];
+      return last?.status === "interrupted" ? ("cut-off" as const) : ("idle" as const);
+    });
+
+  return {
+    inbox,
+    openTurn,
+    unfinishedDeliveries,
+    lease,
+    recentTurns,
+    recentMessages,
+    turnState,
+  };
+};
+
+export type ReadModel = ReturnType<typeof make>;

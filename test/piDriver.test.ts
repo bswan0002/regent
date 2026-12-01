@@ -1,0 +1,195 @@
+/**
+ * The real pi Driver and RPC transport, against a scripted fake `pi` (`fixtures/fake-pi.ts`)
+ * so no model runs. These run on the live clock: they spawn real processes.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import type { DriverEvent, HeadlessProcess } from "../src/headless/Driver.ts";
+import { makePiDriver } from "../src/pi/PiDriver.ts";
+import { tempStateDir } from "./harness.ts";
+
+const FAKE_PI = NodePath.join(import.meta.dirname, "fixtures", "fake-pi.ts");
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const start = (sessionRef?: string) =>
+  Effect.gen(function* () {
+    const dir = yield* tempStateDir;
+    const logFile = NodePath.join(dir, "pi.log");
+    const driver = makePiDriver({ command: FAKE_PI });
+    const spawned = yield* driver.start({
+      threadId: "thread-1",
+      cwd: dir,
+      model: "openai-codex/gpt-6.2-sol",
+      sessionRef,
+      env: {
+        ...(process.env as Record<string, string>),
+        FAKE_PI_LOG: logFile,
+        REGENT_THREAD: "thread-1",
+      },
+    });
+    const events: Array<DriverEvent> = [];
+    const pump = yield* spawned.events.pipe(
+      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+      Effect.forkScoped,
+    );
+    const logged = () =>
+      NodeFS.readFileSync(logFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, any>);
+    return { spawned, events, pump, logged, dir };
+  });
+
+const untilTurnEnds = (events: Array<DriverEvent>, count = 1) =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + 10_000;
+    while (events.filter((event) => event.type === "turn-ended").length < count) {
+      if (Date.now() > deadline) return yield* Effect.die(new Error("no turn-ended"));
+      yield* Effect.sleep("5 millis");
+    }
+  });
+
+const turnEvents = (events: Array<DriverEvent>) =>
+  events.filter((event) => event.type !== "activity");
+
+describe("the pi Driver", () => {
+  it.live(
+    "starts pi in RPC mode, learns the session file, and reads a turn from the event stream",
+    () =>
+      Effect.gen(function* () {
+        const { spawned, events, logged, dir } = yield* start();
+
+        expect(spawned.sessionRef).toBe(`/fake-pi/sessions/${spawned.pid}.jsonl`);
+        expect(logged()[0]).toMatchObject({
+          argv: ["--mode", "rpc", "--model", "openai-codex/gpt-6.2-sol"],
+          cwd: NodeFS.realpathSync(dir),
+          thread: "thread-1",
+        });
+
+        expect(yield* spawned.prompt("hello")).toEqual({ disposition: "started" });
+        yield* untilTurnEnds(events);
+
+        expect(events).toEqual([
+          { type: "turn-started" },
+          {
+            type: "activity",
+            activity: { kind: "tool-started", tool: "bash", summary: '{"command":"echo hi"}' },
+          },
+          { type: "activity", activity: { kind: "tool-ended", tool: "bash", isError: false } },
+          { type: "activity", activity: { kind: "text", text: "echo: hello" } },
+          { type: "turn-ended", outcome: "completed", finalText: "echo: hello" },
+        ]);
+        expect(logged().find((entry) => entry.command?.type === "prompt")?.command).toMatchObject({
+          message: "hello",
+          streamingBehavior: "followUp",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("resumes the given session file", () =>
+    Effect.gen(function* () {
+      const { spawned, logged } = yield* start("/fake-pi/sessions/existing.jsonl");
+      expect(spawned.sessionRef).toBe("/fake-pi/sessions/existing.jsonl");
+      expect(logged()[0]!.argv).toEqual([
+        "--mode",
+        "rpc",
+        "--session",
+        "/fake-pi/sessions/existing.jsonl",
+        "--model",
+        "openai-codex/gpt-6.2-sol",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps the turn open across a settle that leaves work pending", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("follow-up");
+      yield* untilTurnEnds(events);
+      yield* Effect.sleep("50 millis");
+      expect(turnEvents(events)).toEqual([
+        { type: "turn-started" },
+        { type: "turn-ended", outcome: "completed", finalText: "echo: follow-up" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reads an aborted turn from the assistant stop reason when agent_settled omits it", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("abort-me");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({
+        type: "turn-ended",
+        outcome: "interrupted",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("answers an extension dialog as cancelled so Headless pi never hangs", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("dialog");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({
+        finalText: expect.stringContaining('"cancelled":true'),
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("stops pi and resolves only once it has exited", () =>
+    Effect.gen(function* () {
+      const { spawned, pump } = yield* start();
+      const exit = yield* spawned.stop;
+      expect(isAlive(spawned.pid)).toBe(false);
+      expect(exit.detail).toMatch(/exit/);
+      // The event stream ends with the process.
+      yield* Fiber.join(pump);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports a process that exits by itself", () =>
+    Effect.gen(function* () {
+      const { spawned }: { spawned: HeadlessProcess } = yield* start();
+      process.kill(spawned.pid, "SIGKILL");
+      const exit = yield* spawned.exited;
+      expect(exit.detail).toBeTypeOf("string");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("stops pi when the Daemon that started it dies (pipe watchdog)", () =>
+    Effect.gen(function* () {
+      const holder = NodeChildProcess.spawn(
+        process.execPath,
+        [NodePath.join(import.meta.dirname, "fixtures", "hold-pi.ts")],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      const piPid = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve) =>
+            holder.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))),
+          ),
+      );
+      expect(isAlive(piPid)).toBe(true);
+
+      holder.kill("SIGKILL");
+
+      const deadline = Date.now() + 10_000;
+      while (isAlive(piPid) && Date.now() < deadline) yield* Effect.sleep("20 millis");
+      expect(isAlive(piPid)).toBe(false);
+    }),
+  );
+});
