@@ -363,8 +363,9 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.stop("p1", "Hello.");
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
+      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
       yield* TestClock.adjust("120 seconds");
-      yield* waitFor(() => process.stopRequested);
+      yield* waitFor(() => process.stopRequested, { advance: "1 second" });
     }).pipe(Effect.scoped),
   );
 

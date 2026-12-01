@@ -238,8 +238,9 @@ describe("interrupt", () => {
       yield* settle;
       expect(process.stopRequested).toBe(false);
 
+      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
       yield* TestClock.adjust("15 seconds");
-      yield* waitFor(() => process.exited);
+      yield* waitFor(() => process.exited, { advance: "1 second" });
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
       expect(fake.latest.prompts).toEqual(["Urgent."]);
       const detail = yield* eventually(regent.show(thread.id), (detail) =>
