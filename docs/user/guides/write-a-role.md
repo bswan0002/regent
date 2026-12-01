@@ -1,3 +1,81 @@
 # Write a Role
 
-Coming soon.
+Capture how a kind of agent should work, so that you and your agents can start one by name. This guide writes a `reviewer` Role that reads code and reports problems without editing anything. [Roles](../concepts/roles.md) lists every field.
+
+## 1. Create the Role file
+
+A global Role is one file in the `roles` directory of regent's config directory. Every Project sees it. Create `~/.config/regent/roles/reviewer.toml`:
+
+```toml
+description = "Reviews a change and reports problems. Edits nothing."
+harness = "claude"
+model = "opus"
+permission_mode = "manual"
+isolation = "shared"
+overridable = ["model"]
+instructions = """
+Review the change you are given. Read the code and run the tests, but don't edit files.
+Reply with a list of problems, most severe first, each with its file and line.
+If you find nothing wrong, say so in one line.
+"""
+```
+
+The file name is the Role's name. The fields in this example do the following:
+
+- `permission_mode = "manual"` makes the reviewer ask for an Approval before it edits a file or runs a command.
+- `isolation = "shared"` runs it in its Parent's Workspace, so it sees the change it reviews.
+- `overridable = ["model"]` lets an agent that Delegates pick a cheaper or stronger model. It can't change anything else.
+- `instructions` reach the Thread ahead of its first Message.
+
+Leave out a field to take it from the Thread that creates the new one, then the Project's defaults. [Config files](../reference/config.md#roles-name-toml) gives each field's default.
+
+## 2. Check it
+
+From a Project's directory, run:
+
+```sh
+regent roles
+```
+
+```text
+reviewer: Reviews a change and reports problems. Edits nothing.
+  harness          claude                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  model            opus                                                                                        global (/Users/you/.config/regent/roles/reviewer.toml)
+  permission_mode  manual                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  isolation        shared                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  instructions     "Review the change you are given. Read the code and run the tests, but don't edit files."…  global (/Users/you/.config/regent/roles/reviewer.toml)
+  overridable      ["model"]                                                                                   global (/Users/you/.config/regent/roles/reviewer.toml)
+  born             (the Harness's default)                                                                     -
+  layout           (the Project's)                                                                             -
+```
+
+Each line shows a field, its value, and the file it came from. A field in parentheses is one the Role leaves out.
+
+If the Role has a mistake, `regent roles` lists it under **Disabled** with the file, the key, and the problem. Other Roles keep working:
+
+```text
+Disabled:
+  reviewer: /Users/you/.config/regent/roles/reviewer.toml: permission_mode: Expected "manual" | "acceptEdits" | "auto" | "plan" | "dontAsk" | "bypassPermissions"
+```
+
+Fix the file and run `regent roles` again. regent reads Role files on every use, so you never restart anything.
+
+## 3. Change it for one Project
+
+To change a field for one Project only, add a `[roles.reviewer]` table to that Project's file, `~/.config/regent/projects/<name>.toml`:
+
+```toml
+[roles.reviewer]
+model = "sonnet"
+```
+
+In that Project, `regent roles` now shows `model  sonnet  project (…)`. The other fields still come from the global file. A table for a name with no global file defines a Role that only this Project has.
+
+## 4. Use it
+
+```sh
+regent delegate --role reviewer "Review the changes on branch fix-login against main"
+regent new --role reviewer --model sonnet "Review the last three commits"
+```
+
+Your flags override any field. To make it the Role a Delegate starts from when it names none, set `default_role = "reviewer"` in the Project's file.
