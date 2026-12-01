@@ -350,12 +350,11 @@ const createWithCommand = Effect.fn("providers.createWithCommand")(function* (
     const path = paths.length === 1 ? paths[0]! : commonParent(paths);
     return yield* verifyCommandResult(plan, path, timeoutMs);
   }
-  if (plan.preset === "wt") {
-    yield* requireWtGit({ cwd: plan.projectRoot, env: { ...env, ...createEnv(plan) }, timeoutMs });
-  }
+  const runEnv = { ...env, ...createEnv(plan) };
+  if (plan.preset === "wt") yield* requireWtGit({ cwd: plan.projectRoot, env: runEnv, timeoutMs });
   const { stdout } = yield* run(["sh", "-c", plan.create!], {
     cwd: plan.projectRoot,
-    env: { ...env, ...createEnv(plan) },
+    env: runEnv,
     timeoutMs,
     label:
       plan.preset === undefined

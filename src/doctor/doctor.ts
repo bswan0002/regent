@@ -33,8 +33,7 @@ import * as HostProcess from "../HostProcess.ts";
 import { REGENT_ROOT, statePaths } from "../paths.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { compareVersions, parseVersion } from "../version.ts";
-import { describeWtGitProblem, WT_GIT_FIX } from "../workspaces/wtGit.ts";
-import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
+import { describeWtGitProblem, usesWtPreset, WT_GIT_FIX } from "../workspaces/wtGit.ts";
 import {
   type Check,
   describeRunFailure,
@@ -126,16 +125,7 @@ const gitCheck = Effect.fn("doctor.gitCheck")(function* (
   host: DoctorHost,
   projects: ReadonlyArray<Config.Project>,
 ) {
-  const wtProjects = projects
-    .filter((project) => {
-      const resolved = resolveWorkspaceSettings(project);
-      return (
-        "settings" in resolved &&
-        resolved.settings.provider === "command" &&
-        resolved.settings.preset === "wt"
-      );
-    })
-    .map((project) => project.name);
+  const wtProjects = projects.filter(usesWtPreset).map((project) => project.name);
   const run = yield* runCommand(host, "git", ["--version"]);
   if (run._tag === "Missing") {
     return {
@@ -155,7 +145,7 @@ const gitCheck = Effect.fn("doctor.gitCheck")(function* (
     } satisfies Check;
   }
   const path = findOnPath("git", host.env) ?? "git";
-  const problem = describeWtGitProblem(version, path);
+  const problem = describeWtGitProblem({ version, path });
   if (problem !== undefined && wtProjects.length > 0) {
     return {
       id: "git",

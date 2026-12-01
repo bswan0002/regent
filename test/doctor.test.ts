@@ -210,6 +210,15 @@ describe("regent doctor", () => {
       expect(warned.fix).toContain("Homebrew's git first on PATH");
       expect(after.ok).toBe(true);
 
+      // So may Ben's Project file.
+      NodeFS.rmSync(NodePath.join(root, ".regent.toml"));
+      expect(check(yield* runDoctor(machine.host), "git").status).toBe("ok");
+      write(
+        NodePath.join(machine.host.configDir, "projects", "site.toml"),
+        `root = "${root}"\n[workspace]\npreset = "wt"\n`,
+      );
+      expect(check(yield* runDoctor(machine.host), "git").status).toBe("warn");
+
       machine.command("git", "git version 2.43.0");
       expect(check(yield* runDoctor(machine.host), "git").status).toBe("ok");
     }),
