@@ -7,7 +7,8 @@
  *   in the Project's Rex session.
  * - A Message sent with `regent send` runs Headless on the shared app-server, and its turn shows
  *   in the TUI.
- * - A prompt typed in the TUI counts as Ben's; his Esc records an interrupted turn.
+ * - A prompt typed in the TUI counts as Ben's; his Esc records an interrupted turn. The Project
+ *   runs in `manual`, so that turn waits on Ben's approval in the TUI until his Esc.
  * - `/quit` Detaches it; the app-server keeps running, and the next Message runs Headless on it.
  * - The Daemon, its app-server, and the Rex session it used are stopped afterwards.
  *
@@ -119,7 +120,7 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
     NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "live.toml"),
-      `root = "${workspace}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${MODEL}"\n`,
+      `root = "${workspace}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${MODEL}"\npermission_mode = "manual"\n`,
     );
     rex("new", rexSession, "--cwd", workspace);
 
@@ -149,9 +150,13 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
     expect(typed.recentTurns[0]).toMatchObject({ origin: "ben" });
     expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
 
-    // Ben's Esc stops his turn.
-    type(block, "Count from 1 to 2000, one number per line, in plain text. Do not use any tools.");
+    // Ben's Esc stops his turn. The turn waits on his approval in the TUI, so it cannot end
+    // before his Esc lands: a turn of streamed text can, as the model may decline a long reply
+    // in a second (#106). Esc there aborts the turn before the command starts, so nothing of it
+    // is left running.
+    type(block, "Run the shell command `sleep 30`, then reply with just: SLEPT.");
     await expect.poll(async () => (await show(ref)).recentTurns.length, POLL).toBe(3);
+    await expect.poll(() => screen(block).includes("Would you like to run"), POLL).toBe(true);
     await expect.poll(async () => (await show(ref)).turnState, POLL).toBe("working");
     rex("send-key", "-s", block, "-b", block, "Escape");
     await expect
