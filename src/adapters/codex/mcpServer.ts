@@ -23,6 +23,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import * as Effect from "effect/Effect";
 import { BUILD_VERSION } from "../../protocol.ts";
+import { CODEX_HARNESS } from "../../codex/harness.ts";
 import * as AgentLink from "../AgentLink.ts";
 
 export interface CodexAdapterEnv {
@@ -72,38 +73,31 @@ export const makeCodexAdapterServer = (
     { name: "regent", version: BUILD_VERSION },
     {
       capabilities: { tools: {} },
-      ...(enabled ? { instructions: AgentLink.AGENT_INSTRUCTIONS } : {}),
+      ...(enabled ? { instructions: AgentLink.agentInstructions(CODEX_HARNESS.subagentTool) } : {}),
     },
   );
+
+  const tools = AgentLink.agentTools(CODEX_HARNESS.subagentTool);
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools:
       link === undefined
         ? []
-        : [
-            {
-              name: AgentLink.SEND_TOOL,
-              description: AgentLink.SEND_DESCRIPTION,
-              inputSchema: AgentLink.SEND_INPUT_SCHEMA as unknown as {
-                type: "object";
-                properties: Record<string, object>;
-              },
+        : tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema as unknown as {
+              type: "object";
+              properties: Record<string, object>;
             },
-            {
-              name: AgentLink.THREADS_TOOL,
-              description: AgentLink.THREADS_DESCRIPTION,
-              inputSchema: AgentLink.THREADS_INPUT_SCHEMA as unknown as {
-                type: "object";
-                properties: Record<string, object>;
-              },
-              annotations: { readOnlyHint: true },
-            },
-          ],
+            ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}),
+          })),
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
     const calling = callingThread(request.params._meta);
+    const tool = tools.find((candidate) => candidate.name === request.params.name);
     let reply: AgentLink.ToolReply;
     if (link === undefined) {
       reply = { text: "regent tools work only in sessions regent launched.", isError: true };
@@ -112,19 +106,15 @@ export const makeCodexAdapterServer = (
         text: "regent cannot tell which Codex thread made this call (no x-codex-turn-metadata), so it cannot act for it.",
         isError: true,
       };
+    } else if (tool === undefined) {
+      reply = { text: `No regent tool named ${request.params.name}.`, isError: true };
     } else {
       if (session !== undefined && session !== calling) {
         // Another Codex thread: drop the connection, so the next handshake proves the new one.
         await Effect.runPromise(link.close);
       }
       session = calling;
-      if (request.params.name === AgentLink.SEND_TOOL) {
-        reply = await Effect.runPromise(link.send(args));
-      } else if (request.params.name === AgentLink.THREADS_TOOL) {
-        reply = await Effect.runPromise(link.threads);
-      } else {
-        reply = { text: `No regent tool named ${request.params.name}.`, isError: true };
-      }
+      reply = await Effect.runPromise(tool.run(link, args));
     }
     return {
       content: [{ type: "text", text: reply.text }],
