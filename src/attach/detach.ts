@@ -29,12 +29,14 @@ export type DetachOutcome = "continued" | "idle" | "held" | "shared";
  * only leaves it. Otherwise, releases the Lease and decides by the Turn
  * ledger (#1, "Attach / Detach"): a turn still open died mid-turn and resumes Headless with a
  * Continuation; otherwise the Thread is idle and its waiting Messages go out Headless, unless
- * Ben stopped its last turn. `afterCrash`: the Daemon ended meanwhile, so deliveries scheduled
+ * Ben stopped its last turn. An idle Thread whose last turn was Ben's and that still serves a
+ * Request gets one Continuation to finish it first (`servingContinuation`). `afterCrash`: the Daemon ended meanwhile, so deliveries scheduled
  * for the TUI lost their effects and go back to the Inbox too.
  */
 export const detach = Effect.fn("detach")(function* (
   decisions: Decisions.Decisions,
   commandId: string,
+  now: number,
   row: Decisions.AttachmentRow,
   detail: string,
   options: {
@@ -113,6 +115,16 @@ export const detach = Effect.fn("detach")(function* (
       events: [...events, ...continued.events],
       effects: continued.effects,
       result: { outcome: "continued" satisfies DetachOutcome },
+    } satisfies Decision;
+  }
+  // Ben left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
+  // past the crash-loop cap, a stop.
+  const serving = yield* decisions.servingContinuation(commandId, threadId, now);
+  if (serving !== undefined) {
+    return {
+      events: [...events, ...serving.events],
+      effects: serving.effects,
+      result: { outcome: (serving.continued ? "continued" : "held") satisfies DetachOutcome },
     } satisfies Decision;
   }
   const held = yield* decisions.inboxHeld(threadId);

@@ -338,6 +338,21 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #65: the hook opens that turn at once, so the Driver must not wait for its first message.
+  it.effect("starts a queued prompt's turn when Claude starts the prompt", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const first = yield* process.prompt("Say hello.");
+      const second = yield* process.prompt("Then this.");
+      fake.push(result({ result: "Hello.", user_message_uuids: [first.ref] }));
+      fake.push({ type: "command_lifecycle", command_uuid: second.ref, state: "started" });
+      yield* waitFor(() => turnEvents(events).length === 3);
+      expect(turnEvents(events)[2]).toEqual({ type: "turn-started" });
+      // Started, the turn is running: a steer goes into it.
+      expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("steers with priority next and reports the steer read once Claude starts it", () =>
     Effect.gen(function* () {
       const { fake, process, events } = yield* start();

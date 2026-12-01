@@ -1,0 +1,567 @@
+/**
+ * The Workspace provider port (#44, "Workspace providers"; ADR-0011): plan, `create`, `inspect`,
+ * and `remove` an isolated Workspace.
+ *
+ * - `shared` makes nothing: the Child runs in its Parent's Workspace, and nothing is removed.
+ * - `git-worktree` runs `git worktree add -b <branch> <path> <base>` per Repo. A single-repo
+ *   Project's Workspace is a sibling of the Repo, `<repo>/../<repo>.<branch-sanitized>`, so it
+ *   stays inside folders Claude already trusts. A multi-repo Project's is one sibling directory
+ *   of the Project root holding a worktree of each Repo, all on the same branch.
+ * - `command` runs Ben's `create` with the `REGENT_WORKSPACE_*` environment. The command chooses
+ *   the path and prints it as its last stdout line (the `wt` preset prints wt's JSON, whose
+ *   `path` is read), and regent verifies that each Repo has a git worktree on the branch there.
+ *
+ * Prior art, t3code at commit 73c1866: `TaskFolders.ts` (`freeBranchName`, which also treats a
+ * name nested under or containing an existing branch as taken; `unadoptable`, the check that a
+ * layout command's checkout is a linked worktree on the thread's branch; the per-project lock and
+ * the 10-minute timeout on layout commands; removing what a failed creation made) and
+ * `storageCleanup.ts` (inspect first, and never force a dirty checkout). Deviations:
+ * - The `command` provider's command chooses the path (ADR-0011). t3code passes a root it chose.
+ * - `inspect` is the same for every provider: it reads git, not the provider.
+ * - Branches start from the Creator's Workspace HEAD commit (or the Project's `base`), not the
+ *   repository's default branch, so a Child sees its Creator's committed work.
+ * - Creation is idempotent per planned branch: a worktree already on it is adopted, so a
+ *   creation the Daemon restarted mid-way finishes instead of starting a second branch.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Paths and the container directory of a multi-repo Workspace.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Config from "../config/Config.ts";
+import {
+  commitOf,
+  git,
+  gitRead,
+  localBranches,
+  occupied,
+  parseWorktreeList,
+  real,
+  run,
+  WorkspaceCommandFailed,
+} from "./git.ts";
+import type { WorkspaceSettings } from "./workspaceConfig.ts";
+
+/** How long a Workspace command or git run may take (#44: 10 minutes). */
+export const WORKSPACE_TIMEOUT_MS = 600_000;
+
+export interface CommandOptions {
+  /** Defaults to `WORKSPACE_TIMEOUT_MS`. */
+  readonly timeoutMs?: number;
+  /** Extra environment for Ben's commands, under the `REGENT_*` variables. */
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+const BRANCH_NAME_ATTEMPTS = 50;
+
+/** One Repo's checkout in a Workspace. */
+export const Checkout = Schema.Struct({ repo: Schema.String, path: Schema.String });
+export type Checkout = typeof Checkout.Type;
+
+/** A Thread's `workspace_checkouts` column. */
+export const decodeCheckouts = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Checkout)),
+);
+
+/** Everything `create` needs, fixed when the Delegate commits so a re-run makes the same thing. */
+export const WorkspacePlan = Schema.Struct({
+  provider: Schema.Literals(["git-worktree", "command"]),
+  projectRoot: Schema.String,
+  repos: Schema.Array(Schema.String),
+  /** Each Repo's start commit, in `repos` order. */
+  bases: Schema.Array(Schema.String),
+  /** `REGENT_WORKSPACE_BASE`: the configured base ref, else the start commit(s). */
+  base: Schema.String,
+  branch: Schema.String,
+  /** The Thread's name. */
+  thread: Schema.String,
+  /** git-worktree's path; a suggestion the `command` provider's command may ignore. */
+  suggestedPath: Schema.String,
+  /** Where git-worktree puts each Repo's checkout, in `repos` order. */
+  checkoutPaths: Schema.Array(Schema.String),
+  create: Schema.optionalKey(Schema.String),
+  preset: Schema.optionalKey(Schema.String),
+});
+export type WorkspacePlan = typeof WorkspacePlan.Type;
+
+export interface Created {
+  readonly path: string;
+  readonly checkouts: ReadonlyArray<Checkout>;
+}
+
+/** `/` and other path separators become `-`, as wt's `sanitize` filter does. */
+const sanitizeBranch = (branch: string) => branch.replace(/[/\\]/g, "-");
+
+/** Git stores branches as files, so a name collides with one it nests under or contains. */
+const collides = (existing: string, candidate: string) =>
+  existing === candidate ||
+  existing.startsWith(`${candidate}/`) ||
+  candidate.startsWith(`${existing}/`);
+
+const checkoutPathsFor = (projectRoot: string, repos: ReadonlyArray<string>, branch: string) => {
+  const suffix = `.${sanitizeBranch(branch)}`;
+  if (repos.length === 1) {
+    const repo = repos[0]!;
+    const path = NodePath.join(NodePath.dirname(repo), `${NodePath.basename(repo)}${suffix}`);
+    return { path, checkoutPaths: [path] };
+  }
+  const path = NodePath.join(
+    NodePath.dirname(projectRoot),
+    `${NodePath.basename(projectRoot)}${suffix}`,
+  );
+  const used = new Set<string>();
+  const checkoutPaths = repos.map((repo) => {
+    const relative = NodePath.relative(projectRoot, repo);
+    let name =
+      relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative)
+        ? relative
+        : NodePath.basename(repo);
+    while (used.has(name)) name = `${name}-${used.size}`;
+    used.add(name);
+    return NodePath.join(path, name);
+  });
+  return { path, checkoutPaths };
+};
+
+/**
+ * Plans an isolated Workspace: its branch, the free name `<prefix>/<thread>` with `-2`, `-3`… on
+ * collision; each Repo's start commit; and its path. Synchronous git reads only, so a decider may
+ * call it.
+ */
+export const planWorkspace = (input: {
+  readonly project: Config.Project;
+  readonly settings: Exclude<WorkspaceSettings, { readonly provider: "shared" }>;
+  readonly thread: string;
+  /** The Creator's checkout of each Repo, in `project.repos` order: its HEAD is the base. */
+  readonly creatorCheckouts: ReadonlyArray<string>;
+  /** Branches other Threads' Workspaces hold, which git may not show yet. */
+  readonly claimedBranches: ReadonlyArray<string>;
+}): { readonly plan: WorkspacePlan } | { readonly problem: string } => {
+  const { project, settings } = input;
+  const repos = project.repos;
+  const bases: Array<string> = [];
+  for (const [index, repo] of repos.entries()) {
+    if (gitRead(repo, ["rev-parse", "--git-dir"]) === undefined) {
+      return {
+        problem: `${repo} is not a git repository, so it cannot get an isolated Workspace. Use isolation shared, or set workspace_provider = "shared" in ${project.file}.`,
+      };
+    }
+    const from = settings.base === undefined ? (input.creatorCheckouts[index] ?? repo) : repo;
+    const ref = settings.base ?? "HEAD";
+    const commit = commitOf(from, ref);
+    if (commit === undefined) {
+      return {
+        problem:
+          settings.base === undefined
+            ? `${from} has no commit to start an isolated Workspace from. Commit something first.`
+            : `The Workspace base "${settings.base}" names no commit in ${repo}.`,
+      };
+    }
+    bases.push(commit);
+  }
+  const branchNames = repos.map(localBranches);
+  const stem = `${settings.branchPrefix}/${input.thread}`;
+  for (let attempt = 1; attempt <= BRANCH_NAME_ATTEMPTS; attempt++) {
+    const branch = attempt === 1 ? stem : `${stem}-${attempt}`;
+    const taken =
+      branchNames.some((names) => names.some((existing) => collides(existing, branch))) ||
+      input.claimedBranches.some((existing) => collides(existing, branch));
+    if (taken) continue;
+    const { path, checkoutPaths } = checkoutPathsFor(project.root, repos, branch);
+    if (settings.provider === "git-worktree" && occupied(path)) continue;
+    return {
+      plan: {
+        provider: settings.provider,
+        projectRoot: project.root,
+        repos,
+        bases,
+        base: settings.base ?? bases.join("\n"),
+        branch,
+        thread: input.thread,
+        suggestedPath: path,
+        checkoutPaths,
+        ...(settings.provider === "command"
+          ? {
+              create: settings.create,
+              ...(settings.preset === undefined ? {} : { preset: settings.preset }),
+            }
+          : {}),
+      },
+    };
+  }
+  return { problem: `No branch name based on "${stem}" is free in every Repo.` };
+};
+
+/** Each Repo's worktree on `branch`, or undefined where it has none. */
+const worktreesOn = (repos: ReadonlyArray<string>, branch: string, timeoutMs: number) =>
+  Effect.forEach(repos, (repo) =>
+    git(repo, ["worktree", "list", "--porcelain"], timeoutMs).pipe(
+      Effect.map(({ stdout }) =>
+        parseWorktreeList(stdout).find(
+          (entry) => entry.branch === branch && real(entry.path) !== real(repo),
+        ),
+      ),
+    ),
+  );
+
+const isWithin = (root: string, path: string) => {
+  const relative = NodePath.relative(real(root), real(path));
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+};
+
+/** The `REGENT_WORKSPACE_*` environment of a create run. */
+const createEnv = (plan: WorkspacePlan): Record<string, string> => ({
+  REGENT_PROJECT_ROOT: plan.projectRoot,
+  REGENT_WORKSPACE_BRANCH: plan.branch,
+  REGENT_WORKSPACE_BASE: plan.base,
+  REGENT_WORKSPACE_REPOS: plan.repos.join("\n"),
+  REGENT_WORKSPACE_THREAD: plan.thread,
+  REGENT_WORKSPACE_SUGGESTED_PATH: plan.suggestedPath,
+});
+
+/** The path a create command printed: its last non-empty stdout line, or wt's JSON `path`. */
+const printedPath = (stdout: string, plan: WorkspacePlan): string | undefined => {
+  const last = stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .findLast((line) => line !== "");
+  if (last === undefined) return undefined;
+  if (plan.preset === "wt") {
+    try {
+      const parsed = JSON.parse(last) as { readonly path?: unknown };
+      return typeof parsed.path === "string" ? parsed.path : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return NodePath.resolve(plan.projectRoot, last);
+};
+
+/** Removes worktrees on the branch and the branch itself: a failed creation's leftovers. */
+const rollBack = Effect.fn("providers.rollBack")(function* (
+  plan: WorkspacePlan,
+  timeoutMs: number,
+) {
+  const found = yield* worktreesOn(plan.repos, plan.branch, timeoutMs).pipe(
+    Effect.orElseSucceed(() => [] as ReadonlyArray<undefined>),
+  );
+  for (const [index, repo] of plan.repos.entries()) {
+    const entry = found[index];
+    if (entry !== undefined) {
+      yield* git(repo, ["worktree", "remove", "--force", entry.path], timeoutMs).pipe(
+        Effect.ignore,
+      );
+    }
+    // Only a branch still at its start commit is one this creation made and nothing used.
+    const tip = gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`]);
+    if (tip !== undefined && tip === plan.bases[index]) {
+      yield* git(repo, ["branch", "-D", plan.branch], timeoutMs).pipe(Effect.ignore);
+    }
+    yield* git(repo, ["worktree", "prune"], timeoutMs).pipe(Effect.ignore);
+  }
+  if (plan.provider === "git-worktree" && plan.repos.length > 1) {
+    yield* Effect.sync(() => {
+      try {
+        NodeFS.rmdirSync(plan.suggestedPath);
+      } catch {
+        // Not empty or already gone: leave it.
+      }
+    });
+  }
+});
+
+const createWithGit = Effect.fn("providers.createWithGit")(function* (
+  plan: WorkspacePlan,
+  timeoutMs: number,
+) {
+  const existing = yield* worktreesOn(plan.repos, plan.branch, timeoutMs);
+  if (plan.repos.length > 1) {
+    yield* Effect.sync(() => NodeFS.mkdirSync(plan.suggestedPath, { recursive: true }));
+  }
+  for (const [index, repo] of plan.repos.entries()) {
+    const path = plan.checkoutPaths[index]!;
+    const entry = existing[index];
+    if (entry !== undefined) {
+      if (real(entry.path) === real(path)) continue;
+      return yield* new WorkspaceCommandFailed({
+        detail: `${repo} already has a worktree on ${plan.branch}, at ${entry.path}.`,
+      });
+    }
+    const branchExists =
+      gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`]) !==
+      undefined;
+    yield* git(
+      repo,
+      branchExists
+        ? ["worktree", "add", path, plan.branch]
+        : ["worktree", "add", "-b", plan.branch, path, plan.bases[index]!],
+      timeoutMs,
+    );
+  }
+  return {
+    path: plan.suggestedPath,
+    checkouts: plan.repos.map((repo, index) => ({
+      repo,
+      path: plan.checkoutPaths[index]!,
+    })),
+  } satisfies Created;
+});
+
+/** What a create command left, checked as t3code's `unadoptable` does: a worktree on the branch per Repo. */
+const verifyCommandResult = Effect.fn("providers.verifyCommandResult")(function* (
+  plan: WorkspacePlan,
+  path: string,
+  timeoutMs: number,
+) {
+  if (!NodeFS.existsSync(path)) {
+    return yield* new WorkspaceCommandFailed({
+      detail: `The Workspace create command printed ${path}, which does not exist.`,
+    });
+  }
+  const found = yield* worktreesOn(plan.repos, plan.branch, timeoutMs);
+  const checkouts: Array<Checkout> = [];
+  for (const [index, repo] of plan.repos.entries()) {
+    const entry = found[index];
+    if (entry === undefined || !isWithin(path, entry.path)) {
+      return yield* new WorkspaceCommandFailed({
+        detail: `The Workspace create command printed ${path}, but ${repo} has no git worktree on ${plan.branch} there.`,
+      });
+    }
+    if (plan.repos.length === 1 && real(entry.path) !== real(path)) {
+      return yield* new WorkspaceCommandFailed({
+        detail: `The Workspace create command printed ${path}, but ${repo}'s worktree on ${plan.branch} is ${entry.path}.`,
+      });
+    }
+    checkouts.push({ repo, path: entry.path });
+  }
+  return { path: real(path), checkouts } satisfies Created;
+});
+
+const createWithCommand = Effect.fn("providers.createWithCommand")(function* (
+  plan: WorkspacePlan,
+  timeoutMs: number,
+  env: Readonly<Record<string, string>>,
+) {
+  // A Daemon restart mid-creation re-runs this: adopt what the first run made.
+  const existing = yield* worktreesOn(plan.repos, plan.branch, timeoutMs);
+  if (existing.every((entry) => entry !== undefined)) {
+    const paths = existing.map((entry) => entry!.path);
+    const path = paths.length === 1 ? paths[0]! : commonParent(paths);
+    return yield* verifyCommandResult(plan, path, timeoutMs);
+  }
+  const { stdout } = yield* run(["sh", "-c", plan.create!], {
+    cwd: plan.projectRoot,
+    env: { ...env, ...createEnv(plan) },
+    timeoutMs,
+    label:
+      plan.preset === undefined
+        ? "The Workspace create command"
+        : `The ${plan.preset} preset's create command`,
+  });
+  const path = printedPath(stdout, plan);
+  if (path === undefined) {
+    return yield* new WorkspaceCommandFailed({
+      detail:
+        plan.preset === "wt"
+          ? "wt printed no JSON with the Workspace path."
+          : "The Workspace create command printed nothing; it must print the Workspace path as its last line of stdout.",
+    });
+  }
+  return yield* verifyCommandResult(plan, path, timeoutMs);
+});
+
+const commonParent = (paths: ReadonlyArray<string>) => {
+  let parent = NodePath.dirname(paths[0]!);
+  while (!paths.every((path) => isWithin(parent, path))) parent = NodePath.dirname(parent);
+  return parent;
+};
+
+/** Creates the planned Workspace. On failure it removes what it made and fails with why. */
+export const createWorkspace = (
+  plan: WorkspacePlan,
+  options: CommandOptions = {},
+): Effect.Effect<Created, WorkspaceCommandFailed> => {
+  const timeoutMs = options.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
+  return (
+    plan.provider === "git-worktree"
+      ? createWithGit(plan, timeoutMs)
+      : createWithCommand(plan, timeoutMs, options.env ?? {})
+  ).pipe(Effect.tapError(() => rollBack(plan, timeoutMs)));
+};
+
+/** What `inspect` reports about a Workspace (#44). */
+export interface Inspection {
+  /** No uncommitted or untracked changes in any checkout. */
+  readonly clean: boolean;
+  /** Each checkout's changed files, as `git status --porcelain` lists them. */
+  readonly dirtyFiles: ReadonlyArray<string>;
+  /** In every Repo, the branch's tip is in a merge target (or the branch is gone). */
+  readonly branchMerged: boolean;
+  /** In every Repo, the branch's tip is merged or on a remote-tracking branch. */
+  readonly branchPushed: boolean;
+  /** The checkouts that still exist. */
+  readonly checkouts: ReadonlyArray<Checkout>;
+}
+
+/**
+ * Inspects a Workspace's checkouts. A branch counts as merged when its tip is an ancestor of one
+ * of `mergeTargets` in that Repo (refs or paths of checkouts whose HEAD counts), and as pushed
+ * when some remote-tracking branch contains it.
+ */
+export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function* (input: {
+  readonly checkouts: ReadonlyArray<Checkout>;
+  readonly branch: string;
+  /** Per Repo: refs, or checkout directories whose HEAD is a target. */
+  readonly mergeTargets: (repo: string) => ReadonlyArray<string>;
+  readonly timeoutMs?: number;
+}) {
+  const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
+  const dirtyFiles: Array<string> = [];
+  let merged = true;
+  let pushed = true;
+  const present: Array<Checkout> = [];
+  for (const checkout of input.checkouts) {
+    if (NodeFS.existsSync(checkout.path)) {
+      present.push(checkout);
+      const status = yield* git(
+        checkout.path,
+        ["status", "--porcelain", "--untracked-files=all"],
+        timeoutMs,
+      );
+      for (const line of status.stdout.split("\n")) {
+        if (line.trim() !== "") dirtyFiles.push(NodePath.join(checkout.path, line.slice(3)));
+      }
+    }
+    const tip = gitRead(checkout.repo, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/heads/${input.branch}`,
+    ]);
+    if (tip === undefined) continue;
+    const targets = input.mergeTargets(checkout.repo).flatMap((target) => {
+      const commit = NodePath.isAbsolute(target)
+        ? NodeFS.existsSync(target)
+          ? commitOf(target, "HEAD")
+          : undefined
+        : commitOf(checkout.repo, target);
+      return commit === undefined ? [] : [commit];
+    });
+    const isMerged = targets.some(
+      (target) =>
+        gitRead(checkout.repo, ["merge-base", "--is-ancestor", tip, target]) !== undefined,
+    );
+    const isPushed =
+      (gitRead(checkout.repo, [
+        "for-each-ref",
+        "--count=1",
+        "--contains",
+        tip,
+        "--format=%(refname)",
+        "refs/remotes",
+      ]) ?? "") !== "";
+    if (!isMerged) merged = false;
+    if (!isMerged && !isPushed) pushed = false;
+  }
+  return {
+    clean: dirtyFiles.length === 0,
+    dirtyFiles,
+    branchMerged: merged,
+    branchPushed: pushed,
+    checkouts: present,
+  } satisfies Inspection;
+});
+
+/** Finds a Workspace's checkouts by its branch, for one whose creation never recorded them. */
+export const discoverCheckouts = (
+  repos: ReadonlyArray<string>,
+  branch: string,
+  timeoutMs: number = WORKSPACE_TIMEOUT_MS,
+) =>
+  worktreesOn(repos, branch, timeoutMs).pipe(
+    Effect.map((found) =>
+      repos.flatMap((repo, index) => {
+        const entry = found[index];
+        return entry === undefined ? [] : [{ repo, path: entry.path }];
+      }),
+    ),
+  );
+
+export interface RemoveInput {
+  readonly settings: WorkspaceSettings;
+  readonly projectRoot: string;
+  readonly path: string;
+  readonly branch: string;
+  readonly checkouts: ReadonlyArray<Checkout>;
+  /** Remove a dirty Workspace and delete an unmerged branch: Ben's `--force`. */
+  readonly force: boolean;
+  /** Delete the branch once the Workspace is gone (it was merged, or `force`). */
+  readonly deleteBranch: boolean;
+  readonly timeoutMs?: number;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Removes a Workspace, and its branch when `deleteBranch`. Without `force`, git (or Ben's command)
+ * refuses a dirty checkout, and the failure says why.
+ */
+export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* (
+  input: RemoveInput,
+) {
+  const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
+  const { settings } = input;
+  if (settings.provider === "shared") return;
+  if (settings.provider === "command") {
+    const command =
+      input.force && settings.forceRemove !== undefined ? settings.forceRemove : settings.remove;
+    yield* run(["sh", "-c", command], {
+      cwd: input.projectRoot,
+      env: {
+        ...input.env,
+        REGENT_PROJECT_ROOT: input.projectRoot,
+        REGENT_WORKSPACE_PATH: input.path,
+        REGENT_WORKSPACE_BRANCH: input.branch,
+        REGENT_WORKSPACE_REPOS: input.checkouts.map((checkout) => checkout.repo).join("\n"),
+        REGENT_WORKSPACE_FORCE: input.force ? "1" : "",
+      },
+      timeoutMs,
+      label:
+        settings.preset === undefined
+          ? "The Workspace remove command"
+          : `The ${settings.preset} preset's remove command`,
+    });
+    const left = input.checkouts.filter((checkout) => NodeFS.existsSync(checkout.path));
+    if (left.length > 0) {
+      return yield* new WorkspaceCommandFailed({
+        detail: `The Workspace remove command left ${left.map((checkout) => checkout.path).join(", ")}.`,
+      });
+    }
+  } else {
+    for (const checkout of input.checkouts) {
+      if (!NodeFS.existsSync(checkout.path)) continue;
+      yield* git(
+        checkout.repo,
+        ["worktree", "remove", ...(input.force ? ["--force"] : []), checkout.path],
+        timeoutMs,
+      );
+    }
+    if (input.checkouts.length > 1 || real(input.path) !== real(input.checkouts[0]?.path ?? "")) {
+      yield* Effect.sync(() => {
+        try {
+          if (input.force) NodeFS.rmSync(input.path, { recursive: true, force: true });
+          else NodeFS.rmdirSync(input.path);
+        } catch {
+          // Already gone, or holds something regent did not put there: leave it.
+        }
+      });
+    }
+  }
+  for (const checkout of input.checkouts) {
+    yield* git(checkout.repo, ["worktree", "prune"], timeoutMs).pipe(Effect.ignore);
+    if (!input.deleteBranch) continue;
+    const exists =
+      gitRead(checkout.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${input.branch}`]) !==
+      undefined;
+    if (exists) yield* git(checkout.repo, ["branch", "-D", input.branch], timeoutMs);
+  }
+});

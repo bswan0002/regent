@@ -12,8 +12,10 @@
  *   its origin, is hook events the Daemon received.
  * - `regent new --attach` births a Thread in an Attached TUI; closing its Rex window mid-turn
  *   Detaches it, and the turn continues Headless.
- * - Steer and interrupt, Headless.
+ * - Steer and interrupt, Headless, with a steer sent as the turn opens (#65).
  * - A Thread in a folder Claude does not trust falls back to born Headless.
+ * - After `/compact`, a Child serving a Request gets regent's context reminder from the
+ *   `SessionStart` hook (#52), and its Request stays open.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
@@ -194,6 +196,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       );
       const ref = `steer/${created.name}`;
       await live.turnEnded(ref, undefined);
+      await live.steerEarly(ref, sleepTurn);
       await live.steerAndInterrupt(ref, sleepTurn);
     },
     SCENARIO_TIMEOUT,
@@ -216,6 +219,46 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         expect.arrayContaining([expect.objectContaining({ kind: "birth-fallback", thread: ref })]),
       );
       expect(birthSessionOpen(created.id)).toBe(false);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "puts a serving Child's Request back into its context after /compact",
+    async () => {
+      live.project("compact", CLAUDE);
+      // A manual Permission mode holds the Child's turn on an Approval, so its Request is open.
+      const delegated = await live.regent(
+        "delegate",
+        "--project",
+        "compact",
+        "--name",
+        "compact",
+        "--born",
+        "headless",
+        "--permission-mode",
+        "manual",
+        "Create the file c.txt containing the word done, with your Write tool. Then reply: done",
+      );
+      const ref = "compact/compact";
+      await expect
+        .poll(async () => (await live.show(ref)).turnState, POLL)
+        .toBe("blocked-on-approval");
+      const mark = await live.mark(ref);
+      await live.regent("send", ref, "--mode", "interrupt", "/compact");
+      await live.turnEnded(ref, mark, 1);
+      const detail = await live.show(ref);
+      const contexts = claudeRows(detail.cwd, detail.session.current)
+        .filter((row) => row.attachment?.type === "hook_additional_context")
+        .flatMap((row) => row.attachment.content as Array<string>);
+      expect(contexts).toEqual([
+        expect.stringContaining(`You are serving Request ${delegated.requestId} from Ben.`),
+      ]);
+      expect(contexts[0]).toContain("[regent: Your context was compacted.");
+      // The /compact turn said nothing, so it is not the Reply.
+      expect((await live.regent("requests")).requests).toEqual([
+        expect.objectContaining({ id: delegated.requestId, state: "open" }),
+      ]);
     },
     SCENARIO_TIMEOUT,
   );

@@ -1,6 +1,8 @@
 /**
  * The agent side of an Adapter: one connection to the Daemon that the Claude channel server, the
  * pi extension, and the Codex MCP server share, and the tools it serves (`agentTools`).
+ * `regent_cancel` and `regent_stop` (#50) follow t3code's `task_cancel`
+ * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:121-135`), with a client request id.
  *
  * The connection opens with a `hello` that carries the Adapter's protocol and build versions and
  * its identity. A Daemon that refuses the versions makes the link inert for good: every tool
@@ -16,8 +18,10 @@
  * tool. A Thread named `ben` stays reachable as `project/ben`.
  */
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type { HarnessReminderKind } from "../requests/reminder.ts";
 import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Scope from "effect/Scope";
@@ -47,14 +51,23 @@ import {
 import {
   type AnswerResult,
   type AskResult,
+  type CancelResult,
+  REQUEST_CANCEL,
+  type StopResult,
+  THREAD_STOP,
   QUESTION_ANSWER,
   QUESTION_ASK,
+  type ContextResult,
+  REQUEST_CONTEXT,
   REQUEST_GET,
   REQUEST_LIST,
   type RequestListResult,
   type RequestView,
 } from "../requests/RequestsModule.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
+import type { StoppedThread } from "../requests/stop.ts";
+import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
+import { ageOf } from "../fleet/age.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -63,6 +76,8 @@ const ROLES_TOOL = "regent_roles";
 const REQUEST_TOOL = "regent_request";
 const ASK_TOOL = "regent_ask";
 const ANSWER_TOOL = "regent_answer";
+const CANCEL_TOOL = "regent_cancel";
+const STOP_TOOL = "regent_stop";
 
 const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to Ben as "ben". An idle Thread wakes to read it. Reports how it was actually delivered.';
@@ -178,6 +193,35 @@ const ANSWER_INPUT_SCHEMA = {
   required: ["question_id", "answer"],
 } as const;
 
+const CANCEL_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    request_id: { type: "string", description: "A Request you sent (regent_request lists yours)." },
+    reason: { type: "string", description: "Optional. Why; its responder is told." },
+    client_request_id: {
+      type: "string",
+      description: "Optional. Reuse it only to retry the same cancel.",
+    },
+  },
+  required: ["request_id"],
+} as const;
+
+const STOP_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    thread: {
+      type: "string",
+      description: "A Thread below you in the Parent chain: your Child, or one of its Children.",
+    },
+    reason: { type: "string", description: "Optional. Why; the stopped Threads are told." },
+    client_request_id: {
+      type: "string",
+      description: "Optional. Reuse it only to retry the same stop.",
+    },
+  },
+  required: ["thread"],
+} as const;
+
 /** A regent tool as both Adapters register it. */
 export interface AgentTool {
   readonly name: string;
@@ -269,6 +313,26 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     readOnly: false,
     run: (link, args) => link.answer(args),
   },
+  {
+    name: CANCEL_TOOL,
+    label: "regent cancel",
+    description:
+      "Cancel a Request you sent and no longer need. Its responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how the Request had already ended, with its Reply or failure. Cancelling never Wakes you.",
+    promptSnippet: "Call off a Request you sent",
+    inputSchema: CANCEL_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.cancel(args),
+  },
+  {
+    name: STOP_TOOL,
+    label: "regent stop",
+    description:
+      "Stop a Thread below you in the Parent chain: interrupt its turn, cancel the Request it serves and those waiting for it, and stop its Children first. Stopped Threads stay live and idle. To call off one Request you sent, use regent_cancel.",
+    promptSnippet: "Stop a Thread below you, and its Children",
+    inputSchema: STOP_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.stop(args),
+  },
 ];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
@@ -331,6 +395,15 @@ export interface AgentLink {
   readonly ask: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_answer`: takes the tool call's arguments as the Harness passed them. */
   readonly answer: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /**
+   * The context reminder to inject after the Harness compacted (`compact`) or started a new
+   * session (`clear`), or undefined when there is nothing to keep or the Daemon cannot say.
+   */
+  readonly contextReminder: (kind: HarnessReminderKind) => Effect.Effect<string | undefined>;
+  /** `regent_cancel`. */
+  readonly cancel: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_stop`. */
+  readonly stop: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -567,7 +640,27 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       },
     });
     if (!sent.ok) return failed(sent.text);
-    const result = (sent.value as DispatchResult).result as DelegateResult;
+    const started = (sent.value as DispatchResult).result as DelegateResult;
+    // An isolated Workspace is made after the Delegate commits: wait for it, or for why it failed.
+    const link = yield* connection;
+    if (started.workspace.state === "creating" && link.state !== "connected") {
+      return failed(unavailable(link));
+    }
+    const finished = yield* (
+      link.state === "connected"
+        ? finishDelegate(link.connection.subscribe, started)
+        : Effect.succeed(started)
+    ).pipe(Effect.result);
+    if (finished._tag === "Failure") {
+      const error = finished.failure;
+      if (error._tag === "ConnectionLost") yield* drop;
+      return failed(
+        error._tag === "WorkspaceFailed"
+          ? `regent_delegate failed, and no Child was created: ${error.reason}`
+          : `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`,
+      );
+    }
+    const result = finished.success;
     const child = result.thread;
     return ok(
       [
@@ -575,7 +668,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         `thread: ${child.name}`,
         `request_id: ${result.requestId}`,
         `role: ${child.role ?? "none"} (${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : `, stepped down from ${child.steppedDownFrom}, which is broader than yours`})`,
-        `workspace: ${result.workspace.path} (${result.workspace.isolation})`,
+        `workspace: ${result.workspace.path} (${result.workspace.isolation}${result.workspace.branch === null ? "" : `, branch ${result.workspace.branch}`})`,
+        ...(result.workspace.note === undefined
+          ? []
+          : [`workspace_note: ${result.workspace.note}`]),
         `next: ${result.next}`,
       ].join("\n"),
     );
@@ -702,6 +798,92 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return ok(`Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`);
   });
 
+  const contextReminder = Effect.fn("AgentLink.contextReminder")(function* (
+    kind: HarnessReminderKind,
+  ) {
+    const from = credentials();
+    if (from === undefined) return undefined;
+    const got = yield* call({ type: "query", name: REQUEST_CONTEXT, input: { from, kind } });
+    if (!got.ok) {
+      yield* Effect.logWarning("regent could not fetch the context reminder", { reason: got.text });
+      return undefined;
+    }
+    return (got.value as ContextResult).text ?? undefined;
+  });
+
+  const nonEmpty = (value: unknown) =>
+    typeof value === "string" && value.trim() !== "" ? value : undefined;
+
+  const stoppedLine = (stopped: ReadonlyArray<StoppedThread>) =>
+    stopped.length === 0
+      ? []
+      : [
+          `stopped: ${stopped.map((thread) => thread.thread).join(", ")} (each stays live and idle)`,
+        ];
+
+  const cancel = Effect.fn("AgentLink.cancel")(function* (args: Readonly<Record<string, unknown>>) {
+    const requestId = nonEmpty(args["request_id"]);
+    if (requestId === undefined) return failed("regent_cancel needs a `request_id` string.");
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const reason = nonEmpty(args["reason"]);
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+        type: REQUEST_CANCEL,
+        threadId: options.threadId,
+        payload: { requestId, from, ...(reason === undefined ? {} : { reason }) },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as CancelResult;
+    return ok(
+      [
+        `status: ${result.status}`,
+        `request_id: ${result.requestId}`,
+        ...stoppedLine(result.stopped),
+        ...(result.outcome === null
+          ? []
+          : [`${result.status === "already replied" ? "Reply" : "Outcome"}:\n${result.outcome}`]),
+      ].join("\n"),
+    );
+  });
+
+  const stop = Effect.fn("AgentLink.stop")(function* (args: Readonly<Record<string, unknown>>) {
+    const ref = nonEmpty(args["thread"]);
+    if (ref === undefined) return failed("regent_stop needs a `thread` string.");
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const scope = yield* ownProject;
+    if (!scope.ok) return failed(scope.text);
+    const resolved = yield* call({
+      type: "query",
+      name: THREAD_RESOLVE,
+      input: { project: scope.value, ref },
+    });
+    if (!resolved.ok) return failed(resolved.text);
+    const target = resolved.value as ThreadView;
+    const reason = nonEmpty(args["reason"]);
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:stop:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+        type: THREAD_STOP,
+        threadId: target.id,
+        payload: { from, ...(reason === undefined ? {} : { reason }) },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as StopResult;
+    return ok(
+      [
+        ...stoppedLine(result.stopped),
+        `cancelled: ${result.cancelled.length === 0 ? "no Requests" : result.cancelled.join(", ")}`,
+      ].join("\n"),
+    );
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -712,13 +894,26 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     });
     if (!listed.ok) return failed(listed.text);
     const list = listed.value as ListResult;
+    const names = new Map(list.threads.map((thread) => [thread.id, thread.name]));
+    const now = yield* Clock.currentTimeMillis;
     return ok(
       [
         `Threads in Project ${scope.value}:`,
         "- ben: Ben, the human. Always reachable: a Message to ben goes to his Inbox and notifies him.",
-        ...list.threads.map(
-          (thread) =>
+        ...list.threads.map((thread) =>
+          [
             `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (Ben answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
+            ...(thread.archivedAt === null ? [] : ["archived"]),
+            ...(thread.role === null ? [] : [`role ${thread.role}`]),
+            ...(thread.parent === null
+              ? []
+              : [`Parent ${names.get(thread.parent) ?? thread.parent}`]),
+            ...(thread.servedRequest === null
+              ? []
+              : [
+                  `serving Request ${thread.servedRequest.id} from ${thread.servedRequest.requester}, open ${ageOf(thread.servedRequest.openedAt, now)}: ${thread.servedRequest.firstLine}`,
+                ]),
+          ].join("; "),
         ),
       ].join("\n"),
     );
@@ -779,6 +974,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     request,
     ask,
     answer,
+    contextReminder,
+    cancel,
+    stop,
     report,
     listen,
     close: drop,

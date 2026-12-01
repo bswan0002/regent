@@ -317,7 +317,9 @@ const wakeBudget = Effect.gen(function* () {
  *   for `/clear` under that Lease generation, so the `SessionStart` that follows is its new one.
  * - `threads.session_held`: a session that could not be resumed but may still be live, so the
  *   Thread waits for Ben. `session_released`: the one Ben told regent to replace.
- * - `threads.session_seed`: the summary a replacement session's first prompt opens with.
+ * - `threads.session_seed`: the summary a replacement session's first prompt opens with. Since
+ *   #52 it also holds the context reminder a Codex Thread's next prompt opens with after its
+ *   Driver reports a compaction.
  */
 const sessionChanges = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -543,6 +545,46 @@ const requests = Effect.gen(function* () {
 });
 
 /**
+ * Cancel and stop (#50): a stop holds the Thread's Inbox for a new reason, `stopped`, and leaves
+ * a note for whatever next Wakes it. SQLite cannot change a CHECK, so `inbox_holds` is rebuilt.
+ */
+const cancelStop = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE inbox_holds_next (
+      thread_id TEXT PRIMARY KEY,
+      held_at INTEGER NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'ben-stopped'
+        CHECK (reason IN ('ben-stopped', 'crash-loop', 'stopped'))
+    )
+  `;
+  yield* sql`
+    INSERT INTO inbox_holds_next (thread_id, held_at, reason)
+    SELECT thread_id, held_at, reason FROM inbox_holds
+  `;
+  yield* sql`DROP TABLE inbox_holds`;
+  yield* sql`ALTER TABLE inbox_holds_next RENAME TO inbox_holds`;
+  // What the Thread is told with its next delivered prompt: who stopped it, and which of its
+  // Requests were cancelled. Cleared by the turn that delivery starts.
+  yield* sql`ALTER TABLE threads ADD COLUMN pending_note TEXT`;
+});
+
+/**
+ * Isolated Workspaces (#53): where a Workspace is in its lifecycle, each Repo's checkout in it
+ * (JSON), and why it failed or was kept. Null state on Threads from before: their Workspaces are
+ * shared, and ready.
+ */
+const workspaces = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    ALTER TABLE threads ADD COLUMN workspace_state TEXT
+      CHECK (workspace_state IN ('creating', 'ready', 'failed', 'removing', 'removed', 'kept'))
+  `;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_checkouts TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_reason TEXT`;
+});
+
+/**
  * Attach for Codex (#60, ADR-0012): a TUI that joins the running Headless process instead of
  * taking its session over. Its Attach holds no Lease, so the row itself keeps the app-server's
  * endpoint and the wrapper's TUI pid and token.
@@ -573,5 +615,7 @@ export const migrations = {
   "12_crash_recovery": crashRecovery,
   "13_roles": roles,
   "14_requests": requests,
-  "15_shared_attach": sharedAttach,
+  "15_cancel_stop": cancelStop,
+  "16_workspaces": workspaces,
+  "17_shared_attach": sharedAttach,
 };

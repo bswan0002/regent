@@ -370,6 +370,10 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         }
         case "item/completed": {
           const item = field(params, "item");
+          // regent's context goes back with the next prompt (the registry's `driver` method).
+          if (stringField(item, "type") === "contextCompaction") {
+            return yield* emit({ type: "context-compacted" });
+          }
           if (stringField(item, "type") === "agentMessage") {
             const text = stringField(item, "text");
             if (text === undefined || text.length === 0) return;

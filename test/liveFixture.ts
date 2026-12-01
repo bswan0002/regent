@@ -20,6 +20,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 import { expect } from "@effect/vitest";
 import { claudeTranscriptPath } from "../src/claude/ClaudeDriver.ts";
 import { BIN, runCli } from "./cliProcess.ts";
@@ -144,6 +145,8 @@ export interface LiveFixture {
     defaults: { readonly harness: "claude" | "pi"; readonly model: string },
     parent?: string,
   ) => string;
+  /** Adds TOML to a Project's file. */
+  readonly appendProject: (name: string, toml: string) => void;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
   readonly show: (ref: string) => Promise<any>;
@@ -161,6 +164,12 @@ export interface LiveFixture {
    * as the next turn. It checks regent's outcomes, not what the model writes.
    */
   readonly steerAndInterrupt: (ref: string, longTurn: (seconds: number) => string) => Promise<void>;
+  /**
+   * Steers a Headless turn as soon as `show` reports it open: Claude's hook can open it before
+   * the Supervisor has handled the Driver's turn start (#65). The steer must be read in that
+   * turn, not run again as a turn of its own.
+   */
+  readonly steerEarly: (ref: string, longTurn: (seconds: number) => string) => Promise<void>;
   /** Waits until the Thread's Attached TUI has its live Adapter. */
   readonly attached: (ref: string) => Promise<any>;
   readonly cleanup: () => Promise<void>;
@@ -264,16 +273,42 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       }
       return root;
     },
+    appendProject: (name, toml) =>
+      NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     regent,
     show,
     latestTurn,
     mark,
     turnOpened,
     turnEnded,
+    steerEarly: async (ref, longTurn) => {
+      const before = await mark(ref);
+      await regent("send", ref, longTurn(10));
+      // As fast as `show` answers, not at POLL's interval: the gap is short.
+      const opened = async () => {
+        const turn = await latestTurn(ref);
+        return turn !== undefined && turn.id !== before && turn.status === "open";
+      };
+      await expect.poll(opened, { ...POLL, interval: 20 }).toBe(true);
+      const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
+      expect(steer).toMatchObject({ outcome: "steer-requested" });
+      const message = async () =>
+        (await show(ref)).recentMessages.find(
+          (candidate: { id: string }) => candidate.id === steer.messageId,
+        );
+      const ended = await turnEnded(ref, before);
+      expect(ended, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
+      await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
+      // Read in that turn, the steer never runs again as a turn of its own. Claude would start
+      // such a turn at once, well within the wait.
+      await NodeTimersPromises.setTimeout(5_000);
+      const thread = await show(ref);
+      expect(thread.recentTurns[0].id, JSON.stringify(thread)).toBe(ended.id);
+      expect(thread.turnState).toBe("idle");
+    },
     steerAndInterrupt: async (ref, longTurn) => {
-      // Headless, the steer waits for the turn's tool to start: one sent just as the turn opens
-      // can go out as a queued prompt instead (#65). Attached, the TUI's own ledger has no
-      // such gap, and Peek has no tool activity to wait for.
+      // Headless, the steer waits for the turn's tool to start, so it lands mid-tool (`steerEarly`
+      // covers one sent as the turn opens). Attached, Peek has no tool activity to wait for.
       const headless = (await show(ref)).mode === "headless";
       const steered = await mark(ref);
       const tool1 = headless ? peekTool(ref) : undefined;

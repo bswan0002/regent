@@ -27,9 +27,14 @@ export interface Command<P = unknown> {
 export interface NewEvent {
   readonly type: string;
   readonly payload: unknown;
+  /**
+   * The Thread the event is about, when not the command's: a cascade decides for a whole
+   * subtree in one transaction (#50). The command must lock it (`lockThreads`).
+   */
+  readonly threadId?: string;
 }
 
-export interface StoredEvent extends NewEvent {
+export interface StoredEvent extends Omit<NewEvent, "threadId"> {
   readonly sequence: number;
   readonly commandId: string;
   readonly threadId: string | undefined;
@@ -46,6 +51,8 @@ export interface NewEffect {
    * Thread's effects that are due before it.
    */
   readonly delayMs?: number;
+  /** The Thread whose effect queue it joins, when not the command's (a cascade, #50). */
+  readonly threadId?: string;
 }
 
 export interface Decision {
@@ -57,6 +64,10 @@ export interface Decision {
    */
   readonly cancelUnsettledEffects?: {
     readonly effectTypes?: ReadonlyArray<string>;
+    /** The Threads whose effects to cancel, when not only the command's (a cascade, #50). */
+    readonly threadIds?: ReadonlyArray<string>;
+    /** Leave running effects alone: cancel only those not yet claimed. */
+    readonly pendingOnly?: boolean;
     /**
      * Types to leave running: effects that act for other Threads, such as delivering a Reply
      * the Thread already gave to its requester (#48).
@@ -84,7 +95,18 @@ export class CommandRejected extends Schema.TaggedError<CommandRejected>()("Comm
 
 export interface CommandHandler {
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
-  /** Reads read models and the clock only. No side effects: those go in `effects`. */
+  /**
+   * Other Threads the command decides for, such as a subtree a stop or archive cascades through
+   * (#50). The engine holds their locks too, taken in a fixed order, and asks again once it holds
+   * them: if the answer grew meanwhile, it lets go and takes the larger set.
+   */
+  readonly lockThreads?: (command: Command) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+  /**
+   * Reads read models, the clock, and config only. No side effects: those go in `effects`.
+   * One exception reads more: an isolated Delegate plans its Workspace with quick synchronous
+   * git reads (branch names, HEAD commits; `workspaces/providers.ts` `planWorkspace`), so the
+   * branch and base are fixed when the command commits and a re-run effect makes the same one.
+   */
   readonly decide: (
     command: Command,
     context: DecideContext,
@@ -126,7 +148,12 @@ export interface QueryHandler {
 
 export interface StreamHandler {
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
-  /** Runs until the client goes away. The socket bounds it and drops with a marker. */
+  /**
+   * True for a stream that bounds its own buffer and is pulled at its reader's pace (the
+   * `fleet` stream). The engine bounds every other stream, dropping with a marker.
+   */
+  readonly boundsItself: boolean;
+  /** Runs until the client goes away. */
   readonly run: (
     input: unknown,
   ) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>;
@@ -166,9 +193,15 @@ export const command = <A>(
     command: Command<A>,
     context: DecideContext,
   ) => Effect.Effect<Decision, CommandRejected | SqlError>,
+  options: {
+    readonly lockThreads?: (command: Command<A>) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+  } = {},
 ): CommandHandler => ({
   decodePayload: Schema.decodeUnknownEffect(payload),
   decide: decide as CommandHandler["decide"],
+  ...(options.lockThreads === undefined
+    ? {}
+    : { lockThreads: options.lockThreads as NonNullable<CommandHandler["lockThreads"]> }),
 });
 
 export const effect = <A>(
@@ -194,8 +227,10 @@ export const query = <A>(
 export const stream = <A>(
   input: Schema.Codec<A, any, never, never>,
   run: (input: A) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>,
+  options: { readonly boundsItself?: boolean } = {},
 ): StreamHandler => ({
   decodeInput: Schema.decodeUnknownEffect(input),
+  boundsItself: options.boundsItself ?? false,
   run: run as StreamHandler["run"],
 });
 

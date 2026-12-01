@@ -60,14 +60,18 @@ Moving a **Thread** from **Attached** back to **Headless**, triggered by the TUI
 _Avoid_: Close, release
 
 **Continuation**:
-The **Message** the **Daemon** sends a **Thread** whose turn was cut off (by **Attach**, **Detach**, or a crash) so it picks the turn back up, saying where it stopped and which **Request** it was serving.
+The **Message** the **Daemon** sends a **Thread** whose turn was cut off (by **Attach**, **Detach**, or a crash) so it picks the turn back up, saying where it stopped and which **Request** it was serving. **Detach** also sends one to an idle Thread that still serves a **Request** after Ben's own turn, so it finishes the Request.
 _Avoid_: Proceed, resume message, nudge
 
 **Automatic Continuation**:
-A **Continuation** regent sends on its own after a crash, a lost **Headless** process, or a planned restart. Those after a lost process count against the **crash-loop cap**; those after `regent daemon stop` are free.
+A **Continuation** regent sends on its own after a crash, a lost **Headless** process, a planned restart, or a **Detach** that left a **Request** unfinished. Those after a lost process or such a Detach count against the **crash-loop cap**; those after `regent daemon stop` are free. The Detach one never spends the **Wake budget**.
+
+**Context reminder**:
+What regent puts back into a **Thread**'s context after its **Harness** compacts or clears it, or when a lost session is re-seeded: the **Role**'s instructions, the Delegate guidance, the **Request** it serves, and its open outgoing Requests. Each Harness's registry entry says how it gets in.
+_Avoid_: Re-injection block, context dump
 
 **Crash-loop cap**:
-The limit of 3 **automatic Continuations** after lost processes within 5 minutes per **Thread**. Past it, the Thread stops, its Inbox waits until Ben next speaks to it, and an **Attention item** says why. Separate from the **Wake budget**.
+The limit of 3 **automatic Continuations** after lost processes or unfinished-**Request** **Detaches** within 5 minutes per **Thread**. Past it, the Thread stops, its Inbox waits until Ben next speaks to it, and an **Attention item** says why. Separate from the **Wake budget**.
 _Avoid_: Retry limit
 
 **Transcript tip**:

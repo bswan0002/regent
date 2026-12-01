@@ -1,6 +1,6 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`,
- * `budget`, `roles`, `delegate`, `requests`, and `answer`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `set`, `send`,
+ * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -51,6 +51,12 @@ import { type AttachResult, THREAD_ATTACH } from "../attach/AttachModule.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
+import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/awaitWorkspace.ts";
+import {
+  WORKSPACE_FIND,
+  WORKSPACE_REMOVE,
+  type WorkspaceStatus,
+} from "../workspaces/workspaces.ts";
 import {
   type AnswerResult,
   QUESTION_ANSWER,
@@ -58,6 +64,8 @@ import {
   REQUEST_LIST,
   type RequestListResult,
   type RequestView,
+  type StopResult,
+  THREAD_STOP,
 } from "../requests/RequestsModule.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
@@ -475,6 +483,50 @@ const archiveCommand = Command.make("archive", {
   ),
 );
 
+const stopCommand = Command.make("stop", {
+  thread: threadArgument,
+  reason: Flag.String("reason").pipe(
+    Flag.withDescription("Why. The stopped Threads and their requesters are told."),
+    Flag.optional,
+  ),
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.",
+  ),
+  Command.withHandler((flags) =>
+    // From an agent's shell, as that agent: it may stop only Threads below it.
+    Effect.flatMap(sender, (identity) =>
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const target = yield* resolveThread(daemon, flags.thread, flags.project);
+          const result = (yield* daemon.dispatch(
+            THREAD_STOP,
+            {
+              ...Option.match(flags.reason, {
+                onNone: () => ({}),
+                onSome: (reason) => ({ reason }),
+              }),
+              ...(identity.kind === "agent" ? { from: identity.from } : {}),
+            },
+            target.id,
+          )) as StopResult;
+          if (flags.json) return yield* printJson(result);
+          for (const thread of result.stopped) {
+            yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
+          }
+          yield* Console.log(
+            result.cancelled.length === 0
+              ? "No Requests were cancelled."
+              : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
 const setCommand = Command.make("set", {
   thread: threadArgument,
   model: Flag.String("model").pipe(Flag.withDescription("The new model."), Flag.optional),
@@ -828,7 +880,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   isolation: Flag.Literals("isolation", Isolation.literals).pipe(
     Flag.withDescription(
-      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own (not built yet). Defaults to the Role's.",
+      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's.",
     ),
     Flag.optional,
   ),
@@ -877,7 +929,7 @@ const delegateCommand = Command.make("delegate", {
             ...optional("permissionMode", flags.permissionMode),
             ...optional("born", flags.born),
           };
-          const result = (yield* daemon.dispatch(
+          const started = (yield* daemon.dispatch(
             THREAD_DELEGATE,
             {
               ...scopeOf(flags.project),
@@ -890,12 +942,14 @@ const delegateCommand = Command.make("delegate", {
             },
             parentId,
           )) as DelegateResult;
+          // An isolated Workspace is made after the Delegate commits: wait for it.
+          const result = yield* finishDelegate(daemon.subscribe, started);
           if (flags.json) return yield* printJson(result);
           const child = result.thread;
           yield* Console.log(
             [
               `Delegated Request ${result.requestId} to ${qualified(child)} (${child.id}), from Role ${child.role}: ${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : ` (stepped down from ${child.steppedDownFrom})`}.`,
-              `Workspace: ${result.workspace.path} (${result.workspace.isolation}).`,
+              `Workspace: ${result.workspace.path} (${result.workspace.isolation}${result.workspace.branch === null ? "" : `, branch ${result.workspace.branch}`}).${result.workspace.note === undefined ? "" : ` ${result.workspace.note}`}`,
               parentId === undefined
                 ? "Its Reply comes to your Inbox (`regent inbox`). `regent requests` lists open Requests."
                 : "Its Reply goes to its Parent. `regent requests` lists open Requests.",
@@ -994,12 +1048,61 @@ const answerCommand = Command.make("answer", {
   ),
 );
 
+const workspaceRmCommand = Command.make("rm", {
+  thread: threadArgument,
+  project: projectFlag,
+  force: Flag.Boolean("force").pipe(
+    Flag.withDescription(
+      "Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost.",
+    ),
+    Flag.withDefault(false),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.andThen(
+      refuseUnless(benOnly(process.env, "remove a Workspace")),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const found = (yield* daemon.query(WORKSPACE_FIND, {
+            ref: flags.thread,
+            ...Option.match(flags.project, {
+              onNone: () => ({}),
+              onSome: (project) => ({ project }),
+            }),
+          })) as WorkspaceStatus & { readonly thread: string };
+          yield* daemon.dispatch(WORKSPACE_REMOVE, { force: flags.force }, found.threadId);
+          const status = yield* settledWorkspace(daemon.subscribe, found.threadId);
+          if (flags.json) yield* printJson({ ...status, thread: found.thread });
+          if (status.state === "kept") {
+            return yield* new WorkspaceKept({
+              reason: `${found.thread}'s Workspace was kept. ${status.reason ?? ""}\nPass --force to discard it.`,
+            });
+          }
+          if (!flags.json) {
+            yield* Console.log(`Removed ${found.thread}'s Workspace ${status.path}.`);
+          }
+        }),
+      ),
+    ),
+  ),
+);
+
+const workspaceCommand = Command.make("workspace").pipe(
+  Command.withDescription("Manage isolated Workspaces."),
+  Command.withSubcommands([workspaceRmCommand]),
+);
+
 export const threadCommands = [
   newCommand,
   listCommand,
   showCommand,
   renameCommand,
   archiveCommand,
+  stopCommand,
   attachCommand,
   setCommand,
   sendCommand,
@@ -1008,5 +1111,6 @@ export const threadCommands = [
   rolesCommand,
   delegateCommand,
   requestsCommand,
+  workspaceCommand,
   answerCommand,
 ] as const;

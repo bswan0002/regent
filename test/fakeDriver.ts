@@ -73,6 +73,8 @@ export interface FakeProcess {
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
   readonly changeSession: (sessionRef: string) => Effect.Effect<void>;
+  /** The Harness compacted its context, as the Codex Driver reports it. */
+  readonly compact: Effect.Effect<void>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
   readonly dialog: (method: string, title: string, detail?: string) => Effect.Effect<void>;
   /** Holds a tool call for Ben, as the Claude Driver's `canUseTool` does. */
@@ -108,6 +110,11 @@ export interface FakeDriverOptions {
    * `releaseSteer`: the echo wins the race with the steer's own reply.
    */
   readonly echoSteersEarly?: boolean;
+  /**
+   * With `turnLedger: "hooks"`: a prompt does not emit `turn-started`, so the test emits it with
+   * `startTurn` later, as a Driver event the Supervisor has not handled yet when the hook arrives.
+   */
+  readonly lateTurnStarts?: boolean;
   /** As pi's Driver: no live settings, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
   /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
@@ -262,6 +269,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             }),
           activity: (activity) => emit({ type: "activity", activity }),
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
+          compact: emit({ type: "context-compacted" }),
           dialog: (method, title, detail) =>
             emit({
               type: "dialog-cancelled",
@@ -307,7 +315,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   const ref = `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
                   // As the Claude Driver does: a prompt starts the Harness working.
-                  if (options.turnLedger === "hooks") yield* fake.startTurn;
+                  if (options.turnLedger === "hooks" && options.lateTurnStarts !== true) {
+                    yield* fake.startTurn;
+                  }
                   return { disposition: "started" as const, ref };
                 }),
           steer: (text: string) =>

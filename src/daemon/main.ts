@@ -18,6 +18,7 @@ import { makeAttachModule } from "../attach/AttachModule.ts";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { makeAttentionModule } from "../attention/AttentionModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
+import { makeWorkspacesModule } from "../workspaces/WorkspacesModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
@@ -45,6 +46,7 @@ const productionModules = [
     adapters,
   }),
   makeRequestsModule({ configDir: defaultConfigDir(), harnesses }),
+  makeWorkspacesModule({ configDir: defaultConfigDir() }),
 ];
 
 const armGraceExit = () => {

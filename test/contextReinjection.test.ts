@@ -1,0 +1,331 @@
+/**
+ * Context after compaction and `/clear`, and the Continuation on Detach (#52), driven over the
+ * Daemon socket as the Adapters drive it: Claude through the plugin's real hook script, pi
+ * through regent's real extension in a fake pi, and Codex through its Driver's compaction
+ * report. Delegate guidance in the Adapters' tools and instructions is checked at the tool list.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as AgentLink from "../src/adapters/AgentLink.ts";
+import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
+import { PI_HARNESS } from "../src/pi/harness.ts";
+import { COMPACT_TASK_CHARS } from "../src/requests/reminder.ts";
+import { setupAttach } from "./attachFixture.ts";
+import { type DelegateFixture, hooksOf, setupDelegate } from "./delegateFixture.ts";
+import type { FakeProcess } from "./fakeDriver.ts";
+import { eventually, waitFor } from "./probe.ts";
+
+const REVIEWER_ROLE = [
+  'description = "Reviews diffs."',
+  'harness = "claude"',
+  'model = "claude-haiku-5-5"',
+  'born = "headless"',
+  'instructions = "Review strictly. Cite file and line."',
+].join("\n");
+
+/** Plays one pi turn on a prompt it was handed: start, then end with `text`. */
+const piTurn = (
+  process: FakeProcess,
+  text: string,
+  outcome: "completed" | "interrupted" | "failed" = "completed",
+) =>
+  Effect.gen(function* () {
+    yield* process.startTurn;
+    yield* process.endTurn(outcome, text);
+    yield* process.handled;
+  });
+
+/** A pi Parent that delegates `task` to a Claude reviewer Child, whose first turn has started. */
+const claudeChild = (fixture: DelegateFixture, task: string) =>
+  Effect.gen(function* () {
+    const lead = yield* fixture.regent.create("lead");
+    const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+    yield* piTurn(leadProcess, "Ready.");
+    const result = yield* fixture.regent.delegate({ task, role: "reviewer" }, lead.id);
+    const process = yield* fixture.processOf(fixture.claude, result.thread.id);
+    yield* waitFor(() => process.prompts.length === 1);
+    const hooks = hooksOf(process);
+    yield* hooks.prompt("p1", process.prompts[0]!);
+    return { lead, leadProcess, result, process, hooks };
+  });
+
+describe("a Claude Thread after compaction", () => {
+  it.effect(
+    "gets its Role, the Delegate guidance, its Request, and its open Requests back from the hook",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
+        const long = `Review the diff.\n${"x".repeat(COMPACT_TASK_CHARS)}TAIL-OF-TASK`;
+        const { result, process, hooks } = yield* claudeChild(fixture, long);
+        // The Child delegates on its own: an open outgoing Request.
+        const link = yield* fixture.linkOf(process);
+        const sub = yield* link.delegate({
+          task: "Check the tests.\nAll of them.",
+          name: "tester",
+        });
+        expect(sub.isError).toBe(false);
+
+        const reminder = yield* hooks.sessionStart("compact");
+        expect(reminder).toBeDefined();
+        expect(reminder).toContain("[regent: Your context was compacted.");
+        expect(reminder).toContain(
+          '<regent-role name="reviewer">\nReview strictly. Cite file and line.\n</regent-role>',
+        );
+        expect(reminder).toContain("(Agent in the foreground)");
+        expect(reminder).toContain(
+          `You are serving Request ${result.requestId} from Thread "lead".`,
+        );
+        // After compaction the task is cut to its first ~2 KB, with a pointer to the rest.
+        expect(reminder).toContain("Review the diff.");
+        expect(reminder).not.toContain("TAIL-OF-TASK");
+        expect(reminder).toContain(`(the rest is in regent_request ${result.requestId})`);
+        expect(reminder).toMatch(/- \S+ \(delegate\) to Thread "tester": Check the tests\./);
+        // The Request stays open across it.
+        expect((yield* fixture.regent.request(result.requestId)).state).toBe("open");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("prints nothing for a Thread with nothing to keep", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const thread = yield* fixture.regent.create("solo", {
+        harness: "claude",
+        model: "claude-haiku-5-5",
+      });
+      const process = yield* fixture.wake(fixture.claude, thread.id);
+      expect(yield* hooksOf(process).sessionStart("compact")).toBeUndefined();
+      // A session's first start is no compaction.
+      expect(yield* hooksOf(process).sessionStart("startup")).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+  it.effect("keeps its Request open through a /compact turn, which says nothing", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
+      const { result, process, hooks } = yield* claudeChild(fixture, "Review the diff.");
+      yield* hooks.stop("p1", "Halfway.");
+      yield* process.result({ outcome: "interrupted", promptRefs: [process.promptRefs[0]!] });
+      yield* process.handled;
+
+      yield* fixture.regent.send(result.thread.id, "/compact");
+      yield* waitFor(() => process.prompts.length === 2);
+      yield* process.startTurn;
+      yield* hooks.prompt("p2", "/compact");
+      expect(yield* hooks.sessionStart("compact")).toContain(result.requestId);
+      yield* hooks.stop("p2", "");
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[1]!] });
+      yield* process.handled;
+      expect((yield* fixture.regent.request(result.requestId)).state).toBe("open");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a Claude Thread after /clear", () => {
+  it.effect("gets the whole task again, still serving its Request, which stays open", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
+      const long = `Review the diff.\n${"x".repeat(COMPACT_TASK_CHARS)}TAIL-OF-TASK`;
+      const { result, process, hooks } = yield* claudeChild(fixture, long);
+      yield* hooks.stop("p1", "Halfway.");
+      yield* process.result({
+        outcome: "interrupted",
+        promptRefs: [process.promptRefs[0]!],
+      });
+      yield* process.handled;
+
+      yield* hooks.fire("SessionEnd", { reason: "clear" });
+      const reminder = yield* hooks.sessionStart("clear", "session-after-clear");
+      expect(reminder).toContain("[regent: Your session was cleared.");
+      expect(reminder).toContain(
+        `You are still serving Request ${result.requestId} from Thread "lead".`,
+      );
+      expect(reminder).toContain("TAIL-OF-TASK");
+      expect(reminder).toContain("Review strictly.");
+      const child = yield* fixture.regent.show(result.thread.id);
+      expect(child.session.current).toBe("session-after-clear");
+      expect((yield* fixture.regent.request(result.requestId)).state).toBe("open");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a pi Thread", () => {
+  /** A pi Child of an idle pi Parent, Attached so its extension runs in a fake pi. */
+  const attachedChild = Effect.gen(function* () {
+    const fixture = yield* setupAttach();
+    const { thread: lead } = yield* fixture.idleThread;
+    const result = yield* fixture.regent.delegate(
+      { task: "Investigate the flaky test.\nReport the cause." },
+      lead.id,
+    );
+    yield* waitFor(() => fixture.fake.processes.some((p) => p.spec.threadId === result.thread.id));
+    const child = fixture.fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
+    yield* waitFor(() => child.prompts.length === 1);
+    yield* piTurn(child, "Halfway.", "interrupted");
+    const attached = yield* fixture.attachRunning(result.thread.id);
+    return { fixture, result, ...attached };
+  });
+
+  it.effect("gets the reminder for its next turn after compaction", () =>
+    Effect.gen(function* () {
+      const { result, pi } = yield* attachedChild;
+      const before = pi.sent.length;
+      yield* pi.emit("session_compact", { reason: "threshold", willRetry: false });
+      expect(pi.sent.length).toBe(before + 1);
+      const sent = pi.sent.at(-1)!;
+      expect(sent.deliverAs).toBe("nextTurn");
+      expect(sent.content).toContain("[regent: Your context was compacted.");
+      expect(sent.content).toContain(`You are serving Request ${result.requestId}`);
+      expect(sent.content).toContain("Use regent_delegate for subagents.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gets the whole task again in a new session, and its Request stays open", () =>
+    Effect.gen(function* () {
+      const { fixture, result, wrapper, tui } = yield* attachedChild;
+      const previous = tui.args[1]!;
+      const next = `${previous}.new`;
+      const pi = fixture.loadExtension(wrapper.env, next);
+      yield* pi.emit("session_start", { reason: "new", previousSessionFile: previous });
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]!.deliverAs).toBe("nextTurn");
+      expect(pi.sent[0]!.content).toContain("[regent: Your session was cleared.");
+      expect(pi.sent[0]!.content).toContain(`You are still serving Request ${result.requestId}`);
+      expect(pi.sent[0]!.content).toContain("Investigate the flaky test.\nReport the cause.");
+      const request = yield* fixture.regent.query("request.get", { requestId: result.requestId });
+      expect(request.state).toBe("open");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a Codex Thread", () => {
+  it.effect("opens its next prompt with the reminder after its Driver reports compaction", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const lead = yield* fixture.regent.create("lead");
+      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      yield* piTurn(leadProcess, "Ready.");
+      const result = yield* fixture.regent.delegate(
+        {
+          task: "Port the parser.",
+          overrides: { harness: "codex", model: "gpt-6-luna@low", born: "headless" },
+        },
+        lead.id,
+      );
+      const child = yield* fixture.processOf(fixture.codex, result.thread.id);
+      yield* waitFor(() => child.prompts.length === 1);
+      yield* child.startTurn;
+      yield* child.compact;
+      yield* child.handled;
+      yield* child.endTurn("interrupted", "Cut.");
+      yield* child.handled;
+
+      yield* fixture.regent.send(result.thread.id, "How far along are you?");
+      yield* waitFor(() => child.prompts.length === 2);
+      expect(child.prompts[1]).toMatch(/^<regent-context>\n\[regent: Your context was compacted\./);
+      expect(child.prompts[1]).toContain(`You are serving Request ${result.requestId}`);
+      expect(child.prompts[1]).toContain("How far along are you?");
+      // Only the next prompt carries it.
+      yield* piTurn(child, "Half done.");
+      yield* fixture.regent.send(result.thread.id, "And now?");
+      yield* waitFor(() => child.prompts.length === 3);
+      expect(child.prompts[2]).not.toContain("<regent-context>");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a re-seeded lost session", () => {
+  it.effect("opens with the reminder, the whole task included, after the Thread's record", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const lead = yield* fixture.regent.create("lead");
+      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      yield* piTurn(leadProcess, "Ready.");
+      const result = yield* fixture.regent.delegate({ task: "Rename the module." }, lead.id);
+      const first = yield* fixture.processOf(fixture.pi, result.thread.id);
+      yield* waitFor(() => first.prompts.length === 1);
+      yield* piTurn(first, "Halfway.", "interrupted");
+      yield* first.exit(0);
+      yield* eventually(fixture.regent.show(result.thread.id), (detail) => detail.lease === null);
+      fixture.pi.loseSession(first.sessionRef);
+
+      yield* fixture.regent.send(result.thread.id, "Carry on.");
+      yield* waitFor(
+        () => fixture.pi.processes.filter((p) => p.spec.threadId === result.thread.id).length === 2,
+      );
+      const second = fixture.pi.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
+      yield* waitFor(() => second.prompts.length === 1);
+      const prompt = second.prompts[0]!;
+      expect(prompt).toContain("could not be resumed");
+      expect(prompt).toContain(`You are still serving Request ${result.requestId}`);
+      expect(prompt.indexOf("</regent-record>")).toBeLessThan(prompt.indexOf("<regent-context>"));
+      expect(prompt.indexOf("<regent-context>")).toBeLessThan(prompt.indexOf("Carry on."));
+      expect((yield* fixture.regent.request(result.requestId)).state).toBe("open");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Detach of a Thread that still serves a Request", () => {
+  it.effect("after Ben's turn sends exactly one Continuation, whose turn then Replies", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { fake, regent } = fixture;
+      const { thread: lead, process: leadProcess } = yield* fixture.idleThread;
+      const result = yield* regent.delegate({ task: "Investigate." }, lead.id);
+      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === result.thread.id));
+      const first = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
+      yield* waitFor(() => first.prompts.length === 1);
+      yield* piTurn(first, "Halfway.", "interrupted");
+      const { pi, wrapper } = yield* fixture.attachRunning(result.thread.id);
+
+      yield* pi.benTypes;
+      yield* pi.settles();
+      yield* eventually(regent.show(result.thread.id), (d) => d.turnState === "idle");
+      yield* wrapper.exited();
+
+      yield* waitFor(
+        () => fake.processes.filter((p) => p.spec.threadId === result.thread.id).length === 2,
+      );
+      const resumed = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
+      yield* waitFor(() => resumed.prompts.length === 1);
+      expect(resumed.prompts[0]).toBe(
+        `[regent: You are still serving Request ${result.requestId} from "${(yield* regent.show(lead.id)).name}"; finish it and end your turn. Ben's turns in his TUI were not your Reply.]`,
+      );
+      yield* piTurn(resumed, "The cause is a race.");
+      expect(resumed.prompts).toHaveLength(1);
+      const request = yield* regent.query("request.get", { requestId: result.requestId });
+      expect(request).toMatchObject({ state: "replied", outcome: "The cause is a race." });
+      yield* waitFor(() => leadProcess.prompts.length >= 2);
+      expect(leadProcess.prompts.at(-1)).toContain("The cause is a race.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends none when the last turn was not Ben's", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { fake, regent } = fixture;
+      const { thread: lead } = yield* fixture.idleThread;
+      const result = yield* regent.delegate({ task: "Investigate." }, lead.id);
+      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === result.thread.id));
+      const first = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
+      yield* waitFor(() => first.prompts.length === 1);
+      yield* piTurn(first, "Halfway.", "interrupted");
+      const { wrapper } = yield* fixture.attachRunning(result.thread.id);
+      const detached = (yield* wrapper.exited()) as any;
+      expect(detached.result.outcome).toBe("idle");
+      expect(fake.processes.filter((p) => p.spec.threadId === result.thread.id)).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Delegate guidance", () => {
+  it("is in regent_delegate's description and the Adapter instructions, by Harness", () => {
+    const claude = AgentLink.agentTools(CLAUDE_HARNESS.subagentTool);
+    const pi = AgentLink.agentTools(PI_HARNESS.subagentTool);
+    const delegate = (tools: typeof claude) =>
+      tools.find((tool) => tool.name === "regent_delegate")!.description;
+    expect(delegate(claude)).toContain("Use your Harness's own subagent (Agent in the foreground)");
+    expect(delegate(claude)).toContain("Never start a background Agent; delegate instead.");
+    expect(AgentLink.agentInstructions("Agent")).toContain("Never start a background Agent");
+    expect(delegate(pi)).toContain("Use regent_delegate for subagents.");
+    expect(AgentLink.agentInstructions(undefined)).toContain("Use regent_delegate for subagents.");
+  });
+});

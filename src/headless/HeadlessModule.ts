@@ -162,6 +162,7 @@ import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
 import * as Decisions from "./decisions.ts";
 import * as Requests from "../requests/requests.ts";
+import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import {
   CONTINUATION_COUNTED,
   DELIVERY_CANCELLED,
@@ -268,6 +269,11 @@ const SESSION_HELD = "session.held";
 const SESSION_RELEASED = "session.released";
 /** The lost session is superseded; the next start opens a new one, seeded. */
 const SESSION_REPLACED = "session.replaced";
+/**
+ * The Harness compacted its context, and its Driver puts regent's back (the registry's `driver`
+ * method, Codex): the next prompt opens with the context reminder.
+ */
+const CONTEXT_OWED = "context.owed";
 
 export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
 export type DeliveryMode = typeof DeliveryMode.Type;
@@ -578,7 +584,8 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
   sql: SqlClient.SqlClient,
   readModel: ReadModel.ReadModel,
   threadId: string,
-  commandId: string,
+  /** Unique within the command, which may archive a whole subtree (#50). */
+  effectKey: string,
 ) {
   const failedMessages: Array<FailedMessage> = (yield* readModel.inbox(threadId)).map(
     (message) => ({ messageId: message.message_id, sender: message.sender, body: message.body }),
@@ -600,10 +607,113 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
   // Its Approvals go with it, before the stop withdraws their calls.
   events.push(...(yield* cancelApprovals(sql, threadId, "The Thread was archived.")));
   const effects: ReadonlyArray<NewEffect> = [
-    { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
+    { id: `effect:stop:${effectKey}`, type: HEADLESS_STOP_EFFECT, payload: {} },
   ];
   return { events, effects, failedMessages } satisfies ArchiveContribution;
 });
+
+/** A note for whatever next Wakes the Thread: its next delivered prompt opens with it (#50). */
+const THREAD_NOTED = "thread.noted";
+
+/**
+ * Headless's part of stopping a Thread (#50), for the stop cascade to commit in its own
+ * transaction. The Thread stays live and becomes idle:
+ * - its Inbox is held until Ben next speaks to it, so the stopped turn's end delivers nothing;
+ * - the queued Messages of the Requests it no longer serves (`withdrawn`) leave its Inbox;
+ * - each delivery not yet claimed is cancelled with its effect (the caller cancels the Thread's
+ *   pending delivery effects), and its other Messages go back to the Inbox;
+ * - its pending Approvals are cancelled, before the interrupt withdraws their calls;
+ * - a running turn, or a delivery already under way, is interrupted (the existing interrupt path,
+ *   which kills a Harness that never acknowledges);
+ * - `note`, if any, waits for its next delivered prompt. Nothing Wakes it to deliver the note.
+ * A delivery already claimed is left to finish, as an interrupt-mode send leaves it: cancelling it
+ * could requeue Messages the Harness already took. Its turn is then the one interrupted. The worker
+ * claims without the Thread's lock, so a delivery may be claimed between this read and the
+ * commit: its cancellation is checked again in the transaction (`unclaimedOnly`), and the
+ * interrupt goes out whenever any delivery is unfinished, so a late claim is still stopped.
+ */
+export const stopContribution = Effect.fn("HeadlessModule.stopContribution")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  input: {
+    /** Unique within the command, which may stop a whole subtree. */
+    readonly effectKey: string;
+    readonly withdrawn: ReadonlyArray<string>;
+    /** The Requests the stop cancelled: their Messages in a cancelled delivery leave too. */
+    readonly cancelledRequests: ReadonlyArray<string>;
+    readonly withdrawReason: string;
+    readonly note: string | undefined;
+  },
+) {
+  const readModel = ReadModel.make(sql);
+  const events: Array<NewEvent> = [];
+  const held = yield* sql`SELECT 1 FROM inbox_holds WHERE thread_id = ${threadId}`;
+  if (held.length === 0) {
+    events.push({
+      type: INBOX_HELD,
+      payload: { reason: "stopped" satisfies Decisions.InboxHoldReason },
+    });
+  }
+  const withdrawn = new Set(input.withdrawn);
+  const cancelledRequests = new Set(input.cancelledRequests);
+  const unclaimed = yield* sql<{ readonly delivery_id: string }>`
+    SELECT d.delivery_id FROM deliveries d
+    JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
+    WHERE d.thread_id = ${threadId} AND d.status = 'scheduled' AND e.status = 'pending'
+    ORDER BY d.rowid
+  `;
+  for (const { delivery_id } of unclaimed) {
+    const carried = yield* sql<{
+      readonly message_id: string;
+      readonly request_id: string | null;
+      readonly request_part: string | null;
+    }>`
+      SELECT message_id, request_id, request_part FROM messages
+      WHERE delivery_id = ${delivery_id} AND status = 'delivering'
+    `;
+    for (const row of carried) {
+      if (row.request_part === "request" && cancelledRequests.has(row.request_id ?? "")) {
+        withdrawn.add(row.message_id);
+      }
+    }
+    const requeue = carried.map((row) => row.message_id).filter((id) => !withdrawn.has(id));
+    events.push({
+      type: DELIVERY_CANCELLED,
+      payload: { deliveryId: delivery_id, requeue, unclaimedOnly: true },
+    });
+    if (requeue.length > 0) {
+      events.push({ type: MESSAGE_OUTCOME, payload: { messageIds: requeue, outcome: "queued" } });
+    }
+  }
+  if (withdrawn.size > 0) {
+    events.push({
+      type: MESSAGE_FAILED,
+      payload: { messageIds: [...withdrawn], reason: input.withdrawReason },
+    });
+  }
+  events.push(...(yield* cancelApprovals(sql, threadId, "The Thread was stopped.")));
+  if (input.note !== undefined) events.push({ type: THREAD_NOTED, payload: { note: input.note } });
+  const running =
+    (yield* readModel.openTurn(threadId)) !== undefined ||
+    (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
+  const effects: Array<NewEffect> = running
+    ? [
+        {
+          id: `effect:interrupt:${input.effectKey}`,
+          type: HEADLESS_INTERRUPT_EFFECT,
+          // No Message waits on this interrupt, so its settling records nothing.
+          payload: { messageId: `stop:${input.effectKey}` },
+        },
+      ]
+    : [];
+  return { events, effects };
+});
+
+/** The effects a stop cancels on each stopped Thread, if not yet claimed (#50). */
+export const STOP_CANCELS_EFFECTS: ReadonlyArray<string> = [
+  Decisions.HEADLESS_DELIVER_EFFECT,
+  Decisions.HEADLESS_STEER_EFFECT,
+];
 
 const ApplySettingsPayload = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
@@ -895,7 +1005,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return queued(
         hold === "crash-loop"
           ? "the Thread kept losing its process, so regent stopped it, and Messages wait until Ben next speaks to it"
-          : "Ben stopped the Thread's last turn, so Messages wait until he next speaks to it",
+          : hold === "stopped"
+            ? "the Thread was stopped, so Messages wait until Ben next speaks to it"
+            : "Ben stopped the Thread's last turn, so Messages wait until he next speaks to it",
       );
     }
     const attached = yield* decisions.attachment(threadId);
@@ -1071,11 +1183,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     ]
       .sort((a, b) => a.at - b.at)
       .slice(-SEED_ENTRIES);
+    // The Request it serves, Role instructions included, survives the lost session too (#44).
+    const reminder = yield* contextReminder(sql, options.harnesses, {
+      threadId: thread.thread_id,
+      kind: "reseed",
+    });
     return [
       `[regent] Your previous session (${lost.sessionRef}) could not be resumed: ${lost.detail}. This is a new session for the same Thread, ${describe(thread)}. Below is regent's record of the Thread so far, oldest first: the Messages you received and the final reply of each of your turns${entries.length === SEED_ENTRIES ? `, the last ${SEED_ENTRIES} of them` : ""}. Your tool results and working notes are not in it. Pick up from where it ends.`,
       "<regent-record>",
       entries.length === 0 ? "(nothing recorded yet)" : entries.map((e) => e.text).join("\n\n"),
       "</regent-record>",
+      ...(reminder === undefined ? [] : ["", reminder]),
     ].join("\n");
   });
 
@@ -1113,6 +1231,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       const why = report.holderAlive
         ? "a process holding its Lease may still be running"
         : `its session file changed ${seconds} second${seconds === 1 ? "" : "s"} ago`;
+      // regent cannot re-seed it on its own, so the Requests it serves end now (#44, story 35):
+      // Ben's word replaces the session later, but the requester should not wait for that.
+      const failed = yield* Requests.failServedRequests(
+        sql,
+        commandId,
+        now,
+        threadId,
+        `${describe(thread)} lost its session (${lost.detail}), and regent cannot give it a new one by itself because ${why}, so it is on hold until Ben replaces the session.`,
+      );
       return combine(
         {
           events: [
@@ -1120,6 +1247,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             ...outcomeChange(waiting, "held"),
           ],
         },
+        failed,
         yield* openAttention(sql, commandId, now, {
           kind: "session-held",
           threadId,
@@ -1198,6 +1326,31 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
+   * What a `SessionStart` hook prints for Claude Code after compaction or `/clear`: the context
+   * reminder as `additionalContext` (#44, "Context after compaction and `/clear`"). The hook
+   * script prints the result's `hookOutput`, and a replayed hook gets the same one.
+   */
+  const sessionStartOutput = Effect.fn("HeadlessModule.sessionStartOutput")(function* (
+    thread: ThreadRow,
+    kind: HarnessReminderKind,
+  ) {
+    // Only a Harness whose registry entry puts the context back through a hook.
+    if (options.harnesses.get(thread.harness)?.contextReinjection !== "hook") return {};
+    const reminder = yield* contextReminder(sql, options.harnesses, {
+      threadId: thread.thread_id,
+      kind,
+    });
+    if (reminder === undefined) return {};
+    return {
+      result: {
+        hookOutput: {
+          hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: reminder },
+        },
+      },
+    };
+  });
+
+  /**
    * Records a Claude hook event in the Turn ledger. Only the Lease holder's launch may: its
    * token must match the Lease, and its session must be the Thread's. Anything else (a stale
    * launch, a nested `claude` that inherited the env, a duplicate) is refused or does nothing.
@@ -1242,6 +1395,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             },
             { type: SESSION_STARTED_EVENT, payload: { sessionId, source } },
           ],
+          ...(yield* sessionStartOutput(thread, "clear")),
         };
       }
       if (sessionId !== thread.session_ref) {
@@ -1266,9 +1420,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             events: [
               {
                 type: SESSION_STARTED_EVENT,
-                payload: { sessionId, source: hookString(input, "source") ?? null },
+                payload: { sessionId, source: source ?? null },
               },
             ],
+            // `/compact` keeps the session, so its SessionStart lands here.
+            ...(source === "compact" ? yield* sessionStartOutput(thread, "compact") : {}),
           };
         case "UserPromptSubmit": {
           if (promptId === undefined) return {};
@@ -1810,11 +1966,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         if (delivery === undefined || delivery.status !== "scheduled") return;
         const messages = yield* deliveringOf(payload.deliveryId);
         if (messages.length === 0) return;
-        // A replacement session's first prompt opens with its seed (#14).
+        // A replacement session's first prompt opens with its seed (#14), and the first prompt
+        // after a Driver-reported compaction with the context reminder (`CONTEXT_OWED`).
         const thread = yield* threadById(threadId);
         const seed = thread?.session_seed ?? null;
+        // A stopped Thread hears why with whatever next Wakes it (#50).
+        const note = thread?.pending_note ?? null;
         const messagesPrompt = yield* promptFor(threadId, messages);
-        const seeded = seed === null ? messagesPrompt : `${seed}\n\n${messagesPrompt}`;
+        const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
+        const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
         // The Thread's first Message opens with its Role's instructions (#44, story 87).
         const role = thread?.role ?? null;
         const instructions = thread?.role_instructions ?? null;
@@ -2154,6 +2314,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             };
           }),
       ),
+      [Supervisor.HEADLESS_CONTEXT_COMPACTED]: command(Schema.Struct({}), ({ threadId }) =>
+        Effect.gen(function* () {
+          const thread = threadId === undefined ? undefined : yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          if (options.harnesses.get(thread.harness)?.contextReinjection !== "driver") return {};
+          const reminder = yield* contextReminder(sql, options.harnesses, {
+            threadId: thread.thread_id,
+            kind: "compact",
+          });
+          if (reminder === undefined) return {};
+          return { events: [{ type: CONTEXT_OWED, payload: { text: reminder } }] };
+        }),
+      ),
       [Supervisor.HEADLESS_DIALOG_CANCELLED]: command(
         DialogCancelledPayload,
         ({ commandId, threadId, payload }, { now }) =>
@@ -2453,6 +2626,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             const detached = yield* detach(
               decisions,
               commandId,
+              now,
               attached,
               attached.status === "running"
                 ? "the TUI exited while the Daemon was down"
@@ -2514,6 +2688,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     projectors: {
       ...WakeBudget.projectors(sql),
       ...approvalProjectors(sql),
+      [THREAD_NOTED]: (event) => {
+        const p = event.payload as { note: string };
+        return sql`
+          UPDATE threads
+          SET pending_note = CASE WHEN pending_note IS NULL THEN ${p.note}
+            ELSE pending_note || char(10) || char(10) || ${p.note} END
+          WHERE thread_id = ${event.threadId!}
+        `.pipe(Effect.asVoid);
+      },
       [INBOX_HELD]: (event) => {
         const p = event.payload as { reason?: Decisions.InboxHoldReason };
         return sql`
@@ -2619,7 +2802,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }
       }),
       [DELIVERY_CANCELLED]: Effect.fn("HeadlessModule.projectDeliveryCancelled")(function* (event) {
-        const p = event.payload as { deliveryId: string; requeue: Array<string> };
+        const p = event.payload as {
+          deliveryId: string;
+          requeue: Array<string>;
+          /** A stop's (#50): only if its effect is still unclaimed, checked in the transaction. */
+          unclaimedOnly?: boolean;
+        };
+        if (p.unclaimedOnly === true) {
+          const pending = yield* sql`
+            SELECT 1 FROM effect_outbox
+            WHERE effect_id = ${`effect:${p.deliveryId}`} AND status = 'pending'
+          `;
+          if (pending.length === 0) return;
+        }
         yield* sql`
               UPDATE deliveries SET status = 'cancelled', updated_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId}
@@ -2725,6 +2920,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               WHERE thread_id = ${event.threadId!}
             `;
       }),
+      // The next prompt opens with it, as with a replacement session's seed, and the turn it
+      // starts clears it. A second compaction before then replaces the first's reminder; a
+      // replacement session's seed, which carries its own, stays.
+      [CONTEXT_OWED]: (event) =>
+        sql`
+          UPDATE threads SET session_seed = ${(event.payload as { text: string }).text}
+          WHERE thread_id = ${event.threadId!}
+            AND (session_seed IS NULL OR session_seed LIKE '<regent-context>%')
+        `.pipe(Effect.asVoid),
       [SESSION_UNBORN]: (event) =>
         sql`
           UPDATE threads SET session_ref = NULL, session_left_at = NULL
@@ -2752,10 +2956,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               )
             `;
         if (p.deliveryId === null) return;
-        // The delivery that started this turn carried a replacement session's seed, if any.
+        // The delivery that started this turn carried a replacement session's seed and the
+        // Thread's note, if any.
         yield* sql`
-              UPDATE threads SET session_seed = NULL
-              WHERE thread_id = ${event.threadId!} AND session_seed IS NOT NULL
+              UPDATE threads SET session_seed = NULL, pending_note = NULL
+              WHERE thread_id = ${event.threadId!}
+                AND (session_seed IS NOT NULL OR pending_note IS NOT NULL)
             `;
         yield* sql`
               UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}

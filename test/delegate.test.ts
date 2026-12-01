@@ -447,13 +447,15 @@ describe("Delegate refusals", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an isolated Workspace, which is not built yet, and creates no Thread", () =>
+  it.effect("refuses an isolated Workspace outside a git repo, and creates no Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);
       const refused = yield* parent.link.delegate({ task: "Go.", isolation: "isolated" });
       expect(refused.isError).toBe(true);
-      expect(refused.text).toContain("Isolated Workspaces are not built yet");
+      expect(refused.text).toContain(
+        "is not a git repository, so it cannot get an isolated Workspace",
+      );
       expect((yield* fixture.regent.list()).map((thread: any) => thread.name)).toEqual(["lead"]);
     }).pipe(Effect.scoped),
   );

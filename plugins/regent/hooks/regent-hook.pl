@@ -3,11 +3,12 @@
 #
 # Usage: perl regent-hook.pl EVENT < hook-input.json
 #
-# Inert unless regent launched this session: without REGENT_THREAD it exits at once. It never
-# writes to stdout, because Claude Code reads some hooks' stdout (UserPromptSubmit adds it to
-# the prompt, and PermissionRequest takes it as an answer, which withdraws the request regent
-# would show Ben as an Approval), and it always exits 0, so a Daemon that is down never blocks a
-# turn.
+# Inert unless regent launched this session: without REGENT_THREAD it exits at once. It writes
+# to stdout only what the Daemon returns as `hookOutput`, which only SessionStart gets (the
+# context reminder after compaction or /clear, as `additionalContext`), because Claude Code reads
+# some hooks' stdout (UserPromptSubmit adds it to the prompt, and PermissionRequest takes it as
+# an answer, which withdraws the request regent would show Ben as an Approval). It always exits
+# 0, so a Daemon that is down never blocks a turn.
 #
 # It speaks the Daemon socket protocol (src/protocol.ts): a hello frame, then one
 # `claude-hook` call, then it waits briefly for the result so that hook events reach the
@@ -17,6 +18,7 @@ use strict;
 use warnings;
 use IO::Socket::UNIX;
 use IO::Select;
+use JSON::PP;
 
 # Must equal PROTOCOL_VERSION in src/protocol.ts (a test checks it).
 my $PROTOCOL = 3;
@@ -56,4 +58,13 @@ while (($buffer =~ tr/\n//) < 2) {
   $buffer .= $chunk;
 }
 close $client;
+
+# The result frame is the second line: print its hookOutput, if it has one.
+if ($event eq 'SessionStart') {
+  my @lines = split /\n/, $buffer;
+  my $frame = eval { JSON::PP->new->decode($lines[1] // '') };
+  my $output = ref $frame eq 'HASH' && ref $frame->{result} eq 'HASH'
+    && ref $frame->{result}{result} eq 'HASH' ? $frame->{result}{result}{hookOutput} : undef;
+  print JSON::PP->new->canonical->encode($output) if ref $output eq 'HASH';
+}
 exit 0;

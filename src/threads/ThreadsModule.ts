@@ -10,16 +10,22 @@
  * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). It refuses
  * an Attached Thread, or one being Attached (#9). It fails the open Requests the Thread was to
  * answer (#48) and cancels the Questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
- * sparing the effects that deliver those endings.
- * Cascading to Children adds a call here; the result already lists every Thread archived.
+ * sparing the effects that deliver those endings, and asks for each archived Thread's own
+ * isolated Workspace's cleanup (#53, `workspaces.ts` `archiveCleanup`).
+ * It cascades to the Thread's live Children, depth first, in the same transaction (#50): each goes
+ * through the one-Thread path, `archiveOne`, and the result lists every Thread archived, each
+ * Child before its Parent. t3code archives one thread per command and stops a parent's delegates
+ * with `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`); regent archives the subtree
+ * in one transaction, so a restart never leaves a live Child under an archived Parent.
  *
  * `thread.delegate` (#48) is t3code's `delegate_task` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts`,
  * `OrchestratorMcpService.ts`) as one engine command: resolve the Role, check the Permission cap
  * and the delegation limits, create the Child with Parent and Creator set, and open its Request,
  * whose delivery is an effect. It shares `thread.create`'s Role resolution and naming
- * (`planThread`). Deviations: a Child shares its Parent's Workspace only, until isolated
- * Workspaces land; and Ben's `--parent` makes the Parent the requester and Ben the Creator, so
- * the Reply goes to the Parent while Ben's Delegate stays uncapped.
+ * (`planThread`). An isolated Child's Workspace is planned here (branch, base, path) and made by
+ * an effect after commit, which sends the Request once it is ready (#53, `workspaces.ts`).
+ * Deviation: Ben's `--parent` makes the Parent the requester and Ben the Creator, so the Reply
+ * goes to the Parent while Ben's Delegate stays uncapped.
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -40,12 +46,21 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
-import { resolveAttention } from "../attention/attention.ts";
+import { listItems, resolveAttention } from "../attention/attention.ts";
 import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { type HarnessRegistry, makeHarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
+import {
+  command,
+  CommandRejected,
+  DaemonEngine,
+  type ModuleFactory,
+  query,
+  stream,
+} from "../engine/Module.ts";
+import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import {
   archiveContribution,
   type FailedMessage,
@@ -63,7 +78,18 @@ import {
 } from "../roles/Roles.ts";
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { Checkout, decodeCheckouts, planWorkspace } from "../workspaces/providers.ts";
+import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
+import {
+  archiveCleanup,
+  startEffect,
+  WORKSPACE_CREATE_EFFECT,
+  WORKSPACE_START_EFFECT,
+  type WorkspaceState,
+} from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
+import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { liveDescendants } from "./tree.ts";
 import {
   Born,
   didYouMean,
@@ -77,6 +103,10 @@ export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
 export const THREAD_ARCHIVE = "thread.archive";
 export const THREAD_LIST = "thread.list";
+/** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
+export const FLEET = "fleet";
+/** Marks of committed events a `fleet` reader may fall behind by before a re-snapshot. */
+const FLEET_BUFFER = 1_000;
 export const THREAD_SHOW = "thread.show";
 export const THREAD_RESOLVE = "thread.resolve";
 /** `regent set`: change a Thread's model or Permission mode. */
@@ -154,11 +184,17 @@ const ListInput = Schema.Struct({
 
 const RefInput = Schema.Struct({ ...Where, ref: Schema.String });
 
+const FleetInput = Schema.Struct({
+  /** Include archived Threads. */
+  archived: Schema.optionalKey(Schema.Boolean),
+});
+
 type Where = { readonly cwd?: string; readonly project?: string };
 
 const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
-const THREAD_ARCHIVED = "thread.archived";
+/** @public The Workspaces module archives a Child whose Workspace could not be made. */
+export const THREAD_ARCHIVED = "thread.archived";
 const THREAD_SETTINGS_CHANGED = "thread.settings-changed";
 
 const CreatedEvent = Schema.Struct({
@@ -181,6 +217,9 @@ const CreatedEvent = Schema.Struct({
   parent: Schema.optionalKey(Schema.String),
   workspaceProvider: Schema.optionalKey(Schema.String),
   workspaceBranch: Schema.optionalKey(Schema.String),
+  // Absent on Threads created before isolated Workspaces (#53).
+  workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
+  workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
 });
 const RenamedEvent = Schema.Struct({ name: Schema.String });
 const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
@@ -210,6 +249,10 @@ export interface ThreadView {
     readonly path: string;
     readonly provider: string;
     readonly branch: string | null;
+    /** Where an isolated Workspace is in its life; `ready` for a shared one. */
+    readonly state: WorkspaceState;
+    /** Why it failed or was kept. */
+    readonly reason: string | null;
   };
   /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
   readonly mode: "headless" | "attached";
@@ -223,12 +266,24 @@ export interface ThreadView {
   readonly inboxCount: number;
   /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
   readonly heldCount: number;
+  /** The Request it serves, from the turn that delivered it until it ends (#44). */
+  readonly servedRequest: ServedRequest | null;
+  /** Its open Attention items. */
+  readonly attentionCount: number;
   /** Unsolicited Messages that may still Wake the Thread before Ben next speaks to it. */
   readonly wakeBudgetLeft: number;
   /** The configured Wake budget. */
   readonly wakeBudget: number;
   readonly createdAt: string;
   readonly archivedAt: string | null;
+}
+
+export interface ServedRequest {
+  readonly id: string;
+  /** `ben`, or the requesting Thread's name (`project/name` in another Project). */
+  readonly requester: string;
+  readonly firstLine: string;
+  readonly openedAt: string;
 }
 
 export interface TurnView {
@@ -335,13 +390,26 @@ export interface RoleListResult extends RoleList {
   readonly projectProblem?: string;
 }
 
+/** The Workspace a Delegate's Child works in. */
+export interface DelegateWorkspace {
+  /** For an isolated Workspace still `creating`, the planned or suggested path. */
+  readonly path: string;
+  readonly isolation: "shared" | "isolated";
+  readonly provider: string;
+  readonly branch: string | null;
+  /** `creating` until the provider has made it: clients wait on `workspace.settled`. */
+  readonly state: WorkspaceState;
+  /** For an isolated Workspace: what it starts from, and that uncommitted edits stay out. */
+  readonly note?: string;
+}
+
 /** What `thread.delegate` returns at once (#44, story 2). */
 export interface DelegateResult {
   readonly status: "started";
   /** The Child. */
   readonly thread: CreateResult;
   readonly requestId: string;
-  readonly workspace: { readonly path: string; readonly isolation: "shared" | "isolated" };
+  readonly workspace: DelegateWorkspace;
   readonly next: string;
 }
 
@@ -367,6 +435,9 @@ interface ThreadRow {
   readonly creator: string | null;
   readonly workspace_provider: string | null;
   readonly workspace_branch: string | null;
+  readonly workspace_state: WorkspaceState | null;
+  readonly workspace_checkouts: string | null;
+  readonly workspace_reason: string | null;
   readonly session_ref: string | null;
   /** Absent on a row built before insertion. */
   readonly session_held?: string | null;
@@ -385,6 +456,8 @@ interface Runtime {
   readonly blockedOnApproval: boolean;
   readonly inboxCount: number;
   readonly heldCount: number;
+  readonly servedRequest: ServedRequest | null;
+  readonly attentionCount: number;
   readonly wakeBudgetLeft: number;
 }
 
@@ -395,6 +468,8 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   blockedOnApproval: false,
   inboxCount: 0,
   heldCount: 0,
+  servedRequest: null,
+  attentionCount: 0,
   wakeBudgetLeft: settings.wakeBudget,
 });
 
@@ -418,12 +493,16 @@ const toView = (
     path: row.cwd,
     provider: row.workspace_provider ?? "shared",
     branch: row.workspace_branch,
+    state: row.workspace_state ?? "ready",
+    reason: row.workspace_reason,
   },
   mode: runtime.mode,
   turnState: runtime.turnState,
   blockedOnApproval: runtime.blockedOnApproval,
   inboxCount: runtime.inboxCount,
   heldCount: runtime.heldCount,
+  servedRequest: runtime.servedRequest,
+  attentionCount: runtime.attentionCount,
   wakeBudgetLeft: runtime.wakeBudgetLeft,
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
@@ -451,6 +530,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   "ThreadsModule.makeThreadsModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const engine = yield* DaemonEngine;
   const harnesses = options.harnesses ?? makeHarnessRegistry();
 
   const loadConfig = Effect.sync(() => Config.load(options.configDir));
@@ -467,18 +547,52 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const readModel = ReadModel.make(sql);
 
+  /** The open Request whose Message the Thread has received or is receiving (#44, "serving"). */
+  const servedRequestOf = Effect.fn("ThreadsModule.servedRequestOf")(function* (threadId: string) {
+    const served = (yield* sql<
+      Requests.RequestRow & { readonly project: string | null; readonly name: string | null }
+    >`
+      SELECT r.*, t.project, t.name FROM requests r
+      JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
+      LEFT JOIN threads t ON t.thread_id = r.requester
+      WHERE r.responder = ${threadId} AND r.state = 'open'
+        AND m.status IN ('delivered', 'delivering')
+      ORDER BY r.rowid LIMIT 1
+    `)[0];
+    if (served === undefined) return null;
+    const responder = yield* threadById(threadId);
+    const requester =
+      served.name === null
+        ? served.requester
+        : served.project === responder?.project
+          ? served.name
+          : `${served.project}/${served.name}`;
+    return {
+      id: served.request_id,
+      requester,
+      firstLine: Requests.firstLine(served.task),
+      openedAt: iso(served.created_at)!,
+    } satisfies ServedRequest;
+  });
+
   const runtimeOf = Effect.fn("ThreadsModule.runtimeOf")(function* (
     threadId: string,
     settings: Config.DaemonSettings,
   ) {
     const inbox = yield* readModel.inbox(threadId);
     const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`;
+    const attention = yield* sql<{ readonly count: number }>`
+      SELECT count(*) AS count FROM attention_items
+      WHERE thread_id = ${threadId} AND resolved_at IS NULL
+    `;
     return {
       mode: attached.length > 0 ? ("attached" as const) : ("headless" as const),
       turnState: yield* readModel.turnState(threadId),
       blockedOnApproval: (yield* pendingApprovals(sql, threadId)).length > 0,
       inboxCount: inbox.length,
       heldCount: inbox.filter((message) => message.status === "held").length,
+      servedRequest: yield* servedRequestOf(threadId),
+      attentionCount: attention[0]?.count ?? 0,
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
     } satisfies Runtime;
   });
@@ -569,6 +683,31 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         failure: message.failure,
       })),
     } satisfies ThreadDetail;
+  });
+
+  /**
+   * The fleet: Threads in Project order, then by creation, and every open Attention item. `regent
+   * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
+   * Archived Threads are left out unless asked for, except one with an open Attention item, such
+   * as a kept Workspace (#53): what waits on Ben stays in sight.
+   */
+  const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
+    settings: Config.DaemonSettings,
+    filter: { readonly project?: string | undefined; readonly archived: boolean },
+  ) {
+    const rows = yield* sql<ThreadRow>`
+      SELECT * FROM threads
+      WHERE (${filter.project ?? null} IS NULL OR project = ${filter.project ?? null})
+        AND (${filter.archived ? 1 : 0} = 1 OR archived_at IS NULL OR EXISTS (
+          SELECT 1 FROM attention_items a
+          WHERE a.thread_id = threads.thread_id AND a.resolved_at IS NULL
+        ))
+      ORDER BY project, created_at, rowid
+    `;
+    return {
+      threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
+      attention: yield* listItems(sql),
+    } satisfies Fleet<ThreadView>;
   });
 
   const threadById = (threadId: string) =>
@@ -806,6 +945,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       creator: caller?.thread_id ?? "ben",
       ...(parent === undefined ? {} : { parent: parent.thread_id }),
       workspaceProvider: "shared",
+      // A shared Child's own Delegates start from its Parent's checkouts.
+      ...(parent?.workspace_checkouts == null
+        ? {}
+        : { workspaceCheckouts: decodeCheckouts(parent.workspace_checkouts) }),
     };
     const row: ThreadRow = {
       session_ref: null,
@@ -822,16 +965,175 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       creator: created.creator,
       workspace_provider: "shared",
       workspace_branch: null,
+      workspace_state: null,
+      workspace_checkouts: parent?.workspace_checkouts ?? null,
+      workspace_reason: null,
       created_at: input.now,
       archived_at: null,
     };
     return {
       created,
+      row,
       isolation: role.isolation,
       result: {
         ...toView(row, input.settings),
         ...(role.steppedDownFrom === undefined ? {} : { steppedDownFrom: role.steppedDownFrom }),
       } satisfies CreateResult,
+    };
+  });
+
+  /**
+   * Archives one Thread, for `thread.archive` to commit with the rest of its cascade (#50): its
+   * Headless part, the Requests it leaves open, and the Attention items it caused. `root` is the
+   * Thread Ben archived; `handled` collects the Requests this cascade already ended, which a
+   * later Thread's reads cannot see yet. Each event and effect names its Thread.
+   */
+  const archiveOne = Effect.fn("ThreadsModule.archiveOne")(function* (
+    commandId: string,
+    now: number,
+    thread: ThreadRow,
+    root: ThreadRow,
+    handled: Set<string>,
+  ) {
+    const id = thread.thread_id;
+    const key = id === root.thread_id ? commandId : `${commandId}:${id}`;
+    const headless = yield* archiveContribution(sql, readModel, id, key);
+    // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
+    // A requester archived in this same cascade takes nothing.
+    const ended = yield* Requests.endRequestsOnArchive(
+      sql,
+      commandId,
+      now,
+      id,
+      id === root.thread_id
+        ? `${thread.project}/${thread.name} was archived before it replied.`
+        : `${thread.project}/${thread.name} was archived with ${root.project}/${root.name}, above it, before it replied.`,
+      handled,
+    );
+    for (const requestId of ended.handled) handled.add(requestId);
+    // Its causes went with it. Messages it sent Ben stay until he reads them.
+    const resolved = yield* resolveAttention(
+      sql,
+      {
+        threadId: id,
+        kinds: [
+          "adapter-mismatch",
+          "headless-failure",
+          "effect-failed",
+          "dialog-cancelled",
+          "session-held",
+          "lost-session",
+          "approval-expired",
+        ],
+      },
+      "The Thread was archived.",
+    );
+    const stamp = <A extends { readonly threadId?: string }>(item: A): A =>
+      item.threadId === undefined ? { ...item, threadId: id } : item;
+    // Its own isolated Workspace is removed if nothing would be lost, else kept (#53).
+    const workspace = archiveCleanup(key, thread);
+    return {
+      events: [
+        { type: THREAD_ARCHIVED, payload: {} },
+        ...headless.events,
+        ...resolved,
+        ...ended.events,
+        ...workspace.events,
+      ].map(stamp),
+      effects: [...headless.effects, ...ended.effects, ...workspace.effects].map(stamp),
+      failedMessages: headless.failedMessages,
+    };
+  });
+
+  type Planned = Effect.Success<ReturnType<typeof planThread>>;
+
+  /**
+   * An isolated Workspace for a planned Child (#44, "Workspace providers"): the Project's
+   * provider, a free branch, and each Repo's start commit, read now; the Workspace itself is made
+   * by an effect (`workspaces.ts`). A `shared` provider leaves the Child in the shared Workspace.
+   */
+  const planIsolated = Effect.fn("ThreadsModule.planIsolated")(function* (input: {
+    readonly project: Config.Project;
+    readonly caller: ThreadRow | undefined;
+    readonly planned: Planned;
+  }) {
+    const { project, caller, planned } = input;
+    const resolved = resolveWorkspaceSettings(project);
+    if ("problem" in resolved) {
+      return yield* reject(
+        `Cannot create an isolated Workspace. Invalid config. ${resolved.problem}`,
+      );
+    }
+    const settings = resolved.settings;
+    if (settings.provider === "shared") {
+      return {
+        created: planned.created,
+        result: planned.result,
+        effect: undefined,
+        workspace: {
+          path: planned.created.cwd,
+          isolation: "shared",
+          provider: "shared",
+          branch: null,
+          state: "ready",
+          note: `Project ${project.name} uses workspace_provider = "shared", so the Child shares this Workspace.`,
+        } satisfies DelegateWorkspace,
+      };
+    }
+    // The Creator's checkout of each Repo: its HEAD is the base. Ben's is the Project's own.
+    const creatorCheckouts =
+      caller?.workspace_checkouts == null ? [] : decodeCheckouts(caller.workspace_checkouts);
+    const claimed = yield* sql<{ readonly workspace_branch: string }>`
+      SELECT workspace_branch FROM threads
+      WHERE workspace_branch IS NOT NULL
+        AND (archived_at IS NULL OR workspace_state IN ('creating', 'ready', 'removing', 'kept'))
+    `;
+    const outcome = planWorkspace({
+      project,
+      settings,
+      thread: planned.created.name,
+      creatorCheckouts: project.repos.map(
+        (repo) => creatorCheckouts.find((checkout) => checkout.repo === repo)?.path ?? repo,
+      ),
+      claimedBranches: claimed.map((row) => row.workspace_branch),
+    });
+    if ("problem" in outcome) {
+      return yield* reject(`Cannot create an isolated Workspace. ${outcome.problem}`);
+    }
+    const { plan } = outcome;
+    const created = {
+      ...planned.created,
+      cwd: plan.suggestedPath,
+      workspaceProvider: plan.provider,
+      workspaceBranch: plan.branch,
+      workspaceState: "creating" as const,
+    };
+    const from =
+      settings.base === undefined
+        ? `${caller === undefined ? "the Project's" : "your Workspace's"} HEAD commit (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`
+        : `${settings.base} (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`;
+    return {
+      created,
+      result: {
+        ...planned.result,
+        cwd: plan.suggestedPath,
+        workspace: {
+          path: plan.suggestedPath,
+          provider: plan.provider,
+          branch: plan.branch,
+          state: "creating",
+          reason: null,
+        },
+      } satisfies CreateResult,
+      effect: startEffect(planned.created.threadId, plan),
+      workspace: {
+        path: plan.suggestedPath,
+        isolation: "isolated",
+        provider: plan.provider,
+        branch: plan.branch,
+        state: "creating",
+        note: `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`,
+      } satisfies DelegateWorkspace,
     };
   });
 
@@ -908,11 +1210,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             overridesBy: caller === undefined ? "ben" : "agent",
             parent,
           });
-          if (planned.isolation === "isolated") {
-            return yield* reject(
-              "Isolated Workspaces are not built yet, so a Child can only share its Parent's Workspace. Pass isolation shared, or start from a Role whose isolation is shared.",
-            );
-          }
           if (harnesses.get(planned.created.harness) === undefined) {
             return yield* reject(`No Harness named ${planned.created.harness}.`);
           }
@@ -933,22 +1230,40 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               );
             }
           }
+          const isolated =
+            planned.isolation === "isolated"
+              ? yield* planIsolated({ project, caller, planned })
+              : undefined;
+          const created = isolated?.created ?? planned.created;
           const requestId = `request-${SecureRandom.uuidV4Unsafe()}`;
-          const opened = Requests.openRequest({
-            requestId,
-            kind: "delegate",
-            // The requester is always the Parent in this step: Ben without one.
-            requester: parent?.thread_id ?? "ben",
-            responder: planned.created.threadId,
-            task,
-          });
-          const workspace = { path: planned.created.cwd, isolation: "shared" as const };
+          const opened = Requests.openRequest(
+            {
+              requestId,
+              kind: "delegate",
+              // The requester is always the Parent in this step: Ben without one.
+              requester: parent?.thread_id ?? "ben",
+              responder: created.threadId,
+              task,
+            },
+            // An isolated Child gets its Request once its Workspace is ready.
+            { deferSend: isolated?.effect !== undefined },
+          );
+          const workspace: DelegateWorkspace = isolated?.workspace ?? {
+            path: created.cwd,
+            isolation: "shared",
+            provider: "shared",
+            branch: null,
+            state: "ready",
+          };
           return {
-            events: [{ type: THREAD_CREATED, payload: planned.created }, ...opened.events],
-            effects: opened.effects,
+            events: [{ type: THREAD_CREATED, payload: created }, ...opened.events],
+            effects: [
+              ...(isolated?.effect === undefined ? [] : [isolated.effect]),
+              ...opened.effects,
+            ],
             result: {
               status: "started",
-              thread: planned.result,
+              thread: isolated?.result ?? planned.result,
               requestId,
               workspace,
               next: DELEGATE_NEXT,
@@ -1040,67 +1355,80 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_ARCHIVE]: command(ArchivePayload, ({ commandId, threadId }, { now }) =>
-        Effect.gen(function* () {
-          const { settings } = yield* loadValidConfig;
-          if (threadId === undefined) return yield* reject("Archive needs a Thread.");
-          const row = yield* threadById(threadId);
-          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (row.archived_at !== null) {
-            return yield* reject(
-              `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
-            );
-          }
-          if ((yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`).length > 0) {
-            return yield* reject(
-              `Thread ${row.project}/${row.name} is Attached. Close its TUI, then archive it.`,
-            );
-          }
-          const headless = yield* archiveContribution(sql, readModel, threadId, commandId);
-          // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
-          const failed = yield* Requests.endRequestsOnArchive(
-            sql,
-            commandId,
-            now,
-            threadId,
-            `${row.project}/${row.name} was archived before it replied.`,
-          );
-          // Its causes went with it. Messages it sent Ben stay until he reads them.
-          const resolved = yield* resolveAttention(
-            sql,
-            {
-              threadId,
-              kinds: [
-                "adapter-mismatch",
-                "headless-failure",
-                "effect-failed",
-                "dialog-cancelled",
-                "session-held",
-                "lost-session",
-                "approval-expired",
-              ],
-            },
-            "The Thread was archived.",
-          );
-          return {
-            events: [
-              { type: THREAD_ARCHIVED, payload: {} },
-              ...headless.events,
-              ...resolved,
-              ...failed.events,
-            ],
-            effects: [...headless.effects, ...failed.effects],
-            // Its Replies and failures still reach their requesters.
-            cancelUnsettledEffects: {
-              reason: "Thread archived.",
-              spareEffectTypes: [Requests.REQUEST_SEND_EFFECT],
-            },
-            result: {
-              archived: [toView({ ...row, archived_at: now }, settings)],
-              failedMessages: headless.failedMessages,
-            } satisfies ArchiveResult,
-          };
-        }),
+      // Archive cascades (#44, story 61; #50): each live Child is archived, and so stopped,
+      // before its Parent, all in this one transaction, under every archived Thread's lock.
+      [THREAD_ARCHIVE]: command(
+        ArchivePayload,
+        ({ commandId, threadId }, { now }) =>
+          Effect.gen(function* () {
+            const { settings } = yield* loadValidConfig;
+            if (threadId === undefined) return yield* reject("Archive needs a Thread.");
+            const row = yield* threadById(threadId);
+            if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            if (row.archived_at !== null) {
+              return yield* reject(
+                `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
+              );
+            }
+            const below = yield* liveDescendants(sql, threadId);
+            const order: Array<ThreadRow> = [];
+            for (const child of below) {
+              const childRow = yield* threadById(child.thread_id);
+              if (childRow !== undefined) order.push(childRow);
+            }
+            order.push(row);
+            const ids = order.map((thread) => thread.thread_id);
+            const attached = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM attachments WHERE ${sql.in("thread_id", ids)}
+            `;
+            if (attached.length > 0) {
+              const names = order
+                .filter((thread) => attached.some((a) => a.thread_id === thread.thread_id))
+                .map((thread) => `${thread.project}/${thread.name}`);
+              return yield* reject(
+                attached.some((a) => a.thread_id === threadId)
+                  ? `Thread ${row.project}/${row.name} is Attached. Close its TUI, then archive it.`
+                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} Attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.`,
+              );
+            }
+            const events: Array<NewEvent> = [];
+            const effects: Array<NewEffect> = [];
+            const failedMessages: Array<FailedMessage> = [];
+            const handled = new Set<string>();
+            for (const thread of order) {
+              const one = yield* archiveOne(commandId, now, thread, row, handled);
+              events.push(...one.events);
+              effects.push(...one.effects);
+              failedMessages.push(...one.failedMessages);
+            }
+            return {
+              events,
+              effects,
+              // Its Replies and failures still reach their requesters.
+              cancelUnsettledEffects: {
+                reason: "Thread archived.",
+                threadIds: ids,
+                // A Workspace being made finishes, so its cleanup sees all of it (#53).
+                spareEffectTypes: [
+                  Requests.REQUEST_SEND_EFFECT,
+                  WORKSPACE_START_EFFECT,
+                  WORKSPACE_CREATE_EFFECT,
+                ],
+              },
+              result: {
+                archived: order.map((thread) => toView({ ...thread, archived_at: now }, settings)),
+                failedMessages,
+              } satisfies ArchiveResult,
+            };
+          }),
+        {
+          lockThreads: ({ threadId }) =>
+            threadId === undefined
+              ? Effect.succeed([])
+              : liveDescendants(sql, threadId).pipe(
+                  Effect.map((rows) => [threadId, ...rows.map((thread) => thread.thread_id)]),
+                ),
+        },
       ),
     },
     projectors: {
@@ -1110,7 +1438,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at, born,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
-                workspace_branch
+                workspace_branch, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
@@ -1118,7 +1446,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator ?? null},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},
-                ${created.workspaceBranch ?? null}
+                ${created.workspaceBranch ?? null}, ${created.workspaceState ?? null},
+                ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}
               )
             `.pipe(
           Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
@@ -1173,18 +1502,34 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = input.all === true ? undefined : yield* currentProjectName(config, input);
-          const rows = yield* sql<ThreadRow>`
-              SELECT * FROM threads
-              WHERE (${project ?? null} IS NULL OR project = ${project ?? null})
-                AND (${input.archived === true ? 1 : 0} = 1 OR archived_at IS NULL)
-              ORDER BY project, created_at, rowid
-            `;
+          const fleet = yield* fleetOf(settings, { project, archived: input.archived === true });
           return {
             project: project ?? null,
-            threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
+            threads: fleet.threads,
             problems: config.projectProblems.map(Config.formatProblem),
           } satisfies ListResult;
         }),
+      ),
+    },
+    streams: {
+      [FLEET]: stream(
+        FleetInput,
+        (input) =>
+          Effect.gen(function* () {
+            let { settings } = yield* loadValidConfig;
+            // A config that turns invalid mid-stream keeps the last valid settings.
+            const read = loadConfig.pipe(
+              Effect.flatMap((config) => {
+                if (!("problem" in config.settings)) settings = config.settings;
+                return fleetOf(settings, { archived: input.archived === true });
+              }),
+              NodeSqliteClient.readOnly,
+              Effect.orDie,
+            );
+            const committed = yield* engine.subscribe;
+            return yield* fleetStream(committed, read, FLEET_BUFFER);
+          }),
+        { boundsItself: true },
       ),
     },
   };

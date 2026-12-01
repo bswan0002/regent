@@ -18,7 +18,7 @@ import {
   type PiTool,
 } from "../src/adapters/pi/extension.ts";
 import { LaunchFile, makeAttachModule, type WrapperLaunch } from "../src/attach/AttachModule.ts";
-import type { LayoutExecutor, LayoutRequest } from "../src/attach/Layout.ts";
+import type { LayoutExecutor, LayoutRequest, SplitRequest } from "../src/attach/Layout.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
 import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
@@ -27,6 +27,7 @@ import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
+import { makeWorkspacesModule } from "../src/workspaces/WorkspacesModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
@@ -43,14 +44,17 @@ export interface FakeLayout {
   readonly layout: LayoutExecutor;
   readonly opens: Array<{ readonly request: LayoutRequest; readonly script: string | undefined }>;
   readonly focuses: Array<string>;
+  readonly splits: Array<SplitRequest>;
   /** Runs at each open, before it returns, to look at the world as the Layout sees it. */
   onOpen: (() => void) | undefined;
 }
 
-const makeFakeLayout = (): FakeLayout => {
+/** A Layout executor that records its calls: the fake Rex executor. */
+export const makeFakeLayout = (): FakeLayout => {
   const fake: FakeLayout = {
     opens: [],
     focuses: [],
+    splits: [],
     onOpen: undefined,
     layout: {
       open: (request, script) =>
@@ -61,6 +65,10 @@ const makeFakeLayout = (): FakeLayout => {
       focus: (block) =>
         Effect.sync(() => {
           fake.focuses.push(block);
+        }),
+      split: (request) =>
+        Effect.sync(() => {
+          fake.splits.push(request);
         }),
     },
   };
@@ -233,6 +241,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           configDir,
           harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
         }),
+        makeWorkspacesModule({ configDir }),
       ],
     });
     const client = yield* connect(daemon.socketPath);
@@ -276,6 +285,9 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         client.call({ type: "query", name, input }).pipe(Effect.map((reply) => reply as any)),
       peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
       archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
+      /** Ben's `regent stop` (#50). */
+      stop: (threadId: string, payload: Record<string, unknown> = {}) =>
+        dispatch("thread.stop", payload, threadId),
       show,
       /** Open Attention items. */
       attention: client

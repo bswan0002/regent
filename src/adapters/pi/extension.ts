@@ -11,6 +11,10 @@
  * and each turn's end at `agent_settled`, with who stopped an aborted one. Headless pi Threads
  * get their Messages from the Driver's RPC prompt, and the Driver keeps their ledger.
  *
+ * In both modes it puts regent's context back (#44, "Context after compaction and `/clear`";
+ * the registry's `adapter` method): after a compaction, and after `/new`, it sends the context
+ * reminder the Daemon composes as a message for the next turn.
+ *
  * A TUI that is closed mid-turn (its Rex block closing sends SIGHUP) aborts the turn on the
  * way out. That abort is not Ben's Esc, so the extension reports no end for it: the turn stays
  * open, and the wrapper's exit report Detaches the Thread as died mid-turn (#1, "Detach").
@@ -30,6 +34,7 @@
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import type { HarnessReminderKind } from "../../requests/reminder.ts";
 import * as Fiber from "effect/Fiber";
 import type { AdapterEvent } from "../../headless/HeadlessModule.ts";
 import type { AdapterFrame } from "../AdapterHub.ts";
@@ -39,6 +44,7 @@ import { PI_HARNESS } from "../../pi/harness.ts";
 export type PiEventName =
   | "session_start"
   | "session_shutdown"
+  | "session_compact"
   | "input"
   | "before_agent_start"
   | "agent_start"
@@ -61,7 +67,10 @@ export interface PiExtensionApi {
       readonly display: boolean;
       readonly details: Record<string, unknown>;
     },
-    options: { readonly triggerTurn: boolean; readonly deliverAs: "steer" | "followUp" },
+    options: {
+      readonly triggerTurn: boolean;
+      readonly deliverAs: "steer" | "followUp" | "nextTurn";
+    },
   ) => void;
 }
 
@@ -108,6 +117,8 @@ export interface PiExtensionEnv {
 
 /** The custom message type regent's deliveries carry. */
 export const DELIVERY_MESSAGE_TYPE = "regent";
+/** The custom message type of the context reminder, which is no delivery. */
+export const CONTEXT_MESSAGE_TYPE = "regent-context";
 
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
@@ -173,6 +184,19 @@ export const makeExtension =
       return;
     }
     let session: string | undefined;
+    /**
+     * Injects the context reminder (`requests/reminder.ts`) as a custom message that rides with
+     * the next turn's prompt, so it neither starts a turn nor counts as a delivery. After an
+     * overflow compaction pi retries the cut turn at once, so the reminder comes a turn later.
+     */
+    const remind = async (kind: HarnessReminderKind) => {
+      const reminder = await Effect.runPromise(link.contextReminder(kind));
+      if (reminder === undefined) return;
+      pi.sendMessage?.(
+        { customType: CONTEXT_MESSAGE_TYPE, content: reminder, display: true, details: {} },
+        { triggerTurn: false, deliverAs: "nextTurn" },
+      );
+    };
     const link = AgentLink.make({
       socketPath,
       threadId,
@@ -224,10 +248,14 @@ export const makeExtension =
       if (state.state !== "connected") {
         ctx.ui?.notify?.(`regent: ${state.state}: ${state.reason}`, "warning");
       }
+      // `/new` starts an empty session: it gets the full task back (#44, story 48).
+      if (text(event, "reason") === "new") await remind("clear");
       if (attached && state.state !== "inert" && listening === undefined) {
         listening = Effect.runFork(link.listen(onFrame));
       }
     });
+    // Compaction summarised what the Thread owes: put it back for the next turn (#44, story 47).
+    pi.on("session_compact", () => remind("compact"));
     pi.on("session_shutdown", async () => {
       const fiber = listening;
       listening = undefined;

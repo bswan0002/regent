@@ -19,7 +19,7 @@ import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { PROTOCOL_VERSION } from "../src/protocol.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
+import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { afterCommit, bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
@@ -34,7 +34,10 @@ const realPause = TestClock.withLive(Effect.sleep("5 millis"));
 let counter = 0;
 const nextId = () => `claude-cmd-${++counter}`;
 
-const setupWith = (wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine) =>
+const setupWith = (
+  wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine,
+  fakeOptions: FakeDriverOptions = {},
+) =>
   Effect.gen(function* () {
     const root = yield* tempStateDir;
     const configDir = NodePath.join(root, "config");
@@ -45,7 +48,7 @@ const setupWith = (wrapEngine: (engine: EngineHandle) => EngineHandle = (engine)
       NodePath.join(configDir, "projects", "alpha.toml"),
       `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n`,
     );
-    const fake = makeFakeDriver({ turnLedger: "hooks" });
+    const fake = makeFakeDriver({ ...fakeOptions, turnLedger: "hooks" });
     const daemon = yield* bootDaemon({
       stateDir: yield* tempStateDir,
       modules: [
@@ -585,6 +588,55 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       );
       expect(detail.recentTurns).toMatchObject([{ status: "completed" }]);
       expect(messageOf(detail, "Also wave.")).toMatchObject({ status: "delivered" });
+    }).pipe(Effect.scoped),
+  );
+
+  // #65: the hook opens the turn before the Supervisor has handled the Driver's `turn-started`.
+  it.effect("steers a turn the hook opened before the Driver's turn start was handled", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupWith(undefined, { lateTurnStarts: true });
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      expect(yield* fixture.regent.send(thread.id, "Also wave.", "steer")).toMatchObject({
+        outcome: "steer-requested",
+      });
+      yield* waitFor(() => process.steers.length === 1);
+      expect(process.prompts).toHaveLength(1);
+      yield* process.startTurn;
+      yield* process.readSteer(process.steers[0]!.ref);
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* hooks.stop("p1", "Hello, waving.");
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => detail.turnState === "idle",
+      );
+      expect(messageOf(detail, "Also wave.")).toMatchObject({
+        outcome: "steered",
+        status: "delivered",
+      });
+      expect(detail.recentTurns).toMatchObject([{ status: "completed" }]);
+      expect(process.prompts).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts a turn the hook opened before the Driver's turn start was handled", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupWith(undefined, { lateTurnStarts: true });
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      expect(yield* fixture.regent.send(thread.id, "Stop.", "interrupt")).toMatchObject({
+        outcome: "interrupt-requested",
+      });
+      yield* waitFor(() => process.interrupts === 1);
+      yield* process.startTurn;
+      yield* process.result({ outcome: "interrupted" });
+      yield* waitFor(() => process.prompts.length === 2);
+      expect(process.prompts[1]).toBe("Stop.");
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
+      );
+      expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
   );
 
