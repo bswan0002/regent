@@ -148,7 +148,12 @@ export interface QueryHandler {
 
 export interface StreamHandler {
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
-  /** Runs until the client goes away. The socket bounds it and drops with a marker. */
+  /**
+   * True for a stream that bounds its own buffer and is pulled at its reader's pace (the
+   * `fleet` stream). The engine bounds every other stream, dropping with a marker.
+   */
+  readonly boundsItself: boolean;
+  /** Runs until the client goes away. */
   readonly run: (
     input: unknown,
   ) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>;
@@ -222,8 +227,10 @@ export const query = <A>(
 export const stream = <A>(
   input: Schema.Codec<A, any, never, never>,
   run: (input: A) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>,
+  options: { readonly boundsItself?: boolean } = {},
 ): StreamHandler => ({
   decodeInput: Schema.decodeUnknownEffect(input),
+  boundsItself: options.boundsItself ?? false,
   run: run as StreamHandler["run"],
 });
 

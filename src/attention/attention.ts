@@ -145,6 +145,21 @@ export const toItemView = (row: AttentionRow, thread: string | null): AttentionI
   resolution: row.resolution,
 });
 
+/** Every open item, oldest first: what `regent attention` lists and the fleet's footer counts. */
+export const openItems = (sql: SqlClient.SqlClient) =>
+  sql<AttentionRow & { readonly project: string | null; readonly name: string | null }>`
+    SELECT a.*, t.project, t.name FROM attention_items a
+    LEFT JOIN threads t ON t.thread_id = a.thread_id
+    WHERE a.resolved_at IS NULL
+    ORDER BY a.created_at, a.rowid
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row) =>
+        toItemView(row, row.project === null ? null : `${row.project}/${row.name}`),
+      ),
+    ),
+  );
+
 export interface OpenAttention {
   readonly kind: AttentionKind;
   readonly threadId: string | null;

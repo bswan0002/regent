@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { bounded } from "../src/daemon/boundedFeed.ts";
+import { bounded } from "../src/engine/boundedFeed.ts";
 
 describe("bounded feed", () => {
   it.effect("passes everything through to a reader that keeps up", () =>

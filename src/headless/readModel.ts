@@ -18,7 +18,8 @@ export const TURN_ENDED_EVENT = "turn.ended";
 /** The Lease holder's Claude session started: its `SessionStart` hook. Birth waits for it (#11). */
 export const SESSION_STARTED_EVENT = "claude.session-started";
 
-export type TurnState = "idle" | "working" | "cut-off" | "blocked-on-approval";
+/** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
+export type TurnState = "idle" | "waiting" | "working" | "cut-off" | "blocked-on-approval";
 
 export interface MessageRow {
   readonly message_id: string;
@@ -115,7 +116,8 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   /**
    * Blocked on an Approval while one waits for Ben (#12); working while a turn is open or a
-   * delivery has not reached the Harness yet; cut off when the last turn was interrupted.
+   * delivery has not reached the Harness yet; cut off when the last turn was interrupted;
+   * waiting when otherwise idle with open outgoing Requests (#44, "Fleet stream").
    */
   const turnState = Effect.fn("readModel.turnState")(function* (threadId: string) {
     const pending = yield* sql`
@@ -125,7 +127,11 @@ export const make = (sql: SqlClient.SqlClient) => {
     if ((yield* openTurn(threadId)) !== undefined) return "working" as const;
     if ((yield* unfinishedDeliveries(threadId)).length > 0) return "working" as const;
     const last = (yield* recentTurns(threadId, 1))[0];
-    return last?.status === "interrupted" ? ("cut-off" as const) : ("idle" as const);
+    if (last?.status === "interrupted") return "cut-off" as const;
+    const outgoing = yield* sql`
+      SELECT 1 FROM requests WHERE requester = ${threadId} AND state = 'open' LIMIT 1
+    `;
+    return outgoing.length > 0 ? ("waiting" as const) : ("idle" as const);
   });
 
   return {

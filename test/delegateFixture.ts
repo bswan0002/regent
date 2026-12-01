@@ -226,6 +226,8 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       regent,
       dispatch,
       query,
+      subscribe: client.subscribe,
+      socketPath: daemon.socketPath,
       wake,
       processOf,
       linkOf,

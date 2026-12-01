@@ -46,12 +46,21 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
-import { resolveAttention } from "../attention/attention.ts";
+import { openItems, resolveAttention } from "../attention/attention.ts";
 import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { type HarnessRegistry, makeHarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
+import {
+  command,
+  CommandRejected,
+  DaemonEngine,
+  type ModuleFactory,
+  query,
+  stream,
+} from "../engine/Module.ts";
+import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import {
   archiveContribution,
   type FailedMessage,
@@ -94,6 +103,10 @@ export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
 export const THREAD_ARCHIVE = "thread.archive";
 export const THREAD_LIST = "thread.list";
+/** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
+export const FLEET = "fleet";
+/** Marks of committed events a `fleet` reader may fall behind by before a re-snapshot. */
+const FLEET_BUFFER = 1_000;
 export const THREAD_SHOW = "thread.show";
 export const THREAD_RESOLVE = "thread.resolve";
 /** `regent set`: change a Thread's model or Permission mode. */
@@ -170,6 +183,11 @@ const ListInput = Schema.Struct({
 });
 
 const RefInput = Schema.Struct({ ...Where, ref: Schema.String });
+
+const FleetInput = Schema.Struct({
+  /** Include archived Threads. */
+  archived: Schema.optionalKey(Schema.Boolean),
+});
 
 type Where = { readonly cwd?: string; readonly project?: string };
 
@@ -248,12 +266,24 @@ export interface ThreadView {
   readonly inboxCount: number;
   /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
   readonly heldCount: number;
+  /** The Request it serves, from the turn that delivered it until it ends (#44). */
+  readonly servedRequest: ServedRequest | null;
+  /** Its open Attention items. */
+  readonly attentionCount: number;
   /** Unsolicited Messages that may still Wake the Thread before Ben next speaks to it. */
   readonly wakeBudgetLeft: number;
   /** The configured Wake budget. */
   readonly wakeBudget: number;
   readonly createdAt: string;
   readonly archivedAt: string | null;
+}
+
+export interface ServedRequest {
+  readonly id: string;
+  /** `ben`, or the requesting Thread's name (`project/name` in another Project). */
+  readonly requester: string;
+  readonly firstLine: string;
+  readonly openedAt: string;
 }
 
 export interface TurnView {
@@ -421,6 +451,8 @@ interface Runtime {
   readonly blockedOnApproval: boolean;
   readonly inboxCount: number;
   readonly heldCount: number;
+  readonly servedRequest: ServedRequest | null;
+  readonly attentionCount: number;
   readonly wakeBudgetLeft: number;
 }
 
@@ -431,6 +463,8 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   blockedOnApproval: false,
   inboxCount: 0,
   heldCount: 0,
+  servedRequest: null,
+  attentionCount: 0,
   wakeBudgetLeft: settings.wakeBudget,
 });
 
@@ -462,6 +496,8 @@ const toView = (
   blockedOnApproval: runtime.blockedOnApproval,
   inboxCount: runtime.inboxCount,
   heldCount: runtime.heldCount,
+  servedRequest: runtime.servedRequest,
+  attentionCount: runtime.attentionCount,
   wakeBudgetLeft: runtime.wakeBudgetLeft,
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
@@ -489,6 +525,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   "ThreadsModule.makeThreadsModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const engine = yield* DaemonEngine;
   const harnesses = options.harnesses ?? makeHarnessRegistry();
 
   const loadConfig = Effect.sync(() => Config.load(options.configDir));
@@ -505,18 +542,52 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const readModel = ReadModel.make(sql);
 
+  /** The open Request whose Message the Thread has received or is receiving (#44, "serving"). */
+  const servedRequestOf = Effect.fn("ThreadsModule.servedRequestOf")(function* (threadId: string) {
+    const served = (yield* sql<
+      Requests.RequestRow & { readonly project: string | null; readonly name: string | null }
+    >`
+      SELECT r.*, t.project, t.name FROM requests r
+      JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
+      LEFT JOIN threads t ON t.thread_id = r.requester
+      WHERE r.responder = ${threadId} AND r.state = 'open'
+        AND m.status IN ('delivered', 'delivering')
+      ORDER BY r.rowid LIMIT 1
+    `)[0];
+    if (served === undefined) return null;
+    const responder = yield* threadById(threadId);
+    const requester =
+      served.name === null
+        ? served.requester
+        : served.project === responder?.project
+          ? served.name
+          : `${served.project}/${served.name}`;
+    return {
+      id: served.request_id,
+      requester,
+      firstLine: Requests.firstLine(served.task),
+      openedAt: iso(served.created_at)!,
+    } satisfies ServedRequest;
+  });
+
   const runtimeOf = Effect.fn("ThreadsModule.runtimeOf")(function* (
     threadId: string,
     settings: Config.DaemonSettings,
   ) {
     const inbox = yield* readModel.inbox(threadId);
     const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`;
+    const attention = yield* sql<{ readonly count: number }>`
+      SELECT count(*) AS count FROM attention_items
+      WHERE thread_id = ${threadId} AND resolved_at IS NULL
+    `;
     return {
       mode: attached.length > 0 ? ("attached" as const) : ("headless" as const),
       turnState: yield* readModel.turnState(threadId),
       blockedOnApproval: (yield* pendingApprovals(sql, threadId)).length > 0,
       inboxCount: inbox.length,
       heldCount: inbox.filter((message) => message.status === "held").length,
+      servedRequest: yield* servedRequestOf(threadId),
+      attentionCount: attention[0]?.count ?? 0,
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
     } satisfies Runtime;
   });
@@ -603,6 +674,26 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         failure: message.failure,
       })),
     } satisfies ThreadDetail;
+  });
+
+  /**
+   * The fleet: Threads in Project order, then by creation, and every open Attention item. `regent
+   * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
+   */
+  const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
+    settings: Config.DaemonSettings,
+    filter: { readonly project?: string | undefined; readonly archived: boolean },
+  ) {
+    const rows = yield* sql<ThreadRow>`
+      SELECT * FROM threads
+      WHERE (${filter.project ?? null} IS NULL OR project = ${filter.project ?? null})
+        AND (${filter.archived ? 1 : 0} = 1 OR archived_at IS NULL)
+      ORDER BY project, created_at, rowid
+    `;
+    return {
+      threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
+      attention: yield* openItems(sql),
+    } satisfies Fleet<ThreadView>;
   });
 
   const threadById = (threadId: string) =>
@@ -1397,18 +1488,34 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = input.all === true ? undefined : yield* currentProjectName(config, input);
-          const rows = yield* sql<ThreadRow>`
-              SELECT * FROM threads
-              WHERE (${project ?? null} IS NULL OR project = ${project ?? null})
-                AND (${input.archived === true ? 1 : 0} = 1 OR archived_at IS NULL)
-              ORDER BY project, created_at, rowid
-            `;
+          const fleet = yield* fleetOf(settings, { project, archived: input.archived === true });
           return {
             project: project ?? null,
-            threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
+            threads: fleet.threads,
             problems: config.projectProblems.map(Config.formatProblem),
           } satisfies ListResult;
         }),
+      ),
+    },
+    streams: {
+      [FLEET]: stream(
+        FleetInput,
+        (input) =>
+          Effect.gen(function* () {
+            let { settings } = yield* loadValidConfig;
+            // A config that turns invalid mid-stream keeps the last valid settings.
+            const read = loadConfig.pipe(
+              Effect.flatMap((config) => {
+                if (!("problem" in config.settings)) settings = config.settings;
+                return fleetOf(settings, { archived: input.archived === true });
+              }),
+              NodeSqliteClient.readOnly,
+              Effect.orDie,
+            );
+            const committed = yield* engine.subscribe;
+            return yield* fleetStream(committed, read, FLEET_BUFFER);
+          }),
+        { boundsItself: true },
       ),
     },
   };
