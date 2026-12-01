@@ -127,16 +127,16 @@ export const allot = (candidates: ReadonlyArray<Candidate>, remaining: number): 
 export const spend = (
   input: { readonly messageIds: ReadonlyArray<string> } | { readonly continuation: string },
 ): Array<NewEvent> => {
-  if ("messageIds" in input && input.messageIds.length === 0) return [];
-  return [
-    {
-      type: WAKE_SPENT,
-      payload:
-        "messageIds" in input
-          ? { messageIds: input.messageIds, count: 1 }
-          : { messageIds: [], count: 1, continuation: input.continuation },
-    },
-  ];
+  if (!("messageIds" in input)) {
+    return [
+      {
+        type: WAKE_SPENT,
+        payload: { messageIds: [], count: 1, continuation: input.continuation },
+      },
+    ];
+  }
+  if (input.messageIds.length === 0) return [];
+  return [{ type: WAKE_SPENT, payload: { messageIds: input.messageIds, count: 1 } }];
 };
 
 /**

@@ -221,6 +221,24 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("an interrupt spends one Wake for the prompt it starts, with what waited", () =>
+    Effect.gen(function* () {
+      const { regent, b, processB, processA, linkOf } = yield* pair;
+      yield* processB.startTurn;
+      yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
+      const linkA = yield* linkOf(processA);
+      expect((yield* linkA.send({ to: "b", body: "queued" })).text).toMatch(/^Queued/);
+      yield* linkA.send({ to: "b", body: "stop", mode: "interrupt" });
+      yield* waitFor(() => processB.interrupts === 1);
+      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 2 });
+      yield* processB.endTurn("interrupted");
+      yield* waitFor(() => processB.prompts.length === 2);
+      expect(processB.prompts[1]).toContain("queued");
+      expect(processB.prompts[1]).toContain("stop");
+      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 1 });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a steer read into the running turn does not spend it", () =>
     Effect.gen(function* () {
       const { regent, b, processB, processA, linkOf } = yield* pair;

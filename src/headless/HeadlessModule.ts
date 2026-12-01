@@ -63,8 +63,8 @@
  * The Wake budget (ticket #7, `wakeBudget.ts`): a send from another Thread to one whose budget is
  * spent is held, whatever the Thread is doing. Every prompt delivery runs through
  * `deliverWaiting`, which pays one Wake for a prompt carrying unsolicited Messages and holds
- * them when no Wake is left (#35). A `ben` Message, a turn Ben typed, and `wake.budget.reset` reset it and release
- * what it held.
+ * them when no Wake is left (#35). A `ben` Message, a turn Ben typed, and `wake.budget.reset`
+ * reset it and release what it held.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -633,7 +633,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     };
   });
 
-  /** A steer that missed its turn runs as the next prompt: one Wake, if it carries unsolicited Messages. */
+  /**
+   * A steer that missed its turn runs as the next prompt: one Wake, if it carries unsolicited
+   * Messages.
+   */
   const spendLate = (messages: ReadonlyArray<ReadModel.MessageRow>) =>
     WakeBudget.spend({
       messageIds: messages.filter(WakeBudget.paysForWake).map((message) => message.message_id),
