@@ -14,7 +14,7 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { coreModule } from "../engine/coreModule.ts";
 import * as Engine from "../engine/Engine.ts";
-import { DaemonModules } from "../engine/Module.ts";
+import { DaemonEngine, DaemonModules } from "../engine/Module.ts";
 import * as Worker from "../engine/Worker.ts";
 import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION, type StatusResult } from "../protocol.ts";
@@ -58,10 +58,21 @@ export const start = (
     );
 
     const factories = yield* DaemonModules;
+    // Modules are built before the engine, so their handle waits for it.
+    const engineReady = yield* Deferred.make<Engine.Engine>();
+    const handle = DaemonEngine.of({
+      dispatch: (command) =>
+        Deferred.await(engineReady).pipe(Effect.flatMap((engine) => engine.dispatch(command))),
+      subscribe: Deferred.await(engineReady).pipe(Effect.flatMap((engine) => engine.subscribe)),
+    });
     const modules = yield* Effect.forEach([coreModule, ...factories], (factory) =>
-      Effect.provideService(factory, SqlClient.SqlClient, sql),
+      factory.pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.provideService(DaemonEngine, handle),
+      ),
     );
     const engine = yield* Engine.make(sql, modules);
+    yield* Deferred.succeed(engineReady, engine);
 
     // Recovery, before the worker claims anything (amendment 1 of #1).
     const reconciled = yield* engine.outbox
@@ -73,6 +84,7 @@ export const start = (
     if (reconciled.cancelled + reconciled.requeued > 0) {
       yield* Effect.logInfo("Recovered the effect outbox", reconciled);
     }
+    for (const module of modules) if (module.recover !== undefined) yield* module.recover;
 
     const worker = Worker.make(engine, {
       workerId: `daemon:${process.pid}:${NodeCrypto.randomUUID()}`,

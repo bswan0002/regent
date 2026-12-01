@@ -15,6 +15,10 @@
  *   (amendment 14 of #1).
  * - A command that cancels its Thread's unsettled effects spares the effects it enqueues
  *   itself, so one decision can both supersede old work and start new work.
+ * - Another module may amend an accepted decision (`Module.amends`), adding events, effects, and
+ *   result fields in the same transaction. t3code's single orchestrator decides everything in
+ *   one place; regent's modules own separate read models, and archiving a Thread must also fail
+ *   its Inbox and stop its process in that one transaction (amendment 2 of #1).
  * - A projector may fail with `CommandRejected`. The transaction rolls back and the rejection
  *   is recorded like a decider's, so a unique index losing a race between two Threads' locks
  *   (Thread names, ticket #3) is a refusal, not an internal error. t3code's projectors cannot
@@ -23,12 +27,16 @@
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as KeyedLock from "./KeyedLock.ts";
 import {
+  type Amender,
   type Command,
   type CommandHandler,
   CommandRejected,
@@ -36,6 +44,7 @@ import {
   type Module,
   type QueryHandler,
   type StoredEvent,
+  type StreamHandler,
 } from "./Module.ts";
 import type { CommandEnvelope } from "../protocol.ts";
 import * as Outbox from "./Outbox.ts";
@@ -102,6 +111,20 @@ export interface Engine {
     name: string,
     input: unknown,
   ) => Effect.Effect<unknown, UnknownQuery | InvalidPayload | CommandRejected | SqlError>;
+  /** Scoped: the stream's subscriptions last until the scope closes. */
+  readonly stream: (
+    name: string,
+    input: unknown,
+  ) => Effect.Effect<
+    Stream.Stream<unknown>,
+    UnknownQuery | InvalidPayload | CommandRejected | SqlError,
+    Scope.Scope
+  >;
+  /**
+   * Committed events from the moment of subscribing, published after commit and in commit order
+   * per Thread (t3code `EventSink.ts:328-355`, commit then publish).
+   */
+  readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
   readonly effectHandler: (effectType: string) => EffectHandler | undefined;
   readonly processBoundEffectTypes: ReadonlyArray<string>;
   readonly outbox: Outbox.Outbox;
@@ -160,6 +183,14 @@ export const make = (
     const commands = collect<CommandHandler>(modules, (module) => module.commands);
     const effects = collect<EffectHandler>(modules, (module) => module.effects);
     const queries = collect<QueryHandler>(modules, (module) => module.queries);
+    const streams = collect<StreamHandler>(modules, (module) => module.streams);
+    const amenders = new Map<string, Array<Amender>>();
+    for (const module of modules) {
+      for (const [commandType, amend] of Object.entries(module.amends ?? {})) {
+        amenders.set(commandType, [...(amenders.get(commandType) ?? []), amend]);
+      }
+    }
+    const committed = yield* PubSub.unbounded<StoredEvent>();
     const projectors = new Map<
       string,
       Array<(event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
@@ -232,7 +263,15 @@ export const make = (
             if (stored === undefined) return yield* Effect.fail(error);
             return yield* replay(envelope, hash, stored);
           });
-        const decided = yield* Effect.result(handler.decide(command, { now }));
+        const decided = yield* Effect.result(
+          Effect.gen(function* () {
+            let decision = yield* handler.decide(command, { now });
+            for (const amend of amenders.get(envelope.type) ?? []) {
+              decision = yield* amend(command, { now }, decision);
+            }
+            return decision;
+          }),
+        );
         if (decided._tag === "Failure") {
           const error = decided.failure;
           if (error._tag !== "CommandRejected") return yield* Effect.fail(error);
@@ -254,7 +293,12 @@ export const make = (
               RETURNING command_id
             `;
               if (reserved.length === 0)
-                return { reserved: false as const, cancelled: [] as ReadonlyArray<string> };
+                return {
+                  reserved: false as const,
+                  cancelled: [] as ReadonlyArray<string>,
+                  events: [] as ReadonlyArray<StoredEvent>,
+                };
+              const storedEvents: Array<StoredEvent> = [];
 
               let lastSequence: number | undefined;
               for (const event of decision.events ?? []) {
@@ -273,6 +317,7 @@ export const make = (
                   threadId: envelope.threadId,
                   occurredAt: now,
                 };
+                storedEvents.push(stored);
                 for (const project of projectors.get(event.type) ?? []) yield* project(stored);
               }
               yield* outbox.enqueue({
@@ -294,7 +339,7 @@ export const make = (
                       reason: decision.cancelUnsettledEffects.reason,
                       now,
                     });
-              return { reserved: true as const, cancelled };
+              return { reserved: true as const, cancelled, events: storedEvents };
             }),
           ),
         );
@@ -303,13 +348,15 @@ export const make = (
           if (error._tag !== "CommandRejected") return yield* Effect.fail(error);
           return yield* reject(error);
         }
-        const committed = transaction.success;
+        const transacted = transaction.success;
 
-        if (!committed.reserved) {
+        if (!transacted.reserved) {
           const stored = yield* readReceipt(envelope.commandId);
           return yield* replay(envelope, hash, stored!);
         }
-        yield* outbox.signalCancellations(committed.cancelled);
+        yield* outbox.signalCancellations(transacted.cancelled);
+        // Still under the Thread's lock, so subscribers see each Thread's events in commit order.
+        yield* PubSub.publishAll(committed, transacted.events);
         if ((decision.effects ?? []).length > 0) yield* outbox.notifyAvailable;
         return { result: decision.result ?? null, replayed: false };
       });
@@ -342,6 +389,24 @@ export const make = (
             );
           },
         ),
+      stream: (name, input) =>
+        Effect.suspend(
+          (): Effect.Effect<
+            Stream.Stream<unknown>,
+            UnknownQuery | InvalidPayload | CommandRejected | SqlError,
+            Scope.Scope
+          > => {
+            const handler = streams.get(name);
+            if (handler === undefined) return Effect.fail(new UnknownQuery({ name }));
+            return handler.decodeInput(input).pipe(
+              Effect.mapError(
+                (error) => new InvalidPayload({ target: name, issue: error.message }),
+              ),
+              Effect.flatMap(handler.run),
+            );
+          },
+        ),
+      subscribe: PubSub.subscribe(committed).pipe(Effect.map(Stream.fromSubscription)),
       effectHandler: (effectType) => effects.get(effectType),
       processBoundEffectTypes: [...effects]
         .filter(([, handler]) => handler.processBound)

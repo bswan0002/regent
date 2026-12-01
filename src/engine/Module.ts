@@ -10,8 +10,12 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import type * as Stream from "effect/Stream";
+import type { CommandEnvelope } from "../protocol.ts";
+import type { DispatchError, DispatchResult } from "./Engine.ts";
 
 export interface Command<P = unknown> {
   readonly commandId: string;
@@ -111,9 +115,29 @@ export interface QueryHandler {
   readonly run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>;
 }
 
+/**
+ * Adds to another module's accepted decision, in the same transaction: events, effects, and
+ * result fields. Runs after the owning decider, and may refuse the command.
+ */
+export type Amender = (
+  command: Command,
+  context: DecideContext,
+  decision: Decision,
+) => Effect.Effect<Decision, CommandRejected | SqlError>;
+
+export interface StreamHandler {
+  readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+  /** Runs until the client goes away. The socket bounds it and drops with a marker. */
+  readonly run: (
+    input: unknown,
+  ) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>;
+}
+
 export interface Module {
   readonly name: string;
   readonly commands?: Readonly<Record<string, CommandHandler>>;
+  /** Keyed by the command type amended, which another module owns. */
+  readonly amends?: Readonly<Record<string, Amender>>;
   /**
    * Applied in the command's transaction, in event order, keyed by event type. A projector
    * that fails with `CommandRejected` rolls the whole command back and records the rejection,
@@ -124,6 +148,12 @@ export interface Module {
   >;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;
+  readonly streams?: Readonly<Record<string, StreamHandler>>;
+  /**
+   * Runs at Daemon start, after the outbox reconcile and before the worker and the socket, so
+   * the Daemon is ready only once it is done.
+   */
+  readonly recover?: Effect.Effect<void>;
 }
 
 export const command = <A>(
@@ -157,7 +187,34 @@ export const query = <A>(
   run: run as QueryHandler["run"],
 });
 
-export type ModuleFactory = Effect.Effect<Module, never, SqlClient.SqlClient>;
+export const stream = <A>(
+  input: Schema.Codec<A, any, never, never>,
+  run: (input: A) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>,
+): StreamHandler => ({
+  decodeInput: Schema.decodeUnknownEffect(input),
+  run: run as StreamHandler["run"],
+});
+
+/**
+ * The engine as modules see it. Modules are built before the engine exists, so these wait for
+ * it; call them from fibers and effects, not from the factory itself.
+ */
+export interface EngineHandle {
+  readonly dispatch: (command: CommandEnvelope) => Effect.Effect<DispatchResult, DispatchError>;
+  /** Committed events, in commit order per Thread, from the moment of subscribing. */
+  readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
+}
+
+export class DaemonEngine extends Context.Service<DaemonEngine, EngineHandle>()(
+  "regent/engine/DaemonEngine",
+) {}
+
+/** Built in the Daemon's scope, which lasts until the Daemon stops. */
+export type ModuleFactory = Effect.Effect<
+  Module,
+  never,
+  SqlClient.SqlClient | DaemonEngine | Scope.Scope
+>;
 
 /** The modules a Daemon runs. Production and tests provide different lists. */
 export class DaemonModules extends Context.Service<DaemonModules, ReadonlyArray<ModuleFactory>>()(

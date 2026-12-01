@@ -3,8 +3,8 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // Exported types are part of our contracts even before they have consumers.
   "rules": { "types": "off", "nsTypes": "off" },
-  // ensureDaemon spawns the Daemon by path.
-  "entry": ["src/daemon/main.ts!"],
+  // ensureDaemon spawns the Daemon by path; the pi Driver tests spawn these fixtures by path.
+  "entry": ["src/daemon/main.ts!", "test/fixtures/*.ts"],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   "ignoreIssues": { "src/sqlite/NodeSqliteClient.ts": ["exports"] },
 }

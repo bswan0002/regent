@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 import * as Connection from "../src/client/Connection.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
@@ -51,6 +52,10 @@ export interface TestClient {
     readonly threadId?: string;
     readonly payload: unknown;
   }) => Effect.Effect<unknown, Connection.ConnectionLost>;
+  readonly subscribe: (
+    name: string,
+    input: unknown,
+  ) => Stream.Stream<unknown, Connection.CallFailed | Connection.ConnectionLost>;
 }
 
 export const connect = (
@@ -71,5 +76,6 @@ export const connect = (
         connection
           .call({ type: "dispatch", command })
           .pipe(Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error }))),
+      subscribe: connection.subscribe,
     })),
   );

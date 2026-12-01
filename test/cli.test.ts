@@ -87,7 +87,7 @@ describe("regent daemon", () => {
     const first = await statusOf(env);
     const second = await statusOf(env);
 
-    expect(first).toMatchObject({ build: "0.0.0", protocol: 1, threads: 0 });
+    expect(first).toMatchObject({ build: "0.0.0", protocol: 2, threads: 0 });
     expect(isAlive(first.pid)).toBe(true);
     expect(second.pid).toBe(first.pid);
   });
@@ -97,7 +97,7 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(
-      /^regent Daemon running: pid \d+, version 0\.0\.0, protocol 1, 0 Threads\n$/,
+      /^regent Daemon running: pid \d+, version 0\.0\.0, protocol 2, 0 Threads\n$/,
     );
   });
 

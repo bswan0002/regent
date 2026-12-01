@@ -21,7 +21,8 @@ import type { ClaimedEffect, FollowUp } from "./Module.ts";
 import type { OutboxRow } from "./Outbox.ts";
 
 export const EFFECT_FAILED_COMMAND = "effect.failed";
-const DEFAULT_MAX_ATTEMPTS = 5;
+/** How many times an effect runs before it is failed for good. */
+export const MAX_EFFECT_ATTEMPTS = 5;
 
 const backoffMs = (attempt: number): number =>
   Math.min(30_000, 100 * 2 ** Math.max(0, attempt - 1));
@@ -39,7 +40,7 @@ const SLOT_WAIT = Duration.seconds(30);
 export const make = (engine: Engine, options: WorkerOptions) => {
   const { outbox } = engine;
   const { workerId } = options;
-  const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+  const maxAttempts = Math.max(1, options.maxAttempts ?? MAX_EFFECT_ATTEMPTS);
 
   const reportFinalFailure = (row: OutboxRow, error: string) =>
     engine

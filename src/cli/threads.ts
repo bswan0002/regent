@@ -1,5 +1,5 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `send`, `peek`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -14,9 +14,17 @@ import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
+import {
+  DeliveryMode,
+  type FailedMessage,
+  MESSAGE_SEND,
+  type SendResult,
+  THREAD_PEEK,
+} from "../headless/HeadlessModule.ts";
 import {
   THREAD_ARCHIVE,
   THREAD_CREATE,
@@ -54,6 +62,7 @@ interface DaemonClient {
     payload: unknown,
     threadId?: string,
   ) => Effect.Effect<unknown, unknown>;
+  readonly subscribe: (name: string, input: unknown) => Stream.Stream<unknown, unknown>;
 }
 
 const withDaemon = <A, E>(use: (daemon: DaemonClient) => Effect.Effect<A, E>) =>
@@ -73,6 +82,7 @@ const withDaemon = <A, E>(use: (daemon: DaemonClient) => Effect.Effect<A, E>) =>
             },
           })
           .pipe(Effect.map((reply) => (reply as DispatchResult).result)),
+      subscribe: connection.subscribe,
     });
   }).pipe(Effect.scoped);
 
@@ -90,7 +100,25 @@ const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
     .join("\n");
 };
 
+const sendMessage = (daemon: DaemonClient, thread: ThreadView, body: string, mode?: DeliveryMode) =>
+  daemon
+    .dispatch(
+      MESSAGE_SEND,
+      { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
+      thread.id,
+    )
+    .pipe(Effect.map((result) => result as SendResult));
+
+const describeSend = (thread: ThreadView, sent: SendResult) =>
+  sent.outcome === "woke"
+    ? `Message ${sent.messageId} woke ${qualified(thread)}: its Headless process gets it now.`
+    : `Message ${sent.messageId} queued in ${qualified(thread)}'s Inbox: it is delivered when the current turn ends, with any other waiting Messages.`;
+
 const newCommand = Command.make("new", {
+  message: Argument.String("message").pipe(
+    Argument.withDescription("A first Message, sent as ben. The Thread runs its first turn on it."),
+    Argument.optional,
+  ),
   project: projectFlag,
   name: Flag.String("name").pipe(
     Flag.withDescription("Thread name. Defaults to the Harness name plus a counter."),
@@ -110,7 +138,9 @@ const newCommand = Command.make("new", {
   ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Create a Thread in a Project."),
+  Command.withDescription(
+    "Create a Thread in a Project. With a message, the Thread runs its first turn on it Headless.",
+  ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
@@ -123,11 +153,14 @@ const newCommand = Command.make("new", {
           ...optional("model", flags.model),
           ...optional("permissionMode", flags.permissionMode),
         })) as ThreadView;
-        yield* flags.json
-          ? printJson(thread)
-          : Console.log(
-              `Created Thread ${qualified(thread)} (${thread.id}): ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}.`,
-            );
+        const sent = Option.isSome(flags.message)
+          ? yield* sendMessage(daemon, thread, flags.message.value)
+          : undefined;
+        if (flags.json) return yield* printJson(sent === undefined ? thread : { ...thread, sent });
+        yield* Console.log(
+          `Created Thread ${qualified(thread)} (${thread.id}): ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}.`,
+        );
+        if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
       }),
     ),
   ),
@@ -201,6 +234,10 @@ const showCommand = Command.make("show", {
         })) as ThreadDetail;
         if (flags.json) return yield* printJson(thread);
         const none = "(none)";
+        const firstLine = (text: string) => {
+          const line = text.split("\n")[0]!;
+          return line.length > 100 ? `${line.slice(0, 99)}…` : line;
+        };
         yield* Console.log(
           [
             `Thread ${qualified(thread)}${thread.archivedAt === null ? "" : " (archived)"}`,
@@ -218,10 +255,24 @@ const showCommand = Command.make("show", {
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
             `  Harness session  ${thread.session.current ?? none}`,
             ...thread.session.superseded.map((session) => `    superseded     ${session}`),
-            `  Lease holder     ${thread.lease ?? none}`,
-            `  recent turns     ${thread.recentTurns.length === 0 ? none : thread.recentTurns.length}`,
-            `  recent Messages  ${thread.recentMessages.length === 0 ? none : thread.recentMessages.length}`,
-          ].join("\n"),
+            `  Lease holder     ${
+              thread.lease === null
+                ? none
+                : `${thread.lease.holder} process, pid ${thread.lease.pid}, since ${thread.lease.since}`
+            }`,
+            `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
+            ...thread.recentTurns.map(
+              (turn) =>
+                `    ${turn.startedAt}  ${turn.status} (${turn.origin})${turn.finalText === null ? "" : `: ${firstLine(turn.finalText)}`}`,
+            ),
+            `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
+            ...thread.recentMessages.map(
+              (message) =>
+                `    ${message.createdAt}  from ${message.sender}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
+            ),
+          ]
+            .map((line) => line.trimEnd())
+            .join("\n"),
         );
       }),
     ),
@@ -275,6 +326,7 @@ const archiveCommand = Command.make("archive", {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
         const result = (yield* daemon.dispatch(THREAD_ARCHIVE, {}, target.id)) as {
           readonly archived: ReadonlyArray<ThreadView>;
+          readonly failedMessages?: ReadonlyArray<FailedMessage>;
         };
         if (flags.json) return yield* printJson(result);
         for (const thread of result.archived) {
@@ -282,6 +334,115 @@ const archiveCommand = Command.make("archive", {
             `Archived ${qualified(thread)} (${thread.id}). Read it with \`regent show ${thread.id}\`.`,
           );
         }
+        const failed = result.failedMessages ?? [];
+        if (failed.length > 0) {
+          yield* Console.log(
+            `${failed.length} undelivered Message${failed.length === 1 ? "" : "s"} failed and will not be delivered:`,
+          );
+          for (const message of failed) {
+            yield* Console.log(`  from ${message.sender}: ${message.body.split("\n")[0]}`);
+          }
+        }
+      }),
+    ),
+  ),
+);
+
+const sendCommand = Command.make("send", {
+  thread: threadArgument,
+  text: Argument.String("text").pipe(Argument.withDescription("The Message.")),
+  mode: Flag.Literals("mode", DeliveryMode.literals).pipe(
+    Flag.withDescription(
+      "Delivery mode for a busy Thread. queue (the default) delivers at its next turn.",
+    ),
+    Flag.optional,
+  ),
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Send a Thread a Message as ben. An idle Thread Wakes; a busy one gets it at its next turn. Reports how it was delivered.",
+  ),
+  Command.withHandler((flags) =>
+    withDaemon((daemon) =>
+      Effect.gen(function* () {
+        const target = yield* resolveThread(daemon, flags.thread, flags.project);
+        const sent = yield* sendMessage(
+          daemon,
+          target,
+          flags.text,
+          Option.getOrUndefined(flags.mode),
+        );
+        yield* flags.json
+          ? printJson({ thread: qualified(target), threadId: target.id, ...sent })
+          : Console.log(describeSend(target, sent));
+      }),
+    ),
+  ),
+);
+
+const clock = (at: unknown) => (typeof at === "string" ? at.slice(11, 19) : "        ");
+
+/** One Peek event as a line, or undefined to skip it. */
+const formatPeek = (event: Record<string, any>): string | undefined => {
+  const time = clock(event.at);
+  const ids = (value: unknown) => (Array.isArray(value) ? value.length : 0);
+  switch (event.type) {
+    case "snapshot":
+      return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox. Ctrl-C stops.`;
+    case "message":
+      return `${time} Message from ${event.sender} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
+    case "delivering":
+      return `${time} delivering ${ids(event.messageIds)} Message(s)`;
+    case "accepted":
+      return `${time} prompt accepted by the Harness`;
+    case "delivered":
+      return `${time} delivered ${ids(event.messageIds)} Message(s)`;
+    case "messages-failed":
+      return `${time} ${ids(event.messageIds)} Message(s) failed: ${event.reason}`;
+    case "turn-started":
+      return `${time} turn started (${event.origin})`;
+    case "turn-ended":
+      return `${time} turn ${event.outcome}${typeof event.finalText === "string" ? `: ${event.finalText.split("\n")[0]}` : ""}`;
+    case "process-started":
+      return `${time} Headless process started, pid ${event.pid}`;
+    case "process-exited":
+      return `${time} Headless process exited: ${event.detail}`;
+    case "session-changed":
+      return `${time} session is now ${event.sessionRef}`;
+    case "activity":
+      if (event.kind === "tool-started") return `           tool ${event.tool} ${event.summary}`;
+      if (event.kind === "tool-ended")
+        return `           tool ${event.tool} ${event.isError ? "failed" : "done"}`;
+      if (event.kind === "text")
+        return `           ${String(event.text).replaceAll("\n", "\n           ")}`;
+      return undefined;
+    case "dropped":
+      return `           … ${event.count} event(s) dropped: Peek fell behind`;
+    default:
+      return undefined;
+  }
+};
+
+const peekCommand = Command.make("peek", {
+  thread: threadArgument,
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Tail a Thread's live events: turns, Messages, and tool activity. Read-only; Ctrl-C stops.",
+  ),
+  Command.withHandler((flags) =>
+    withDaemon((daemon) =>
+      Effect.gen(function* () {
+        const target = yield* resolveThread(daemon, flags.thread, flags.project);
+        yield* daemon.subscribe(THREAD_PEEK, { threadId: target.id }).pipe(
+          Stream.runForEach((event) => {
+            if (flags.json) return printJson(event);
+            const line = formatPeek(event as Record<string, any>);
+            return line === undefined ? Effect.void : Console.log(line);
+          }),
+        );
       }),
     ),
   ),
@@ -293,4 +454,6 @@ export const threadCommands = [
   showCommand,
   renameCommand,
   archiveCommand,
+  sendCommand,
+  peekCommand,
 ] as const;
