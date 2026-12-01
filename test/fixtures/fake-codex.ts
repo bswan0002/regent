@@ -10,6 +10,8 @@
  * - `wait-for-steer`: the turn waits for a steer, reads it, and replies `echo: <steer>`.
  * - `approve`: asks a command Approval and replies `approval: <decision>`. An interrupt
  *   withdraws it (`serverRequest/resolved`).
+ * - `approve-cut`: asks a command Approval, then the turn ends `interrupted` with no
+ *   `turn/interrupt` (Ben's Esc in a TUI), and Codex settles the request (`serverRequest/resolved`).
  * - `approve-in-tui`: asks a command Approval that another client (an attached TUI) answers
  *   50 ms later (`serverRequest/resolved`), and replies `approved in the TUI`.
  * - `elicit`: asks an MCP elicitation and replies `elicitation: <action>`.
@@ -132,6 +134,22 @@ const runTurn = (text: string, clientId: string | null) => {
       notify("serverRequest/resolved", { threadId, requestId: id });
       finish(turnId, "interrupted");
     };
+    return;
+  }
+  if (text === "approve-cut") {
+    const id = nextServerRequest;
+    void askServer("item/commandExecution/requestApproval", {
+      threadId,
+      turnId,
+      itemId: `cmd-${turnId}`,
+      command: "rm -rf build",
+      cwd: process.cwd(),
+    });
+    setTimeout(() => {
+      answers.delete(id);
+      notify("serverRequest/resolved", { threadId, requestId: id });
+      finish(turnId, "interrupted");
+    }, 200);
     return;
   }
   if (text === "approve-in-tui") {

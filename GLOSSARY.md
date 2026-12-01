@@ -78,7 +78,7 @@ _Avoid_: Retry limit
 When a **Harness session**'s transcript last had a prompt. Before every resume, regent compares it with when it last knew the session; a newer tip means something regent did not run wrote to the session, and raises an **Attention item**.
 
 **Turn ledger**:
-The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted.
+The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted. Every source of turns (a **Driver**'s events, an **Adapter**'s reports) reports into it in one small vocabulary (a turn started, a turn ended, the session changed, Ben spoke), and it decides what follows: the **Turn origin**, the **Wake** a **Continuation** spends, the implicit **Reply**, **Approval** expiry, the hold after Ben's stop, and delivery of what waited. What one **Harness** does differently enters as a named fact about its source.
 
 **Turn origin**:
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.

@@ -30,13 +30,8 @@ import { BEN_RECEIVE, type BenReceiveResult } from "../attention/AttentionModule
 import * as Connection from "../client/Connection.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
 import { ADAPTER_DELIVERIES } from "../attach/AttachModule.ts";
-import {
-  ADAPTER_EVENT,
-  type AdapterEvent,
-  DeliveryMode,
-  MESSAGE_SEND,
-  type SendResult,
-} from "../headless/HeadlessModule.ts";
+import { ADAPTER_EVENT, type AdapterEvent } from "./pi/attachedTurns.ts";
+import { DeliveryMode, MESSAGE_SEND, type SendResult } from "../headless/HeadlessModule.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
   type DelegateResult,
