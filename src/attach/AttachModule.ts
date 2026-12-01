@@ -277,10 +277,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       if (continued !== undefined) {
         return { events: [...continued.events, marked], effects: continued.effects };
       }
-      const next = yield* inbox.deliver(commandId, row.thread_id, { attach: "live" });
+      const next = yield* inbox.deliver(commandId, row.thread_id, {
+        finishing: "unchecked",
+        attach: "live",
+      });
       return { events: [marked, ...next.events], effects: next.effects };
     }
-    return yield* inbox.deliver(commandId, row.thread_id, { attach: "live" });
+    return yield* inbox.deliver(commandId, row.thread_id, {
+      finishing: "unchecked",
+      attach: "live",
+    });
   });
 
   /** Waits until the wrapper reports the TUI running, or the timeout passes. */

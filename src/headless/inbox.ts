@@ -15,8 +15,8 @@
  * is the one planner every caller asks to deliver a child's completion (`Orchestrator.ts`).
  * regent follows both: a send and a Request's ending route through the same `route`.
  * Deviation: a decider cannot read events staged earlier in its own command, so a caller that
- * also finishes or requeues deliveries says so (`Staged`); the staged-events gate (#98) decides
- * whether the engine should take that over.
+ * also finishes or requeues deliveries says so (`Staged`). Each staged value is the one the
+ * staging call returned, never one the caller works out (#98, #119).
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -57,28 +57,34 @@ interface Planned {
 
 const NOTHING = (): Planned => ({ events: [], effects: [] });
 
-/** Messages a `requeue` put back in the Inbox, and how many deliveries it cancelled. */
+/** Messages a `requeue` put back in the Inbox, and the deliveries it cancelled. */
 export interface Requeued extends Planned {
   readonly messageIds: ReadonlySet<string>;
-  readonly cancelled: number;
+  readonly deliveryIds: ReadonlySet<string>;
 }
 
 /**
- * What the deciding command itself also commits, which the Inbox cannot read yet: input to the
- * staged-events gate (#98).
+ * Ben reset the Thread's Wake budget (`resetBudget`), or spoke to it (`benSpoke`): the budget is
+ * full, and the Messages it held (`released`) go free. Only speaking releases his stop's hold
+ * on the Inbox (#117).
+ */
+export interface Reset extends Planned {
+  readonly released: ReadonlySet<string>;
+  readonly holdReleased: boolean;
+}
+
+/**
+ * What the deciding command itself also commits, which the Inbox cannot read: each value is the
+ * one the call that staged it returned.
  */
 export interface Staged {
   /**
-   * Deliveries this command finishes, besides those `requeued` cancelled. Given, delivery waits
-   * while any other is under way; omitted, the caller knows none is.
+   * Deliveries this command finishes, besides those `requeued` cancelled: delivery waits while
+   * any other is under way. `"unchecked"` delivers whatever is under way.
    */
-  readonly finishing?: number;
+  readonly finishing: ReadonlyArray<string> | "unchecked";
   readonly requeued?: Requeued;
-  /**
-   * Ben spoke to the Thread, or reset its Wake budget: the budget is full, his stop no longer
-   * holds the Inbox, and the Messages it held (`released`) go free.
-   */
-  readonly ben?: { readonly released: ReadonlySet<string> };
+  readonly reset?: Reset;
   /** The Attach state this command commits: Headless again, or a live Adapter. */
   readonly attach?: "headless" | "live";
 }
@@ -187,7 +193,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const deliverNow = Effect.fn("inbox.deliverNow")(function* (
     commandId: string,
     threadId: string,
-    staged: Staged & {
+    staged: Omit<Staged, "finishing"> & {
       /** A Message this same command adds. */
       readonly extra?: WakeBudget.Candidate;
       /** Ben released the Thread's held session in this same command. */
@@ -205,9 +211,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       if (staged.extra !== undefined) waiting.push(staged.extra.message_id);
       return { events: [], effects: [], held: waiting };
     }
-    if (staged.ben === undefined && (yield* holdOf(threadId)) !== undefined) return none;
+    if (staged.reset?.holdReleased !== true && (yield* holdOf(threadId)) !== undefined) {
+      return none;
+    }
     if (staged.attach === undefined && (yield* awaitingTui(threadId))) return none;
-    const released = staged.ben?.released ?? new Set<string>();
+    const released = staged.reset?.released ?? new Set<string>();
     // A Message Ben released goes free, as the reset's projector records.
     const waiting: Array<WakeBudget.Candidate> = (yield* readModel.inbox(threadId))
       .filter(
@@ -219,7 +227,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (waiting.length === 0) return none;
     const size = budgetSize();
     const remaining =
-      staged.ben !== undefined ? size : yield* WakeBudget.remaining(sql, threadId, size);
+      staged.reset !== undefined ? size : yield* WakeBudget.remaining(sql, threadId, size);
     const allotted = WakeBudget.allot(waiting, remaining);
     const held = yield* WakeBudget.hold(sql, commandId, threadId, allotted.hold, size);
     const delivery = scheduleDelivery(commandId, allotted.deliver);
@@ -235,17 +243,19 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Delivers what waited in the Thread's Inbox, once nothing else is under way when `finishing`
-   * is given. Returns the deliveries, and the Messages the Wake budget held.
+   * Delivers what waited in the Thread's Inbox, once nothing else is under way unless
+   * `finishing` is `"unchecked"`. Returns the deliveries, and the Messages the Wake budget held.
    */
   const deliver = Effect.fn("inbox.deliver")(function* (
     commandId: string,
     threadId: string,
-    staged: Staged = {},
+    staged: Staged,
   ) {
-    if (staged.finishing !== undefined) {
-      const underWay = (yield* readModel.unfinishedDeliveries(threadId)).length;
-      if (underWay > staged.finishing + (staged.requeued?.cancelled ?? 0)) {
+    const { finishing } = staged;
+    if (finishing !== "unchecked") {
+      const done = new Set([...finishing, ...(staged.requeued?.deliveryIds ?? [])]);
+      const underWay = yield* readModel.unfinishedDeliveries(threadId);
+      if (underWay.some((delivery) => !done.has(delivery.delivery_id))) {
         return { events: [], effects: [], held: [] as ReadonlyArray<string> };
       }
     }
@@ -273,7 +283,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       readonly senders: ReadonlySet<string>;
       /** The new Message, which an interrupt is for, and a steer carries last. */
       readonly extra?: WakeBudget.Candidate;
-      readonly ben?: Staged["ben"];
+      readonly reset?: Reset;
       readonly sessionReleased?: boolean;
     },
   ): Effect.fn.Return<Sent, SqlError> {
@@ -286,7 +296,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       ...(fallback === undefined ? {} : { fallback }),
     });
     // Ben's own Message releases the hold his stop put on the Inbox, in this same command.
-    const hold = input.ben !== undefined ? undefined : yield* holdOf(threadId);
+    const hold = input.reset?.holdReleased === true ? undefined : yield* holdOf(threadId);
     if (hold !== undefined) return waits(holdFallback(hold));
     if (yield* awaitingTui(threadId)) {
       return waits(
@@ -297,7 +307,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const underWay = yield* readModel.unfinishedDeliveries(threadId);
     if (open === undefined && underWay.length === 0) {
       const scheduled = yield* deliverNow(commandId, threadId, {
-        ...(input.ben === undefined ? {} : { ben: input.ben }),
+        ...(input.reset === undefined ? {} : { reset: input.reset }),
         ...(input.extra === undefined ? {} : { extra: input.extra }),
         sessionReleased: input.sessionReleased === true,
       });
@@ -328,7 +338,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       // Interrupting withdraws a held call, which would answer Ben's Approval for him. Only Ben
       // may: his interrupt cancels the Approval, as his acting on it.
       const waiting = (yield* pendingApprovals(sql, threadId)).length > 0;
-      if (waiting && input.ben === undefined) {
+      if (waiting && input.reset === undefined) {
         return waits("the Thread waits for Ben's Approval, which only Ben may interrupt");
       }
       return {
@@ -377,8 +387,14 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     } satisfies Sent;
   });
 
-  /** Ben spoke to the Thread: its Wake budget and its descendants' reset (#7). */
-  const resetBudget = (threadId: string, why: string) => WakeBudget.benSpokeTo(sql, threadId, why);
+  /**
+   * Ben reset the Thread's Wake budget, and its descendants' (#7). His stop still holds the
+   * Inbox (#117): only `benSpoke` releases that.
+   */
+  const resetBudget = Effect.fn("inbox.resetBudget")(function* (threadId: string, why: string) {
+    const reset = yield* WakeBudget.benSpokeTo(sql, threadId, why);
+    return { ...reset, released: new Set(reset.released), holdReleased: false } satisfies Reset;
+  });
 
   /** Ben spoke to the Thread: a hold his stop put on its Inbox is released (amendment 11). */
   const releaseHold = (threadId: string) =>
@@ -406,9 +422,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const threadId = thread.thread_id;
     const { messageId, sender, deliveryMode } = message;
     const fromBen = sender === "ben";
-    const spoke = fromBen
-      ? yield* resetBudget(threadId, "Ben sent the Thread a Message.")
-      : { events: [], released: [], effects: [] };
+    const spoke = fromBen ? yield* benSpoke(threadId, "Ben sent the Thread a Message.") : undefined;
     const sessionReleased = fromBen && thread.session_held !== null;
     const routed: Sent = yield* Effect.gen(function* () {
       // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
@@ -422,7 +436,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         mode: deliveryMode,
         senders: new Set([sender]),
         extra: { message_id: messageId, sender, budget_spent: 0 },
-        ...(fromBen ? { ben: { released: new Set(spoke.released) } } : {}),
+        ...(spoke === undefined ? {} : { reset: spoke }),
         sessionReleased,
       });
     });
@@ -430,11 +444,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       outcome: routed.outcome,
       ...(routed.fallback === undefined ? {} : { fallback: routed.fallback }),
       events: [
-        ...spoke.events,
+        ...(spoke?.events ?? []),
         ...(sessionReleased
           ? [{ type: SESSION_RELEASED, payload: { sessionRef: thread.session_held } }]
           : []),
-        ...(fromBen ? yield* releaseHold(threadId) : []),
         {
           type: MESSAGE_QUEUED,
           payload: {
@@ -448,7 +461,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         },
         ...routed.events,
       ],
-      effects: [...routed.effects, ...spoke.effects],
+      effects: [...routed.effects, ...(spoke?.effects ?? [])],
     } satisfies Sent;
   });
 
@@ -555,11 +568,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         : which;
     const events: Array<NewEvent> = [];
     const messageIds = new Set<string>();
-    let cancelled = 0;
+    const cancelled = new Set<string>();
     for (const deliveryId of deliveryIds) {
       const found = yield* unfinished(deliveryId);
       if (found === undefined) continue;
-      cancelled++;
+      cancelled.add(deliveryId);
       for (const message of found.messages) messageIds.add(message.message_id);
       events.push(
         {
@@ -569,7 +582,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         ...steerRequeued(found.messages),
       );
     }
-    return { events, effects: [], messageIds, cancelled } satisfies Requeued;
+    return { events, effects: [], messageIds, deliveryIds: cancelled } satisfies Requeued;
   });
 
   /** The Harness read a delivery: its Messages are delivered, and a steer's are steered. */
@@ -619,7 +632,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (message.status !== "pending" || (yield* readModel.openTurn(threadId)) !== undefined) {
       return { events, effects: [] };
     }
-    const next = yield* deliver(commandId, threadId, { finishing: 0 });
+    const next = yield* deliver(commandId, threadId, { finishing: [] });
     return { events: [...events, ...next.events], effects: next.effects } satisfies Planned;
   });
 
@@ -641,14 +654,18 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    * Ben spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
    * is released (#7, amendment 11 of #1).
    */
-  const benSpoke = Effect.fn("inbox.benSpoke")(function* (threadId: string) {
-    const spoke = yield* resetBudget(threadId, "Ben spoke to the Thread.");
+  const benSpoke = Effect.fn("inbox.benSpoke")(function* (
+    threadId: string,
+    why = "Ben spoke to the Thread.",
+  ) {
+    const spoke = yield* resetBudget(threadId, why);
     const released = yield* releaseHold(threadId);
     return {
       events: [...released, ...spoke.events],
       effects: spoke.effects,
       released: spoke.released,
-    };
+      holdReleased: true,
+    } satisfies Reset;
   });
 
   /**
@@ -753,6 +770,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     interruptSettled,
     sessionHeld,
     benSpoke,
+    resetBudget,
     hold,
     holdOf,
     continueWith,

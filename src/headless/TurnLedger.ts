@@ -24,7 +24,7 @@ import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
 import { DELIVERY_SENT_EVENT, REGENT_SENDER, SESSION_CHANGED } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
-import type { Inbox } from "./inbox.ts";
+import type { Inbox, Reset } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
 import {
   TURN_ENDED_EVENT,
@@ -162,10 +162,8 @@ export const cutOpenTurn = (readModel: ReadModel.ReadModel, threadId: string, de
 interface BenConfirmed {
   readonly events: ReadonlyArray<NewEvent>;
   readonly effects: ReadonlyArray<NewEffect>;
-  /** Held Messages the reset released, which this command may deliver. */
-  readonly released: ReadonlySet<string>;
-  /** Ben spoke, so the Wake budget is full. */
-  readonly spoke: boolean;
+  /** Ben spoke: what `inbox.benSpoke` staged. */
+  readonly spoke?: Reset;
   /** Turns read as Ben's that were not his. */
   readonly corrected: ReadonlySet<string>;
 }
@@ -173,8 +171,6 @@ interface BenConfirmed {
 const NO_BEN: BenConfirmed = {
   events: [],
   effects: [],
-  released: new Set(),
-  spoke: false,
   corrected: new Set(),
 };
 
@@ -247,8 +243,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return {
       events: [...events, ...spoke.events],
       effects: spoke.effects,
-      released: new Set(spoke.released),
-      spoke: true,
+      spoke,
       corrected,
     } satisfies BenConfirmed;
   });
@@ -258,7 +253,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
    * ended in this same command may have released an earlier hold: this stop holds it again.
    */
   const holdForBen = (threadId: string, ben: BenConfirmed) =>
-    inbox.hold(threadId, { again: ben.spoke });
+    inbox.hold(threadId, { again: ben.spoke !== undefined });
 
   /** Deliveries the Harness read in the turn that are still unfinished, marked sent. */
   const readDeliveries = Effect.fn("TurnLedger.readDeliveries")(function* (
@@ -460,9 +455,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     }
     if (stillOpen) return combine({ events, effects: ben.effects }, expired, reply);
     const next = yield* inbox.deliver(commandId, threadId, {
-      finishing: closing.size,
+      finishing: [...closing],
       requeued: dropped,
-      ...(ben.spoke ? { ben: { released: ben.released } } : {}),
+      ...(ben.spoke === undefined ? {} : { reset: ben.spoke }),
     });
     return combine({ events, effects: ben.effects }, expired, reply, next);
   });
@@ -502,7 +497,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     if (input.read.length === 0 || (yield* readModel.openTurn(threadId)) !== undefined) {
       return combine({ events }, reply);
     }
-    const next = yield* inbox.deliver(commandId, threadId, { finishing: read.deliveryIds.length });
+    const next = yield* inbox.deliver(commandId, threadId, { finishing: read.deliveryIds });
     return combine({ events }, reply, next);
   });
 
