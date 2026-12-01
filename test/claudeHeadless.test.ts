@@ -357,6 +357,37 @@ describe("a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "spends the Wake budget on a Continuation, and never resets it for self-started or subagent turns",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        NodeFS.writeFileSync(
+          NodePath.join(NodePath.dirname(fixture.alpha), "config", "config.toml"),
+          "wake_budget = 2\n",
+        );
+        const { thread, hooks } = yield* woken(fixture);
+        yield* hooks.prompt("p1", "Say hello.");
+        yield* hooks.stop("p1", "Hello.");
+        expect(yield* fixture.regent.show(thread.id)).toMatchObject({ wakeBudgetLeft: 2 });
+
+        yield* hooks.prompt("p2", CONTINUATION_TEXT);
+        yield* hooks.stop("p2", "Continued.");
+        yield* hooks.prompt("p3", "<task-notification>done</task-notification>");
+        yield* hooks.stop("p3", "Noted.");
+        yield* hooks.prompt("p4", '<agent-message from="helper">Found it.</agent-message>');
+        yield* hooks.stop("p4", "Thanks.");
+
+        const detail = yield* fixture.regent.show(thread.id);
+        expect(detail.recentTurns.slice(0, 3).map((turn: any) => turn.origin)).toEqual([
+          "subagent",
+          "harness",
+          "continuation",
+        ]);
+        expect(detail).toMatchObject({ wakeBudgetLeft: 1 });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("stays warm while background work is pending, for up to 4 hours", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;

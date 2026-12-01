@@ -59,6 +59,12 @@
  * them the sender is `ben`. The prompt names each sender in an envelope (`envelope.ts`). A
  * delivery that fails for good raises an Attention item, which the next delivery to reach the
  * Thread clears.
+ *
+ * The Wake budget (ticket #7, `wakeBudget.ts`): a send from another Thread to one whose budget is
+ * spent is held, whatever the Thread is doing. Every prompt delivery runs through
+ * `deliverWaiting`, which pays for each unsolicited Message from the budget and holds what it
+ * cannot pay for. A `ben` Message, a turn Ben typed, and `wake.budget.reset` reset it and release
+ * what it held.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -94,8 +100,11 @@ import { hashToken } from "./launchToken.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as Supervisor from "./Supervisor.ts";
+import * as WakeBudget from "./wakeBudget.ts";
 
 export const MESSAGE_SEND = "message.send";
+/** `regent budget --reset`: Ben resets a Thread's Wake budget (ticket #7). */
+export const WAKE_BUDGET_RESET = "wake.budget.reset";
 /** Wall time, not the Daemon clock: the OS reaps the process on its own schedule. */
 const ORPHAN_EXIT_WAIT_MS = 5_000;
 export const THREAD_PEEK = "thread.peek";
@@ -132,10 +141,18 @@ export type DeliveryMode = typeof DeliveryMode.Type;
 
 /**
  * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
- * asks the Harness has not answered yet. Changes after that are recorded on the Message as a
- * `MessageOutcome`.
+ * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
+ * Message waits in its Inbox until Ben speaks to it (ticket #7). Changes after that are recorded
+ * on the Message as a `MessageOutcome`.
  */
-export type SendOutcome = "woke" | "queued" | "steer-requested" | "interrupt-requested";
+export type SendOutcome = "woke" | "queued" | "held" | "steer-requested" | "interrupt-requested";
+
+export interface BudgetResetResult {
+  /** Wakes left now: the full budget. */
+  readonly left: number;
+  /** How many held Messages the reset released. */
+  readonly released: number;
+}
 
 /**
  * A Message's outcome as it stands. `steered`: the Harness read it into the running turn.
@@ -299,6 +316,12 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
       };
     case SUBAGENT_ENDED:
       return { type: "subagent-ended", at, agentId: payload["agentId"] };
+    case WakeBudget.MESSAGES_HELD:
+      return { type: "held", at, messageIds: payload["messageIds"] };
+    case WakeBudget.WAKE_SPENT:
+      return { type: "wake-spent", at, count: payload["count"] };
+    case WakeBudget.WAKE_RESET:
+      return { type: "wake-reset", at };
     default:
       return undefined;
   }
@@ -369,6 +392,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
 
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
 
+  const budgetSize = () => WakeBudget.budgetSize(options.configDir);
+
   /** The prompt for a delivery's Messages, with each sender's envelope. */
   const promptFor = Effect.fn("HeadlessModule.promptFor")(function* (
     threadId: string,
@@ -436,6 +461,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     readonly messageId: string;
     readonly sender: string;
     readonly deliveryMode: DeliveryMode;
+    /** Ben spoke to the Thread in this same command, so its Wake budget is full again. */
+    readonly reset: boolean;
+    /** Held Messages this same command releases. */
+    readonly released: ReadonlySet<string>;
   }): Effect.fn.Return<RoutedSend, SqlError> {
     const { commandId, threadId, messageId, sender, deliveryMode } = input;
     const queued = (fallback?: string): RoutedSend => ({
@@ -444,11 +473,27 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       effects: [],
       ...(fallback === undefined ? {} : { fallback }),
     });
+    // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
+    // decision per Message").
+    const size = budgetSize();
+    if (
+      sender !== "ben" &&
+      !input.reset &&
+      (yield* WakeBudget.remaining(sql, threadId, size)) === 0
+    ) {
+      const held = yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size);
+      return { outcome: "held", ...held } satisfies RoutedSend;
+    }
     const open = yield* readModel.openTurn(threadId);
     const unfinished = yield* readModel.unfinishedDeliveries(threadId);
     if (open === undefined && unfinished.length === 0) {
-      const delivery = scheduleDelivery(commandId, [...(yield* pendingIds(threadId)), messageId]);
-      return { outcome: "woke", ...delivery } satisfies RoutedSend;
+      const scheduled = yield* deliverWaiting(commandId, threadId, new Set(), {
+        fullBudget: input.reset,
+        released: input.released,
+        extra: { message_id: messageId, sender, budget_spent: 0 },
+      });
+      const outcome = scheduled.held.includes(messageId) ? "held" : "woke";
+      return { outcome, events: scheduled.events, effects: scheduled.effects } satisfies RoutedSend;
     }
     if (deliveryMode === "queue") return queued();
     if (open === undefined) {
@@ -516,31 +561,59 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const steerRequeued = (messages: ReadonlyArray<ReadModel.MessageRow>) =>
     outcomeChange(messages, "queued", (message) => message.outcome === "steer-requested");
 
-  const pendingIds = (threadId: string) =>
-    readModel
-      .inbox(threadId)
-      .pipe(
-        Effect.map((rows) =>
-          rows.filter((row) => row.status === "pending").map((row) => row.message_id),
-        ),
-      );
-
   /**
    * After a turn or delivery finishes: deliver what waited, if nothing else is under way.
-   * `requeued` are Messages this same command puts back in the Inbox.
+   * `requeued` are Messages this same command puts back in the Inbox, `released` held ones it
+   * releases, and `extra` a Message it adds. The Wake budget pays for the unsolicited ones and
+   * holds what it cannot pay for.
    */
   const deliverWaiting = Effect.fn("HeadlessModule.deliverWaiting")(function* (
     commandId: string,
     threadId: string,
     requeued: ReadonlySet<string> = new Set(),
+    budget: {
+      /** Ben spoke in this same command, so the budget is full. */
+      readonly fullBudget?: boolean;
+      readonly released?: ReadonlySet<string>;
+      readonly extra?: WakeBudget.Candidate;
+    } = {},
   ) {
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return { events: [], effects: [] };
-    const waiting = (yield* readModel.inbox(threadId))
-      .filter((row) => row.status === "pending" || requeued.has(row.message_id))
-      .map((row) => row.message_id);
-    return scheduleDelivery(commandId, waiting);
+    if (thread === undefined || thread.archived_at !== null) {
+      return { events: [], effects: [], held: [] };
+    }
+    const released = budget.released ?? new Set<string>();
+    // A Message Ben released goes free, as the reset's projector records.
+    const waiting: Array<WakeBudget.Candidate> = (yield* readModel.inbox(threadId))
+      .filter(
+        (row) =>
+          row.status === "pending" || requeued.has(row.message_id) || released.has(row.message_id),
+      )
+      .map((row) => (released.has(row.message_id) ? { ...row, budget_spent: 1 } : row));
+    if (budget.extra !== undefined) waiting.push(budget.extra);
+    if (waiting.length === 0) return { events: [], effects: [], held: [] };
+    const size = budgetSize();
+    const remaining =
+      budget.fullBudget === true ? size : yield* WakeBudget.remaining(sql, threadId, size);
+    const allotted = WakeBudget.allot(waiting, remaining);
+    const held = yield* WakeBudget.hold(sql, commandId, threadId, allotted.hold, size);
+    const delivery = scheduleDelivery(commandId, allotted.deliver);
+    return {
+      events: [
+        ...WakeBudget.spend({ messageIds: allotted.spend }),
+        ...held.events,
+        ...delivery.events,
+      ],
+      effects: [...held.effects, ...delivery.effects],
+      held: allotted.hold,
+    };
   });
+
+  /** A steer that missed its turn runs as the next prompt: a Wake its unsolicited Messages pay. */
+  const spendLate = (messages: ReadonlyArray<ReadModel.MessageRow>) =>
+    WakeBudget.spend({
+      messageIds: messages.filter(WakeBudget.paysForWake).map((message) => message.message_id),
+    });
 
   const messagesOf = (deliveryId: string) =>
     sql<ReadModel.MessageRow>`
@@ -668,18 +741,23 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             delivered: deliveryId !== undefined,
             attached: lease.holder_kind === "attached",
           });
+          const turnId = `${threadId}:${promptId}`;
+          // Ben typing to the Thread resets its Wake budget; a Continuation spends it (#7). What
+          // the reset releases goes out when this turn ends.
+          const budget =
+            origin === "ben"
+              ? (yield* WakeBudget.benSpokeTo(sql, threadId, "Ben spoke to the Thread.")).events
+              : origin === "continuation"
+                ? WakeBudget.spend({ continuation: turnId })
+                : [];
           return {
             events: [
               ...interruptOpenTurn("a new prompt started before it finished"),
               {
                 type: TURN_STARTED_EVENT,
-                payload: {
-                  turnId: `${threadId}:${promptId}`,
-                  origin,
-                  deliveryId: deliveryId ?? null,
-                  promptId,
-                },
+                payload: { turnId, origin, deliveryId: deliveryId ?? null, promptId },
               },
+              ...budget,
             ],
           };
         }
@@ -927,12 +1005,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           const messageId = SecureRandom.uuidV4Unsafe();
           const senderId = sender?.thread_id ?? "ben";
+          // Ben speaking resets the Wake budget and releases what it held (#7).
+          const spoke =
+            sender === undefined
+              ? yield* WakeBudget.benSpokeTo(sql, threadId, "Ben sent the Thread a Message.")
+              : { events: [], released: [] };
           const routed = yield* routeSend({
             commandId,
             threadId,
             messageId,
             sender: senderId,
             deliveryMode,
+            reset: sender === undefined,
+            released: new Set(spoke.released),
           });
           // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
           // him stay open until he reads them, so `attention` and `inbox` always agree.
@@ -946,6 +1031,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               : [];
           return {
             events: [
+              ...spoke.events,
               {
                 type: MESSAGE_QUEUED,
                 payload: {
@@ -976,7 +1062,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const messageIds = delivering.map((message) => message.message_id);
           const events: Array<NewEvent> =
             payload.late === true && delivery?.status === "scheduled"
-              ? steerRequeued(delivering)
+              ? [...steerRequeued(delivering), ...spendLate(delivering)]
               : [];
           if (delivery?.status === "scheduled") {
             const handled = payload.disposition === "handled";
@@ -1062,7 +1148,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delivery = yield* deliveryById(payload.deliveryId);
           if (delivery?.status !== "sent") return {};
           const delivering = yield* deliveringOf(payload.deliveryId);
-          return { events: steerRequeued(delivering) };
+          return { events: [...steerRequeued(delivering), ...spendLate(delivering)] };
         }),
       ),
       // The Harness dropped the prompt unread: its Messages go back to the Inbox, in their
@@ -1281,6 +1367,35 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return { events: [...events, ...next.events], effects: next.effects };
         }),
       ),
+      // Ben resets the Wake budget by hand; what it held goes out if the Thread is idle.
+      [WAKE_BUDGET_RESET]: command(Schema.Struct({}), ({ commandId, threadId }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return yield* reject("A budget reset needs a Thread.");
+          const thread = yield* threadById(threadId);
+          if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          if (thread.archived_at !== null) {
+            return yield* reject(`Thread ${describe(thread)} is archived.`);
+          }
+          const spoke = yield* WakeBudget.benSpokeTo(sql, threadId, "Ben reset the Wake budget.");
+          const busy =
+            (yield* readModel.openTurn(threadId)) !== undefined ||
+            (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
+          const next = busy
+            ? { events: [], effects: [] }
+            : yield* deliverWaiting(commandId, threadId, new Set(), {
+                fullBudget: true,
+                released: new Set(spoke.released),
+              });
+          return {
+            events: [...spoke.events, ...next.events],
+            effects: next.effects,
+            result: {
+              left: budgetSize(),
+              released: spoke.released.length,
+            } satisfies BudgetResetResult,
+          };
+        }),
+      ),
       [CLAUDE_HOOK]: command(HookPayload, ({ commandId, threadId, payload }) =>
         threadId === undefined
           ? reject("A hook event needs a Thread.")
@@ -1319,6 +1434,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
     },
     projectors: {
+      ...WakeBudget.projectors(sql),
       [MESSAGE_QUEUED]: (event) => {
         const p = event.payload as {
           messageId: string;

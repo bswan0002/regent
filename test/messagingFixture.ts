@@ -128,5 +128,14 @@ export const setupMessaging = Effect.gen(function* () {
       (link) => link.close,
     );
 
-  return { fake, notifier, regent, wake, linkOf, socketPath: daemon.socketPath, configDir };
+  return {
+    fake,
+    notifier,
+    regent,
+    dispatch,
+    wake,
+    linkOf,
+    socketPath: daemon.socketPath,
+    configDir,
+  };
 });

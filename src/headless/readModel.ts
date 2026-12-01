@@ -20,11 +20,14 @@ export interface MessageRow {
   readonly body: string;
   readonly requested_mode: string;
   readonly outcome: string;
-  readonly status: "pending" | "delivering" | "delivered" | "failed";
+  /** `held`: the spent Wake budget keeps it in the Inbox until Ben speaks (ticket #7). */
+  readonly status: "pending" | "held" | "delivering" | "delivered" | "failed";
   readonly delivery_id: string | null;
   readonly created_at: number;
   readonly delivered_at: number | null;
   readonly failure: string | null;
+  /** 1 once the Message paid its recipient's Wake budget. */
+  readonly budget_spent: number;
 }
 
 export interface TurnRow {
@@ -64,7 +67,7 @@ export const make = (sql: SqlClient.SqlClient) => {
   const inbox = (threadId: string) =>
     sql<MessageRow>`
       SELECT * FROM messages
-      WHERE thread_id = ${threadId} AND status IN ('pending', 'delivering')
+      WHERE thread_id = ${threadId} AND status IN ('pending', 'held', 'delivering')
       ORDER BY rowid
     `;
 

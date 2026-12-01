@@ -21,8 +21,8 @@ export const ATTENTION_RESOLVED = "attention.resolved";
 export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
 
 /**
- * The kinds this step raises. Later tickets add theirs (pending Approval, spent Wake budget,
- * birth fallback, lost session).
+ * The kinds raised so far. Later tickets add theirs (pending Approval, birth fallback, lost
+ * session).
  */
 export type AttentionKind =
   /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
@@ -40,7 +40,12 @@ export type AttentionKind =
    * A Headless Harness asked for a person (a pi extension dialog) and regent cancelled it.
    * Resolved when Ben next messages the Thread.
    */
-  | "dialog-cancelled";
+  | "dialog-cancelled"
+  /**
+   * A Thread's Wake budget is spent, so Messages from other Threads wait in its Inbox (#7).
+   * Resolved when Ben speaks to the Thread or resets its budget.
+   */
+  | "wake-budget-spent";
 
 export interface AttentionItemView {
   readonly id: string;
