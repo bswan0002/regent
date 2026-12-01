@@ -20,6 +20,8 @@ import {
 import { LaunchFile, makeAttachModule, type WrapperLaunch } from "../src/attach/AttachModule.ts";
 import type { LayoutExecutor, LayoutRequest } from "../src/attach/Layout.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
+import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
@@ -30,6 +32,7 @@ import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
+const CLAUDE_MODEL = "claude-haiku-5-5";
 const decodeLaunchFile = Schema.decodeUnknownSync(Schema.fromJsonString(LaunchFile));
 
 export interface FakeLayout {
@@ -150,11 +153,13 @@ let counter = 0;
 const nextId = () => `attach-cmd-${++counter}`;
 
 export interface AttachSetupOptions extends FakeDriverOptions {
-  /** The TUI command line the Driver gives Attach. Defaults to a `pi` the tests never run. */
-  readonly tui?: (spec: { readonly sessionRef: string; readonly model: string }) => {
-    readonly command: string;
-    readonly args: ReadonlyArray<string>;
-  };
+  /** The Project's Harness. Defaults to pi. Claude's Turn ledger comes from hooks. */
+  readonly harness?: "pi" | "claude";
+  /**
+   * The TUI command line the Driver gives Attach. Defaults to a `pi` the tests never run, or
+   * the real Claude Driver's.
+   */
+  readonly tui?: HeadlessDriver["attachCommand"];
 }
 
 export const setupAttach = (options: AttachSetupOptions = {}) =>
@@ -164,19 +169,28 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
     const alpha = NodePath.join(root, "alpha");
     NodeFS.mkdirSync(alpha, { recursive: true });
     NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
+    const harness = options.harness ?? "pi";
+    const model = harness === "claude" ? CLAUDE_MODEL : MODEL;
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\nrex_session = "alpha-rex"\n[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`,
+      `root = "${alpha}"\nrex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n`,
     );
-    const fake = makeFakeDriver(options);
-    const driver = {
+    const fake = makeFakeDriver({
+      ...(harness === "claude" ? { turnLedger: "hooks" as const } : {}),
+      ...options,
+    });
+    const claude = makeClaudeDriver({ claudePath: "claude" });
+    const driver: HeadlessDriver = {
       ...fake.driver,
+      ...(harness === "claude" ? { attachCreatesSession: claude.attachCreatesSession! } : {}),
       attachCommand:
         options.tui ??
-        ((spec: { readonly sessionRef: string; readonly model: string }) => ({
-          command: "pi",
-          args: ["--session", spec.sessionRef, "--model", spec.model],
-        })),
+        (harness === "claude"
+          ? claude.attachCommand!
+          : (spec) => ({
+              command: "pi",
+              args: ["--session", spec.sessionRef, "--model", spec.model],
+            })),
     };
     const layout = makeFakeLayout();
     const notifier = makeFakeNotifier();
@@ -187,13 +201,18 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         makeThreadsModule({ configDir }),
         makeHeadlessModule({
           configDir,
-          drivers: { pi: driver },
+          drivers: { [harness]: driver },
           hiddenTui: unusedHiddenTui,
           adapters,
         }),
         makeAttentionModule({ configDir, notify: notifier.notify }),
         makeAdapterModule,
-        makeAttachModule({ configDir, drivers: { pi: driver }, layout: layout.layout, adapters }),
+        makeAttachModule({
+          configDir,
+          drivers: { [harness]: driver },
+          layout: layout.layout,
+          adapters,
+        }),
       ],
     });
     const client = yield* connect(daemon.socketPath);
@@ -213,10 +232,13 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         .call({ type: "query", name: "thread.show", input: { ref: threadId } })
         .pipe(Effect.map((detail) => detail as any));
     const regent = {
-      create: (name?: string) =>
-        dispatch("thread.create", { cwd: alpha, ...(name === undefined ? {} : { name }) }).pipe(
-          Effect.map((view) => view as { id: string }),
-        ),
+      /** A Claude Thread is born Headless unless `born` says otherwise: no hidden TUI here. */
+      create: (name?: string, born?: "tui" | "headless") =>
+        dispatch("thread.create", {
+          cwd: alpha,
+          ...(name === undefined ? {} : { name }),
+          ...(harness === "claude" ? { born: born ?? "headless" } : {}),
+        }).pipe(Effect.map((view) => view as { id: string })),
       send: (threadId: string, body: string, mode?: string) =>
         dispatch(
           "message.send",
@@ -224,6 +246,8 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           threadId,
         ).pipe(Effect.map((sent) => sent as any)),
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
+      query: (name: string, input: unknown) =>
+        client.call({ type: "query", name, input }).pipe(Effect.map((reply) => reply as any)),
       peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
       archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
       show,

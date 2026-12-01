@@ -18,8 +18,9 @@
  * against what it delivered (turn spike, candidate decision 4).
  *
  * Limit: in an Attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
- * reads as Ben. Attach (#10) must check the transcript row's `turnOrigin` for such prompts
- * before a turn may reset the Wake budget. Nothing is Attached before #10.
+ * reads as Ben here. The transcript row's `turnOrigin` settles it when the turn ends
+ * (`transcript.ts`; `HeadlessModule` `benTurnEnded`): only then does a turn reset the Wake
+ * budget, and one that was not Ben's becomes `harness`.
  */
 export type TurnOrigin = "ben" | "regent" | "continuation" | "subagent" | "harness";
 

@@ -1,0 +1,109 @@
+/**
+ * What regent reads from a Claude session's transcript for an Attached TUI (ticket #10), where
+ * the hooks do not say enough:
+ * - Whether Ben stopped the last turn. Esc fires no hook; Claude only writes a user row
+ *   `[Request interrupted by user]` (or `… for tool use]`) as the last conversation row
+ *   (turn spike 3a; seen again on Claude Code 2.1.333). Esc while the model is thinking writes
+ *   no marker (turn spike 3b), so such a close reads as died mid-turn: a known limitation (#1).
+ * - Who started each prompt: the prompt's user row carries `turnOrigin` (`human` when Ben typed
+ *   it, `peer` for a channel push). A scheduled wakeup or Monitor prompt reads like a typed one
+ *   by its text, so only `human` counts as Ben speaking (amendment 7 of #1). The row is written
+ *   after `UserPromptSubmit` fires, so it is read when the turn ends.
+ *
+ * The hook path reads the transcript before it dispatches, so deciders stay pure and the facts
+ * are recorded in the command (`hooks.ts`). t3code reads origins from the SDK stream
+ * (`ClaudeAdapterV2.ts:6698-6721`, commit 73c1866) and has no TUI to read them from.
+ */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A bounded synchronous read of the transcript's tail, before a hook's command is dispatched.
+import * as NodeFS from "node:fs";
+
+/** How much of the transcript's end is read. A turn's own rows are near the end. */
+const TAIL_BYTES = 2 * 1024 * 1024;
+
+const USER_INTERRUPT = "[Request interrupted by user";
+
+const parse = (line: string): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const textsOf = (row: Record<string, unknown>): ReadonlyArray<string> => {
+  const message = row["message"];
+  if (typeof message !== "object" || message === null) return [];
+  const content = (message as Record<string, unknown>)["content"];
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block) =>
+    typeof block === "object" &&
+    block !== null &&
+    (block as Record<string, unknown>)["type"] === "text" &&
+    typeof (block as Record<string, unknown>)["text"] === "string"
+      ? [(block as Record<string, unknown>)["text"] as string]
+      : [],
+  );
+};
+
+/** Whether the last conversation row is Claude's marker for a turn Ben stopped. */
+export const endsWithUserInterrupt = (lines: ReadonlyArray<string>): boolean => {
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const row = parse(lines[index]!);
+    if (row === undefined) continue;
+    if (row["type"] === "assistant") return false;
+    if (row["type"] !== "user") continue;
+    return textsOf(row).some((text) => text.trimStart().startsWith(USER_INTERRUPT));
+  }
+  return false;
+};
+
+/** Each prompt id's `turnOrigin`, from the first user row of the prompt that has one. */
+export const promptOrigins = (lines: ReadonlyArray<string>): Record<string, string> => {
+  const origins: Record<string, string> = {};
+  for (const line of lines) {
+    const row = parse(line);
+    if (row?.["type"] !== "user") continue;
+    const promptId = row["promptId"];
+    const origin = row["turnOrigin"];
+    if (typeof promptId !== "string" || typeof origin !== "string") continue;
+    if (!(promptId in origins)) origins[promptId] = origin;
+  }
+  return origins;
+};
+
+/** The transcript's last lines, or none when it cannot be read. */
+const readTail = (path: string): ReadonlyArray<string> => {
+  if (!path.startsWith("/") || !path.endsWith(".jsonl")) return [];
+  let fd: number | undefined;
+  try {
+    fd = NodeFS.openSync(path, "r");
+    const size = NodeFS.fstatSync(fd).size;
+    const start = Math.max(0, size - TAIL_BYTES);
+    const buffer = Buffer.alloc(size - start);
+    NodeFS.readSync(fd, buffer, 0, buffer.length, start);
+    const lines = buffer.toString("utf8").split("\n");
+    // A cut first line is partial.
+    return start > 0 ? lines.slice(1) : lines;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) NodeFS.closeSync(fd);
+  }
+};
+
+/** What a hook's command carries from the transcript. */
+export interface TranscriptFacts {
+  /** `turnOrigin` by prompt id, for the prompts near the end. */
+  readonly origins: Record<string, string>;
+  /** The last conversation row is Ben's stop. */
+  readonly userInterrupted: boolean;
+}
+
+export const transcriptFacts = (path: string): TranscriptFacts => {
+  const lines = readTail(path);
+  return { origins: promptOrigins(lines), userInterrupted: endsWithUserInterrupt(lines) };
+};

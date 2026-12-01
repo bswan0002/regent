@@ -186,10 +186,16 @@ const newCommand = Command.make("new", {
     ),
     Flag.optional,
   ),
+  attach: Flag.Boolean("attach").pipe(
+    Flag.withDescription(
+      "Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there.",
+    ),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless.",
+    "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(Option.isSome(flags.message) ? sender : Effect.undefined, (identity) =>
@@ -205,16 +211,40 @@ const newCommand = Command.make("new", {
             ...optional("permissionMode", flags.permissionMode),
             ...optional("born", flags.born),
           })) as ThreadView;
-          const sent =
+          const send =
             Option.isSome(flags.message) && identity !== undefined
-              ? yield* sendMessage(daemon, identity, thread, flags.message.value)
+              ? sendMessage(daemon, identity, thread, flags.message.value)
               : undefined;
-          if (flags.json)
-            return yield* printJson(sent === undefined ? thread : { ...thread, sent });
+          const attach = daemon
+            .dispatch(THREAD_ATTACH, {}, thread.id)
+            .pipe(Effect.map((result) => result as AttachResult));
+          let sent: SendResult | undefined;
+          let attached: AttachResult | undefined;
+          if (flags.attach) {
+            // Attach first, so that a Claude Thread is born in the TUI and gets the message
+            // there. A Harness whose TUI cannot create a session (pi) needs the message to start
+            // one Headless first, and is then Attached.
+            const first = yield* Effect.result(attach);
+            if (first._tag === "Success") attached = first.success;
+            else if (send === undefined) return yield* first.failure;
+            else {
+              sent = yield* send;
+              attached = yield* attach;
+            }
+          }
+          if (sent === undefined && send !== undefined) sent = yield* send;
+          if (flags.json) {
+            return yield* printJson({
+              ...thread,
+              ...(sent === undefined ? {} : { sent }),
+              ...(attached === undefined ? {} : { attach: attached }),
+            });
+          }
           yield* Console.log(
             `Created Thread ${qualified(thread)} (${thread.id}): ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}.`,
           );
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
+          if (attached !== undefined) yield* Console.log(describeAttach(attached));
         }),
       ),
     ),
@@ -465,6 +495,21 @@ const setCommand = Command.make("set", {
   ),
 );
 
+const describeAttach = (result: AttachResult): string => {
+  switch (result.outcome) {
+    case "focused":
+      return `${result.thread} is already Attached; focused its TUI.`;
+    case "attached":
+      return `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`;
+    case "pending":
+      return `${result.thread} is already being Attached; its TUI opens in Rex session ${result.rexSession} shortly.`;
+    case "attaching":
+      return result.midTurn
+        ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens in Rex session ${result.rexSession} and continues the turn.`
+        : `Attaching ${result.thread}: its TUI opens in Rex session ${result.rexSession}.`;
+  }
+};
+
 const attachCommand = Command.make("attach", {
   thread: threadArgument,
   project: projectFlag,
@@ -479,24 +524,7 @@ const attachCommand = Command.make("attach", {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
         const result = (yield* daemon.dispatch(THREAD_ATTACH, {}, target.id)) as AttachResult;
         if (flags.json) return yield* printJson(result);
-        switch (result.outcome) {
-          case "focused":
-            return yield* Console.log(`${result.thread} is already Attached; focused its TUI.`);
-          case "attached":
-            return yield* Console.log(
-              `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`,
-            );
-          case "pending":
-            return yield* Console.log(
-              `${result.thread} is already being Attached; its TUI opens in Rex session ${result.rexSession} shortly.`,
-            );
-          case "attaching":
-            return yield* Console.log(
-              result.midTurn
-                ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens in Rex session ${result.rexSession} and continues the turn.`
-                : `Attaching ${result.thread}: its TUI opens in Rex session ${result.rexSession}.`,
-            );
-        }
+        yield* Console.log(describeAttach(result));
       }),
     ),
   ),

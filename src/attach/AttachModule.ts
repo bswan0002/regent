@@ -1,6 +1,6 @@
 /**
- * Attach and Detach (ticket #9): handing a Thread from its Headless process to the Harness's
- * native TUI in Rex, and back when the TUI exits.
+ * Attach and Detach (tickets #9 for pi, #10 for Claude): handing a Thread from its Headless
+ * process to the Harness's native TUI in Rex, and back when the TUI exits.
  *
  * Attach (#1, "Attach / Detach and the attached-run wrapper"):
  * 1. `thread.attach` refuses an archived Thread, focuses the block of one already Attached, and
@@ -19,7 +19,13 @@
  * Detach, on the wrapper's exit report (or an Attach that never got its TUI running), decides by
  * the Turn ledger: a turn still open died mid-turn, so it is cut and resumed Headless with a
  * Continuation; otherwise the Thread is idle, and its waiting Messages are delivered Headless,
- * unless Ben stopped its last turn (amendment 11 of #1).
+ * unless Ben stopped its last turn (amendment 11 of #1). pi reports Ben's stop itself. Claude
+ * fires no hook for it, so its `SessionEnd` hook reads the transcript: a turn ending in Claude's
+ * user-interrupt marker is closed there as Ben's stop, and one without it stays open for Detach
+ * (`HeadlessModule` `decideHook`).
+ *
+ * A Claude Thread with no session yet (`regent new --attach`) is born in the TUI: Attach picks
+ * its session id, and the TUI creates the session with `--session-id`.
  *
  * t3code has no TUI handoff (ADR-0003), so this module follows #1 and the shapes of t3code's
  * engine: each step is a command whose decider calls the Headless module's helpers and commits
@@ -440,10 +446,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`,
             );
           }
+          // A Thread with no session yet is born in the TUI, under an id regent picks, when the
+          // Harness can (#10, `regent new --attach`).
+          let born: NewEvent | undefined;
           if (thread.session_ref === null) {
-            return yield* reject(
-              `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
-            );
+            if (options.drivers[thread.harness]?.attachCreatesSession !== true) {
+              return yield* reject(
+                `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
+              );
+            }
+            born = {
+              type: Decisions.SESSION_CHANGED,
+              payload: { sessionRef: SecureRandom.uuidV4Unsafe(), previous: null },
+            };
           }
           const lease = yield* readModel.lease(threadId);
           if (lease !== undefined && lease.holder_kind !== "headless") {
@@ -466,6 +481,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const superseded = yield* supersedeApprovals(sql, threadId);
           return {
             events: [
+              ...(born === undefined ? [] : [born]),
               ...superseded,
               {
                 type: ATTACH_REQUESTED,
@@ -533,11 +549,22 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           const thread = (yield* threadById(row.thread_id))!;
           const settings = yield* launchSettings(row.thread_id);
-          const launch = options.drivers[thread.harness]?.attachCommand?.({
+          const driver = options.drivers[thread.harness];
+          // A session that never ran a turn (a Thread born by this Attach, or one `/clear` left
+          // unused) holds no conversation to resume, so the TUI creates it.
+          const newSession =
+            driver?.attachCreatesSession === true &&
+            (yield* sql`
+              SELECT 1 FROM turns
+              WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
+              LIMIT 1
+            `).length === 0;
+          const launch = driver?.attachCommand?.({
             cwd: settings.cwd,
             model: settings.model,
             permissionMode: settings.permission_mode,
             sessionRef: thread.session_ref!,
+            ...(newSession ? { newSession } : {}),
           });
           if (launch === undefined) return yield* reject(`regent cannot Attach ${thread.harness}.`);
           return {

@@ -1,0 +1,175 @@
+/**
+ * Plays a Claude Code session against a test Daemon: the Adapter plugin's real hook script, run
+ * as Claude Code runs it, and its real channel server, spoken to by a real MCP client that
+ * records the channel notifications Claude Code would read.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Runs the real hook script and channel server as processes, and writes transcripts as Claude Code does.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
+const CHANNEL_SERVER = NodePath.resolve(import.meta.dirname, "../src/adapters/claude/main.ts");
+
+const baseEnv = (): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const key of ["PATH", "HOME", "TMPDIR"]) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+};
+
+/** Runs the plugin's hook script as Claude Code would, with `env` as the session's env. */
+const runHook = (
+  event: string,
+  input: Record<string, unknown>,
+  env: Readonly<Record<string, string>>,
+): Effect.Effect<number> =>
+  Effect.callback<number>((resume) => {
+    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
+      env: { ...baseEnv(), ...env },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+    child.once("exit", (code) => {
+      if (stdout !== "") throw new Error(`the hook wrote to stdout: ${stdout}`);
+      resume(Effect.succeed(code ?? -1));
+    });
+    child.stdin.end(encodeJson(input));
+  });
+
+export interface ChannelPush {
+  readonly content: string;
+  readonly meta: Record<string, string>;
+}
+
+/**
+ * A Claude Code session: its hooks, its transcript (written by the test, as Claude Code writes
+ * it), and optionally its channel server.
+ */
+export const claudeSession = (options: {
+  /** The session's env, as the launcher gave it. */
+  readonly env: Readonly<Record<string, string>>;
+  readonly sessionId: string;
+  /** Where the transcript goes. */
+  readonly dir: string;
+}) => {
+  let sessionId = options.sessionId;
+  const transcriptPath = () =>
+    NodePath.join(options.dir, `${sessionId.replace(/[^A-Za-z0-9-]/g, "_")}.jsonl`);
+  const write = (row: Record<string, unknown>) =>
+    NodeFS.appendFileSync(transcriptPath(), `${encodeJson({ sessionId, ...row })}\n`);
+  const fire = (event: string, input: Record<string, unknown> = {}) =>
+    runHook(
+      event,
+      {
+        session_id: sessionId,
+        transcript_path: transcriptPath(),
+        hook_event_name: event,
+        ...input,
+      },
+      options.env,
+    );
+  return {
+    get sessionId() {
+      return sessionId;
+    },
+    transcriptPath,
+    fire,
+    /**
+     * A prompt starts a turn. `origin` is the transcript row's `turnOrigin`, written after the
+     * hook, as Claude Code writes it; undefined writes no row.
+     */
+    prompt: (promptId: string, prompt: string, origin: string | undefined = "human") =>
+      fire("UserPromptSubmit", { prompt_id: promptId, prompt }).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (origin !== undefined) {
+              write({
+                type: "user",
+                promptId,
+                turnOrigin: origin,
+                message: { role: "user", content: prompt },
+              });
+            }
+          }),
+        ),
+      ),
+    stop: (promptId: string, text: string) =>
+      Effect.sync(() =>
+        write({
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text }] },
+        }),
+      ).pipe(
+        Effect.andThen(
+          fire("Stop", {
+            prompt_id: promptId,
+            last_assistant_message: text,
+            stop_hook_active: false,
+            background_tasks: [],
+          }),
+        ),
+      ),
+    /** Ben pressed Esc: Claude writes its marker, and fires no hook (turn spike 3a). */
+    escape: (promptId: string) =>
+      Effect.sync(() =>
+        write({
+          type: "user",
+          promptId,
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "[Request interrupted by user]" }],
+          },
+        }),
+      ),
+    /** The TUI is closing: `SessionEnd` with the turn's prompt id, if one is running. */
+    end: (reason = "other", promptId?: string) =>
+      fire("SessionEnd", { reason, ...(promptId === undefined ? {} : { prompt_id: promptId }) }),
+    /** `/clear`: the session ends, and a new one starts under the same process. */
+    clear: (newSessionId: string) =>
+      Effect.gen(function* () {
+        yield* fire("SessionEnd", { reason: "clear" });
+        sessionId = newSessionId;
+        yield* fire("SessionStart", { source: "clear" });
+      }),
+  };
+};
+
+/**
+ * The channel server Claude Code starts for the session, spoken to by a real MCP client that
+ * records each channel push. Closed with the scope.
+ */
+export const startChannel = (env: Readonly<Record<string, string>>) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [CHANNEL_SERVER],
+        env: { ...baseEnv(), ...env },
+        stderr: "pipe",
+      });
+      let stderr = "";
+      transport.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      const pushes: Array<ChannelPush> = [];
+      const client = new Client({ name: "claude-code-test", version: "0" });
+      client.fallbackNotificationHandler = async (notification) => {
+        if (notification.method === "notifications/claude/channel") {
+          pushes.push(notification.params as unknown as ChannelPush);
+        }
+      };
+      await client.connect(transport);
+      return { client, pushes, stderr: () => stderr };
+    }),
+    ({ client }) => Effect.promise(() => client.close()),
+  );

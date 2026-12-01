@@ -7,6 +7,9 @@
  * "Socket protocol": dedupe by session id, `prompt_id`, event name, and tool-use id). An event
  * with no `prompt_id` is keyed by its whole input instead.
  *
+ * The command also carries what the session's transcript says (`transcript.ts`), read here
+ * before dispatch so that the decider stays pure.
+ *
  * t3code has no counterpart: it reads turn boundaries from the Agent SDK stream only (prior-art
  * comment on #1, section 13). regent reads them from hooks so that one path serves Headless and
  * Attached sessions (ADR-0007).
@@ -14,6 +17,18 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous hash of a hook input that has no prompt_id, for its command id.
 import * as NodeCrypto from "node:crypto";
 import type { ClaudeHookCall, CommandEnvelope } from "../protocol.ts";
+import { transcriptFacts } from "./transcript.ts";
+
+/**
+ * Events that end a turn, or may: their command carries what the transcript says about it
+ * (`transcript.ts`), for an Attached TUI's Turn ledger (#10).
+ */
+const READS_TRANSCRIPT: ReadonlySet<string> = new Set([
+  "UserPromptSubmit",
+  "Stop",
+  "StopFailure",
+  "SessionEnd",
+]);
 
 export const CLAUDE_HOOK = "claude.hook";
 
@@ -50,6 +65,7 @@ export const hookCommand = (call: ClaudeHookCall): CommandEnvelope => {
       .slice(0, 16);
   // The tool-use id, or for subagent events the agent id, which plays its part.
   const detail = hookString(input, "tool_use_id") ?? hookString(input, "agent_id") ?? "";
+  const transcriptPath = hookString(input, "transcript_path");
   return {
     commandId: [
       "hook",
@@ -61,6 +77,13 @@ export const hookCommand = (call: ClaudeHookCall): CommandEnvelope => {
     ].join(":"),
     type: CLAUDE_HOOK,
     threadId: call.threadId,
-    payload: { event: call.event, token: call.token, input },
+    payload: {
+      event: call.event,
+      token: call.token,
+      input,
+      ...(transcriptPath !== undefined && READS_TRANSCRIPT.has(call.event)
+        ? { transcript: transcriptFacts(transcriptPath) }
+        : {}),
+    },
   };
 };

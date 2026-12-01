@@ -255,6 +255,11 @@ export interface AttachSpec {
   readonly model: string;
   readonly permissionMode: PermissionMode;
   readonly sessionRef: string;
+  /**
+   * The session does not exist yet: the TUI creates it under `sessionRef` (a Claude Thread
+   * Attached before its first turn, #10).
+   */
+  readonly newSession?: boolean;
 }
 
 /** A command line, run as is: no shell. */
@@ -270,6 +275,11 @@ export interface HeadlessDriver {
   readonly birthCommand?: (spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>;
   /** The TUI command line for Attach, with regent's Adapter loaded. Absent: no Attach yet. */
   readonly attachCommand?: (spec: AttachSpec) => CommandLine;
+  /**
+   * The TUI can create a session under an id regent picks (Claude `--session-id`), so a Thread
+   * with no session yet can be Attached, and is born in the TUI (#10, `regent new --attach`).
+   */
+  readonly attachCreatesSession?: boolean;
   /** The process lives until `stop`, its own exit, or the scope closing. */
   readonly start: (
     spec: StartSpec,
