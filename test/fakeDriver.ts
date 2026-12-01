@@ -14,6 +14,7 @@ import {
   type DriverEvent,
   type HeadlessDriver,
   type ProcessExit,
+  SessionLost,
   type StartSpec,
   type TurnOutcome,
 } from "../src/headless/Driver.ts";
@@ -57,6 +58,11 @@ export interface FakeProcess {
   readonly dialog: (method: string, title: string) => Effect.Effect<void>;
   /** The process exits by itself, as on a crash. */
   readonly exit: (code?: number) => Effect.Effect<void>;
+  /**
+   * The process found it cannot resume its session after all, and exits: Claude's "No
+   * conversation found", or its `resume_return` dialog.
+   */
+  readonly failResume: (detail: string) => Effect.Effect<void>;
 }
 
 export interface FakeDriverOptions {
@@ -83,6 +89,8 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let sessions = 0;
   /** Fails this many starts before succeeding. */
   let failStarts = 0;
+  /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
+  const lostSessions = new Map<string, number | undefined>();
 
   const driver: HeadlessDriver = {
     ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
@@ -101,12 +109,20 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           failStarts--;
           return yield* new DriverError({ operation: "start", detail: "fake start failure" });
         }
+        if (spec.sessionRef !== undefined && spec.mustResume && lostSessions.has(spec.sessionRef)) {
+          const modifiedAt = lostSessions.get(spec.sessionRef);
+          return yield* new SessionLost({
+            sessionRef: spec.sessionRef,
+            detail: "its transcript is missing",
+            ...(modifiedAt === undefined ? {} : { modifiedAt }),
+          });
+        }
         const events = yield* Queue.unbounded<DriverEvent, Cause.Done>();
         const exitDeferred = yield* Deferred.make<ProcessExit>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
-        const exit = (code: number) =>
+        const exit = (code: number, resumeFailed?: SessionLost) =>
           Effect.gen(function* () {
             if (fake.exited) return;
             fake.exited = true;
@@ -114,6 +130,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             yield* Deferred.succeed(exitDeferred, {
               code,
               detail: `fake exited with code ${code}`,
+              ...(resumeFailed === undefined ? {} : { resumeFailed }),
             });
           });
         const fake: FakeProcess = {
@@ -149,6 +166,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           dialog: (method, title) =>
             Queue.offer(events, { type: "dialog-cancelled", method, title }).pipe(Effect.asVoid),
           exit: (code = 1) => exit(code),
+          failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
         processes.push(fake);
         yield* Effect.addFinalizer(() => exit(0));
@@ -213,6 +231,10 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     },
     failNextStarts: (count: number) => {
       failStarts = count;
+    },
+    /** The session's transcript is gone; `modifiedAt` says its file is still there. */
+    loseSession: (sessionRef: string, modifiedAt?: number) => {
+      lostSessions.set(sessionRef, modifiedAt);
     },
   };
 };

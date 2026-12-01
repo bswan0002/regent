@@ -37,6 +37,7 @@ const start = (sessionRef?: string) =>
       model: "openai-codex/gpt-6.2-sol",
       permissionMode: "auto",
       sessionRef,
+      mustResume: false,
       env: {
         ...(process.env as Record<string, string>),
         FAKE_PI_LOG: logFile,
@@ -287,5 +288,35 @@ describe("the pi Driver", () => {
       }
       expect(isAlive(piPid)).toBe(false);
     }),
+  );
+});
+
+describe("the pi Driver and lost sessions (#14)", () => {
+  const startOn = (sessionRef: string) =>
+    makePiDriver({ command: FAKE_PI }).start({
+      threadId: "thread-1",
+      cwd: NodePath.dirname(sessionRef),
+      model: "fake/model",
+      permissionMode: "auto",
+      sessionRef,
+      mustResume: true,
+      env: { ...(process.env as Record<string, string>), REGENT_THREAD: "thread-1" },
+    });
+
+  it.effect("refuses to start a session with turns whose file is missing or empty", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const file = NodePath.join(dir, "session.jsonl");
+      expect(yield* Effect.flip(startOn(file))).toMatchObject({
+        _tag: "SessionLost",
+        sessionRef: file,
+        detail: "its session file is missing",
+      });
+      NodeFS.writeFileSync(file, "");
+      expect(yield* Effect.flip(startOn(file))).toMatchObject({
+        _tag: "SessionLost",
+        detail: "its session file is empty",
+      });
+    }).pipe(Effect.scoped),
   );
 });

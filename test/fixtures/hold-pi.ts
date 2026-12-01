@@ -18,6 +18,7 @@ await Effect.runPromise(
         model: "fake/model",
         permissionMode: "auto",
         sessionRef: undefined,
+        mustResume: false,
         env: process.env as Record<string, string>,
       });
       process.stdout.write(`${process_.pid}\n`);

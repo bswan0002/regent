@@ -156,6 +156,11 @@ export interface ThreadDetail extends ThreadView {
     /** The pi session file or Claude session id, once the first Headless start learned it. */
     readonly current: string | null;
     readonly superseded: ReadonlyArray<string>;
+    /**
+     * The session could not be resumed but may still be live, so the Thread waits for Ben to
+     * message it (#14). Absent otherwise.
+     */
+    readonly held?: true;
   };
   readonly lease: {
     readonly holder: string;
@@ -193,6 +198,8 @@ interface ThreadRow {
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly session_ref: string | null;
+  /** Absent on a row built before insertion. */
+  readonly session_held?: string | null;
   readonly created_at: number;
   readonly archived_at: number | null;
 }
@@ -322,6 +329,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       session: {
         current: row.session_ref,
         superseded: superseded.map((session) => session.session_ref),
+        ...(row.session_held == null ? {} : { held: true as const }),
       },
       lease:
         lease === undefined
@@ -612,7 +620,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             sql,
             {
               threadId,
-              kinds: ["adapter-mismatch", "headless-failure", "effect-failed", "dialog-cancelled"],
+              kinds: [
+                "adapter-mismatch",
+                "headless-failure",
+                "effect-failed",
+                "dialog-cancelled",
+                "session-held",
+              ],
             },
             "The Thread was archived.",
           );
