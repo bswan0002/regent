@@ -1,0 +1,147 @@
+/** The Requests module's operations that clients call (`engine/Operation.ts`). */
+import * as Schema from "effect/Schema";
+import { AgentCredentials } from "../adapters/agentIdentity.ts";
+import { commandOperation, queryOperation } from "../engine/Operation.ts";
+import type { HarnessReminderKind } from "./reminder.ts";
+
+/** `regent_ask`: a Thread asks its Parent, or Ben without one, a Question (#51). */
+export const QUESTION_ASK = "question.ask";
+/** `regent_answer` and `regent answer`: the Parent or Ben answers a Question; the first wins. */
+export const QUESTION_ANSWER = "question.answer";
+/** Stops a Thread and everything below it (#50): `regent stop` and `regent_stop`. */
+export const THREAD_STOP = "thread.stop";
+/** Cancels a Request its requester no longer needs, stopping its responder (#50). */
+export const REQUEST_CANCEL = "request.cancel";
+/** One Request's full state, or the caller's open outgoing Requests. */
+export const REQUEST_GET = "request.get";
+/** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
+export const REQUEST_LIST = "request.list";
+/**
+ * The context reminder an Adapter injects after its Harness compacts or starts a new session
+ * (`reminder.ts`): pi's extension asks for it. `text` is null when there is nothing to keep.
+ */
+export const REQUEST_CONTEXT = "request.context";
+
+const RequestKind = Schema.Literals(["delegate", "question"]);
+const RequestState = Schema.Literals(["open", "replied", "failed", "cancelled"]);
+
+export const StoppedThread = Schema.Struct({
+  id: Schema.String,
+  /** `project/name`. */
+  thread: Schema.String,
+});
+export type StoppedThread = typeof StoppedThread.Type;
+
+const StopResult = Schema.Struct({
+  /** Every Thread stopped, each Child before its Parent, the target last. */
+  stopped: Schema.Array(StoppedThread),
+  /** Every Request cancelled. */
+  cancelled: Schema.Array(Schema.String),
+});
+export type StopResult = typeof StopResult.Type;
+
+export const ThreadStop = commandOperation(THREAD_STOP, {
+  payload: Schema.Struct({
+    reason: Schema.optionalKey(Schema.String),
+    /** An agent stopping a Thread below it. Absent: Ben. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: StopResult,
+});
+
+const CancelResult = Schema.Struct({
+  /** `cancelled`, or how the Request had already ended, with its outcome. */
+  status: Schema.Literals(["cancelled", "already replied", "already failed", "already cancelled"]),
+  requestId: Schema.String,
+  outcome: Schema.NullOr(Schema.String),
+  stopped: Schema.Array(StoppedThread),
+});
+export type CancelResult = typeof CancelResult.Type;
+
+export const RequestCancel = commandOperation(REQUEST_CANCEL, {
+  payload: Schema.Struct({
+    requestId: Schema.String,
+    reason: Schema.optionalKey(Schema.String),
+    from: AgentCredentials,
+  }),
+  result: CancelResult,
+});
+
+/** What `regent_ask` returns at once. */
+const AskResult = Schema.Struct({
+  questionId: Schema.String,
+  /** Who was asked: the Parent as `project/name`, or `ben`. */
+  to: Schema.String,
+  next: Schema.String,
+});
+export type AskResult = typeof AskResult.Type;
+
+export const QuestionAsk = commandOperation(QUESTION_ASK, {
+  payload: Schema.Struct({ question: Schema.String, from: AgentCredentials }),
+  result: AskResult,
+});
+
+/** What answering a Question returns. */
+const AnswerResult = Schema.Struct({
+  questionId: Schema.String,
+  /** The Thread that asked, as `project/name`. */
+  child: Schema.String,
+});
+export type AnswerResult = typeof AnswerResult.Type;
+
+export const QuestionAnswer = commandOperation(QUESTION_ANSWER, {
+  payload: Schema.Struct({
+    questionId: Schema.String,
+    answer: Schema.String,
+    /** The Parent answering. Absent: Ben. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: AnswerResult,
+});
+
+export const RequestView = Schema.Struct({
+  id: Schema.String,
+  kind: RequestKind,
+  /** `ben`, or the requesting Thread as `project/name`. */
+  requester: Schema.String,
+  requesterId: Schema.NullOr(Schema.String),
+  responder: Schema.String,
+  responderId: Schema.String,
+  task: Schema.String,
+  firstLine: Schema.String,
+  state: RequestState,
+  /** The Reply, or why it failed or was cancelled, once it ended. */
+  outcome: Schema.NullOr(Schema.String),
+  endedBy: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  endedAt: Schema.NullOr(Schema.String),
+  /** Seconds since it opened, to its end if it ended. */
+  ageSeconds: Schema.Number,
+});
+export type RequestView = typeof RequestView.Type;
+
+export const RequestGet = queryOperation(REQUEST_GET, {
+  input: Schema.Struct({
+    requestId: Schema.String,
+    /** An agent asking: it sees only Requests it sent or serves. Absent: Ben. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: RequestView,
+});
+
+export const RequestList = queryOperation(REQUEST_LIST, {
+  input: Schema.Struct({
+    from: Schema.optionalKey(AgentCredentials),
+    /** Ended Requests too. */
+    all: Schema.optionalKey(Schema.Boolean),
+  }),
+  result: Schema.Struct({ requests: Schema.Array(RequestView) }),
+});
+
+export const RequestContext = queryOperation(REQUEST_CONTEXT, {
+  input: Schema.Struct({
+    from: AgentCredentials,
+    kind: Schema.Literals(["compact", "clear"]) satisfies Schema.Codec<HarnessReminderKind>,
+  }),
+  result: Schema.Struct({ text: Schema.NullOr(Schema.String) }),
+});

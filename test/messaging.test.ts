@@ -127,7 +127,7 @@ describe("agent-to-agent messaging", () => {
       yield* link.send({ to: "b", body: "once", client_request_id: "req-1" });
       yield* link.send({ to: "b", body: "once", client_request_id: "req-1" });
       const shown = yield* regent.show(b.id);
-      expect(shown.recentMessages.filter((m: any) => m.body === "once")).toHaveLength(1);
+      expect(shown.recentMessages.filter((m) => m.body === "once")).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
@@ -200,7 +200,7 @@ describe("Messages to ben", () => {
       ]);
 
       // Reading it resolves its item.
-      yield* regent.readInbox([inbox[0].id]);
+      yield* regent.readInbox([inbox[0]!.id]);
       expect(yield* regent.attention()).toEqual([]);
       expect(yield* regent.inbox()).toEqual([]);
       expect(yield* regent.attention(true)).toEqual([

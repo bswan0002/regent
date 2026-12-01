@@ -251,7 +251,7 @@ describe("the Wake budget", () => {
       yield* waitFor(() => processB.steers.length === 1);
       yield* processB.readSteer(processB.steers[0]!.ref);
       yield* eventually(regent.show(b.id), (detail) =>
-        detail.recentMessages.some((m: any) => m.outcome === "steered"),
+        detail.recentMessages.some((m) => m.outcome === "steered"),
       );
       expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 2 });
     }).pipe(Effect.scoped),

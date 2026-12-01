@@ -16,6 +16,13 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Stream from "effect/Stream";
 import type { CommandEnvelope } from "../protocol.ts";
 import type { DispatchError, DispatchResult } from "./Engine.ts";
+import type {
+  CommandOperation,
+  EventOf,
+  QueryOperation,
+  ResultOf,
+  StreamOperation,
+} from "./Operation.ts";
 
 export interface Command<P = unknown> {
   readonly commandId: string;
@@ -55,7 +62,7 @@ export interface NewEffect {
   readonly threadId?: string;
 }
 
-export interface Decision {
+export interface Decision<Result = never> {
   readonly events?: ReadonlyArray<NewEvent>;
   readonly effects?: ReadonlyArray<NewEffect>;
   /**
@@ -76,7 +83,7 @@ export interface Decision {
     readonly reason: string;
   };
   /** What the client gets back. Stored with the receipt so a replay returns the same value. */
-  readonly result?: unknown;
+  readonly result?: Result;
 }
 
 export interface DecideContext {
@@ -94,6 +101,8 @@ export class CommandRejected extends Schema.TaggedError<CommandRejected>()("Comm
 }
 
 export interface CommandHandler {
+  /** The operation it handles, for product modules; probe modules may register without one. */
+  readonly operation?: CommandOperation;
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   /**
    * Other Threads the command decides for, such as a subtree a stop or archive cascades through
@@ -142,11 +151,13 @@ export interface EffectHandler {
 }
 
 export interface QueryHandler {
+  readonly operation?: QueryOperation;
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   readonly run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>;
 }
 
 export interface StreamHandler {
+  readonly operation?: StreamOperation;
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   /**
    * True for a stream that bounds its own buffer and is pulled at its reader's pace (the
@@ -187,22 +198,50 @@ export interface Module {
   readonly busy?: Effect.Effect<number>;
 }
 
-export const command = <A>(
+type AnyCodec = Schema.Codec<any, any, never, never>;
+const isOperation = (
+  value: AnyCodec | CommandOperation | QueryOperation | StreamOperation,
+): value is CommandOperation | QueryOperation | StreamOperation =>
+  "kind" in value &&
+  (value.kind === "command" || value.kind === "query" || value.kind === "stream");
+
+type Decide<A, R> = (
+  command: Command<A>,
+  context: DecideContext,
+) => Effect.Effect<Decision<R>, CommandRejected | SqlError>;
+interface CommandOptions<A> {
+  readonly lockThreads?: (command: Command<A>) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+}
+
+/**
+ * A command handler for a declared operation, whose decider returns the operation's result. A
+ * bare payload Schema is for test probe modules, which have no catalogue.
+ */
+export function command<Op extends CommandOperation>(
+  operation: Op,
+  decide: Decide<Op["payload"]["Type"], ResultOf<Op>>,
+  options?: CommandOptions<Op["payload"]["Type"]>,
+): CommandHandler;
+export function command<A>(
   payload: Schema.Codec<A, any, never, never>,
-  decide: (
-    command: Command<A>,
-    context: DecideContext,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError>,
-  options: {
-    readonly lockThreads?: (command: Command<A>) => Effect.Effect<ReadonlyArray<string>, SqlError>;
-  } = {},
-): CommandHandler => ({
-  decodePayload: Schema.decodeUnknownEffect(payload),
-  decide: decide as CommandHandler["decide"],
-  ...(options.lockThreads === undefined
-    ? {}
-    : { lockThreads: options.lockThreads as NonNullable<CommandHandler["lockThreads"]> }),
-});
+  decide: Decide<A, unknown>,
+  options?: CommandOptions<A>,
+): CommandHandler;
+export function command(
+  declared: AnyCodec | CommandOperation,
+  decide: Decide<unknown, unknown>,
+  options: CommandOptions<unknown> = {},
+): CommandHandler {
+  const operation = isOperation(declared) ? declared : undefined;
+  return {
+    ...(operation === undefined ? {} : { operation }),
+    decodePayload: Schema.decodeUnknownEffect(operation?.payload ?? (declared as AnyCodec)),
+    decide: decide as CommandHandler["decide"],
+    ...(options.lockThreads === undefined
+      ? {}
+      : { lockThreads: options.lockThreads as NonNullable<CommandHandler["lockThreads"]> }),
+  };
+}
 
 export const effect = <A>(
   payload: Schema.Codec<A, any, never, never>,
@@ -216,23 +255,53 @@ export const effect = <A>(
   execute: options.execute as EffectHandler["execute"],
 });
 
-export const query = <A>(
+export function query<Op extends QueryOperation>(
+  operation: Op,
+  run: (input: Op["input"]["Type"]) => Effect.Effect<ResultOf<Op>, CommandRejected | SqlError>,
+): QueryHandler;
+export function query<A>(
   input: Schema.Codec<A, any, never, never>,
   run: (input: A) => Effect.Effect<unknown, CommandRejected | SqlError>,
-): QueryHandler => ({
-  decodeInput: Schema.decodeUnknownEffect(input),
-  run: run as QueryHandler["run"],
-});
+): QueryHandler;
+export function query(
+  declared: AnyCodec | QueryOperation,
+  run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>,
+): QueryHandler {
+  const operation = isOperation(declared) ? declared : undefined;
+  return {
+    ...(operation === undefined ? {} : { operation }),
+    decodeInput: Schema.decodeUnknownEffect(operation?.input ?? (declared as AnyCodec)),
+    run: run as QueryHandler["run"],
+  };
+}
 
-export const stream = <A>(
+type RunStream<A, E> = (
+  input: A,
+) => Effect.Effect<Stream.Stream<E>, CommandRejected | SqlError, Scope.Scope>;
+
+export function stream<Op extends StreamOperation>(
+  operation: Op,
+  run: RunStream<Op["input"]["Type"], EventOf<Op>>,
+  options?: { readonly boundsItself?: boolean },
+): StreamHandler;
+export function stream<A>(
   input: Schema.Codec<A, any, never, never>,
-  run: (input: A) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>,
+  run: RunStream<A, unknown>,
+  options?: { readonly boundsItself?: boolean },
+): StreamHandler;
+export function stream(
+  declared: AnyCodec | StreamOperation,
+  run: RunStream<unknown, unknown>,
   options: { readonly boundsItself?: boolean } = {},
-): StreamHandler => ({
-  decodeInput: Schema.decodeUnknownEffect(input),
-  boundsItself: options.boundsItself ?? false,
-  run: run as StreamHandler["run"],
-});
+): StreamHandler {
+  const operation = isOperation(declared) ? declared : undefined;
+  return {
+    ...(operation === undefined ? {} : { operation }),
+    decodeInput: Schema.decodeUnknownEffect(operation?.input ?? (declared as AnyCodec)),
+    boundsItself: options.boundsItself ?? false,
+    run: run as StreamHandler["run"],
+  };
+}
 
 /**
  * The engine as modules see it. Modules are built before the engine exists, so these wait for

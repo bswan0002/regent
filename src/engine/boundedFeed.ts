@@ -8,13 +8,12 @@
  */
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-export interface Dropped {
-  readonly type: "dropped";
-  readonly count: number;
-}
+export const Dropped = Schema.Struct({ type: Schema.Literal("dropped"), count: Schema.Number });
+export type Dropped = typeof Dropped.Type;
 
 export const bounded = Effect.fn("boundedFeed.bounded")(function* <A>(
   source: Stream.Stream<A>,

@@ -10,11 +10,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { composeDaemon, moduleList, productionPorts } from "../src/daemon/composition.ts";
 import * as Database from "../src/daemon/Database.ts";
 import { DaemonEngine, DaemonSocketPath, type ModuleFactory } from "../src/engine/Module.ts";
+import { catalogue } from "./catalogue.ts";
 import { tempStateDir } from "./harness.ts";
 import { makeWorld } from "./world.ts";
 
-/** Builds each module on a fresh database, with an engine it never reaches, and names it. */
-const namesOf = (factories: ReadonlyArray<ModuleFactory>) =>
+/** Builds each module on a fresh database, with an engine it never reaches. */
+const build = (factories: ReadonlyArray<ModuleFactory>) =>
   Effect.gen(function* () {
     const dir = yield* tempStateDir;
     const sql = yield* Database.open(NodePath.join(dir, "regent.db"), () => {});
@@ -26,8 +27,11 @@ const namesOf = (factories: ReadonlyArray<ModuleFactory>) =>
         Effect.provideService(DaemonSocketPath, NodePath.join(dir, "daemon.sock")),
       ),
     );
-    return modules.map((module) => module.name);
+    return modules;
   });
+
+const namesOf = (factories: ReadonlyArray<ModuleFactory>) =>
+  build(factories).pipe(Effect.map((modules) => modules.map((module) => module.name)));
 
 describe("the test world", () => {
   it.effect("runs the modules production runs, in the same order", () =>
@@ -46,6 +50,36 @@ describe("the test world", () => {
         "workspaces",
       ]);
       expect(yield* namesOf(world.modules)).toEqual(production);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the command catalogue", () => {
+  it.effect("declares an operation for every command, query, and stream production serves", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      const ports = yield* Effect.promise(() => productionPorts(world.configDir));
+      const modules = yield* build(moduleList(composeDaemon(ports)));
+      const handlers = modules.flatMap((module) => [
+        ...Object.entries(module.commands ?? {}),
+        ...Object.entries(module.queries ?? {}),
+        ...Object.entries(module.streams ?? {}),
+      ]);
+
+      expect(handlers.filter(([, handler]) => handler.operation === undefined)).toEqual([]);
+      const served = new Map(handlers.map(([name, handler]) => [name, handler.operation]));
+      for (const operation of catalogue.operations) {
+        expect(served.get(operation.name)).toBe(operation);
+      }
+      // Ben-only is read from the operations the Daemon registers.
+      const benOnly = modules.flatMap((module) =>
+        Object.entries(module.commands ?? {}).filter(([, handler]) => handler.operation?.benOnly),
+      );
+      expect(benOnly.map(([name]) => name).toSorted()).toEqual([
+        "approval.answer",
+        "thread.set",
+        "workspace.remove",
+      ]);
     }).pipe(Effect.scoped),
   );
 });

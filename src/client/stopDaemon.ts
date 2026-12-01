@@ -21,10 +21,8 @@ import * as Schema from "effect/Schema";
 import { STOP_GRACE } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
-import { StopResult } from "../protocol.ts";
-import * as Connection from "./Connection.ts";
-
-const decodeStop = Schema.decodeUnknownEffect(StopResult);
+import type * as Connection from "./Connection.ts";
+import * as DaemonClient from "./DaemonClient.ts";
 
 /** How long the Daemon has to take the connection and answer the stop request. */
 const ANSWER_TIMEOUT = Duration.seconds(5);
@@ -130,8 +128,8 @@ const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
 /** Asks the Daemon over its socket to stop, and returns the pid it reports. */
 const requestStop = Effect.fn("stopDaemon.requestStop")(
   function* (paths: StatePaths, options: Connection.ConnectOptions) {
-    const connection = yield* Connection.connect(paths.socket, options);
-    return (yield* decodeStop(yield* connection.call({ type: "stop" }))).pid;
+    const client = yield* DaemonClient.connect(paths.socket, options);
+    return (yield* client.stop).pid;
   },
   Effect.scoped,
   Effect.timeout(ANSWER_TIMEOUT),
@@ -152,7 +150,7 @@ const describeFailure = (failure: Exclude<RequestFailure, { _tag: "SocketPathToo
       return `it refused the stop request: ${failure.message}`;
     case "ConnectionLost":
       return "it closed the connection before it answered";
-    case "SchemaError":
+    case "UnreadableResult":
       return "its answer could not be read, as from another version";
   }
 };

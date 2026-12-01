@@ -10,22 +10,25 @@
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-export type AdapterFrame =
+export const AdapterFrame = Schema.Union([
   /**
    * A delivery's prompt. `followUp` waits for the running run, or starts one when idle; `steer`
    * goes into the running one (pi `sendMessage` `deliverAs`).
    */
-  | {
-      readonly type: "deliver";
-      readonly deliveryId: string;
-      readonly prompt: string;
-      readonly deliverAs: "followUp" | "steer";
-    }
+  Schema.Struct({
+    type: Schema.Literal("deliver"),
+    deliveryId: Schema.String,
+    prompt: Schema.String,
+    deliverAs: Schema.Literals(["followUp", "steer"]),
+  }),
   /** Stop the running turn, for an interrupt-mode Message. */
-  | { readonly type: "interrupt" };
+  Schema.Struct({ type: Schema.Literal("interrupt") }),
+]);
+export type AdapterFrame = typeof AdapterFrame.Type;
 
 interface Registration {
   readonly id: number;

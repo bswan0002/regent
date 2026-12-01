@@ -8,7 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as Connection from "../src/client/Connection.ts";
+import type { DaemonClient } from "../src/client/DaemonClient.ts";
+import { ThreadPeek } from "../src/headless/operations.ts";
 import { connectOrStart, type DaemonLauncher, restartBlocker } from "../src/client/ensureDaemon.ts";
 import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
@@ -78,8 +79,7 @@ const busyOldDaemon = Effect.gen(function* () {
   };
 });
 
-const statusOf = (connection: Connection.Connection) =>
-  connection.call({ type: "status" }).pipe(Effect.map((status) => status as { build: string }));
+const statusOf = (daemon: DaemonClient) => daemon.status;
 
 describe("a CLI newer than the Daemon", () => {
   it.live("restarts an idle Daemon from an older build and completes the command", () =>
@@ -124,7 +124,7 @@ describe("a CLI newer than the Daemon", () => {
         );
         expect(refused.message).not.toContain("\n");
         // The old Daemon still serves a client of its own version.
-        expect(yield* client.call({ type: "status" })).toMatchObject({ build: "aaaaaaa@1000" });
+        expect(yield* client.status).toMatchObject({ build: "aaaaaaa@1000" });
       }).pipe(Effect.scoped),
   );
 
@@ -132,8 +132,8 @@ describe("a CLI newer than the Daemon", () => {
     Effect.gen(function* () {
       const { fake, paths, launcher, log, client, threadId } = yield* busyOldDaemon;
       const peeked: Array<{ readonly type?: string }> = [];
-      yield* client.subscribe("thread.peek", { threadId }).pipe(
-        Stream.runForEach((event) => Effect.sync(() => peeked.push(event as { type?: string }))),
+      yield* client.subscribe(ThreadPeek, { threadId }).pipe(
+        Stream.runForEach((event) => Effect.sync(() => peeked.push(event))),
         Effect.forkScoped,
       );
       yield* fake.latest.startTurn;

@@ -11,17 +11,11 @@
  */
 import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import {
-  APPROVAL_ANSWER,
-  APPROVAL_GET,
-  type ApprovalAnswerResult,
-} from "../approvals/ApprovalCommands.ts";
-import type { ApprovalView } from "../approvals/approvals.ts";
+import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
-import type { DispatchResult } from "../engine/Engine.ts";
+import type { PayloadOf } from "../engine/Operation.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly } from "./shellIdentity.ts";
@@ -32,26 +26,17 @@ const idArgument = Argument.String("id").pipe(
 
 const answer = Effect.fn("cli/approvals.answer")(function* (
   approvalId: string,
-  payload: Record<string, unknown>,
+  payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId">,
 ) {
   const refused = benOnly(process.env, "answer an Approval");
   if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
-  const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
-  const approval = (yield* connection.call({
-    type: "query",
-    name: APPROVAL_GET,
-    input: { approvalId },
-  })) as ApprovalView;
-  const reply = (yield* connection.call({
-    type: "dispatch",
-    command: {
-      commandId: SecureRandom.uuidV4Unsafe(),
-      type: APPROVAL_ANSWER,
-      threadId: approval.threadId,
-      payload: { approvalId: approval.id, ...payload },
-    },
-  })) as DispatchResult;
-  return reply.result as ApprovalAnswerResult;
+  const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+  const approval = yield* daemon.query(ApprovalGet, { approvalId });
+  return yield* daemon.dispatch(
+    ApprovalAnswer,
+    { approvalId: approval.id, ...payload },
+    { threadId: approval.threadId },
+  );
 }, Effect.scoped);
 
 const approveCommand = Command.make("approve", {

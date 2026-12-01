@@ -9,12 +9,11 @@ import * as CliError from "effect/cli/CliError";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { describeBuild } from "../buildIdentity.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { stopDaemon, type StopOutcome } from "../client/stopDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
-import { BUILD_VERSION, StatusResult } from "../protocol.ts";
+import { BUILD_VERSION } from "../protocol.ts";
 import { doctorCommand } from "./doctor.ts";
 import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
 import { approvalCommands } from "./approvals.ts";
@@ -22,16 +21,14 @@ import { attentionCommands } from "./attention.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
 
-const decodeStatus = Schema.decodeUnknownEffect(StatusResult);
-
 const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
   Command.withDescription(
     "Start the Daemon if it is not running, then show its pid, version, and Thread count.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
-      const status = yield* decodeStatus(yield* connection.call({ type: "status" }));
+      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const status = yield* daemon.status;
       const { type: _type, ...fields } = status;
       yield* json
         ? printJson(fields)

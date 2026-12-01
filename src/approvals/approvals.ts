@@ -26,6 +26,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { ApprovalAnswer } from "../headless/Driver.ts";
@@ -39,16 +40,18 @@ export const APPROVAL_SUPERSEDED = "approval.superseded";
 export const APPROVAL_CANCELLED = "approval.cancelled";
 const APPROVAL_ACKNOWLEDGED = "approval.acknowledged";
 
-export type ApprovalStatus =
-  | "pending"
-  | "approved"
-  | "denied"
+const ApprovalStatus = Schema.Literals([
+  "pending",
+  "approved",
+  "denied",
   /** The call did not run: its turn ended, its process exited, or the Daemon restarted. */
-  | "expired"
+  "expired",
   /** Ben attached, so the TUI asks him instead. */
-  | "superseded"
+  "superseded",
   /** Ben archived the Thread, or interrupted the turn that asked. */
-  | "cancelled";
+  "cancelled",
+]);
+export type ApprovalStatus = typeof ApprovalStatus.Type;
 
 export interface ApprovalRow {
   readonly approval_id: string;
@@ -71,16 +74,17 @@ export interface ApprovalRow {
   readonly acknowledged_at: number | null;
 }
 
-export interface ApprovalView {
-  readonly id: string;
-  readonly threadId: string;
-  readonly tool: string;
-  readonly input: unknown;
-  readonly title: string | null;
-  readonly reason: string | null;
-  readonly status: ApprovalStatus;
-  readonly requestedAt: string;
-}
+export const ApprovalView = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  tool: Schema.String,
+  input: Schema.Unknown,
+  title: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+  status: ApprovalStatus,
+  requestedAt: Schema.String,
+});
+export type ApprovalView = typeof ApprovalView.Type;
 
 export const toApprovalView = (row: ApprovalRow): ApprovalView => ({
   id: row.approval_id,

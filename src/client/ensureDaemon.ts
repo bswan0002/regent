@@ -42,6 +42,7 @@ import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { compareBuilds, describeBuild } from "../buildIdentity.ts";
 import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
 import * as Connection from "./Connection.ts";
+import * as DaemonClient from "./DaemonClient.ts";
 import { stopDaemon } from "./stopDaemon.ts";
 
 const DAEMON_ENTRY = NodePath.resolve(import.meta.dirname, "../daemon/main.ts");
@@ -244,11 +245,7 @@ const staleDaemon = (
   return { daemon: attempt.daemon, activity: attempt.daemon.activity };
 };
 
-/**
- * Connects to the Daemon, starting it if none is listening, and restarting it first if it is
- * older than this CLI and idle.
- */
-export const connectOrStart: (
+const connectionOrStart: (
   paths: StatePaths,
   options: Connection.ConnectOptions,
   launcher?: DaemonLauncher,
@@ -296,3 +293,21 @@ export const connectOrStart: (
     .pipe(Effect.mapError((error) => blocked(`stopping it failed: ${error.message}`)));
   return yield* connectOrSpawn(paths, options, launcher);
 });
+
+/**
+ * Connects to the Daemon, starting it if none is listening, and restarting it first if it is
+ * older than this CLI and idle.
+ */
+export const connectOrStart = (
+  paths: StatePaths,
+  options: Connection.ConnectOptions,
+  launcher?: DaemonLauncher,
+): Effect.Effect<
+  DaemonClient.DaemonClient,
+  | DaemonStartFailed
+  | DaemonRestartBlocked
+  | SocketPathTooLong
+  | Connection.HandshakeRejected
+  | Connection.ConnectionLost,
+  Scope.Scope
+> => connectionOrStart(paths, options, launcher).pipe(Effect.map(DaemonClient.make));

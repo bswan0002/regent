@@ -1,23 +1,20 @@
 /**
- * The app's `FleetFeed` over a Daemon connection: `subscribe` is the client connection's, so
- * the TUI reads the fleet exactly as any other socket client would.
+ * The app's `FleetFeed` over the typed Daemon client: `subscribe` is the client's, so the TUI
+ * reads the fleet exactly as any other socket client would.
  */
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import type { FleetEvent } from "../fleet/fleetStream.ts";
-import { FLEET } from "../threads/ThreadsModule.ts";
+import type { DaemonClient } from "../client/DaemonClient.ts";
+import { Fleet } from "../threads/operations.ts";
 import type { FleetFeed } from "./App.ts";
-import type { FleetThread } from "./fleetModel.ts";
 
-export const connectionFeed = (
-  subscribe: (name: string, input: unknown) => Stream.Stream<unknown, { readonly message: string }>,
-): FleetFeed => ({
+export const connectionFeed = (subscribe: DaemonClient["subscribe"]): FleetFeed => ({
   follow: (archived, onEvent, onEnd) => {
     const fiber = Effect.runFork(
-      subscribe(FLEET, { archived }).pipe(
-        Stream.runForEach((event) => Effect.sync(() => onEvent(event as FleetEvent<FleetThread>))),
+      subscribe(Fleet, { archived }).pipe(
+        Stream.runForEach((event) => Effect.sync(() => onEvent(event))),
         Effect.matchCause({
           onSuccess: () => onEnd("The Daemon ended the fleet stream."),
           onFailure: (cause) => {

@@ -15,9 +15,10 @@ import {
   type ModuleFactory,
 } from "../src/engine/Module.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
-import { afterCommit, tempStateDir } from "./harness.ts";
+import { afterCommit, rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 
@@ -150,11 +151,7 @@ describe("a Headless pi Thread", () => {
       );
       expect(detail.inboxCount).toBe(0);
       expect(
-        detail.recentMessages.map((message: any) => [
-          message.body,
-          message.outcome,
-          message.status,
-        ]),
+        detail.recentMessages.map((message) => [message.body, message.outcome, message.status]),
       ).toEqual([
         ["Third.", "queued", "delivered"],
         ["Second.", "queued", "delivered"],
@@ -213,7 +210,7 @@ describe("a Headless pi Thread", () => {
         yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
         expect(fake.latest.spec.sessionRef).toBe(first.sessionRef);
         const detail = yield* eventually(regent.show(thread.id), (detail) => detail.lease !== null);
-        expect(detail.lease.pid).toBe(fake.latest.pid);
+        expect(detail.lease!.pid).toBe(fake.latest.pid);
         expect(detail.session).toEqual({ current: first.sessionRef, superseded: [] });
         // Stops are held in this test, so let the process go for the Daemon's shutdown.
         yield* fake.latest.exit(0);
@@ -339,7 +336,7 @@ describe("a Headless pi Thread", () => {
         (detail) => detail.recentMessages[0]?.status === "failed",
         { advance: "1 second" },
       );
-      expect(detail.recentMessages[0].failure).toMatch(/fake start failure/);
+      expect(detail.recentMessages[0]!.failure).toMatch(/fake start failure/);
       expect(detail).toMatchObject({ turnState: "idle", inboxCount: 0, lease: null });
     }).pipe(Effect.scoped),
   );
@@ -353,13 +350,13 @@ describe("a Headless pi Thread", () => {
         const pi = yield* regent.create();
         yield* regent.archive(pi.id);
 
-        expect(yield* regent.send(claude.id, "Hi.")).toMatchObject({
+        expect(yield* rejected(regent.send(claude.id, "Hi."))).toMatchObject({
           error: {
             code: "rejected",
             message: expect.stringMatching(/cannot run claude Threads Headless/),
           },
         });
-        expect(yield* regent.send(pi.id, "Hi.")).toMatchObject({
+        expect(yield* rejected(regent.send(pi.id, "Hi."))).toMatchObject({
           error: { code: "rejected", message: expect.stringMatching(/is archived/) },
         });
       }).pipe(Effect.scoped),
@@ -399,7 +396,7 @@ describe("archiving a Headless Thread", () => {
       yield* regent.send(thread.id, "Waiting one.");
       yield* regent.send(thread.id, "Waiting two.");
 
-      const archived = (yield* regent.archive(thread.id)) as any;
+      const archived = yield* regent.archive(thread.id);
 
       expect(archived.failedMessages).toMatchObject([
         { sender: "ben", body: "Waiting one." },
@@ -428,7 +425,7 @@ describe("archiving a Headless Thread", () => {
       yield* fake.latest.handled;
       yield* regent.send(thread.id, "Waiting.");
 
-      expect(yield* regent.archive(thread.id)).toMatchObject({
+      expect(yield* rejected(regent.archive(thread.id))).toMatchObject({
         error: { code: "rejected", message: "Refused by the test." },
       });
       yield* settle;
@@ -438,7 +435,7 @@ describe("archiving a Headless Thread", () => {
       expect(fake.latest.exited).toBe(false);
 
       refusal.allow();
-      const archived = (yield* regent.archive(thread.id)) as any;
+      const archived = yield* regent.archive(thread.id);
       expect(archived.failedMessages).toMatchObject([{ body: "Waiting." }]);
       yield* waitFor(() => fake.latest.exited);
     }).pipe(Effect.scoped),
@@ -455,7 +452,9 @@ describe("archiving a Headless Thread", () => {
       // only the unfinished delivery makes the Thread `working`.
       yield* settle;
 
-      expect(yield* regent.archive(thread.id)).toMatchObject({ error: { code: "rejected" } });
+      expect(yield* rejected(regent.archive(thread.id))).toMatchObject({
+        error: { code: "rejected" },
+      });
       expect(yield* regent.show(thread.id)).toMatchObject({
         archivedAt: null,
         turnState: "working",
@@ -476,7 +475,7 @@ describe("archiving a Headless Thread", () => {
       // The first start fails, so the delivery waits out its retry backoff.
       yield* settle;
 
-      const archived = (yield* regent.archive(thread.id)) as any;
+      const archived = yield* regent.archive(thread.id);
       expect(archived.failedMessages).toMatchObject([{ body: "Soon." }]);
 
       yield* TestClock.adjust("10 seconds");
@@ -491,7 +490,7 @@ describe("regent peek", () => {
     Effect.gen(function* () {
       const { fake, regent } = yield* setup();
       const thread = yield* regent.create();
-      const seen: Array<any> = [];
+      const seen: Array<PeekEvent> = [];
       yield* regent.peek(thread.id).pipe(
         Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
         Effect.forkScoped,

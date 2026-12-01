@@ -10,15 +10,8 @@
  */
 import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import {
-  ATTENTION_LIST,
-  BEN_INBOX,
-  BEN_INBOX_READ,
-  type BenMessageView,
-} from "../attention/AttentionModule.ts";
-import type { AttentionItemView } from "../attention/attention.ts";
+import { AttentionList, BenInbox, BenInboxRead } from "../attention/operations.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
@@ -35,12 +28,8 @@ const attentionCommand = Command.make("attention", {
   ),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
-      const { items } = (yield* connection.call({
-        type: "query",
-        name: ATTENTION_LIST,
-        input: { all },
-      })) as { readonly items: ReadonlyArray<AttentionItemView> };
+      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const { items } = yield* daemon.query(AttentionList, { all });
       if (json) return yield* printJson({ items });
       if (items.length === 0) return yield* Console.log("Nothing needs your attention.");
       for (const item of items) {
@@ -65,21 +54,12 @@ const inboxCommand = Command.make("inbox", {
   ),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
-      const { messages } = (yield* connection.call({
-        type: "query",
-        name: BEN_INBOX,
-        input: { all },
-      })) as { readonly messages: ReadonlyArray<BenMessageView> };
+      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const { messages } = yield* daemon.query(BenInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
       if (unread.length > 0) {
-        yield* connection.call({
-          type: "dispatch",
-          command: {
-            commandId: SecureRandom.uuidV4Unsafe(),
-            type: BEN_INBOX_READ,
-            payload: { messageIds: unread.map((message) => message.id) },
-          },
+        yield* daemon.dispatch(BenInboxRead, {
+          messageIds: unread.map((message) => message.id),
         });
       }
       if (json) return yield* printJson({ messages });

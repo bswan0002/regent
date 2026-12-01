@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import { queryOperation } from "../src/engine/Operation.ts";
 import {
   command,
   CommandRejected,
@@ -54,6 +55,12 @@ class ProbeFailed extends Schema.TaggedError<ProbeFailed>()("ProbeFailed", {
     return `probe ${this.key} failed attempt ${this.attempt}`;
   }
 }
+
+/** A probe module may declare its own operations; the engine needs no catalogue for them. */
+export const ProbeHistory = queryOperation("probe.history", {
+  input: Schema.Struct({ threadId: Schema.String }),
+  result: Schema.Array(Schema.Struct({ type: Schema.String, payload: Schema.Unknown })),
+});
 
 export const makeProbe = () => {
   const calls: Array<ProbeCall> = [];
@@ -141,7 +148,7 @@ export const makeProbe = () => {
         "probe.bound-effect": effect(EffectPayload, { processBound: true, execute }),
       },
       queries: {
-        "probe.history": query(Schema.Struct({ threadId: Schema.String }), ({ threadId }) =>
+        "probe.history": query(ProbeHistory, ({ threadId }) =>
           sql<{ readonly event_type: string; readonly payload_json: string }>`
             SELECT event_type, payload_json FROM events WHERE thread_id = ${threadId} ORDER BY sequence
           `.pipe(

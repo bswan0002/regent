@@ -10,13 +10,20 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
-import type * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as Connection from "../src/client/Connection.ts";
+import * as DaemonClient from "../src/client/DaemonClient.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
 import { DaemonModules, type EngineHandle, type ModuleFactory } from "../src/engine/Module.ts";
 import { type SocketPathTooLong, statePaths } from "../src/paths.ts";
-import type { Call, Versions } from "../src/protocol.ts";
+import {
+  type CommandOperation,
+  commandOperation,
+  type PayloadOf,
+  type ResultOf,
+} from "../src/engine/Operation.ts";
+import type { ProtocolError, Versions } from "../src/protocol.ts";
 
 /** Short, because socket paths have a small limit (`maxSocketPathBytes` in src/paths.ts). */
 export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
@@ -48,22 +55,86 @@ export const bootDaemon = (
     Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
   );
 
-export interface TestClient {
-  readonly call: (
-    call: Call,
-  ) => Effect.Effect<unknown, Connection.CallFailed | Connection.ConnectionLost>;
-  /** A dispatch that returns the error frame instead of failing, for asserting rejections. */
-  readonly dispatch: (command: {
+/** A rejection, as the Daemon's error frame carries it. */
+export interface Rejection {
+  readonly error: ProtocolError;
+}
+
+const isCallFailed = Schema.is(Connection.CallFailed);
+
+const rejection = (failed: Connection.CallFailed): Rejection => ({ error: failed.error });
+
+export const isRejection = (value: unknown): value is Rejection =>
+  typeof value === "object" && value !== null && "error" in value;
+
+/** A reply a test expects to succeed. */
+export const accepted = <A>(reply: A | Rejection): A => {
+  if (isRejection(reply)) throw new Error(`Expected success, got: ${reply.error.message}`);
+  return reply;
+};
+
+/** A reply a test expects the Daemon to refuse. */
+export const refusal = <A>(reply: A | Rejection): Rejection => {
+  if (!isRejection(reply)) throw new Error(`Expected a rejection, got: ${JSON.stringify(reply)}`);
+  return reply;
+};
+
+/** The error frame of a call a test expects the Daemon to refuse. A call that succeeds fails. */
+export const rejected = <A, E>(
+  call: Effect.Effect<A, E>,
+): Effect.Effect<Rejection, A | Exclude<E, Connection.CallFailed>> =>
+  Effect.flip(call).pipe(
+    Effect.flatMap((error) =>
+      isCallFailed(error)
+        ? Effect.succeed(rejection(error))
+        : Effect.fail(error as Exclude<E, Connection.CallFailed>),
+    ),
+  );
+
+/**
+ * An operation with no Schema of its own, for engine probe modules (which have no catalogue),
+ * commands only the Daemon's own effects send, and payloads a test sends malformed on purpose.
+ */
+export const looseCommand = (name: string) =>
+  commandOperation(name, { payload: Schema.Unknown, result: Schema.Unknown });
+/** The typed Daemon client, with rejections as values for tests that assert them. */
+export interface TestClient extends DaemonClient.DaemonClient {
+  /** `dispatchReply`, answering a rejection with its error frame instead of failing. */
+  readonly tryDispatch: <Op extends CommandOperation>(
+    operation: Op,
+    payload: PayloadOf<Op>,
+    options?: DaemonClient.DispatchOptions,
+  ) => Effect.Effect<
+    DaemonClient.Reply<ResultOf<Op>> | Rejection,
+    Connection.ConnectionLost | DaemonClient.UnreadableResult
+  >;
+  /** A command envelope as a probe module's test writes it, by its type's loose operation. */
+  readonly send: (command: {
     readonly commandId: string;
     readonly type: string;
     readonly threadId?: string;
     readonly payload: unknown;
-  }) => Effect.Effect<unknown, Connection.ConnectionLost>;
-  readonly subscribe: (
-    name: string,
-    input: unknown,
-  ) => Stream.Stream<unknown, Connection.CallFailed | Connection.ConnectionLost>;
+  }) => Effect.Effect<
+    DaemonClient.Reply<unknown> | Rejection,
+    Connection.ConnectionLost | DaemonClient.UnreadableResult
+  >;
 }
+
+const testClient = (daemon: DaemonClient.DaemonClient): TestClient => {
+  const tryDispatch: TestClient["tryDispatch"] = (operation, payload, options) =>
+    daemon
+      .dispatchReply(operation, payload, options)
+      .pipe(Effect.catchTags({ CallFailed: (failed) => Effect.succeed(rejection(failed)) }));
+  return {
+    ...daemon,
+    tryDispatch,
+    send: ({ commandId, type, threadId, payload }) =>
+      tryDispatch(looseCommand(type), payload, {
+        commandId,
+        ...(threadId === undefined ? {} : { threadId }),
+      }),
+  };
+};
 
 export const connect = (
   socketPath: string,
@@ -75,19 +146,7 @@ export const connect = (
   | Connection.HandshakeRejected
   | Connection.ConnectionLost,
   Scope.Scope
-> =>
-  Connection.connect(socketPath, { client: "cli", ...options }).pipe(
-    Effect.map((connection) => ({
-      call: connection.call,
-      dispatch: (command) =>
-        connection
-          .call({ type: "dispatch", command })
-          .pipe(
-            Effect.catchTags({ CallFailed: (failed) => Effect.succeed({ error: failed.error }) }),
-          ),
-      subscribe: connection.subscribe,
-    })),
-  );
+> => DaemonClient.connect(socketPath, { client: "cli", ...options }).pipe(Effect.map(testClient));
 
 /**
  * Wraps the engine a module reports to, so `run` happens as soon as a command of `type` the

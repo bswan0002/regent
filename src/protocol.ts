@@ -168,19 +168,6 @@ export const CallFrame = Schema.Struct({
 });
 export type CallFrame = typeof CallFrame.Type;
 
-/**
- * Commands only Ben may send, so the Daemon takes them only from a `cli` connection: an agent's
- * Adapter or hook can never answer an Approval (#1, story 90) or change a Permission mode. Not
- * authentication: the socket is the user's, and the CLI refuses these in an agent's shell too
- * (`cli/shellIdentity.ts`).
- */
-export const BEN_ONLY_COMMANDS: ReadonlySet<string> = new Set([
-  "approval.answer",
-  "thread.set",
-  // `regent workspace rm`: only Ben discards a kept Workspace.
-  "workspace.remove",
-]);
-
 export const ErrorCode = Schema.Literals([
   "protocol_mismatch",
   "bad_frame",
