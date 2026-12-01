@@ -148,6 +148,10 @@ const ASK_NEXT =
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
+/** A Request party as Ben's views name it: `ben`, or the Thread as `project/name`. */
+const partyLabel = (named: ReadonlyMap<string, string>, id: string) =>
+  id === "ben" ? "ben" : (named.get(id) ?? id);
+
 /** What a cancel says of one Request: an open one is cancelled by it, an ended one reports how. */
 const cancelStatus = (request: RequestRow) =>
   request.state === "open"
@@ -254,7 +258,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   const views = Effect.fn("RequestsModule.views")(function* (rows: ReadonlyArray<RequestRow>) {
     const now = yield* Clock.currentTimeMillis;
     const named = yield* labels(rows.flatMap((row) => [row.requester, row.responder]));
-    const label = (id: string) => (id === "ben" ? "ben" : (named.get(id) ?? id));
+    const label = (id: string) => partyLabel(named, id);
     return rows.map((row) => ({
       id: row.request_id,
       kind: row.kind,
@@ -279,8 +283,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const named = yield* labels([batch.requester]);
     return {
       batchId: batch.batch_id,
-      requester:
-        batch.requester === "ben" ? "ben" : (named.get(batch.requester) ?? batch.requester),
+      requester: partyLabel(named, batch.requester),
       requesterId: batch.requester === "ben" ? null : batch.requester,
       wake: batch.wake_policy,
       complete: requests.every((request) => request.state !== "open"),
@@ -305,13 +308,17 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     return { threads };
   });
 
+  /** What a cancel of `id` covers: a Batch and every Request in it, or one Request. */
+  const cancelTarget = Effect.fn("RequestsModule.cancelTarget")(function* (id: string) {
+    const batch = yield* batchById(sql, id);
+    if (batch !== undefined) return { batch, requests: yield* batchRequests(sql, id) };
+    const request = yield* requestById(sql, id);
+    return { batch, requests: request === undefined ? [] : [request] };
+  });
+
   /** The locks a cancel takes: the subtree of each open Request's responder. */
   const cancelLocks = Effect.fn("RequestsModule.cancelLocks")(function* (id: string) {
-    const batch = yield* batchById(sql, id);
-    const requests =
-      batch === undefined
-        ? [yield* requestById(sql, id)].filter((request) => request !== undefined)
-        : yield* batchRequests(sql, batch.batch_id);
+    const { requests } = yield* cancelTarget(id);
     const open = requests.filter((request) => request.state === "open");
     const subtrees = yield* Effect.forEach(open, (request) => subtreeIds(request.responder));
     return [...new Set(subtrees.flat())];
@@ -403,63 +410,37 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         },
       ),
       /**
-       * `regent_cancel` (#44, "Cancel and stop"): only the requester may cancel, and cancelling
-       * stops the responder. A Request that already ended reports how, with its outcome, so a
-       * Reply that arrived first is never lost (story 56). The canceller is never Woken.
-       *
-       * With a Batch id (#148), every Request still open in the Batch is cancelled in one
-       * cascade, each as a single cancel would be, and the result lists every Request's status.
+       * `regent_cancel` (#44, "Cancel and stop"; #148): only the requester may cancel a Request,
+       * or a Batch, and the cancel stops the responder of each Request still open, in one cascade.
+       * A Request that already ended reports how, with its outcome, so a Reply that arrived first
+       * is never lost (story 56). The canceller is never Woken.
        */
       [REQUEST_CANCEL]: command(
         RequestCancel,
         ({ commandId, payload }, { now }) =>
           Effect.gen(function* () {
             const by = yield* asker(payload.from);
-            const batch = yield* batchById(sql, payload.requestId);
-            if (batch !== undefined) {
-              if (batch.requester !== by) {
-                return yield* reject(
-                  `No Batch ${payload.requestId} that you sent. Only a Batch's requester may cancel it; regent_request lists yours.`,
-                );
-              }
-              const requests = yield* batchRequests(sql, batch.batch_id);
-              const open = requests.filter((request) => request.state === "open");
-              const roots = yield* responders(open);
-              if ("missing" in roots) return yield* reject(roots.missing);
-              const { cascade, decision } =
-                roots.threads.length === 0
-                  ? { cascade: { stopped: [] }, decision: {} }
-                  : yield* decideStop(commandId, now, roots.threads, by, payload.reason);
-              return {
-                ...decision,
-                result: {
-                  batchId: batch.batch_id,
-                  requests: requests.map((request) => cancelStatus(request)),
-                  stopped: cascade.stopped,
-                },
-              };
-            }
-            const request = yield* requestById(sql, payload.requestId);
-            if (request === undefined || request.requester !== by) {
+            const { batch, requests } = yield* cancelTarget(payload.requestId);
+            if ((batch?.requester ?? requests[0]?.requester) !== by) {
+              const what = batch === undefined ? "Request" : "Batch";
               return yield* reject(
-                `No Request ${payload.requestId} that you sent. Only a Request's requester may cancel it; regent_request lists yours.`,
+                `No ${what} ${payload.requestId} that you sent. Only a ${what}'s requester may cancel it; regent_request lists yours.`,
               );
             }
-            if (request.state !== "open") {
-              return { result: { ...cancelStatus(request), stopped: [] } };
-            }
-            const roots = yield* responders([request]);
+            const roots = yield* responders(requests.filter((request) => request.state === "open"));
             if ("missing" in roots) return yield* reject(roots.missing);
-            const { cascade, decision } = yield* decideStop(
-              commandId,
-              now,
-              roots.threads,
-              by,
-              payload.reason,
-            );
+            const stop =
+              roots.threads.length === 0
+                ? undefined
+                : yield* decideStop(commandId, now, roots.threads, by, payload.reason);
+            const stopped = stop?.cascade.stopped ?? [];
+            const statuses = requests.map(cancelStatus);
             return {
-              ...decision,
-              result: { ...cancelStatus(request), stopped: cascade.stopped },
+              ...stop?.decision,
+              result:
+                batch === undefined
+                  ? { ...statuses[0]!, stopped }
+                  : { batchId: batch.batch_id, requests: statuses, stopped },
             };
           }),
         {

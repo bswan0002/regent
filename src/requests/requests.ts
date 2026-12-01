@@ -41,6 +41,7 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { MESSAGE_FAILED } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
+import type { WakePolicy } from "../threads/operations.ts";
 
 export const REQUEST_OPENED = "request.opened";
 export const BATCH_OPENED = "batch.opened";
@@ -94,7 +95,7 @@ export interface BatchRow {
   readonly batch_id: string;
   /** A Thread id, or `ben`. */
   readonly requester: string;
-  readonly wake_policy: "each" | "all";
+  readonly wake_policy: WakePolicy;
   readonly created_at: number;
 }
 

@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { commandOperation, queryOperation } from "../engine/Operation.ts";
+import { WakePolicy } from "../threads/operations.ts";
 import type { HarnessReminderKind } from "./reminder.ts";
 
 /** `regent_ask`: a Thread asks its Parent, or Ben without one, a Question (#51). */
@@ -27,7 +28,6 @@ export const REQUEST_CONTEXT = "request.context";
 
 const RequestKind = Schema.Literals(["delegate", "question"]);
 const RequestState = Schema.Literals(["open", "replied", "failed", "cancelled"]);
-const WakePolicy = Schema.Literals(["each", "all"]);
 
 export const StoppedThread = Schema.Struct({
   id: Schema.String,
@@ -125,7 +125,6 @@ export const RequestView = Schema.Struct({
   responderId: Schema.String,
   task: Schema.String,
   firstLine: Schema.String,
-  /** The Batch it was sent in, if any. */
   batchId: Schema.NullOr(Schema.String),
   state: RequestState,
   /** The Reply, or why it failed or was cancelled, once it ended. */
@@ -144,7 +143,6 @@ export const BatchView = Schema.Struct({
   requester: Schema.String,
   requesterId: Schema.NullOr(Schema.String),
   wake: WakePolicy,
-  /** No Request in it is open. */
   complete: Schema.Boolean,
   createdAt: Schema.String,
   /** Every Request in it, in the order they were sent. */

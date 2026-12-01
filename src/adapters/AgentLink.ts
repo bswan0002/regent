@@ -834,7 +834,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           `stopped: ${stopped.map((thread) => thread.thread).join(", ")} (each stays live and idle)`,
         ];
 
-  /** Each Request's status, then the Threads stopped, then the outcomes of earlier endings. */
   const describeBatchCancel = (result: BatchCancelResult) =>
     [
       `batch_id: ${result.batchId}`,
@@ -870,7 +869,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
     if (!sent.ok) return failed(sent.text);
     const result = sent.value;
-    if ("batchId" in result) return ok(describeBatchCancel(result));
+    if ("requests" in result) return ok(describeBatchCancel(result));
     return ok(
       [
         `status: ${result.status}`,

@@ -1008,7 +1008,6 @@ const delegateCommand = Command.make("delegate", {
   ),
 );
 
-/** A Request's age, as `regent requests` shows it. */
 const requestAge = (seconds: number) =>
   seconds < 120
     ? `${seconds}s`
@@ -1016,10 +1015,6 @@ const requestAge = (seconds: number) =>
       ? `${Math.round(seconds / 60)}m`
       : `${Math.round(seconds / 3600)}h`;
 
-/**
- * `regent requests` as text: a table of Requests, with each one's Batch, or one Batch, headed by
- * its Wake policy and whether it is complete, with its Requests below.
- */
 const formatRequests = (
   shown: { readonly requests: ReadonlyArray<RequestView> } | BatchView,
   party: (id: string) => string,
@@ -1033,7 +1028,7 @@ const formatRequests = (
     requestAge(request.ageSeconds),
     request.firstLine,
   ];
-  if (!("batchId" in shown)) {
+  if (!("wake" in shown)) {
     return table([
       ["ID", "BATCH", "FROM", "TO", "STATE", "AGE", "TASK"],
       ...shown.requests.map((request) => row(request, [request.batchId ?? "-"])),
