@@ -15,3 +15,7 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. See `docs/agents/domain.md`.
+
+## Prior art
+
+Before you design or build a component, find its counterpart in t3code (github.com/pingdotgg/t3code; the commit studied so far is named in `docs/research/t3code-vs-regent.md`). Follow it, or record why regent deviates in the spec, the ticket, or an ADR. Copied t3code code keeps its MIT notice: see `THIRD_PARTY_NOTICES.md`.
