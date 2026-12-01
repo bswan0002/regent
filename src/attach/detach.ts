@@ -109,6 +109,7 @@ export const detach = Effect.fn("detach")(function* (
           threadId,
           open.turn_id,
           "The TUI Ben had open on this session closed while you were working, so regent resumed you Headless.",
+          { attach: "headless" },
         )
       : row.cut_turn_id !== null && row.continued === 0
         ? yield* continuations.continuation(
@@ -118,6 +119,7 @@ export const detach = Effect.fn("detach")(function* (
             row.status === "running"
               ? "regent stopped your turn to hand this session to Ben's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
               : "regent stopped your turn to open this session in Ben's TUI, but the TUI never started, so regent resumed you Headless.",
+            { attach: "headless" },
           )
         : undefined;
   events.push(...(yield* cutOpenTurn(readModel, threadId, detail)));

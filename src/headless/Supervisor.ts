@@ -674,6 +674,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
               ? {}
               : { resumeFailed: lostReport(exit.resumeFailed) }),
           });
+          // No boundary is coming: an interrupt waiting for one finds the turn gone (#122).
+          yield* entry.interrupter.turnEnded;
         }),
       ),
       Effect.ensuring(
