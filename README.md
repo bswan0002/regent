@@ -9,12 +9,17 @@ regent orchestrates coding agents across harnesses. Each agent is a durable thre
 regent runs on Node 24.15 or later, straight from TypeScript (ADR-0009), and uses pnpm.
 
 ```sh
-pnpm install
+pnpm install                    # also installs the pre-commit hook
 pnpm typecheck
-pnpm test
+pnpm test                       # vp test run
+pnpm lint                       # oxlint, through vp lint
+pnpm fmt                        # oxfmt, through vp fmt; pnpm fmt:check only reports
+pnpm knip:check                 # unused files, exports, and dependencies
 ./bin/regent.ts daemon status   # starts the Daemon if it is not running
 ./bin/regent.ts daemon stop
 ```
+
+The toolchain is [Vite+](https://viteplus.dev) (`vp`), configured in `vite.config.ts`, as in t3code. The pre-commit hook (`.vite-hooks/pre-commit`) runs `vp staged`: it formats and then lints the staged files, and runs knip when code or a manifest changes.
 
 The Daemon keeps its socket, lock, database, and log in `$REGENT_STATE_DIR`, or `~/.local/state/regent` when that is unset.
 

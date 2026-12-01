@@ -5,7 +5,7 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 
 const writers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);

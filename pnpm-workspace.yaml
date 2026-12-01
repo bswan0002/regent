@@ -1,0 +1,32 @@
+catalog:
+  "@effect/vitest": 4.1.6
+  vite-plus: 1.8.0
+
+overrides:
+  "@effect/vitest": "catalog:"
+  # Our patch makes @effect/vitest import vite-plus/test, so it needs no vitest of its own.
+  "@effect/vitest>vitest": "-"
+  # Vite+ ships its own Vite build; every vite dependency resolves to it.
+  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vite-plus: "catalog:"
+
+packageExtensions:
+  # Our patch makes @effect/vitest import vite-plus/test. A catalog: spec here
+  # resolves through the vite-plus override above.
+  "@effect/vitest@*":
+    dependencies:
+      vite-plus: "catalog:"
+
+patchedDependencies:
+  "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
+
+peerDependencyRules:
+  allowAny:
+    - typescript
+    - vite
+  allowedVersions:
+    vite: "*"
+
+# Unmet peers fail resolution, so a pin outside a dependency's peer range is
+# caught when the lockfile changes instead of scrolling past as a warning.
+strictPeerDependencies: true
