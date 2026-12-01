@@ -1,0 +1,810 @@
+/* ==========================================================================
+   regent: a regent's office in good order.
+   By day, ink on good paper. By night, the same office by lamplight: the
+   ink becomes the room and the paper's colour becomes the light.
+   One accent, the green wax of the seal, marks what matters and nothing else.
+   Only the seal is round. Everything else is cut square, like paper.
+   ========================================================================== */
+
+/* --- Tokens -------------------------------------------------------------- */
+
+:root {
+  --rg-paper: #f7f7f3;
+  --rg-folio: #efefe9;
+  --rg-ink: #1a1e29;
+  --rg-ink-2: #4b5060;
+  --rg-ink-3: #666a76;
+  --rg-rule: #dadad2;
+  --rg-rule-strong: #b4b4aa;
+  --rg-seal: #2c5a46;
+  --rg-seal-on: #f7f7f3;
+  --rg-seal-soft: rgba(44, 90, 70, 0.12);
+
+  --rg-display: "Libre Baskerville", Baskerville, "Times New Roman", serif;
+  --rg-text: "Source Serif 4 Variable", "Iowan Old Style", Georgia, serif;
+  --rg-mono: "DM Mono", ui-monospace, Menlo, monospace;
+}
+
+.dark {
+  --rg-paper: #161a23;
+  --rg-folio: #1c212c;
+  --rg-ink: #e7e3d7;
+  --rg-ink-2: #c2beb2;
+  --rg-ink-3: #9a9a98;
+  --rg-rule: #2c3240;
+  --rg-rule-strong: #474e5e;
+  --rg-seal: #8cc0a5;
+  --rg-seal-on: #161a23;
+  --rg-seal-soft: rgba(140, 192, 165, 0.14);
+}
+
+/* --- VitePress variables ------------------------------------------------- */
+
+:root,
+.dark {
+  --vp-c-bg: var(--rg-paper);
+  --vp-c-bg-alt: var(--rg-paper);
+  --vp-c-bg-elv: var(--rg-paper);
+  --vp-c-bg-soft: var(--rg-folio);
+
+  --vp-c-border: var(--rg-rule-strong);
+  --vp-c-divider: var(--rg-rule);
+  --vp-c-gutter: var(--rg-rule);
+
+  --vp-c-text-1: var(--rg-ink);
+  --vp-c-text-2: var(--rg-ink-2);
+  --vp-c-text-3: var(--rg-ink-3);
+
+  --vp-c-brand-1: var(--rg-seal);
+  --vp-c-brand-2: var(--rg-seal);
+  --vp-c-brand-3: var(--rg-seal);
+  --vp-c-brand-soft: var(--rg-seal-soft);
+
+  --vp-c-default-1: var(--rg-rule-strong);
+  --vp-c-default-2: var(--rg-rule);
+  --vp-c-default-3: var(--rg-rule);
+  --vp-c-default-soft: var(--rg-folio);
+
+  --vp-c-tip-1: var(--rg-ink-2);
+  --vp-c-tip-2: var(--rg-ink-2);
+  --vp-c-tip-3: var(--rg-ink-2);
+  --vp-c-tip-soft: var(--rg-folio);
+  --vp-c-note-1: var(--rg-ink-2);
+  --vp-c-note-2: var(--rg-ink-2);
+  --vp-c-note-3: var(--rg-ink-2);
+  --vp-c-note-soft: var(--rg-folio);
+  --vp-c-important-1: var(--rg-seal);
+  --vp-c-important-2: var(--rg-seal);
+  --vp-c-important-3: var(--rg-seal);
+  --vp-c-important-soft: var(--rg-seal-soft);
+
+  --vp-font-family-base: var(--rg-text);
+  --vp-font-family-mono: var(--rg-mono);
+
+  --vp-code-bg: var(--rg-folio);
+  --vp-code-color: var(--rg-ink);
+  --vp-code-block-bg: var(--rg-folio);
+  --vp-code-block-color: var(--rg-ink);
+  --vp-code-copy-code-bg: var(--rg-paper);
+  --vp-code-copy-code-hover-bg: var(--rg-paper);
+  --vp-code-copy-code-border-color: var(--rg-rule-strong);
+  --vp-code-copy-code-hover-border-color: var(--rg-ink-3);
+  --vp-code-lang-color: var(--rg-ink-3);
+
+  --vp-nav-bg-color: var(--rg-paper);
+  --vp-nav-screen-bg-color: var(--rg-paper);
+  --vp-sidebar-bg-color: var(--rg-paper);
+  --vp-local-nav-bg-color: var(--rg-paper);
+
+  --vp-button-brand-border: var(--rg-seal);
+  --vp-button-brand-text: var(--rg-seal-on);
+  --vp-button-brand-bg: var(--rg-seal);
+  --vp-button-brand-hover-border: var(--rg-seal);
+  --vp-button-brand-hover-text: var(--rg-seal-on);
+  --vp-button-brand-hover-bg: var(--rg-seal);
+  --vp-button-brand-active-border: var(--rg-seal);
+  --vp-button-brand-active-text: var(--rg-seal-on);
+  --vp-button-brand-active-bg: var(--rg-seal);
+
+  --vp-local-search-bg: var(--rg-paper);
+  --vp-local-search-result-bg: var(--rg-paper);
+  --vp-local-search-result-border: var(--rg-rule);
+  --vp-local-search-result-selected-bg: var(--rg-folio);
+  --vp-local-search-result-selected-border: var(--rg-seal);
+  --vp-local-search-highlight-bg: var(--rg-seal);
+  --vp-local-search-highlight-text: var(--rg-seal-on);
+
+  --vp-header-anchor-symbol: "#";
+}
+
+/* --- Base ---------------------------------------------------------------- */
+
+body {
+  font-family: var(--rg-text);
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--rg-seal-soft);
+}
+
+:focus-visible {
+  outline: 2px solid var(--rg-seal);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+/* --- The seal ------------------------------------------------------------ */
+
+.rg-seal {
+  display: block;
+  flex: none;
+}
+
+.rg-seal-wax {
+  fill: var(--rg-seal);
+}
+
+.rg-seal-ring {
+  fill: none;
+  stroke: var(--rg-seal-on);
+  stroke-width: 0.9;
+  opacity: 0.55;
+}
+
+.rg-seal-letter {
+  fill: var(--rg-seal-on);
+}
+
+/* A rule interrupted by the seal: thick over thin, like the rule that
+   closes a printed instrument. Used twice: under the landing charter and at
+   the foot of each page. */
+.rg-rule {
+  flex: 1;
+  height: 5px;
+  border-top: 2px solid var(--rg-ink);
+  border-bottom: 1px solid var(--rg-ink);
+}
+
+/* --- Nav ----------------------------------------------------------------- */
+
+.VPNavBar .VPNavBarTitle .title {
+  font-family: var(--rg-display);
+  font-size: 1.375rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--rg-ink);
+}
+
+.VPNavBar.has-sidebar .divider-line,
+.VPNavBar:not(.home) .divider-line {
+  background-color: var(--rg-rule);
+}
+
+.VPNavBar.home:not(.top) .divider-line {
+  background-color: var(--rg-rule);
+}
+
+.VPNavBar .VPNavBarMenuLink {
+  font-family: var(--rg-text);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--rg-ink-2);
+}
+
+.VPNavBar .VPNavBarMenuLink:hover {
+  color: var(--rg-ink);
+}
+
+.VPNavBar .VPNavBarMenuLink.active {
+  color: var(--rg-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rg-seal);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.45em;
+}
+
+.VPNavBarSearch .DocSearch-Button,
+.VPNavBarSearch .VPNavBarSearchButton {
+  border-radius: 0;
+  background: var(--rg-folio);
+  font-family: var(--rg-text);
+}
+
+/* --- Sidebar ------------------------------------------------------------- */
+
+@media (min-width: 960px) {
+  .VPSidebar {
+    border-right: 1px solid var(--rg-rule);
+  }
+}
+
+.VPSidebar .VPSidebarItem.level-0 > .item .text {
+  font-family: var(--rg-display);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--rg-ink);
+}
+
+.VPSidebar .VPSidebarItem.level-1 .text {
+  font-family: var(--rg-text);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  color: var(--rg-ink-2);
+}
+
+.VPSidebar .VPSidebarItem.is-link > .item > .link:hover .text {
+  color: var(--rg-ink);
+}
+
+.VPSidebar .VPSidebarItem.level-1.is-active > .item .link > .text,
+.VPSidebar .VPSidebarItem.level-0.is-active > .item .link > .text {
+  color: var(--rg-ink);
+  font-weight: 600;
+}
+
+.VPSidebar .VPSidebarItem.level-1.is-active > .item > .indicator {
+  left: -0.875rem;
+  top: 0.55rem;
+  bottom: 0.55rem;
+  border-radius: 0;
+  background-color: var(--rg-seal);
+}
+
+/* --- Outline and pager --------------------------------------------------- */
+
+.VPDocAsideOutline .outline-title {
+  font-family: var(--rg-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--rg-ink);
+}
+
+.VPDocAsideOutline .outline-link {
+  font-family: var(--rg-text);
+  font-size: 0.875rem;
+  color: var(--rg-ink-2);
+}
+
+.VPDocAsideOutline .outline-link:hover,
+.VPDocAsideOutline .outline-link.active {
+  color: var(--rg-ink);
+}
+
+.VPDocAsideOutline .outline-marker {
+  border-radius: 0;
+  background-color: var(--rg-seal);
+}
+
+.VPDocFooter .prev-next {
+  border-top: none;
+}
+
+.VPDocFooter .pager-link {
+  border: none;
+  border-top: 1px solid var(--rg-rule);
+  border-radius: 0;
+  padding: 0.875rem 0 0;
+}
+
+.VPDocFooter .pager-link:hover {
+  border-color: var(--rg-ink);
+}
+
+.VPDocFooter .pager-link .desc {
+  font-size: 0.875rem;
+  color: var(--rg-ink-3);
+}
+
+.VPDocFooter .pager-link .title {
+  font-family: var(--rg-display);
+  font-size: 1.125rem;
+  font-weight: 400;
+  color: var(--rg-ink);
+}
+
+/* The page's close: the same sealed rule as the landing charter, small. */
+.rg-signoff {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 4.5rem 0 2.5rem;
+}
+
+.rg-signoff .rg-rule {
+  height: 4px;
+  border-top-width: 1px;
+  border-color: var(--rg-rule-strong);
+}
+
+.rg-signoff .rg-seal {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+/* --- Document type ------------------------------------------------------- */
+
+.vp-doc {
+  font-size: 1.125rem;
+  line-height: 1.7;
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+
+.vp-doc h1,
+.vp-doc h2 {
+  font-family: var(--rg-display);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.vp-doc h1 {
+  margin-bottom: 1.5rem;
+  font-size: 2.25rem;
+  line-height: 1.1;
+}
+
+@media (min-width: 768px) {
+  .vp-doc h1 {
+    font-size: 2.75rem;
+    line-height: 1.12;
+  }
+}
+
+.vp-doc h2 {
+  margin: 3.5rem 0 1rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--rg-rule);
+  font-size: 1.625rem;
+  line-height: 1.25;
+}
+
+.vp-doc h3 {
+  margin: 2.25rem 0 0;
+  font-family: var(--rg-text);
+  font-size: 1.3125rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+/* The anchor follows the heading instead of hanging in the margin, which
+   is kept for numbered orders. */
+.vp-doc .header-anchor {
+  position: static;
+  margin-left: 0.3em;
+  font-family: var(--rg-text);
+  font-weight: 400;
+  color: var(--rg-ink-3);
+}
+
+.vp-doc a {
+  font-weight: inherit;
+  color: var(--rg-ink);
+  text-decoration-color: var(--rg-seal);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+}
+
+.vp-doc a:hover {
+  color: var(--rg-seal);
+  text-decoration-thickness: 2px;
+}
+
+.vp-doc a.header-anchor {
+  text-decoration: none;
+}
+
+.vp-doc strong {
+  font-weight: 650;
+}
+
+.vp-doc :not(pre) > code {
+  border-radius: 0;
+  padding: 0.1em 0.35em;
+  font-size: 0.84em;
+  color: var(--rg-ink);
+  background: var(--rg-folio);
+}
+
+.vp-doc a > code {
+  color: inherit;
+}
+
+.vp-doc ul {
+  list-style: square;
+}
+
+.vp-doc li::marker {
+  color: var(--rg-ink-3);
+}
+
+.vp-doc blockquote {
+  border-left: 1px solid var(--rg-ink-3);
+  font-style: italic;
+}
+
+.vp-doc table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 1rem;
+}
+
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  border: none;
+  background: transparent;
+}
+
+.vp-doc th,
+.vp-doc td {
+  border: none;
+  border-bottom: 1px solid var(--rg-rule);
+  padding: 0.6rem 1rem 0.6rem 0;
+}
+
+.vp-doc th {
+  border-bottom-color: var(--rg-ink);
+  background: transparent;
+  font-weight: 600;
+  color: var(--rg-ink);
+}
+
+/* --- Numbered orders ----------------------------------------------------- */
+/* A step heading's number ("## 1. Declare a Project") hangs in the margin,
+   so the steps read as numbered clauses down the left edge. */
+
+.vp-doc h2.rg-order {
+  position: relative;
+}
+
+.vp-doc .rg-order-no {
+  font-variant-numeric: lining-nums;
+  color: var(--rg-ink-3);
+}
+
+@media (min-width: 768px) {
+  .vp-doc .rg-order-no {
+    position: absolute;
+    right: calc(100% + 0.5em);
+  }
+}
+
+/* --- Code: orders and the ledger ----------------------------------------- */
+/* Every code block is a plain well cut square. Terminal output (a `text`
+   block) is kept as a ledger: ruled, with each line numbered in a folio
+   column behind a double rule. */
+
+.vp-doc div[class*="language-"],
+.vp-block {
+  border-radius: 0;
+}
+
+@media (min-width: 640px) {
+  .vp-doc div[class*="language-"],
+  .vp-block {
+    border-radius: 0;
+  }
+}
+
+.vp-doc [class*="language-"] code {
+  font-weight: 400;
+}
+
+.vp-doc div.language-text code {
+  counter-reset: folio;
+  padding-left: 0.5rem;
+  background-image: linear-gradient(
+    to bottom,
+    transparent calc(1lh - 1px),
+    var(--rg-rule) calc(1lh - 1px)
+  );
+  background-size: 100% 1lh;
+}
+
+.vp-doc div.language-text .line::before {
+  counter-increment: folio;
+  content: counter(folio);
+  display: inline-block;
+  vertical-align: top;
+  box-sizing: content-box;
+  width: 2ch;
+  margin-right: 1.25ch;
+  padding-right: 0.75ch;
+  border-right: 3px double var(--rg-rule-strong);
+  text-align: right;
+  color: var(--rg-ink-3);
+  user-select: none;
+}
+
+.vp-doc [class*="language-"] > span.lang {
+  font-family: var(--rg-mono);
+}
+
+.vp-doc [class*="language-"] > button.copy {
+  border-radius: 0;
+}
+
+/* --- Landing page -------------------------------------------------------- */
+
+.rg-home .VPHome {
+  margin-bottom: 6rem;
+}
+
+.rg-charter,
+.rg-articles,
+.rg-home .home-body {
+  box-sizing: border-box;
+  max-width: 72rem;
+  margin-right: auto;
+  margin-left: auto;
+  padding-right: 1.5rem;
+  padding-left: 1.5rem;
+}
+
+@media (min-width: 768px) {
+  .rg-charter,
+  .rg-articles,
+  .rg-home .home-body {
+    padding-right: 4rem;
+    padding-left: 4rem;
+  }
+}
+
+.rg-charter {
+  padding-top: 4rem;
+}
+
+@media (min-width: 960px) {
+  .rg-charter {
+    padding-top: 7rem;
+  }
+}
+
+/* The first line of the instrument: set large, like the opening line of
+   letters patent. */
+.rg-charter-title {
+  max-width: 15ch;
+  margin: 0;
+  font-family: var(--rg-display);
+  font-size: clamp(2.375rem, 1.25rem + 4.5vw, 4rem);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--rg-ink);
+  text-wrap: balance;
+}
+
+.rg-charter-lede {
+  max-width: 34em;
+  margin: 2rem 0 0;
+  font-size: 1.3125rem;
+  line-height: 1.6;
+  color: var(--rg-ink-2);
+  text-wrap: pretty;
+}
+
+.rg-charter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2rem;
+  margin-top: 2.5rem;
+}
+
+.rg-action {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.rg-action-brand {
+  padding: 0.7rem 1.5rem;
+  color: var(--rg-seal-on);
+  background: var(--rg-seal);
+}
+
+.rg-action-brand:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+
+.rg-action-alt {
+  color: var(--rg-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rg-seal);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+}
+
+.rg-action-alt:hover {
+  color: var(--rg-seal);
+  text-decoration-thickness: 2px;
+}
+
+/* The seal pressed over the rule that closes the charter. */
+.rg-charter-close {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 4.5rem;
+}
+
+.rg-charter-close .rg-seal {
+  width: 5.5rem;
+  height: 5.5rem;
+}
+
+.rg-charter-close .rg-rule-tail {
+  flex: 0 0 3rem;
+}
+
+@media (min-width: 768px) {
+  .rg-charter-close .rg-seal {
+    width: 7.5rem;
+    height: 7.5rem;
+  }
+
+  .rg-charter-close .rg-rule-tail {
+    flex-basis: 6rem;
+  }
+}
+
+/* The three points, in the order they happen, numbered like clauses. */
+.rg-articles {
+  display: grid;
+  gap: 2.5rem;
+  margin-top: 4rem;
+  margin-bottom: 0;
+  list-style: none;
+  counter-reset: article;
+}
+
+@media (min-width: 960px) {
+  .rg-articles {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3.5rem;
+  }
+}
+
+.rg-article {
+  position: relative;
+  padding-left: 2.25rem;
+  counter-increment: article;
+}
+
+.rg-article::before {
+  content: counter(article) ".";
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--rg-display);
+  font-size: 1.3125rem;
+  line-height: 1.3;
+  color: var(--rg-ink-3);
+}
+
+.rg-article-title {
+  margin: 0;
+  font-family: var(--rg-display);
+  font-size: 1.3125rem;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--rg-ink);
+  text-wrap: balance;
+}
+
+.rg-article-details {
+  margin: 0.75rem 0 0;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: var(--rg-ink-2);
+  text-wrap: pretty;
+}
+
+/* The prose below: one measure, flush left with the charter. */
+.rg-home .VPHomeContent {
+  max-width: none;
+  padding: 0;
+}
+
+.rg-home .home-body {
+  margin-top: 5rem;
+}
+
+.rg-home .home-body > * {
+  max-width: 44rem;
+}
+
+.rg-home .home-body h2 {
+  margin-top: 0;
+}
+
+/* The Headless and Attached diagram, drawn as a fine engraving. */
+.rg-home .home-body .mode-diagram {
+  max-width: 44rem;
+  margin: 2.5rem 0;
+}
+
+.mode-diagram svg {
+  width: 100%;
+  height: auto;
+}
+
+.mode-diagram .md-box {
+  fill: var(--rg-paper);
+  stroke: var(--rg-ink);
+  stroke-width: 1.25;
+}
+
+.mode-diagram .md-box-brand {
+  stroke: var(--rg-seal);
+  stroke-width: 2.5;
+}
+
+.mode-diagram .md-box-dashed {
+  fill: none;
+  stroke: var(--rg-ink-3);
+  stroke-dasharray: 4 4;
+}
+
+.mode-diagram .md-line {
+  fill: none;
+  stroke: var(--rg-ink-2);
+  stroke-width: 1.25;
+}
+
+.mode-diagram .md-line-dashed {
+  stroke: var(--rg-ink-3);
+  stroke-dasharray: 4 4;
+}
+
+.mode-diagram .md-arrowhead {
+  fill: none;
+  stroke: var(--rg-ink-2);
+  stroke-width: 1.25;
+}
+
+.mode-diagram text {
+  text-anchor: middle;
+  fill: var(--rg-ink);
+  font-family: var(--rg-text);
+}
+
+.mode-diagram .md-title {
+  font-family: var(--rg-display);
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.mode-diagram .md-label {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.mode-diagram .md-note {
+  font-size: 14px;
+  font-weight: 400;
+  fill: var(--rg-ink-2);
+}
+
+.mode-diagram .md-code {
+  font-family: var(--rg-mono);
+  font-size: 13px;
+  fill: var(--rg-ink-2);
+}

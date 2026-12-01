@@ -35,6 +35,9 @@
   "devDependencies": {
     "@effect/tsgo": "0.67.1",
     "@effect/vitest": "catalog:",
+    "@fontsource-variable/source-serif-4": "^5.3.1",
+    "@fontsource/dm-mono": "^5.3.0",
+    "@fontsource/libre-baskerville": "^5.3.0",
     "@oxlint/plugins": "1.94.0",
     "@types/node": "^24.19.4",
     "@types/react": "19.3.3",

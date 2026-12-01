@@ -1,10 +1,78 @@
-import { defineConfig } from "vitepress";
+import { defineConfig, type MarkdownRenderer } from "vitepress";
+
+// Code is set in two inks and the seal: plain ink for the text, a faded ink
+// for comments and punctuation, and the seal's green for strings.
+const ledgerTheme = (name: string, type: "light" | "dark", c: Record<string, string>) => ({
+  name,
+  type,
+  colors: { "editor.foreground": c.ink, "editor.background": c.paper },
+  tokenColors: [
+    { settings: { foreground: c.ink } },
+    {
+      scope: ["comment", "punctuation.definition.comment"],
+      settings: { foreground: c.faded, fontStyle: "italic" },
+    },
+    { scope: ["string.quoted"], settings: { foreground: c.seal } },
+    {
+      scope: ["keyword", "storage", "constant", "variable.parameter", "support.type"],
+      settings: { foreground: c.ink2 },
+    },
+    { scope: ["punctuation", "keyword.operator"], settings: { foreground: c.faded } },
+  ],
+});
+
+// A step heading such as "## 1. Declare a Project" is a numbered order. Wrap
+// its number so the theme can hang it in the margin. The heading's text, and
+// so its anchor and outline entry, don't change.
+function numberedOrders(md: MarkdownRenderer) {
+  md.core.ruler.push("regent_numbered_orders", (state) => {
+    const tokens = state.tokens;
+    for (let i = 0; i < tokens.length - 1; i++) {
+      if (tokens[i].type !== "heading_open" || tokens[i].tag !== "h2") continue;
+      const children = tokens[i + 1].children;
+      const first = children?.[0];
+      const match = first?.type === "text" ? /^(\d+)\.\s+/.exec(first.content) : null;
+      if (!children || !first || !match) continue;
+      tokens[i].attrJoin("class", "rg-order");
+      const open = new state.Token("html_inline", "", 0);
+      open.content = '<span class="rg-order-no">';
+      const number = new state.Token("text", "", 0);
+      number.content = `${match[1]}.`;
+      const close = new state.Token("html_inline", "", 0);
+      close.content = "</span>";
+      const space = new state.Token("text", "", 0);
+      space.content = " ";
+      first.content = first.content.slice(match[0].length);
+      children.unshift(open, number, close, space);
+    }
+  });
+}
 
 export default defineConfig({
   title: "regent",
   description: "Harness-agnostic orchestrator for coding agents",
   cleanUrls: true,
   srcExclude: ["CONTRIBUTING.md"],
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }]],
+  markdown: {
+    theme: {
+      light: ledgerTheme("regent-day", "light", {
+        ink: "#1a1e29",
+        ink2: "#4b5060",
+        faded: "#666a76",
+        seal: "#2c5a46",
+        paper: "#efefe9",
+      }),
+      dark: ledgerTheme("regent-night", "dark", {
+        ink: "#e7e3d7",
+        ink2: "#c2beb2",
+        faded: "#9a9a98",
+        seal: "#8cc0a5",
+        paper: "#1c212c",
+      }),
+    },
+    config: numberedOrders,
+  },
   themeConfig: {
     search: { provider: "local" },
     nav: [
