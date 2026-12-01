@@ -39,9 +39,6 @@ export const hookString = (input: unknown, key: string): string | undefined => {
   return typeof value === "string" ? value : undefined;
 };
 
-const hookField = (input: unknown, key: string): unknown =>
-  typeof input === "object" && input !== null ? (input as Record<string, unknown>)[key] : undefined;
-
 export const hookCommand = (call: ClaudeHookCall): CommandEnvelope => {
   const input = call.input;
   const promptId =
@@ -50,15 +47,8 @@ export const hookCommand = (call: ClaudeHookCall): CommandEnvelope => {
       .update(JSON.stringify(input) ?? "")
       .digest("hex")
       .slice(0, 16);
-  const detail = [
-    hookString(input, "agent_id"),
-    hookString(input, "tool_use_id"),
-    hookString(input, "source"),
-    hookString(input, "reason"),
-    hookField(input, "stop_hook_active") === true ? "stop-hook-active" : undefined,
-  ]
-    .filter((part) => part !== undefined)
-    .join(":");
+  // The tool-use id, or for subagent events the agent id, which plays its part.
+  const detail = hookString(input, "tool_use_id") ?? hookString(input, "agent_id") ?? "";
   return {
     commandId: [
       "hook",

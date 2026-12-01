@@ -16,6 +16,10 @@
  * t3code tells these apart from the SDK stream (`ClaudeAdapterV2.ts:6698-6721,6864-6875`).
  * regent reads hooks, which see the prompt text but not its source, so it matches the text
  * against what it delivered (turn spike, candidate decision 4).
+ *
+ * Limit: in an Attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
+ * reads as Ben. Attach (#10) must check the transcript row's `turnOrigin` for such prompts
+ * before a turn may reset the Wake budget. Nothing is Attached before #10.
  */
 export type TurnOrigin = "ben" | "regent" | "continuation" | "subagent" | "harness";
 
@@ -35,5 +39,7 @@ export const claudeTurnOrigin = ({ prompt, delivered, attached }: OriginInput): 
   if (text.startsWith("<agent-message")) return "subagent";
   if (text.includes(CONTINUATION_TEXT)) return "continuation";
   if (delivered) return "regent";
+  // A background task's notice reads the same Headless or Attached.
+  if (text.startsWith("<task-notification")) return "harness";
   return attached ? "ben" : "harness";
 };

@@ -59,7 +59,7 @@ import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
 import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
 import { THREAD_ARCHIVE } from "../threads/ThreadsModule.ts";
-import type { Harness } from "../threads/vocabulary.ts";
+import type { Born, Harness } from "../threads/vocabulary.ts";
 import type { HeadlessDrivers } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
@@ -171,7 +171,7 @@ interface ThreadRow {
   readonly name: string;
   readonly harness: Harness;
   readonly session_ref: string | null;
-  readonly born: string;
+  readonly born: Born;
   readonly archived_at: number | null;
 }
 
@@ -395,26 +395,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       }
       const sessionId = hookString(input, "session_id");
       if (sessionId === undefined) return yield* reject("The hook reported no session_id.");
-      const source = hookString(input, "source");
+      // A nested `claude` started from the agent's shell inherits the env, token included, but
+      // runs its own session. Following the holder across `/clear` (#14) must tell the two apart
+      // by more than a SessionStart, which a nested claude fires as well.
       if (sessionId !== thread.session_ref) {
-        // `/clear` and compaction move the holder to a new session (#1, "Session changes").
-        if (event === "SessionStart" && (source === "clear" || source === "compact")) {
-          return {
-            events: [
-              {
-                type: SESSION_CHANGED,
-                payload: { sessionRef: sessionId, previous: thread.session_ref },
-              },
-            ],
-          };
-        }
         return yield* reject(
           `The hook's session ${sessionId} is not the Thread's session, so it is another claude.`,
         );
       }
       const promptId = hookString(input, "prompt_id");
       const open = yield* readModel.openTurn(threadId);
-      const cut = (detail: string): Array<NewEvent> =>
+      const interruptOpenTurn = (detail: string): Array<NewEvent> =>
         open === undefined
           ? []
           : [
@@ -438,7 +429,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           });
           return {
             events: [
-              ...cut("a new prompt started before it finished"),
+              ...interruptOpenTurn("a new prompt started before it finished"),
               {
                 type: TURN_STARTED_EVENT,
                 payload: {
@@ -473,7 +464,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             if (sent !== undefined) closing = 1;
             const turnId = `${threadId}:${promptId}`;
             events.push(
-              ...cut("another turn ended before it finished"),
+              ...interruptOpenTurn("another turn ended before it finished"),
               {
                 type: TURN_STARTED_EVENT,
                 payload: {
@@ -490,7 +481,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return { events: [...events, ...next.events], effects: next.effects };
         }
         case "SessionEnd":
-          return { events: cut("the session ended before it finished") };
+          return { events: interruptOpenTurn("the session ended before it finished") };
         case "SubagentStart": {
           const agentId = hookString(input, "agent_id");
           if (agentId === undefined) return {};

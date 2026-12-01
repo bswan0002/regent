@@ -436,13 +436,14 @@ describe("a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("follows the session across /clear", () =>
+  it.effect("never moves the Thread to a nested claude's session, even on /clear", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
-      yield* hooks.fire("SessionStart", { session_id: "after-clear", source: "clear" });
+      yield* hooks.fire("SessionStart", { session_id: "nested-session", source: "clear" });
+      yield* hooks.fire("SessionStart", { session_id: "nested-session", source: "compact" });
       const detail = yield* fixture.regent.show(thread.id);
-      expect(detail.session).toEqual({ current: "after-clear", superseded: [process.sessionRef] });
+      expect(detail.session).toEqual({ current: process.sessionRef, superseded: [] });
     }).pipe(Effect.scoped),
   );
 

@@ -370,11 +370,14 @@ describe("reading a Claude result", () => {
 });
 
 describe("a Claude turn's origin", () => {
-  it("is Ben only for a prompt typed in an Attached TUI", () => {
+  it("is Ben only for an unmarked prompt in an Attached TUI", () => {
     const origin = (prompt: string, delivered: boolean, attached: boolean) =>
       claudeTurnOrigin({ prompt, delivered, attached });
     expect(origin("Fix the bug.", false, true)).toBe("ben");
     expect(origin("Fix the bug.", false, false)).toBe("harness");
+    expect(origin("<task-notification>build done</task-notification>", false, true)).toBe(
+      "harness",
+    );
     expect(origin("Fix the bug.", true, true)).toBe("regent");
     expect(origin(`${CONTINUATION_TEXT} …`, true, false)).toBe("continuation");
     expect(origin('  <agent-message from="a1">done</agent-message>', false, true)).toBe("subagent");
