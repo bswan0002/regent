@@ -349,6 +349,8 @@ const showCommand = Command.make("show", {
             `  Harness          ${thread.harness}`,
             `  model            ${thread.model}`,
             `  Permission mode  ${thread.permissionMode}`,
+            ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
+            ...(thread.layout === null ? [] : [`  Layout           ${thread.layout}`]),
             `  cwd              ${thread.cwd}`,
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,

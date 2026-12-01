@@ -80,9 +80,11 @@ const setup = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* create(payload);
       yield* dispatch("message.send", { body: "Start." }, thread.id);
-      yield* waitFor(() => fake.processes.some((process) => process.spec.threadId === thread.id));
-      const process = fake.processes.find((candidate) => candidate.spec.threadId === thread.id)!;
-      yield* process.handled;
+      // Its first prompt arrives only once its Lease is held, so the token is the Lease's.
+      const processOf = () =>
+        fake.processes.find((candidate) => candidate.spec.threadId === thread.id);
+      yield* waitFor(() => (processOf()?.prompts.length ?? 0) > 0);
+      const process = processOf()!;
       return {
         thread,
         from: {
