@@ -12,6 +12,7 @@ Codex Threads are fully supported, Headless and Attached. The Daemon runs one `c
 
 ## Considered Options
 
+- **Codex in pi**, as ADR-0004 first planned: dropped. Attach would need the Claude and pi handoff, and Codex's own app-server already gives delivery, turn events, and a TUI that joins the running process.
 - **Headless only**: rejected. The shared process makes Attach cheaper for Codex than for any other Harness.
 - **The Claude and pi handoff model (stop the Headless process, then start the TUI)**: rejected. It's unnecessary when the TUI can be a client of the running app-server.
 - **Codex hooks for turn boundaries**: rejected. They need persisted trust in Ben's `~/.codex/config.toml`, or a "dangerous" bypass flag, and the app-server events already give the same boundaries.

@@ -52,7 +52,7 @@ Moving a **Thread** from **Headless** to **Attached**.
 _Avoid_: Open, take over
 
 **Peek**:
-A read-only live view of a **Headless** **Thread** that can send it **Messages**. It takes no **Lease** and does not change the **Mode**.
+A read-only live view of a **Thread**, usually a **Headless** one. It sends no **Messages**, takes no **Lease**, and does not change the **Mode**.
 _Avoid_: Watch, preview
 
 **Detach**:
