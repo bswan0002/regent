@@ -38,7 +38,8 @@ const setupClaude = (options: Parameters<typeof setupAttach>[0] = {}) =>
         finalText: "Did it.",
         promptRefs: process.promptRefs,
       });
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+      // The hooks' reports are committed when the hook returns; the result's once handled.
+      yield* process.handled;
       return { thread, process, session };
     });
 
