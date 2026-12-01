@@ -104,6 +104,8 @@ import {
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import { transcriptTip } from "../headless/transcriptTip.ts";
+import { transcriptFacts } from "./transcript.ts";
 
 /** The Adapter plugin, loaded into every session the Driver starts. */
 export const ADAPTER_PLUGIN_DIR = NodePath.resolve(import.meta.dirname, "../../plugins/regent");
@@ -180,6 +182,23 @@ const isConversationLine = (line: string): boolean => {
   } catch {
     return false;
   }
+};
+
+/**
+ * A prompt in a Claude transcript: a user entry with text, not a tool result or Claude's own
+ * metadata. Only a process with the session open writes one, so it marks who wrote last.
+ */
+export const isClaudePrompt = (entry: Record<string, unknown>): boolean => {
+  if (entry["type"] !== "user" || entry["isMeta"] === true) return false;
+  const message = entry["message"];
+  if (typeof message !== "object" || message === null) return false;
+  const content = (message as { readonly content?: unknown }).content;
+  if (typeof content === "string") return true;
+  return (
+    Array.isArray(content) &&
+    content.some((block) => (block as { readonly type?: unknown })?.type === "text") &&
+    !content.some((block) => (block as { readonly type?: unknown })?.type === "tool_result")
+  );
 };
 
 /**
@@ -478,6 +497,15 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         transcriptPath: claudeTranscriptPath(spec.env, spec.cwd, spec.sessionId),
       });
     }),
+  transcriptTip: (spec) =>
+    Effect.sync(() =>
+      transcriptTip(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef), isClaudePrompt),
+    ),
+  endedByBen: (spec) =>
+    Effect.sync(
+      () =>
+        transcriptFacts(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef)).userInterrupted,
+    ),
   start: Effect.fn("ClaudeDriver.start")(function* (spec) {
     const query = options.query ?? sdkQuery;
     const claudePath = options.claudePath ?? findClaude(spec.env);

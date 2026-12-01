@@ -53,6 +53,8 @@ export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
+/** The Daemon is stopping as planned: the Thread's running turn is about to be cut (#13). */
+export const HEADLESS_STOPPING = "headless.stopping";
 /** A tool call waits for Ben's answer (#12). */
 export const APPROVAL_REQUEST = "approval.request";
 /** The Harness withdrew a pending Approval's request. */
@@ -121,6 +123,8 @@ interface Live {
   pendingAccepted: boolean;
   idleTimer: Fiber.Fiber<void> | undefined;
   stopping: boolean;
+  /** The Daemon is stopping: the exit report says so, and the next start continues the turn. */
+  shuttingDown: boolean;
   /**
    * `regent set` changed a setting this process could not take live: the next delivery that
    * finds it idle restarts it, so the new launch gets them.
@@ -151,6 +155,8 @@ export interface SupervisorOptions {
 }
 
 const STOP_ALL_TIMEOUT = Duration.seconds(10);
+/** On Daemon shutdown, how long a running turn's interrupt may take before the stop. */
+const SHUTDOWN_INTERRUPT_GRACE = Duration.seconds(2);
 
 export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorOptions) {
   const { sql, engine, harnesses } = options;
@@ -474,6 +480,12 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // The launch's credential: its hooks and Adapter prove with it that they belong to this
     // Lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
+    const env = launchEnv({ threadId, socketPath: options.socketPath, token, headless: true });
+    // Read before the process writes, for the divergence check (amendment 5 of #1).
+    const tipAt =
+      mustResume && thread.session_ref !== null && driver.transcriptTip !== undefined
+        ? yield* driver.transcriptTip({ cwd: thread.cwd, sessionRef: thread.session_ref, env })
+        : undefined;
     const scope = yield* Scope.make();
     const spawned = yield* driver
       .start({
@@ -483,7 +495,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         permissionMode: thread.permission_mode,
         sessionRef: thread.session_ref ?? undefined,
         mustResume,
-        env: launchEnv({ threadId, socketPath: options.socketPath, token, headless: true }),
+        env,
       })
       .pipe(
         Scope.provide(scope),
@@ -502,6 +514,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           processStart: spawned.processStart,
           sessionRef: spawned.sessionRef,
           tokenHash: hashToken(token),
+          ...(tipAt === undefined ? {} : { tipAt }),
         },
       }),
     );
@@ -548,6 +561,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       pendingAccepted: false,
       idleTimer: undefined,
       stopping: false,
+      shuttingDown: false,
       staleSettings: false,
     };
     live.set(threadId, entry);
@@ -569,7 +583,17 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           yield* report(`${generation}:exited`, HEADLESS_EXITED, threadId, {
             generation,
             ...(exit.code === undefined ? {} : { code: exit.code }),
-            detail: entry.stopping ? `stopped by regent (${exit.detail})` : exit.detail,
+            detail: entry.shuttingDown
+              ? `stopped because the Daemon is stopping (${exit.detail})`
+              : entry.stopping
+                ? `stopped by regent (${exit.detail})`
+                : exit.detail,
+            // A process that exits by itself while the Daemon stops is still part of the stop.
+            ...(entry.shuttingDown
+              ? { stoppedBy: "daemon" }
+              : entry.stopping
+                ? { stoppedBy: "regent" }
+                : {}),
             ...(exit.resumeFailed === undefined
               ? {}
               : { resumeFailed: lostReport(exit.resumeFailed) }),
@@ -586,11 +610,48 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     return entry;
   }, Effect.uninterruptible);
 
-  // On Daemon shutdown, stop every process so each Lease is released before the database closes.
+  /**
+   * On Daemon shutdown (`regent daemon stop`, or a signal), each process's running turn is
+   * interrupted and recorded as cut off, for the next start to continue (#1, story 5;
+   * amendment 13), and the process is stopped, so its Lease is released before the database
+   * closes. An interrupt the Harness never acknowledges kills the process.
+   */
+  const shutDown = Effect.fn("Supervisor.shutDown")(function* (entry: Live) {
+    entry.shuttingDown = true;
+    yield* cancelIdle(entry);
+    yield* report(`${entry.generation}:stopping`, HEADLESS_STOPPING, entry.threadId, {});
+    // Within the Daemon's stop grace: a Harness slow to acknowledge is stopped anyway, and its
+    // exit cuts the turn.
+    if (entry.openTurnId !== undefined) {
+      yield* entry.process.interrupt.pipe(
+        Effect.timeoutOption(SHUTDOWN_INTERRUPT_GRACE),
+        Effect.ignore,
+      );
+    }
+    yield* stopEntry(entry);
+  });
   yield* Effect.addFinalizer(() =>
-    Effect.forEach([...live.values()], stopEntry, {
-      concurrency: "unbounded",
-      discard: true,
+    Effect.gen(function* () {
+      // A Thread with a delivery the stopped worker never ran has no process to stop, but the
+      // next start resumes it as planned too.
+      const delivering = yield* sql<{ readonly thread_id: string }>`
+        SELECT DISTINCT thread_id FROM deliveries WHERE status IN ('scheduled', 'sent')
+      `.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not mark undelivered Threads for the next start", {
+            cause: String(cause),
+          }).pipe(Effect.as([])),
+        ),
+      );
+      const stopId = SecureRandom.uuidV4Unsafe();
+      for (const { thread_id } of delivering) {
+        if (live.has(thread_id)) continue;
+        yield* report(`stopping:${stopId}:${thread_id}`, HEADLESS_STOPPING, thread_id, {});
+      }
+      yield* Effect.forEach([...live.values()], shutDown, {
+        concurrency: "unbounded",
+        discard: true,
+      });
     }).pipe(Effect.timeoutOption(STOP_ALL_TIMEOUT), Effect.asVoid),
   );
 

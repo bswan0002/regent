@@ -138,8 +138,9 @@ export interface Module {
   readonly queries?: Readonly<Record<string, QueryHandler>>;
   readonly streams?: Readonly<Record<string, StreamHandler>>;
   /**
-   * Runs at Daemon start, after the outbox reconcile and before the worker and the socket, so
-   * the Daemon is ready only once it is done.
+   * Runs at Daemon start, after the process-bound effects are cancelled and before the
+   * replay-safe ones are requeued, the worker starts, and the socket listens, so the Daemon is
+   * ready only once it is done (amendment 1 of #1).
    */
   readonly recover?: Effect.Effect<void>;
   /**

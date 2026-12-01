@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real transcript files and spawn real children.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type {
@@ -13,6 +14,7 @@ import type {
   SDKUserMessage,
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -825,5 +827,43 @@ describe("the Claude Driver and lost sessions (#14)", () => {
       expect(answer).toEqual({ behavior: "cancelled" });
       expect(fake.closed).toBe(false);
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("the Claude Driver's pipe watchdog", () => {
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it.live("stops the CLI when the Daemon that started it dies, leaving no orphan", () =>
+    Effect.gen(function* () {
+      const holder = NodeChildProcess.spawn(
+        process.execPath,
+        [NodePath.join(import.meta.dirname, "fixtures", "hold-claude.ts")],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      const cliPid = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve) =>
+            holder.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))),
+          ),
+      );
+      expect(isAlive(cliPid)).toBe(true);
+
+      holder.kill("SIGKILL");
+
+      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- waits for the watchdog to kill a real process; nothing signals its exit to this test.
+      while (isAlive(cliPid) && (yield* Clock.currentTimeMillis) < deadline) {
+        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
+        yield* Effect.sleep("20 millis");
+      }
+      expect(isAlive(cliPid)).toBe(false);
+    }),
   );
 });

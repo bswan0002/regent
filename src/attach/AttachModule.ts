@@ -16,13 +16,14 @@
  *    live Adapter. Then a turn the Attach cut off gets a Continuation, and waiting Messages go
  *    out through the Adapter.
  *
- * Detach, on the wrapper's exit report (or an Attach that never got its TUI running), decides by
- * the Turn ledger: a turn still open died mid-turn, so it is cut and resumed Headless with a
- * Continuation; otherwise the Thread is idle, and its waiting Messages are delivered Headless,
- * unless Ben stopped its last turn (amendment 11 of #1). pi reports Ben's stop itself. Claude
+ * Detach (`detach.ts`), on the wrapper's exit report (or an Attach that never got its TUI
+ * running), decides by the Turn ledger: a turn still open died mid-turn, so it is cut and
+ * resumed Headless with a Continuation; otherwise the Thread is idle, and its waiting Messages
+ * are delivered Headless, unless Ben stopped its last turn (amendment 11 of #1). pi reports Ben's stop itself. Claude
  * fires no hook for it, so its `SessionEnd` hook reads the transcript: a turn ending in Claude's
  * user-interrupt marker is closed there as Ben's stop, and one without it stays open for Detach
- * (`HeadlessModule` `decideHook`).
+ * (`HeadlessModule` `decideHook`). After a Daemon crash, the Headless module's recovery command
+ * keeps an Attach whose TUI still runs and Detaches the rest (#13).
  *
  * A Claude Thread with no session yet (`regent new --attach`) is born in the TUI: Attach picks
  * its session id, and the TUI creates the session with `--session-id`.
@@ -64,6 +65,7 @@ import { hashToken, newToken } from "../headless/launchToken.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
+import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
 import type { LayoutExecutor, LayoutRequest } from "./Layout.ts";
 
 export const THREAD_ATTACH = "thread.attach";
@@ -85,9 +87,7 @@ const ATTACH_REQUESTED = "attach.requested";
 const ATTACH_OPENING = "attach.opening";
 const ATTACH_READY = "attach.ready";
 const ATTACH_RUNNING = "attach.running";
-const ATTACH_ADAPTER = "attach.adapter";
 const ATTACH_CONTINUED = "attach.continued";
-const ATTACH_ENDED = "attach.ended";
 
 /** How often the Daemon checks that each running Attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
@@ -128,9 +128,6 @@ export interface WrapperLaunch {
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
 }
-
-/** How a Detach went, for the wrapper's last words and the tests. */
-export type DetachOutcome = "continued" | "idle" | "held";
 
 const WrapperReport = {
   attachId: Schema.String,
@@ -266,66 +263,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       return { events: [marked, ...next.events], effects: next.effects };
     }
     return yield* decisions.deliverWaiting(commandId, row.thread_id, new Set(), { assume: "live" });
-  });
-
-  /**
-   * Detach: the TUI is gone (or never started). Releases the Lease and decides by the Turn
-   * ledger (#1, "Attach / Detach"): a turn still open died mid-turn and resumes Headless with a
-   * Continuation; otherwise the Thread is idle and its waiting Messages go out Headless, unless
-   * Ben stopped its last turn.
-   */
-  const detach = Effect.fn("AttachModule.detach")(function* (
-    commandId: string,
-    row: Decisions.AttachmentRow,
-    detail: string,
-  ) {
-    const threadId = row.thread_id;
-    const events: Array<NewEvent> = [{ type: ATTACH_ENDED, payload: { detail } }];
-    const lease = yield* readModel.lease(threadId);
-    if (lease?.generation === row.attach_id) {
-      events.push({
-        type: Decisions.LEASE_RELEASED,
-        payload: { generation: row.attach_id, detail },
-      });
-    }
-    const requeued = yield* decisions.requeueAccepted(threadId);
-    events.push(...requeued.events);
-    const open = yield* readModel.openTurn(threadId);
-    const continued =
-      open !== undefined
-        ? yield* decisions.continuation(
-            commandId,
-            threadId,
-            open.turn_id,
-            "The TUI Ben had open on this session closed while you were working, so regent resumed you Headless.",
-          )
-        : row.cut_turn_id !== null && row.continued === 0
-          ? yield* decisions.continuation(
-              commandId,
-              threadId,
-              row.cut_turn_id,
-              row.status === "running"
-                ? "regent stopped your turn to hand this session to Ben's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
-                : "regent stopped your turn to open this session in Ben's TUI, but the TUI never started, so regent resumed you Headless.",
-            )
-          : undefined;
-    events.push(...(yield* decisions.cutOpenTurn(threadId, detail)));
-    if (continued !== undefined) {
-      return {
-        events: [...events, ...continued.events],
-        effects: continued.effects,
-        result: { outcome: "continued" satisfies DetachOutcome },
-      } satisfies Decision;
-    }
-    const held = yield* decisions.inboxHeld(threadId);
-    const next = yield* decisions.deliverWaiting(commandId, threadId, requeued.requeued, {
-      assume: "headless",
-    });
-    return {
-      events: [...events, ...next.events],
-      effects: next.effects,
-      result: { outcome: (held ? "held" : "idle") satisfies DetachOutcome },
-    } satisfies Decision;
   });
 
   /** Waits until the wrapper reports the TUI running, or the timeout passes. */
@@ -516,6 +453,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (lease !== undefined) {
             // The Headless process did not exit, so the TUI must not open on its session.
             return yield* detach(
+              decisions,
               commandId,
               row,
               `the Headless process (pid ${lease.pid}) did not exit, so the TUI was not opened`,
@@ -610,7 +548,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             payload.signal != null
               ? `was killed by ${payload.signal}`
               : `exited with code ${payload.code ?? "unknown"}`;
-          return yield* detach(commandId, row, `the TUI ${how}`);
+          return yield* detach(decisions, commandId, row, `the TUI ${how}`);
         }),
       ),
       [ATTACH_ABORT]: command(AbortPayload, ({ commandId, threadId, payload }) =>
@@ -618,7 +556,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
-          return yield* detach(commandId, row, payload.reason);
+          return yield* detach(decisions, commandId, row, payload.reason);
         }),
       ),
       [ADAPTER_LIVE]: command(AdapterPayload, ({ commandId, threadId, payload }) =>
@@ -773,47 +711,5 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         }),
       ),
     },
-    // An Attach a Daemon crash interrupted: a TUI still running stays Attached, and its wrapper
-    // reconnects to report its exit. Anything else Detaches. Restart handling at large is #13's.
-    recover: Effect.gen(function* () {
-      const rows = yield* sql<
-        Decisions.AttachmentRow & { readonly pid: number | null; readonly process_start: string }
-      >`
-        SELECT a.*, l.pid, l.process_start FROM attachments a
-        LEFT JOIN leases l ON l.thread_id = a.thread_id AND l.generation = a.attach_id
-      `;
-      const bootId = SecureRandom.uuidV4Unsafe();
-      for (const row of rows) {
-        const alive =
-          row.status === "running" && row.pid !== null && isSameProcess(row.pid, row.process_start);
-        if (alive) {
-          if (row.adapter !== null) {
-            yield* engine.dispatch({
-              commandId: `recover-adapter:${bootId}:${row.thread_id}`,
-              type: ADAPTER_GONE,
-              threadId: row.thread_id,
-              payload: { attachId: row.attach_id, connection: row.adapter },
-            });
-          }
-          continue;
-        }
-        yield* engine.dispatch({
-          commandId: `recover-attach:${bootId}:${row.thread_id}`,
-          type: ATTACH_ABORT,
-          threadId: row.thread_id,
-          payload: {
-            attachId: row.attach_id,
-            reason:
-              row.status === "running"
-                ? "the TUI exited while the Daemon was down"
-                : "the Daemon stopped before the TUI started",
-          },
-        });
-      }
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logError("Attach recovery failed", { cause: String(cause) }),
-      ),
-    ),
   };
 });

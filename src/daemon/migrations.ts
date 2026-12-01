@@ -449,6 +449,43 @@ const harnessRegistry = Effect.gen(function* () {
   `;
 });
 
+/**
+ * Crash recovery and restart (#13): when regent last let go of each Thread's session, for the
+ * transcript-tip check; the turns a planned stop cut, for the next start to continue; the
+ * automatic Continuations each Thread had, for the crash-loop cap; and why an Inbox is held.
+ */
+const crashRecovery = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // When regent's Lease on the Thread's current session was last released. A transcript entry
+  // newer than this was written by something regent did not run.
+  yield* sql`ALTER TABLE threads ADD COLUMN session_left_at INTEGER`;
+  // A Thread `regent daemon stop` cut off mid-turn (`turn_id`) or with a delivery on its way
+  // (null), which the next start resumes.
+  yield* sql`
+    CREATE TABLE planned_resumes (
+      thread_id TEXT PRIMARY KEY,
+      turn_id TEXT,
+      created_at INTEGER NOT NULL
+    )
+  `;
+  // Automatic Continuations after a process was lost, for the cap of 3 in 5 minutes.
+  yield* sql`
+    CREATE TABLE automatic_continuations (
+      thread_id TEXT NOT NULL,
+      cause TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE INDEX automatic_continuations_by_thread
+    ON automatic_continuations (thread_id, created_at)
+  `;
+  yield* sql`
+    ALTER TABLE inbox_holds ADD COLUMN reason TEXT NOT NULL DEFAULT 'ben-stopped'
+      CHECK (reason IN ('ben-stopped', 'crash-loop'))
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -461,4 +498,5 @@ export const migrations = {
   "9_approvals": approvals,
   "10_attach": attach,
   "11_harness_registry": harnessRegistry,
+  "12_crash_recovery": crashRecovery,
 };

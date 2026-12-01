@@ -347,7 +347,7 @@ describe("a Claude Thread born in a hidden TUI", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records a TUI that exits mid-turn, and resumes the session Headless", () =>
+  it.effect("records a TUI that exits mid-turn, and continues the session Headless", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const { thread, tui, hooks } = yield* birthing(fixture);
@@ -355,13 +355,12 @@ describe("a Claude Thread born in a hidden TUI", () => {
       yield* hooks.fire("UserPromptSubmit", { prompt_id: "p1", prompt: "Say hello." });
       yield* tui.exit;
 
-      const detail = yield* eventually(fixture.regent.show(thread.id), (d) => d.lease === null);
-      expect(detail.session.current).toBe(sessionOf(tui));
-      expect(detail.recentTurns).toMatchObject([{ status: "interrupted" }]);
-      expect(detail.recentMessages).toMatchObject([{ status: "delivered" }]);
-      yield* fixture.regent.send(thread.id, "Go on.");
       yield* waitFor(() => fixture.fake.prompts.length === 1);
       expect(fixture.fake.latest.spec.sessionRef).toBe(sessionOf(tui));
+      expect(fixture.fake.prompts[0]).toContain("Continue where you left off.");
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.session.current).toBe(sessionOf(tui));
+      expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
   );
 

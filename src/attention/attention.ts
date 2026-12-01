@@ -72,7 +72,18 @@ export type AttentionKind =
    * running, or its file changed recently), so the Thread waits instead of forking it (#14).
    * Resolved when Ben messages the Thread, which tells regent to replace the session.
    */
-  | "session-held";
+  | "session-held"
+  /**
+   * A Thread lost its process mid-turn more than the crash-loop cap allows (amendment 10 of #1),
+   * so regent stopped continuing it. Resolved when Ben next messages the Thread.
+   */
+  | "crash-loop"
+  /**
+   * A Thread's session has transcript entries newer than regent's last hold on it, so something
+   * regent did not run wrote to it (amendment 5 of #1). Resolved when Ben next messages the
+   * Thread.
+   */
+  | "session-diverged";
 
 export interface AttentionItemView {
   readonly id: string;

@@ -77,13 +77,18 @@ export interface Outbox {
     input: { readonly error: string; readonly now: number },
   ) => Effect.Effect<boolean, SqlError>;
   /**
-   * After a Daemon crash, before the worker starts: cancel every unsettled process-bound
-   * effect (its process is gone) and requeue replay-safe effects that were running.
+   * After a Daemon ended, before per-Thread recovery: cancel every unsettled process-bound
+   * effect, since its process is gone (t3code `EffectOutbox.ts:556-588`).
    */
-  readonly reconcileAfterProcessLoss: (input: {
+  readonly cancelProcessBound: (input: {
     readonly processBoundTypes: ReadonlyArray<string>;
     readonly now: number;
-  }) => Effect.Effect<{ readonly cancelled: number; readonly requeued: number }, SqlError>;
+  }) => Effect.Effect<number, SqlError>;
+  /**
+   * After per-Thread recovery, before the worker starts: requeue the replay-safe effects that
+   * were running when the Daemon ended.
+   */
+  readonly requeueReplaySafe: (now: number) => Effect.Effect<number, SqlError>;
 }
 
 export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.fn("Outbox.make")(
@@ -222,28 +227,29 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
           workerId,
           sql`status = 'failed', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = ${error}`,
         ),
-      reconcileAfterProcessLoss: Effect.fn("Outbox.reconcileAfterProcessLoss")(function* ({
+      cancelProcessBound: Effect.fn("Outbox.cancelProcessBound")(function* ({
         processBoundTypes,
         now,
       }) {
-        const cancelled =
-          processBoundTypes.length === 0
-            ? []
-            : yield* sql`
-                  UPDATE effect_outbox
-                  SET status = 'cancelled', claim_owner = NULL, completed_at = ${now}, updated_at = ${now},
-                      last_error = 'Cancelled because the Daemon ended before the effect completed.'
-                  WHERE status IN ('pending', 'running') AND ${sql.in("effect_type", processBoundTypes)}
-                  RETURNING effect_id
-                `;
+        if (processBoundTypes.length === 0) return 0;
+        const cancelled = yield* sql`
+          UPDATE effect_outbox
+          SET status = 'cancelled', claim_owner = NULL, completed_at = ${now}, updated_at = ${now},
+              last_error = 'Cancelled because the Daemon ended before the effect completed.'
+          WHERE status IN ('pending', 'running') AND ${sql.in("effect_type", processBoundTypes)}
+          RETURNING effect_id
+        `;
+        return cancelled.length;
+      }),
+      requeueReplaySafe: Effect.fn("Outbox.requeueReplaySafe")(function* (now) {
         const requeued = yield* sql`
-            UPDATE effect_outbox
-            SET status = 'pending', claim_owner = NULL, available_at = ${now}, updated_at = ${now},
-                last_error = 'Requeued after the previous Daemon ended.'
-            WHERE status = 'running'
-            RETURNING effect_id
-          `;
-        return { cancelled: cancelled.length, requeued: requeued.length };
+          UPDATE effect_outbox
+          SET status = 'pending', claim_owner = NULL, available_at = ${now}, updated_at = ${now},
+              last_error = 'Requeued after the previous Daemon ended.'
+          WHERE status = 'running'
+          RETURNING effect_id
+        `;
+        return requeued.length;
       }),
     } satisfies Outbox;
   },

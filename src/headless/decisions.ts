@@ -10,6 +10,8 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { continuationBlocked } from "../approvals/approvals.ts";
+import { openAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -35,6 +37,26 @@ export const SUBAGENT_ENDED = "subagent.ended";
 /** Ben stopped the Thread's turn: its Inbox waits until he next speaks to it (amendment 11). */
 export const INBOX_HELD = "inbox.held";
 export const INBOX_RELEASED = "inbox.released";
+/** An automatic Continuation after a lost process, which the crash-loop cap counts. */
+export const CONTINUATION_COUNTED = "continuation.counted";
+/** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */
+export const RESUME_PLANNED = "resume.planned";
+/** The next start took the planned resume. */
+export const RESUME_TAKEN = "resume.taken";
+
+/**
+ * The crash-loop cap (amendment 10 of #1; t3code `MAX_CONTINUATION_CHAIN = 3` within 5 minutes,
+ * `O2/RestartContinuation.ts:42-43,292-315`): a Thread that loses its process this many times
+ * within the window stops, and Ben hears of it.
+ */
+const CONTINUATION_CAP = 3;
+const CONTINUATION_WINDOW_MS = 5 * 60_000;
+
+/** Why a Thread's Inbox is held until Ben next speaks to it. */
+export type InboxHoldReason = "ben-stopped" | "crash-loop";
+
+/** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
+export type ResumeCause = "daemon-crash" | "process-exit" | "daemon-stop";
 
 /** The Headless process has exited for an Attach: the yield reports it to the Attach module. */
 export const ATTACH_HANDED_OFF = "attach.handed-off";
@@ -73,6 +95,8 @@ export interface ThreadRow {
   readonly session_held: string | null;
   readonly session_released: string | null;
   readonly session_seed: string | null;
+  /** When regent's Lease on the current session was last released. */
+  readonly session_left_at: number | null;
 }
 
 /** An Attach in progress or in place (ticket #9). The row goes when the Thread Detaches. */
@@ -125,7 +149,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
         SELECT thread_id, project, name, harness, session_ref, born, archived_at, session_ending,
-          session_ending_generation, session_held, session_released, session_seed
+          session_ending_generation, session_held, session_released, session_seed, session_left_at
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 
@@ -134,10 +158,14 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
       Effect.map((rows) => rows[0]),
     );
 
+  /** Why the Thread's Inbox is held: Ben stopped its turn, or it hit the crash-loop cap. */
+  const inboxHold = (threadId: string) =>
+    sql<{ readonly reason: InboxHoldReason }>`
+      SELECT reason FROM inbox_holds WHERE thread_id = ${threadId}
+    `.pipe(Effect.map((rows) => rows[0]?.reason));
+
   const inboxHeld = (threadId: string) =>
-    sql`SELECT 1 FROM inbox_holds WHERE thread_id = ${threadId}`.pipe(
-      Effect.map((rows) => rows.length > 0),
-    );
+    inboxHold(threadId).pipe(Effect.map((reason) => reason !== undefined));
 
   /** The prompt for a delivery's Messages, with each sender's envelope. */
   const promptFor = Effect.fn("decisions.promptFor")(function* (
@@ -336,6 +364,20 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
   });
 
   /**
+   * Puts the Messages of every unfinished delivery back in the Inbox, or only of the scheduled
+   * ones, for deliveries whose process or effect is gone.
+   */
+  const requeueUnfinished = Effect.fn("decisions.requeueUnfinished")(function* (
+    threadId: string,
+    only?: "scheduled",
+  ) {
+    const unfinished = (yield* readModel.unfinishedDeliveries(threadId)).filter(
+      (delivery) => only === undefined || delivery.status === only,
+    );
+    return yield* requeue(unfinished.map((delivery) => delivery.delivery_id));
+  });
+
+  /**
    * Cancels unfinished deliveries and puts their Messages back in the Inbox, in their arrival
    * slots. Deliveries already finished are skipped.
    */
@@ -367,10 +409,13 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     threadId: string,
     turnId: string,
     why: string,
+    /** A planned restart's Continuation spends no Wake (prior-art comment on #1, section 18). */
+    options: { readonly free?: boolean } = {},
   ) {
     const latest = (yield* readModel.recentTurns(threadId, 1))[0];
     if (latest === undefined || latest.turn_id !== turnId) return undefined;
     if (latest.status !== "interrupted" && latest.status !== "open") return undefined;
+    const free = options.free === true;
     const messageId = `continuation:${commandId}`;
     const body = continuationText({
       why,
@@ -379,7 +424,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     });
     // Its turn's start spends a Wake (#7); when none is left it waits, held, for Ben.
     const size = budgetSize();
-    const spent = (yield* WakeBudget.left(sql, threadId, size)) === 0;
+    const spent = !free && (yield* WakeBudget.left(sql, threadId, size)) === 0;
     const delivery = spent
       ? yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size)
       : scheduleDelivery(commandId, [messageId]);
@@ -394,6 +439,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
             body,
             deliveryMode: "queue",
             outcome: spent ? "held" : "woke",
+            ...(free ? { free: true } : {}),
           },
         },
         ...delivery.events,
@@ -402,10 +448,103 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     } satisfies Planned;
   });
 
+  /** Automatic Continuations the Thread had within the cap's window. */
+  const recentContinuations = (threadId: string, now: number) =>
+    sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM automatic_continuations
+      WHERE thread_id = ${threadId} AND created_at > ${now - CONTINUATION_WINDOW_MS}
+    `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
+
+  /**
+   * regent resumes a Thread by itself after its process was lost (crash recovery, #13): a
+   * Continuation for the turn that was cut off, or, with no turn to continue, the Messages that
+   * were on their way when the process went (`requeued`, put back by this same command). Neither
+   * runs while an expired Approval waits for Ben (amendment 9). A lost process (`daemon-crash`,
+   * `process-exit`) counts against the crash-loop cap; past it the Thread stops, its Inbox held
+   * until Ben speaks, and Ben hears of it. A planned stop (`daemon-stop`) is free: it neither
+   * counts nor spends a Wake (amendment 10; t3code `ProviderRuntimeRecoveryService.ts:1015-1016`).
+   *
+   * Deviation: t3code holds every queued run after a crash and resends only unattended prompts
+   * (`ProviderRuntimeRecoveryService.ts:446-457,580-603`). regent resends the Messages whose
+   * delivery the crash cut, under the same cap, because a send already told their senders the
+   * Thread woke; Messages still waiting behind a turn go out when the Continuation's turn ends.
+   */
+  const resumeAfterLoss = Effect.fn("decisions.resumeAfterLoss")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+    input: {
+      readonly cause: ResumeCause;
+      /** The cut turn to continue, if one was cut. */
+      readonly turnId: string | undefined;
+      readonly why: string;
+      readonly requeued: ReadonlySet<string>;
+      /** This same command expired Approvals, which block Continuation as committed ones do. */
+      readonly approvalsExpired: boolean;
+    },
+  ) {
+    const planned = input.cause === "daemon-stop";
+    const thread = yield* threadById(threadId);
+    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    if (input.approvalsExpired || (yield* continuationBlocked(sql, threadId))) return NOTHING();
+    if (!(yield* mayDeliver(threadId, "headless"))) return NOTHING();
+    const waiting = (yield* readModel.inbox(threadId)).filter(
+      (row) => row.status === "pending" || input.requeued.has(row.message_id),
+    );
+    // A Continuation the last loss already queued goes out again rather than a second one.
+    const queuedContinuation = waiting.some((row) => row.sender === REGENT_SENDER);
+    const turnToContinue = queuedContinuation ? undefined : input.turnId;
+    // After a loss, only what was on its way goes again: Messages the last process dropped
+    // unread stay put, so a Harness that dies on every prompt cannot loop. A planned stop put
+    // them back itself, so they go.
+    const resends =
+      waiting.length > 0 && (planned || queuedContinuation || input.requeued.size > 0);
+    if (turnToContinue === undefined && !resends) return NOTHING();
+    const counted: Array<NewEvent> = [];
+    if (!planned) {
+      if ((yield* recentContinuations(threadId, now)) >= CONTINUATION_CAP) {
+        const label = `${thread.project}/${thread.name}`;
+        const held = yield* inboxHeld(threadId);
+        const raised = yield* openAttention(sql, commandId, now, {
+          kind: "crash-loop",
+          threadId,
+          causeKey: `crash-loop:${threadId}`,
+          summary: `${label} lost its process ${CONTINUATION_CAP + 1} times within ${CONTINUATION_WINDOW_MS / 60_000} minutes (${input.why}), so regent stopped continuing it. Its cut-off turn and waiting Messages stay where they are.`,
+          hint: `Check \`regent show ${label}\` and the Daemon log for why it keeps failing, then send it a Message (\`regent send ${label} "..."\`), which clears this and lets it run again.`,
+        });
+        return {
+          events: [
+            ...(held
+              ? []
+              : [
+                  { type: INBOX_HELD, payload: { reason: "crash-loop" satisfies InboxHoldReason } },
+                ]),
+            ...raised.events,
+          ],
+          effects: [...raised.effects],
+        } satisfies Planned;
+      }
+      counted.push({ type: CONTINUATION_COUNTED, payload: { cause: input.cause } });
+    }
+    if (turnToContinue !== undefined) {
+      const continued = yield* continuation(commandId, threadId, turnToContinue, input.why, {
+        free: planned,
+      });
+      if (continued !== undefined) {
+        return { events: [...counted, ...continued.events], effects: continued.effects };
+      }
+      if (!resends) return NOTHING();
+    }
+    const next = yield* deliverWaiting(commandId, threadId, input.requeued, { assume: "headless" });
+    if (next.effects.length === 0) return NOTHING();
+    return { events: [...counted, ...next.events], effects: next.effects } satisfies Planned;
+  });
+
   return {
     readModel,
     threadById,
     attachment,
+    inboxHold,
     inboxHeld,
     promptFor,
     scheduleDelivery,
@@ -421,7 +560,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     deliverWhenIdle,
     requeueAccepted,
     requeue,
+    requeueUnfinished,
     continuation,
+    resumeAfterLoss,
   };
 };
 
