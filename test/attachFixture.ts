@@ -179,15 +179,17 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       ...(harness === "claude" ? { turnLedger: "hooks" as const } : {}),
       ...options,
     });
+    const claude = makeClaudeDriver({ claudePath: "claude" });
     const driver: HeadlessDriver = {
       ...fake.driver,
+      ...(harness === "claude" ? { attachCreatesSession: claude.attachCreatesSession! } : {}),
       attachCommand:
         options.tui ??
         (harness === "claude"
-          ? makeClaudeDriver({ claudePath: "claude" }).attachCommand!
+          ? claude.attachCommand!
           : (spec) => ({
               command: "pi",
-              args: ["--session", spec.sessionRef ?? "", "--model", spec.model],
+              args: ["--session", spec.sessionRef, "--model", spec.model],
             })),
     };
     const layout = makeFakeLayout();

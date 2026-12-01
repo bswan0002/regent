@@ -206,6 +206,41 @@ describe("Attach for Claude", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("births a Thread with no session yet in the TUI, with no hidden TUI", () =>
+    Effect.gen(function* () {
+      // `regent new --attach`: the Thread is born `tui` and has had no Message.
+      const { fake, regent, layout, transcripts, runWrapper } = yield* setupClaude();
+      const thread = yield* regent.create(undefined, "tui");
+      expect(yield* regent.attach(thread.id)).toMatchObject({ outcome: "attaching" });
+      yield* waitFor(() => layout.opens.length === 1);
+      const { wrapper, tui } = yield* runWrapper;
+      const sessionId = (yield* regent.show(thread.id)).session.current as string;
+      expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(tui.args.slice(0, 2)).toEqual(["--session-id", sessionId]);
+
+      // The first Message reaches the TUI through its channel.
+      const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
+      const channel = yield* startChannel(env);
+      yield* eventually(regent.show(thread.id), (detail) => detail.attach?.adapter === true);
+      expect(yield* regent.send(thread.id, "First task.")).toMatchObject({ outcome: "woke" });
+      yield* waitFor(() => channel.pushes.length === 1);
+      const session = claudeSession({ env, sessionId, dir: transcripts });
+      yield* session.fire("SessionStart", { source: "startup" });
+      yield* session.prompt("p1", channelPrompt(channel.pushes[0]!), "peer");
+      yield* session.stop("p1", "Done.");
+      yield* eventually(regent.messages(thread.id), (messages) =>
+        messages.some((m: any) => m[0] === "First task." && m[2] === "delivered"),
+      );
+
+      // Detached, it resumes that session Headless.
+      yield* session.end("prompt_input_exit");
+      yield* wrapper.exited(0);
+      yield* regent.send(thread.id, "Next.");
+      yield* waitFor(() => fake.processes.length === 1);
+      expect(fake.latest.spec).toMatchObject({ sessionRef: sessionId, mustResume: true });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("queues steer and interrupt Messages, and says why", () =>
     Effect.gen(function* () {
       const { regent, idleThread, attachRunning } = yield* setupClaude();

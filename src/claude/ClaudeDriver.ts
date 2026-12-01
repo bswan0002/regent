@@ -463,6 +463,7 @@ const noClaude = (operation: string) =>
 
 export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDriver => ({
   turnLedger: "hooks",
+  attachCreatesSession: true,
   // The wrapper runs it with regent's launch env, whose PATH finds the installed `claude`.
   attachCommand: (spec) => ({
     command: options.claudePath ?? "claude",
