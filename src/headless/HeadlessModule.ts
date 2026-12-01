@@ -117,6 +117,7 @@ import {
   approvalProjectors,
   cancelApprovals,
   expireApprovals,
+  pendingApprovals,
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
@@ -494,7 +495,7 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
     });
   }
   // Its Approvals go with it, before the stop withdraws their calls.
-  events.push(...(yield* cancelApprovals(sql, threadId)));
+  events.push(...(yield* cancelApprovals(sql, threadId, "The Thread was archived.")));
   const effects: ReadonlyArray<NewEffect> = [
     { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
   ];
@@ -665,9 +666,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return queued(`the Thread is not running Headless, so regent cannot ${deliveryMode} it`);
     }
     if (deliveryMode === "interrupt") {
+      // Interrupting withdraws a held call, which would answer Ben's Approval for him. Only Ben
+      // may: his interrupt cancels the Approval, as his acting on it.
+      const waiting = (yield* pendingApprovals(sql, threadId)).length > 0;
+      if (waiting && sender !== "ben") {
+        return queued("the Thread waits for Ben's Approval, which only Ben may interrupt");
+      }
       return {
         outcome: "interrupt-requested",
-        events: [],
+        events: waiting
+          ? yield* cancelApprovals(sql, threadId, "Ben interrupted the turn that asked.")
+          : [],
         effects: [
           {
             id: `effect:interrupt:${commandId}`,
@@ -1960,6 +1969,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const orphaned = yield* expireApprovals(sql, commandId, now, {
             threadId,
             reason: "the Daemon restarted",
+            afterCrash: true,
           });
           const held = yield* readModel.lease(threadId);
           if (held !== undefined && held.holder_kind !== "attached") {

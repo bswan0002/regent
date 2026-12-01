@@ -146,7 +146,7 @@ The set of actions a **Thread** may take without asking. A new Thread's is never
 _Avoid_: Policy, trust level
 
 **Approval**:
-A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals. An Approval that can no longer be answered (its turn ended, its process exited, or the Daemon restarted) expires: the action did not run, and regent does not continue the Thread on its own until Ben next speaks to it. Questions a Harness asks (AskUserQuestion, a proposed plan, an MCP elicitation, a pi dialog) are not Approvals; Headless, they become **Attention items**.
+A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals. An Approval that can no longer be answered (its turn ended, its process exited, or the Daemon restarted) expires: the action did not run, and regent does not continue the Thread on its own until Ben next speaks to it. Dialogs a Harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog) are not Approvals; Headless, they are answered at once and become **Attention items**.
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:

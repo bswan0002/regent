@@ -534,7 +534,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     // The callbacks below run as SDK promises, outside this fiber.
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     /** Approvals waiting for Ben, by the SDK's tool-use id. */
-    const pendingApprovals = new Map<string, Deferred.Deferred<ApprovalAnswer>>();
+    const pendingApprovals = new Map<
+      string,
+      { readonly answer: Deferred.Deferred<ApprovalAnswer>; readonly signal: AbortSignal }
+    >();
 
     const canUseToolEffect = Effect.fn("ClaudeDriver.canUseTool")(function* (
       toolName: string,
@@ -552,7 +555,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       }
       const requestId = callback.toolUseID;
       const answer = yield* Deferred.make<ApprovalAnswer>();
-      pendingApprovals.set(requestId, answer);
+      pendingApprovals.set(requestId, { answer, signal: callback.signal });
       yield* emit({
         type: "approval-requested",
         request: {
@@ -949,7 +952,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       answerApproval: (requestId, answer) =>
         Effect.suspend(() => {
           const pending = pendingApprovals.get(requestId);
-          return pending === undefined ? Effect.succeed(false) : Deferred.succeed(pending, answer);
+          // A withdrawn request may still be in the map for a moment; it can no longer run.
+          return pending === undefined || pending.signal.aborted
+            ? Effect.succeed(false)
+            : Deferred.succeed(pending.answer, answer);
         }),
       applySettings: (settings) =>
         Effect.tryPromise({

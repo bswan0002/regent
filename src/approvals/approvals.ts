@@ -47,7 +47,7 @@ export type ApprovalStatus =
   | "expired"
   /** Ben attached, so the TUI asks him instead. */
   | "superseded"
-  /** The Thread was archived. */
+  /** Ben archived the Thread, or interrupted the turn that asked. */
   | "cancelled";
 
 export interface ApprovalRow {
@@ -162,15 +162,25 @@ export const pendingApprovals = (sql: SqlClient.SqlClient, threadId: string) =>
   `;
 
 /**
- * Approvals whose call is still unsettled in the Harness: pending, or answered but not yet
- * handed over.
+ * A Thread's Approvals still waiting for Ben. With `answered`, also those whose answer is
+ * recorded but not yet confirmed delivered. Only recovery after a crash takes those: anywhere
+ * else the deliver effect is still on its way, and its result settles them, so an answer that
+ * reached Claude just before the turn ended is never mistaken for a call that never ran.
  */
-const unsettled = (sql: SqlClient.SqlClient, threadId: string, generation?: string) =>
+const unsettled = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  options: { readonly generation?: string; readonly answered?: boolean } = {},
+) =>
   sql<ApprovalRow>`
     SELECT * FROM approvals
     WHERE thread_id = ${threadId}
-      AND (${generation ?? null} IS NULL OR generation = ${generation ?? null})
-      AND (status = 'pending' OR (status IN ('approved', 'denied') AND delivered_at IS NULL))
+      AND (${options.generation ?? null} IS NULL OR generation = ${options.generation ?? null})
+      AND (
+        status = 'pending'
+        OR (${options.answered === true ? 1 : 0} = 1
+            AND status IN ('approved', 'denied') AND delivered_at IS NULL)
+      )
     ORDER BY rowid
   `;
 
@@ -228,25 +238,37 @@ export const expireRows = Effect.fn("approvals.expireRows")(function* (
 });
 
 /**
- * At a turn's end, a process's exit, or a Daemon restart: every unsettled Approval of the Thread
- * expires. `generation` limits it to one process's.
+ * At a turn's end or a process's exit: the Thread's pending Approvals expire. `generation` limits
+ * it to one process's. After a crash (`afterCrash`), answered ones whose delivery was never
+ * confirmed expire too: their deliver effect was cancelled, so nothing else will settle them.
  */
 export const expireApprovals = Effect.fn("approvals.expireApprovals")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
-  input: { readonly threadId: string; readonly generation?: string; readonly reason: string },
+  input: {
+    readonly threadId: string;
+    readonly generation?: string;
+    readonly reason: string;
+    readonly afterCrash?: boolean;
+  },
 ) {
   return yield* expireRows(
     sql,
     commandId,
     now,
-    yield* unsettled(sql, input.threadId, input.generation),
+    yield* unsettled(sql, input.threadId, {
+      ...(input.generation === undefined ? {} : { generation: input.generation }),
+      answered: input.afterCrash === true,
+    }),
     input.reason,
   );
 });
 
-/** Settles the Thread's unsettled Approvals with no item of their own, for Attach and archive. */
+/**
+ * Settles the Thread's pending Approvals with no item of their own, for Attach, archive, and Ben's
+ * interrupt. An answered one is left to its deliver effect.
+ */
 const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
@@ -273,9 +295,12 @@ const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
 export const supersedeApprovals = (sql: SqlClient.SqlClient, threadId: string) =>
   settleQuietly(sql, threadId, APPROVAL_SUPERSEDED, "Ben attached, so the TUI asks him instead.");
 
-/** Archive's part: the Thread's unsettled Approvals are cancelled with it. */
-export const cancelApprovals = (sql: SqlClient.SqlClient, threadId: string) =>
-  settleQuietly(sql, threadId, APPROVAL_CANCELLED, "The Thread was archived.");
+/**
+ * Ben acted on the Thread in a way that drops its pending Approvals (archive, or an interrupt):
+ * they are cancelled, raise nothing, and never block Continuation.
+ */
+export const cancelApprovals = (sql: SqlClient.SqlClient, threadId: string, reason: string) =>
+  settleQuietly(sql, threadId, APPROVAL_CANCELLED, reason);
 
 /** Ben spoke to the Thread: its expired Approvals no longer block Continuation. */
 export const acknowledgeExpired = Effect.fn("approvals.acknowledgeExpired")(function* (

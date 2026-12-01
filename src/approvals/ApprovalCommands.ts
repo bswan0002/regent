@@ -1,6 +1,17 @@
 /**
  * The Approval commands and the answer's delivery (ticket #12), registered by the Headless
  * module, whose Supervisor holds the processes that ask. See `approvals.ts` for the flow.
+ *
+ * Prior art, t3code at commit 73c1866: `RuntimeRequestService.respond`
+ * (`apps/server/src/orchestration-v2/RuntimeRequestService.ts:66-142`) persists the answer, then
+ * delivers it as an effect after checking the session is live; regent's process-bound
+ * `approval.deliver` does the same through the Supervisor. Deviations:
+ * - t3code answers from its own UI. regent's answer is a CLI command only Ben may send
+ *   (`protocol.ts` `BEN_ONLY_COMMANDS`), addressed to the Approval's Thread so it is decided in
+ *   order with the turn end or exit that would expire it.
+ * - An answer that finds the process no longer waiting expires the Approval with an Attention
+ *   item, where t3code marks the request `not_resumable` (`PSM:971-1030`) and shows it in place.
+ * - Approvals get short ids Ben can type; t3code's are UUIDs behind a card.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -91,7 +102,7 @@ const STATUS_TEXT = {
   expired:
     "expired: its tool call never ran, and the Thread no longer waits for it. Send the Thread a Message to go on; if it tries the call again, it asks again",
   superseded: "superseded: you attached to the Thread, so its TUI asks you instead",
-  cancelled: "cancelled, because its Thread was archived",
+  cancelled: "cancelled: you archived its Thread or interrupted its turn",
 } as const;
 
 export const makeApprovalCommands = (deps: {
@@ -106,7 +117,7 @@ export const makeApprovalCommands = (deps: {
   return {
     commands: {
       // The Supervisor records a held tool call. Only the Lease holder's process may ask.
-      [Supervisor.APPROVAL_REQUESTED]: command(
+      [Supervisor.APPROVAL_REQUEST]: command(
         RequestPayload,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
@@ -170,11 +181,8 @@ export const makeApprovalCommands = (deps: {
               payload.generation,
               payload.requestId,
             );
-            if (row === undefined) return {};
-            const unsettled =
-              row.status === "pending" ||
-              ((row.status === "approved" || row.status === "denied") && row.delivered_at === null);
-            if (!unsettled) return {};
+            // An answered one is settled by its deliver effect, which now finds no request.
+            if (row?.status !== "pending") return {};
             return yield* expireRows(sql, commandId, now, [row], "Claude withdrew the request");
           }),
       ),

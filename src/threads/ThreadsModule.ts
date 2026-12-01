@@ -15,6 +15,15 @@
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
  * leaves this case open; an exact, unique match is not a fuzzy match.
+ *
+ * `regent set` (ticket #12) changes a Thread's model and Permission mode. t3code changes them on a
+ * live session with the Claude query's `setModel` and `setPermissionMode`
+ * (`O2/Adapters/ClaudeAdapterV2.ts:2080-2113`) and pi's `set_model`; regent's decider records
+ * them and calls Headless's `settingsContribution`, whose effect does the same for Claude.
+ * Deviations: pi's process is restarted when idle for a new model instead of calling `set_model`,
+ * which needs pi's provider and model split apart; and pi's Permission mode is recorded only
+ * (#1, "Approvals and Attention"), so changing it alone never touches the process. Only Ben may
+ * set them (`protocol.ts` `BEN_ONLY_COMMANDS`), so an agent cannot widen its own mode.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -659,16 +668,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             });
           }
           const updated = { ...row, model, permission_mode: permissionMode };
+          // pi has no permission prompts, so a new mode is only recorded and never restarts it.
           const live = {
             ...(model === row.model ? {} : { model }),
-            ...(permissionMode === row.permission_mode ? {} : { permissionMode }),
+            ...(permissionMode === row.permission_mode || row.harness === "pi"
+              ? {}
+              : { permissionMode }),
           };
           return {
             events:
               changed.length === 0
                 ? []
                 : [{ type: THREAD_SETTINGS_CHANGED, payload: { model, permissionMode } }],
-            effects: changed.length === 0 ? [] : settingsContribution(commandId, live),
+            effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),
             result: {
               thread: yield* viewOf(updated, settings),
               changed,

@@ -14,6 +14,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { APPROVAL_ANSWER } from "../src/approvals/ApprovalCommands.ts";
+import { BEN_ONLY_COMMANDS } from "../src/protocol.ts";
+import { THREAD_SET } from "../src/threads/ThreadsModule.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
 import { command, type ModuleFactory, query } from "../src/engine/Module.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
@@ -323,6 +326,68 @@ describe("an Approval", () => {
   );
 });
 
+describe("commands only Ben may send", () => {
+  it("name the Approval answer and regent set", () => {
+    expect([...BEN_ONLY_COMMANDS].toSorted()).toEqual([APPROVAL_ANSWER, THREAD_SET].toSorted());
+  });
+});
+
+describe("an interrupt to a Thread blocked on an Approval", () => {
+  it.effect("from an agent queues instead, so the agent cannot withdraw Ben's call", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const thread = yield* fixture.regent.create();
+      const other = yield* fixture.regent.create();
+      const { process } = yield* fixture.requestApproval(thread.id);
+      yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
+      const otherProcess = yield* fixture.wake(other.id);
+      const sent = yield* fixture.dispatch(
+        "message.send",
+        {
+          body: "Stop.",
+          deliveryMode: "interrupt",
+          from: {
+            threadId: other.id,
+            token: otherProcess.spec.env["REGENT_TOKEN"],
+            session: otherProcess.sessionRef,
+          },
+        },
+        thread.id,
+      );
+      expect(sent).toMatchObject({
+        outcome: "queued",
+        fallback: expect.stringContaining("Approval"),
+      });
+      expect(process.interrupts).toBe(0);
+      expect((yield* fixture.regent.show(thread.id)).turnState).toBe("blocked-on-approval");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("from Ben cancels the Approval, raising nothing and blocking nothing", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const thread = yield* fixture.regent.create();
+      const { process } = yield* fixture.requestApproval(thread.id);
+      yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
+      const sent = yield* fixture.dispatch(
+        "message.send",
+        { body: "Stop.", deliveryMode: "interrupt" },
+        thread.id,
+      );
+      expect(sent).toMatchObject({ outcome: "interrupt-requested" });
+      yield* waitFor(() => process.interrupts === 1);
+      yield* process.withdrawApproval("toolu_1");
+      yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Stopped." });
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => detail.turnState !== "blocked-on-approval",
+      );
+      expect(yield* fixture.regent.attention()).toEqual([]);
+      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("an Approval that can no longer be answered", () => {
   it.effect("expires at its turn's end, raises an item, and blocks Continuation", () =>
     Effect.gen(function* () {
@@ -378,6 +443,22 @@ describe("an Approval that can no longer be answered", () => {
       );
       expect(items[0].summary).toContain("its Headless process exited");
       expect((yield* fixture.regent.show(thread.id)).turnState).not.toBe("blocked-on-approval");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never expires once answered: the answer's delivery settles it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const thread = yield* fixture.regent.create();
+      const { process, approvalId } = yield* fixture.requestApproval(thread.id);
+      yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
+      // The turn ends as soon as the answer is recorded, whether or not its delivery ran yet.
+      yield* fixture.regent.answer(approvalId, { decision: "allow" });
+      yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Wrote it." });
+      yield* waitFor(() => process.answers.length === 1);
+      yield* eventually(fixture.regent.show(thread.id), (detail) => detail.turnState === "idle");
+      expect(yield* fixture.regent.attention()).toEqual([]);
+      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
     }).pipe(Effect.scoped),
   );
 
@@ -568,6 +649,14 @@ describe("regent set", () => {
       yield* fixture.regent.send(thread.id, "Again.");
       yield* waitFor(() => fixture.fake.processes.length === 2);
       expect(fixture.fake.latest.spec).toMatchObject({ model: "model-b", permissionMode: "plan" });
+      // A Permission mode alone is only recorded: pi keeps running.
+      const second = fixture.fake.latest;
+      yield* second.startTurn;
+      yield* second.endTurn("completed", "Done.");
+      yield* fixture.regent.set(thread.id, { permissionMode: "manual" });
+      yield* fixture.regent.send(thread.id, "Once more.");
+      yield* waitFor(() => second.prompts.length === 2);
+      expect(fixture.fake.processes).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
 });

@@ -53,7 +53,7 @@ export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
 /** A tool call waits for Ben's answer (#12). */
-export const APPROVAL_REQUESTED = "approval.request";
+export const APPROVAL_REQUEST = "approval.request";
 /** The Harness withdrew a pending Approval's request. */
 export const APPROVAL_WITHDRAWN = "approval.withdrawn";
 export const TURN_STARTED = "turn.started";
@@ -407,7 +407,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         const recorded = yield* Effect.result(
           engine.dispatch({
             commandId: `${generation}:approval:${requestId}`,
-            type: APPROVAL_REQUESTED,
+            type: APPROVAL_REQUEST,
             threadId,
             payload: { generation, ...event.request },
           }),
