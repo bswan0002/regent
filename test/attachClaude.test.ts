@@ -161,6 +161,51 @@ describe("Attach for Claude", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("with an Approval pending, supersedes it and interrupts the call at once", () =>
+    Effect.gen(function* () {
+      const { fake, regent, headlessSession, attachRunning } = yield* setupClaude();
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Write the file.");
+      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      const process = fake.latest;
+      yield* process.startTurn;
+      yield* headlessSession(process).prompt(
+        "p1",
+        "[regent: from ben]\nWrite the file.",
+        undefined,
+      );
+      yield* process.requestApproval({
+        requestId: "toolu_1",
+        tool: "Write",
+        input: { file_path: "/tmp/out.txt", content: "hi" },
+      });
+      const asked = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.approvals.length === 1,
+      );
+      const approvalId = asked.approvals[0].id as string;
+
+      const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
+      // The call waits on Ben, so it reaches no tool boundary: the interrupt comes at once, and
+      // withdraws the call, as Claude's SDK does.
+      yield* waitFor(() => process.interrupts === 1);
+      yield* process.withdrawApproval("toolu_1");
+      const { channel } = yield* Fiber.join(fiber);
+
+      const detail = yield* regent.show(thread.id);
+      expect(detail.approvals).toEqual([]);
+      expect(detail.mode).toBe("attached");
+      expect(yield* regent.query("approval.get", { approvalId })).toMatchObject({
+        status: "superseded",
+      });
+      const attention = (yield* regent.query("attention.list", { all: false })).items;
+      expect(attention.filter((item: any) => item.kind === "approval-pending")).toEqual([]);
+      // The TUI asks Ben natively now, and the cut turn is continued there.
+      yield* waitFor(() => channel.pushes.length === 1);
+      expect(channel.pushes[0]!.content).toMatch(/Continue where you left off/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("queues steer and interrupt Messages, and says why", () =>
     Effect.gen(function* () {
       const { regent, idleThread, attachRunning } = yield* setupClaude();
@@ -181,6 +226,126 @@ describe("Attach for Claude", () => {
       yield* session.stop("p2", "Done.");
       yield* waitFor(() => channel.pushes.length === 1);
       expect(channel.pushes[0]!.content).toMatch(/By steer\.[\s\S]*By interrupt\./);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the Adapter of an Attached Claude TUI", () => {
+  it.effect("is the newest authenticated connection for the Lease holder, and only that", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      const first = yield* attachRunning(thread.id);
+      // The channel server restarts (Claude Code reconnects it): the new one takes over.
+      const second = yield* startChannel(first.env);
+      yield* waitFor(() =>
+        first.channel.stderr().includes("a newer Adapter for the Thread took over"),
+      );
+      // A nested claude from the agent's shell inherits the token, but runs its own session.
+      const nested = yield* startChannel({
+        ...first.env,
+        CLAUDE_CODE_SESSION_ID: "33333333-3333-4333-8333-333333333333",
+      });
+      yield* settle;
+
+      yield* regent.send(thread.id, "Who gets this?");
+      yield* waitFor(() => second.pushes.length === 1);
+      yield* settle;
+      expect(first.channel.pushes).toHaveLength(0);
+      expect(nested.pushes).toHaveLength(0);
+      expect(second.pushes[0]!.content).toContain("Who gets this?");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("/clear in an Attached Claude TUI", () => {
+  it.effect("moves the Thread to the new session, and the channel and tools keep working", () =>
+    Effect.gen(function* () {
+      const { fake, regent, idleThread, attachRunning } = yield* setupClaude();
+      const { thread, process } = yield* idleThread;
+      const { channel, session, wrapper } = yield* attachRunning(thread.id);
+      const cleared = "44444444-4444-4444-8444-444444444444";
+
+      yield* session.clear(cleared);
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.session.current === cleared,
+      );
+      expect(detail.session.superseded).toEqual([process.sessionRef]);
+
+      // The channel server started before /clear, under the old session id.
+      const listed = yield* Effect.promise(() =>
+        channel.client.callTool({ name: "regent_threads", arguments: {} }),
+      );
+      expect(listed.isError).toBeUndefined();
+      yield* regent.send(thread.id, "After the clear.");
+      yield* waitFor(() => channel.pushes.length === 1);
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* eventually(regent.messages(thread.id), (messages) =>
+        messages.some((m: any) => m[0] === "After the clear." && m[2] === "delivered"),
+      );
+      yield* session.stop("p2", "Done.");
+
+      // Detached, the Thread resumes the new session Headless.
+      yield* session.end("prompt_input_exit");
+      yield* wrapper.exited(0);
+      yield* regent.send(thread.id, "Headless again.");
+      yield* waitFor(() => fake.processes.length === 2);
+      expect(fake.latest.spec.sessionRef).toBe(cleared);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("turns in an Attached Claude TUI", () => {
+  it.effect("count as Ben's when typed, resetting the Wake budget, but not when scheduled", () =>
+    Effect.gen(function* () {
+      const { fake, regent, headlessSession, attachRunning } = yield* setupClaude();
+      // A mid-turn Attach's Continuation spends a Wake, so a reset shows.
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Long task.");
+      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      const process = fake.latest;
+      yield* process.startTurn;
+      yield* headlessSession(process).prompt("p1", "[regent: from ben]\nLong task.", undefined);
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      const seen: Array<any> = [];
+      yield* regent.peek(thread.id).pipe(
+        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        Effect.forkScoped,
+      );
+      yield* waitFor(() => seen.length > 0);
+      const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
+      yield* waitFor(() => seen.some((event) => event.kind === "awaiting-tool-boundary"));
+      yield* process.activity({ kind: "tool-ended", tool: "Bash", isError: false });
+      const { channel, session } = yield* Fiber.join(fiber);
+      yield* waitFor(() => channel.pushes.length === 1);
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* session.stop("p2", "Picked it back up.");
+      const continued = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.turnState === "idle",
+      );
+      expect(continued.wakeBudgetLeft).toBe(continued.wakeBudget - 1);
+
+      // A scheduled wakeup's prompt reads like a typed one; its transcript row says otherwise.
+      yield* session.prompt("p3", "Check the build again.", "scheduled");
+      yield* session.stop("p3", "Still green.");
+      const scheduled = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns[0]?.status === "completed",
+      );
+      expect(scheduled.recentTurns[0]).toMatchObject({ origin: "harness" });
+      expect(scheduled.wakeBudgetLeft).toBe(scheduled.wakeBudget - 1);
+
+      yield* session.prompt("p4", "Now add tests.", "human");
+      yield* session.stop("p4", "Added.");
+      const typed = yield* eventually(
+        regent.show(thread.id),
+        (detail) =>
+          detail.recentTurns[0]?.status === "completed" && detail.recentTurns.length === 4,
+      );
+      expect(typed.recentTurns[0]).toMatchObject({ origin: "ben" });
+      expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
     }).pipe(Effect.scoped),
   );
 });

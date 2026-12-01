@@ -157,7 +157,11 @@ export const makeChannelServer = (
   if (attached) {
     // Claude Code reads channel notifications only once it has initialized the server.
     server.oninitialized = () => {
-      listening ??= Effect.runFork(link.listen(onFrame));
+      listening ??= Effect.runFork(
+        link
+          .listen(onFrame)
+          .pipe(Effect.andThen(Effect.sync(() => log("a newer Adapter for the Thread took over")))),
+      );
     };
   }
 
