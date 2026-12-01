@@ -119,6 +119,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   command("codex", "codex-cli 0.172.0");
   command("rex", "rex 0.1.0-preview.25\ncommit: b070aae");
   command("perl", "");
+  command("git", "git version 2.47.1");
 
   const project = (name: string, projectRoot: string) => {
     NodeFS.mkdirSync(projectRoot, { recursive: true });
@@ -175,11 +176,62 @@ describe("regent doctor", () => {
         "codex",
         "codex-adapter",
         "rex",
+        "git",
         "daemon",
         "claude-trust",
       ]);
       expect(check(report, "claude").summary).toContain("2.1.333");
       expect(check(report, "daemon").summary).toContain("No Daemon is running");
+    }),
+  );
+
+  it.live("warns about a git older than 2.43 only when a Project uses the wt preset", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      machine.command("git", "git version 2.39.5 (Apple Git-154)");
+      const git = NodePath.join(machine.bin, "git");
+      const before = yield* runDoctor(machine.host);
+      expect(check(before, "git")).toEqual({
+        id: "git",
+        status: "ok",
+        summary: `git 2.39.5 (${git}).`,
+      });
+
+      // A Repo's .regent.toml may choose the preset, as Ben's Project file may.
+      const root = NodePath.join(machine.host.home, "Dev", "site");
+      machine.project("site", root);
+      write(NodePath.join(root, ".regent.toml"), '[workspace]\npreset = "wt"\n');
+      const after = yield* runDoctor(machine.host);
+      const warned = check(after, "git");
+      expect(warned).toMatchObject({
+        status: "warn",
+        summary: `git 2.39.5 (${git}) is first on PATH, and wt needs git 2.43 or newer. The wt preset fails for site.`,
+      });
+      expect(warned.fix).toContain("Homebrew's git first on PATH");
+      expect(after.ok).toBe(true);
+
+      // So may Ben's Project file.
+      NodeFS.rmSync(NodePath.join(root, ".regent.toml"));
+      expect(check(yield* runDoctor(machine.host), "git").status).toBe("ok");
+      write(
+        NodePath.join(machine.host.configDir, "projects", "site.toml"),
+        `root = "${root}"\n[workspace]\npreset = "wt"\n`,
+      );
+      expect(check(yield* runDoctor(machine.host), "git").status).toBe("warn");
+
+      machine.command("git", "git version 2.43.0");
+      expect(check(yield* runDoctor(machine.host), "git").status).toBe("ok");
+    }),
+  );
+
+  it.live("warns when git is not on PATH", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      NodeFS.rmSync(NodePath.join(machine.bin, "git"));
+      expect(check(yield* runDoctor(machine.host), "git")).toMatchObject({
+        status: "warn",
+        summary: "git is not on PATH, so no Delegate can get an isolated Workspace.",
+      });
     }),
   );
 
