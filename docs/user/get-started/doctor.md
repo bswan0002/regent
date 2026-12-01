@@ -1,3 +1,3 @@
-# Check your setup with `regent doctor`
+# Check your setup
 
 Coming soon.

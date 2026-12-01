@@ -5,7 +5,11 @@
 # - A manual dispatch always deploys, so it has no `deploy` input. It redeploys main by hand.
 # - Setup is checkout and setup-vp at ci.yml's pins, in place of setup-node with npm and the
 #   Rust toolchain: regent installs with pnpm through Vite+, and its build needs no Rust.
-# - `ubuntu-24.04`, as in ci.yml, in place of `ubuntu-22.04`.
+# - Concurrency is per job. Builds keep bitshelf's per-event groups. Deploys share one group and
+#   never cancel, as in GitHub's starter Pages workflow: a cancelled deploy can leave Pages
+#   half-updated, and a push deploy and a manual deploy must not race.
+# - `ubuntu-24.04` and a 15-minute build timeout, as in ci.yml; bitshelf uses `ubuntu-22.04`
+#   and no timeout.
 # The custom domain comes from docs/user/public/CNAME, which the build copies to the site root.
 name: Docs
 
@@ -18,13 +22,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # Separate groups so a push build can never cancel a manual deploy dispatch.
-  group: pages-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
-
 jobs:
   build:
+    concurrency:
+      # Separate groups so a push build can never cancel a manual dispatch.
+      group: pages-build-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -53,6 +56,9 @@ jobs:
 
   deploy:
     needs: build
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

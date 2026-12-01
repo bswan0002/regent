@@ -1,7 +1,5 @@
 import { defineConfig } from "vitepress";
 
-// Only this directory (docs/user) is the site. ADRs, research, and agent guides live elsewhere in
-// docs/ and stay unpublished.
 export default defineConfig({
   title: "regent",
   description: "Harness-agnostic orchestrator for coding agents",
@@ -21,7 +19,7 @@ export default defineConfig({
         text: "Get started",
         items: [
           { text: "Install", link: "/get-started/install" },
-          { text: "regent doctor", link: "/get-started/doctor" },
+          { text: "Check your setup", link: "/get-started/doctor" },
           { text: "Your first Thread", link: "/get-started/first-thread" },
         ],
       },
@@ -41,7 +39,7 @@ export default defineConfig({
         items: [
           { text: "Delegate and walk away", link: "/guides/delegate-and-walk-away" },
           { text: "Triage after being away", link: "/guides/triage" },
-          { text: "Watch the fleet with regent tui", link: "/guides/watch-the-fleet" },
+          { text: "Watch the fleet with <code>regent tui</code>", link: "/guides/watch-the-fleet" },
           { text: "Write a Role", link: "/guides/write-a-role" },
         ],
       },
