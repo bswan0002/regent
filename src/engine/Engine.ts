@@ -15,6 +15,10 @@
  *   (amendment 14 of #1).
  * - A command that cancels its Thread's unsettled effects spares the effects it enqueues
  *   itself, so one decision can both supersede old work and start new work.
+ * - A projector may fail with `CommandRejected`. The transaction rolls back and the rejection
+ *   is recorded like a decider's, so a unique index losing a race between two Threads' locks
+ *   (Thread names, ticket #3) is a refusal, not an internal error. t3code's projectors cannot
+ *   refuse a command.
  */
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -158,7 +162,7 @@ export const make = (
     const queries = collect<QueryHandler>(modules, (module) => module.queries);
     const projectors = new Map<
       string,
-      Array<(event: StoredEvent) => Effect.Effect<void, SqlError>>
+      Array<(event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
     >();
     for (const module of modules) {
       for (const [eventType, projector] of Object.entries(module.projectors ?? {})) {
@@ -220,21 +224,26 @@ export const make = (
           payload,
         };
         const now = yield* Clock.currentTimeMillis;
+        const reject = (error: CommandRejected) =>
+          Effect.gen(function* () {
+            yield* recordRejection(envelope, hash, error, now);
+            // A concurrent dispatch of the same id on another lock key may have won the insert.
+            const stored = yield* readReceipt(envelope.commandId);
+            if (stored === undefined) return yield* Effect.fail(error);
+            return yield* replay(envelope, hash, stored);
+          });
         const decided = yield* Effect.result(handler.decide(command, { now }));
         if (decided._tag === "Failure") {
           const error = decided.failure;
           if (error._tag !== "CommandRejected") return yield* Effect.fail(error);
-          yield* recordRejection(envelope, hash, error, now);
-          // A concurrent dispatch of the same id on another lock key may have won the insert.
-          const stored = yield* readReceipt(envelope.commandId);
-          if (stored === undefined) return yield* Effect.fail(error);
-          return yield* replay(envelope, hash, stored);
+          return yield* reject(error);
         }
         const decision = decided.success;
 
-        const committed = yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const reserved = yield* sql`
+        const transaction = yield* Effect.result(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const reserved = yield* sql`
               INSERT INTO command_receipts (
                 command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
               ) VALUES (
@@ -244,50 +253,57 @@ export const make = (
               ON CONFLICT (command_id) DO NOTHING
               RETURNING command_id
             `;
-            if (reserved.length === 0)
-              return { reserved: false as const, cancelled: [] as ReadonlyArray<string> };
+              if (reserved.length === 0)
+                return { reserved: false as const, cancelled: [] as ReadonlyArray<string> };
 
-            let lastSequence: number | undefined;
-            for (const event of decision.events ?? []) {
-              const rows = yield* sql<{ readonly sequence: number }>`
+              let lastSequence: number | undefined;
+              for (const event of decision.events ?? []) {
+                const rows = yield* sql<{ readonly sequence: number }>`
                 INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
                 VALUES (${envelope.commandId}, ${envelope.threadId ?? null}, ${event.type},
                         ${JSON.stringify(event.payload ?? null)}, ${now})
                 RETURNING sequence
               `;
-              const sequence = rows[0]!.sequence;
-              lastSequence = sequence;
-              const stored: StoredEvent = {
-                ...event,
-                sequence,
+                const sequence = rows[0]!.sequence;
+                lastSequence = sequence;
+                const stored: StoredEvent = {
+                  ...event,
+                  sequence,
+                  commandId: envelope.commandId,
+                  threadId: envelope.threadId,
+                  occurredAt: now,
+                };
+                for (const project of projectors.get(event.type) ?? []) yield* project(stored);
+              }
+              yield* outbox.enqueue({
                 commandId: envelope.commandId,
                 threadId: envelope.threadId,
-                occurredAt: now,
-              };
-              for (const project of projectors.get(event.type) ?? []) yield* project(stored);
-            }
-            yield* outbox.enqueue({
-              commandId: envelope.commandId,
-              threadId: envelope.threadId,
-              effects: decision.effects ?? [],
-              now,
-            });
-            if (lastSequence !== undefined) {
-              yield* sql`UPDATE command_receipts SET sequence = ${lastSequence} WHERE command_id = ${envelope.commandId}`;
-            }
-            const cancelled =
-              decision.cancelUnsettledEffects === undefined
-                ? []
-                : yield* outbox.cancelUnsettled({
-                    commandId: envelope.commandId,
-                    threadId: envelope.threadId,
-                    effectTypes: decision.cancelUnsettledEffects.effectTypes,
-                    reason: decision.cancelUnsettledEffects.reason,
-                    now,
-                  });
-            return { reserved: true as const, cancelled };
-          }),
+                effects: decision.effects ?? [],
+                now,
+              });
+              if (lastSequence !== undefined) {
+                yield* sql`UPDATE command_receipts SET sequence = ${lastSequence} WHERE command_id = ${envelope.commandId}`;
+              }
+              const cancelled =
+                decision.cancelUnsettledEffects === undefined
+                  ? []
+                  : yield* outbox.cancelUnsettled({
+                      commandId: envelope.commandId,
+                      threadId: envelope.threadId,
+                      effectTypes: decision.cancelUnsettledEffects.effectTypes,
+                      reason: decision.cancelUnsettledEffects.reason,
+                      now,
+                    });
+              return { reserved: true as const, cancelled };
+            }),
+          ),
         );
+        if (transaction._tag === "Failure") {
+          const error = transaction.failure;
+          if (error._tag !== "CommandRejected") return yield* Effect.fail(error);
+          return yield* reject(error);
+        }
+        const committed = transaction.success;
 
         if (!committed.reserved) {
           const stored = yield* readReceipt(envelope.commandId);

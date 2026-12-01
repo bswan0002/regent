@@ -17,9 +17,14 @@ interface CliRun {
   readonly stderr: string;
 }
 
-const runCli = (args: ReadonlyArray<string>, env: Record<string, string>): Promise<CliRun> =>
+const runCli = (
+  args: ReadonlyArray<string>,
+  env: Record<string, string>,
+  cwd?: string,
+): Promise<CliRun> =>
   new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
+      ...(cwd === undefined ? {} : { cwd }),
       env: { ...process.env, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -167,5 +172,51 @@ describe("regent daemon", () => {
       encoding: "utf8",
     }).trim();
     expect(Number(pgid)).toBe(pid);
+  });
+});
+
+describe("regent Thread commands", () => {
+  it("default to the Project of the cwd and print JSON with --json", async () => {
+    const root = newStateDir();
+    const project = NodePath.join(root, "proj");
+    NodeFS.mkdirSync(NodePath.join(project, "sub"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(root, "config", "projects"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "config", "projects", "demo.toml"),
+      `root = "${project}"\n[defaults]\nmodel = "opus"\n`,
+    );
+    const env = {
+      REGENT_STATE_DIR: NodePath.join(root, "state"),
+      REGENT_CONFIG_DIR: NodePath.join(root, "config"),
+    };
+    // Stopped before `root`, which holds it, is removed.
+    stateDirs.unshift(env.REGENT_STATE_DIR);
+    const cwd = NodePath.join(project, "sub");
+    const json = async (args: ReadonlyArray<string>) => {
+      const run = await runCli([...args, "--json"], env, cwd);
+      expect(run.stderr).toBe("");
+      expect(run.code).toBe(0);
+      return JSON.parse(run.stdout);
+    };
+
+    const created = await json(["new"]);
+    expect(created).toMatchObject({ project: "demo", name: "claude-1", model: "opus" });
+    expect(await json(["list"])).toMatchObject({
+      project: "demo",
+      threads: [{ id: created.id }],
+      problems: [],
+    });
+    expect(await json(["show", "claude-1"])).toMatchObject({ id: created.id, lease: null });
+    expect(await json(["rename", "demo/claude-1", "lead"])).toMatchObject({
+      id: created.id,
+      name: "lead",
+    });
+    expect(await json(["archive", "lead"])).toMatchObject({
+      archived: [{ id: created.id, archivedAt: expect.any(String) }],
+    });
+
+    const missing = await runCli(["show", "leda"], env, cwd);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toBe('regent: No live Thread named "leda" in Project "demo".\n');
   });
 });

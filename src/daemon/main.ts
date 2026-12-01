@@ -5,15 +5,17 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { defaultConfigDir } from "../config/Config.ts";
 import { scrubProcessEnv } from "../env.ts";
 import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
+import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
 
-/** Domain modules the production Daemon runs. Later tickets add Threads, Messages, and the rest. */
-const productionModules = [] as const;
+/** Domain modules the production Daemon runs. Later tickets add Messages, the Lease, and the rest. */
+const productionModules = [makeThreadsModule({ configDir: defaultConfigDir() })];
 
 const armGraceExit = () => {
   setTimeout(() => {

@@ -56,7 +56,7 @@ const engineFoundation = Effect.gen(function* () {
   `;
   yield* sql`CREATE INDEX effect_outbox_claimable ON effect_outbox (status, available_at)`;
   yield* sql`CREATE INDEX effect_outbox_by_thread ON effect_outbox (thread_id, status)`;
-  // The Threads read model. Ticket #3 adds identity, Project, and Harness columns.
+  // The Threads read model. Migration 2 rebuilds it with identity, Project, and Harness columns.
   yield* sql`
     CREATE TABLE threads (
       thread_id TEXT PRIMARY KEY,
@@ -66,6 +66,35 @@ const engineFoundation = Effect.gen(function* () {
   `;
 });
 
+/**
+ * Thread identity (ticket #3). Migration 1 created `threads` with no identity columns and
+ * nothing wrote to it, so the table is rebuilt rather than altered: SQLite cannot add
+ * NOT NULL columns without defaults.
+ */
+const threadIdentity = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TABLE threads`;
+  yield* sql`
+    CREATE TABLE threads (
+      thread_id TEXT PRIMARY KEY,
+      project TEXT NOT NULL,
+      name TEXT NOT NULL,
+      harness TEXT NOT NULL CHECK (harness IN ('claude', 'pi')),
+      model TEXT NOT NULL,
+      permission_mode TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      archived_at INTEGER
+    )
+  `;
+  // A Thread name is unique among the Project's live Threads (amendment 14 of #1). Archiving
+  // frees it.
+  yield* sql`
+    CREATE UNIQUE INDEX threads_live_name ON threads (project, name) WHERE archived_at IS NULL
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
+  "2_thread_identity": threadIdentity,
 };
