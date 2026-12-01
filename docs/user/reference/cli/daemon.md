@@ -11,7 +11,7 @@ regent daemon <subcommand> [flags]
 ## Subcommands
 
 - [`regent daemon status`](#regent-daemon-status): Start the Daemon if it is not running, then show its pid, version, and Thread count.
-- [`regent daemon stop`](#regent-daemon-stop): Stop the Daemon, waiting for it to exit. If it cannot be asked to stop, sends SIGTERM to the pid in daemon.json. Kills it if it outlasts the grace period.
+- [`regent daemon stop`](#regent-daemon-stop): Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds.
 
 ## regent daemon status
 
@@ -25,11 +25,11 @@ regent daemon status [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 ## regent daemon stop
 
-Stop the Daemon, waiting for it to exit. If it cannot be asked to stop, sends SIGTERM to the pid in daemon.json. Kills it if it outlasts the grace period.
+Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds.
 
 ```sh
 regent daemon stop [flags]
@@ -39,6 +39,6 @@ regent daemon stop [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

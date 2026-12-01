@@ -12,7 +12,7 @@ regent attention [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--all` |  | Include resolved items. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--all` |  | Include resolved items. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

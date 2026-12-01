@@ -234,7 +234,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         commandId,
         now,
         thread,
-        `needed ${CONTINUATION_CAP + 1} automatic Continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after Ben Detached`,
+        `needed ${CONTINUATION_CAP + 1} automatic Continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after it was Detached`,
       );
       return { ...stopped, continued: false };
     }

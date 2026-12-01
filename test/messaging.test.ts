@@ -204,7 +204,7 @@ describe("Messages to ben", () => {
       expect(yield* regent.attention()).toEqual([]);
       expect(yield* regent.inbox()).toEqual([]);
       expect(yield* regent.attention(true)).toEqual([
-        expect.objectContaining({ id: notified.id, resolution: "Ben read the Message." }),
+        expect.objectContaining({ id: notified.id, resolution: "You read the Message." }),
       ]);
       expect(notifier.items).toHaveLength(1);
     }).pipe(Effect.scoped),

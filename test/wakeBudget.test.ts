@@ -179,7 +179,7 @@ describe("the Wake budget", () => {
       expect(detail).toMatchObject({ wakeBudgetLeft: 2, heldCount: 0 });
       expect(
         (yield* regent.attention(true)).filter((item) => item.kind === "wake-budget-spent"),
-      ).toEqual([expect.objectContaining({ resolution: "Ben sent the Thread a Message." })]);
+      ).toEqual([expect.objectContaining({ resolution: "You sent the Thread a Message." })]);
     }).pipe(Effect.scoped),
   );
 

@@ -12,7 +12,7 @@ regent new [flags] [<message>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `message` | `string, optional` | A first Message, sent as ben. The Thread runs its first turn on it. |
+| `message` | `string, optional` | A first Message, from you. The Thread runs its first turn on it. |
 
 ## Flags
 
@@ -24,8 +24,8 @@ regent new [flags] [<message>]
 | `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Project's, else claude. |
 | `--model` | `string` | Model. Defaults to the Role's, else the Project's defaults.model. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Project's, else auto. From an agent's shell, never broader than that agent's. |
-| `--born` | `tui \| headless` | How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's. |
-| `--attach` |  | Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--born` | `tui \| headless` | How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's, else the Harness's. |
+| `--attach` |  | Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

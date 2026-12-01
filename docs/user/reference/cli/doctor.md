@@ -12,6 +12,6 @@ regent doctor [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

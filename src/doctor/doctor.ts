@@ -238,17 +238,47 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
   return { id: "daemon", status: "ok", summary: `${running}.` } satisfies Check;
 });
 
+/**
+ * A Harness's machine checks, and its per-Project checks reported after every machine check. One
+ * whose CLI is not on PATH, and that no Project defaults to, is only a warning, and its other
+ * checks are dropped: a Claude-only user needs neither pi nor Codex.
+ */
+const harnessChecks = Effect.fn("doctor.harnessChecks")(function* (
+  host: DoctorHost,
+  harness: HarnessDefinition,
+  projects: ReadonlyArray<Config.Project>,
+  needed: boolean,
+) {
+  const machine = yield* harness.doctor.checks(host);
+  const cli = machine.find((check) => check.id === harness.name);
+  if (needed || cli === undefined || findOnPath(harness.name, host.env) !== undefined) {
+    return { machine, perProject: harness.doctor.projectChecks?.(host, projects) ?? [] };
+  }
+  const missing: Check = {
+    ...cli,
+    status: "warn",
+    summary: `${cli.summary} No Project defaults to ${harness.name}.`,
+  };
+  return { machine: [missing], perProject: [] };
+});
+
 /** Runs every check. Never fails: each problem is a check in the report. */
 export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   host: DoctorHost,
   harnesses: ReadonlyArray<HarnessDefinition> = BUILT_IN_HARNESSES,
 ) {
   const projects = Config.load(host.configDir).projects;
-  const [harnessChecks, rex, git, daemon] = yield* Effect.all(
+  // A Project that names no Harness gets the first, as a Thread created in it does.
+  const defaults = new Set(
+    projects.map((project) => project.defaults.harness ?? harnesses[0]?.name),
+  );
+  const [perHarness, rex, git, daemon] = yield* Effect.all(
     [
-      Effect.forEach(harnesses, (harness) => harness.doctor.checks(host), {
-        concurrency: "unbounded",
-      }),
+      Effect.forEach(
+        harnesses,
+        (harness) => harnessChecks(host, harness, projects, defaults.has(harness.name)),
+        { concurrency: "unbounded" },
+      ),
       rexCheck(host),
       gitCheck(host, projects),
       daemonCheck(host),
@@ -257,11 +287,11 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   );
   const checks: ReadonlyArray<Check> = [
     nodeCheck(host),
-    ...harnessChecks.flat(),
+    ...perHarness.flatMap((result) => result.machine),
     rex,
     git,
     daemon,
-    ...harnesses.flatMap((harness) => harness.doctor.projectChecks?.(host, projects) ?? []),
+    ...perHarness.flatMap((result) => result.perProject),
   ];
   return { ok: checks.every((check) => check.status !== "fail"), checks } satisfies Report;
 });

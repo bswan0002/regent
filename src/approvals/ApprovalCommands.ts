@@ -187,7 +187,7 @@ export const makeApprovalCommands = (deps: {
           const resolved = yield* resolveAttention(
             sql,
             { causeKeys: [pendingCause(approvalId)] },
-            payload.decision === "allow" ? "Ben approved it." : "Ben denied it.",
+            payload.decision === "allow" ? "You approved it." : "You denied it.",
           );
           return {
             events: [

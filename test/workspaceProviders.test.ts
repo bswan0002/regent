@@ -120,7 +120,7 @@ describe("resolveWorkspaceSettings", () => {
       expect(
         resolveWorkspaceSettings(projectAt(repo, { provider: "command", create: "make-it" })),
       ).toEqual({
-        problem: `/config/projects/app.toml: workspace: workspace_provider = "command" needs both create and remove in Ben's Project file, or preset = "wt"`,
+        problem: `/config/projects/app.toml: workspace: workspace_provider = "command" needs both create and remove in your Project file, or preset = "wt"`,
       });
     }),
   );

@@ -19,10 +19,10 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent archive`](./archive): Archive a Thread. It is never deleted: `regent show <id>` still reads it, and its name is free.
 - [`regent stop`](./stop): Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.
 - [`regent attach`](./attach): Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
-- [`regent set`](./set): Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only Ben can run it.
-- [`regent send`](./send): Send a Thread a Message as ben, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread, never as ben.
+- [`regent set`](./set): Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.
+- [`regent send`](./send): Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.
 - [`regent peek`](./peek): Tail a Thread's live events: turns, Messages, and tool activity. Read-only; Ctrl-C stops.
-- [`regent budget`](./budget): Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before Ben next speaks to it, and how many it holds. --reset resets it.
+- [`regent budget`](./budget): Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before you next speak to it, and how many it holds. --reset resets it.
 - [`regent roles`](./roles): List the Roles a Project's Threads can start from, and where each field came from: a global Role file, the Project file, or built in. A bad Role is listed as disabled, with the file, key, and problem.
 - [`regent delegate`](./delegate): Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.
 - [`regent requests`](./requests): List open Requests across the fleet: who asked whom, how long ago, and the task's first line.
@@ -30,14 +30,14 @@ Run `regent <command> --help` for the same text in your terminal.
   - [`regent workspace rm`](./workspace#regent-workspace-rm): Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.
 - [`regent answer`](./answer): Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.
 - [`regent attention`](./attention): List what needs you: every open Attention item, with how to resolve it. Items resolve themselves when their cause clears.
-- [`regent inbox`](./inbox): Read the Messages Threads sent you (ben), oldest first, and mark them read.
-- [`regent approve`](./approve): Approve a pending Approval: the Thread's tool call runs. Only Ben can run it.
-- [`regent deny`](./deny): Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only Ben can run it.
+- [`regent inbox`](./inbox): Read the Messages Threads sent you, oldest first, and mark them read.
+- [`regent approve`](./approve): Approve a pending Approval: the Thread's tool call runs. Only you can run it, not an agent.
+- [`regent deny`](./deny): Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
 - [`regent tui`](./tui): Show a live tree of every Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. Read-only. Enter opens Peek in a Rex split beside it.
 - [`regent doctor`](./doctor): Check regent's setup: Node, Claude Code, pi, Codex, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.
 - [`regent daemon`](./daemon): Inspect or stop the regent Daemon.
   - [`regent daemon status`](./daemon#regent-daemon-status): Start the Daemon if it is not running, then show its pid, version, and Thread count.
-  - [`regent daemon stop`](./daemon#regent-daemon-stop): Stop the Daemon, waiting for it to exit. If it cannot be asked to stop, sends SIGTERM to the pid in daemon.json. Kills it if it outlasts the grace period.
+  - [`regent daemon stop`](./daemon#regent-daemon-stop): Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds.
 
 ## Global flags
 

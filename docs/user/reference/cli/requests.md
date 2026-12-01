@@ -12,7 +12,7 @@ regent requests [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--all` |  | Include Requests that ended. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--all` |  | Include Requests that ended. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

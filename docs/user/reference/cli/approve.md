@@ -2,7 +2,7 @@
 
 # regent approve
 
-Approve a pending Approval: the Thread's tool call runs. Only Ben can run it.
+Approve a pending Approval: the Thread's tool call runs. Only you can run it, not an agent.
 
 ```sh
 regent approve [flags] <id>
@@ -18,7 +18,7 @@ regent approve [flags] <id>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--session` |  | Also allow the same call for the rest of the Thread's session. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--session` |  | Also allow the same call for the rest of the Thread's session. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

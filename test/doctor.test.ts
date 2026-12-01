@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { type Check, type DoctorHost, type Report, runDoctor } from "../src/doctor/doctor.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
+import { formatReport } from "../src/cli/doctor.ts";
 import { daemonsFor, runCli } from "./cliProcess.ts";
 import { bootDaemon, tempStateDir } from "./harness.ts";
 
@@ -283,7 +284,7 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("fails a missing codex, and codex older than 0.171.0", () =>
+  it.live("fails codex older than 0.171.0", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       expect(check(yield* runDoctor(machine.host), "codex").summary).toBe("Codex 0.172.0.");
@@ -292,12 +293,72 @@ describe("regent doctor", () => {
       const old = check(yield* runDoctor(machine.host), "codex");
       expect(old.status).toBe("fail");
       expect(old.fix).toContain("0.171.0");
-
-      NodeFS.rmSync(NodePath.join(machine.bin, "codex"));
-      const missing = check(yield* runDoctor(machine.host), "codex");
-      expect(missing.status).toBe("fail");
-      expect(missing.summary).toContain("not on PATH");
     }),
+  );
+
+  it.live("warns about a missing Harness no Project defaults to, and skips its other checks", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      NodeFS.rmSync(NodePath.join(machine.bin, "pi"));
+      NodeFS.rmSync(NodePath.join(machine.bin, "codex"));
+      // Its other checks would fail too, but they no longer matter.
+      NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "codex", "main.ts"));
+      const report = yield* runDoctor(machine.host);
+      expect(report.ok).toBe(true);
+      expect(check(report, "pi")).toEqual({
+        id: "pi",
+        status: "warn",
+        summary: "pi (`pi`) is not on PATH, so pi Threads cannot run. No Project defaults to pi.",
+        fix: "Install pi 0.84.4 or later and put it on PATH.",
+      });
+      expect(check(report, "codex")).toMatchObject({
+        status: "warn",
+        summary: expect.stringContaining("No Project defaults to codex."),
+      });
+      expect(report.checks.filter((c) => c.status !== "ok").map((c) => c.id)).toEqual([
+        "pi",
+        "codex",
+      ]);
+      expect(report.checks.map((c) => c.id)).not.toContain("pi-extension");
+      expect(report.checks.map((c) => c.id)).not.toContain("codex-adapter");
+      expect(formatReport(report)).toMatch(/\nAll checks passed, with 2 warnings\.$/);
+    }),
+  );
+
+  it.live("fails a missing Harness a Project defaults to", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      const root = NodePath.join(machine.host.home, "Dev", "tools");
+      machine.project("tools", root);
+      write(
+        NodePath.join(machine.host.configDir, "projects", "tools.toml"),
+        `root = "${root}"\n[defaults]\nharness = "codex"\n`,
+      );
+      NodeFS.rmSync(NodePath.join(machine.bin, "codex"));
+      const report = yield* runDoctor(machine.host);
+      expect(report.ok).toBe(false);
+      const missing = check(report, "codex");
+      expect(missing.status).toBe("fail");
+      expect(missing.summary).toBe("Codex (`codex`) is not on PATH, so Codex Threads cannot run.");
+      expect(check(report, "codex-adapter").status).toBe("ok");
+    }),
+  );
+
+  it.live(
+    "fails a missing claude when a Project names no Harness, since Claude is the default",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* healthyMachine;
+        NodeFS.rmSync(NodePath.join(machine.bin, "claude"));
+        expect(check(yield* runDoctor(machine.host), "claude").status).toBe("fail");
+
+        // With no Project, nothing defaults to Claude.
+        NodeFS.rmSync(NodePath.join(machine.host.configDir, "projects", "app.toml"));
+        const report = yield* runDoctor(machine.host);
+        expect(check(report, "claude").status).toBe("warn");
+        expect(report.checks.map((c) => c.id)).not.toContain("claude-plugin");
+        expect(report.ok).toBe(true);
+      }),
   );
 
   it.live("fails a missing Codex Adapter", () =>

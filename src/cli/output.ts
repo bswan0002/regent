@@ -3,7 +3,7 @@ import { Flag } from "effect/cli";
 import * as Console from "effect/Console";
 
 export const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Print JSON instead of human-readable output."),
+  Flag.withDescription("Print JSON instead of human-readable output. Off by default."),
   Flag.withDefault(false),
 );
 

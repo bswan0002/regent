@@ -138,10 +138,10 @@ describe("Questions", () => {
       const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "3000." });
       expect(late).toEqual({
         isError: true,
-        text: `Question ${asked.id} was already answered by Ben.`,
+        text: `Question ${asked.id} was already answered by the human.`,
       });
       const again = yield* rejected(fixture.regent.answer(asked.id, "9090."));
-      expect(again.error.message).toBe(`Question ${asked.id} was already answered by Ben.`);
+      expect(again.error.message).toBe(`Question ${asked.id} was already answered by you.`);
 
       yield* waitFor(() => f.workerProcess.prompts.length === 2);
       expect(f.workerProcess.prompts[1]).toBe(
@@ -165,7 +165,7 @@ describe("Questions", () => {
       const own = yield* f.workerLink.answer({ question_id: asked.id, answer: "2." });
       expect(own).toEqual({
         isError: true,
-        text: `Only the Parent that was asked, or Ben, can answer Question ${asked.id}.`,
+        text: `Only the Parent that was asked, or the human, can answer Question ${asked.id}.`,
       });
       expect((yield* fixture.regent.request(asked.id)).state).toBe("open");
     }).pipe(Effect.scoped),

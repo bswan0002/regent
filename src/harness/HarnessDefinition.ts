@@ -47,7 +47,10 @@ export interface DoctorProject {
 }
 
 export interface HarnessDoctor {
-  /** Checks of the machine: the Harness's CLI, its Adapter's install. Never fails. */
+  /**
+   * Checks of the machine: the Harness's CLI, its Adapter's install. Never fails. The CLI's check
+   * has the Harness's name as its id, and the CLI is the command of that name on PATH.
+   */
   readonly checks: (host: DoctorHost) => Effect.Effect<ReadonlyArray<Check>>;
   /** Checks of each Project, reported after every machine check. */
   readonly projectChecks?: (
