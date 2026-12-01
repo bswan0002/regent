@@ -805,6 +805,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     ) {
       if (state === "started") {
         startedCommands.add(ref);
+        // A prompt queued behind the last turn starts the next one here, as its hook does (#65).
+        yield* startTurn;
         return yield* steerRead(ref);
       }
       if (state === "completed") {

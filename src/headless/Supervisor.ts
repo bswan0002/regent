@@ -14,6 +14,10 @@
  *   (`PSM:1785-1813`, `ClaudeAdapterV2.ts:15576-15609`; amendment 12).
  * - The idle timer re-checks the database for a delivery the worker has not run yet, because
  *   deliveries are outbox effects here, not calls into the manager.
+ * - A steer or interrupt into a Claude Thread asks the hook ledger whether a turn runs, as
+ *   `routeSend` does, since a hook can open the turn before this process's events say so (#65).
+ *   t3code has one ledger, its own, and parks a steer into a starting turn instead
+ *   (`Orchestrator.ts:8149-8181`).
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -214,6 +218,22 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     return Duration.seconds("problem" in settings ? 120 : settings.headlessIdleTimeoutSeconds);
   });
 
+  /**
+   * Whether the Thread's turn is running, for a steer or interrupt. A Thread whose ledger comes
+   * from hooks asks that ledger, as `routeSend` does: Claude's hook can open the turn before the
+   * event pump has handled the Driver's `turn-started` (#65).
+   */
+  const turnRunning = (entry: Live) =>
+    entry.openTurnId !== undefined || !entry.hookLedger
+      ? Effect.succeed(entry.openTurnId !== undefined)
+      : readModel.openTurn(entry.threadId).pipe(
+          Effect.orDie,
+          Effect.map((turn) => turn !== undefined),
+        );
+
+  /** The id the process's next turn gets. */
+  const nextTurnId = (entry: Live) => `${entry.generation}:${entry.turns + 1}`;
+
   const cancelIdle = (entry: Live) =>
     Effect.suspend(() => {
       const timer = entry.idleTimer;
@@ -302,7 +322,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (event.type === "turn-started") {
       if (entry.openTurnId !== undefined) return;
       yield* cancelIdle(entry);
-      entry.openTurnId = `${generation}:${++entry.turns}`;
+      entry.openTurnId = nextTurnId(entry);
+      entry.turns++;
       entry.turnDeliveryId = entry.pendingDeliveryId;
       entry.pendingDeliveryId = undefined;
       entry.pendingAccepted = false;
@@ -374,7 +395,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       case "turn-started": {
         if (entry.openTurnId !== undefined) return;
         yield* cancelIdle(entry);
-        const turnId = `${generation}:${++entry.turns}`;
+        const turnId = nextTurnId(entry);
+        entry.turns++;
         const deliveryId = entry.pendingDeliveryId;
         entry.openTurnId = turnId;
         entry.pendingDeliveryId = undefined;
@@ -779,6 +801,26 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     return accepted;
   });
 
+  const interruptTurn = Effect.fn("Supervisor.interruptTurn")(function* (
+    threadId: string,
+    options: { readonly atToolBoundary?: boolean },
+  ): Effect.fn.Return<InterruptResult | "idle"> {
+    const entry = live.get(threadId);
+    if (entry === undefined || !(yield* turnRunning(entry))) return "idle";
+    // A turn the hook opened first has no id here yet: it is the next one to start.
+    const turnId = entry.openTurnId ?? nextTurnId(entry);
+    return yield* entry.interrupter.interrupt(options).pipe(
+      // The turn ended by itself before the Harness took the interrupt.
+      Effect.map((result) =>
+        result === "interrupted" &&
+        entry.lastTurn?.turnId === turnId &&
+        entry.lastTurn.outcome !== "interrupted"
+          ? ("idle" as const)
+          : result,
+      ),
+    );
+  });
+
   return {
     deliver: (
       threadId: string,
@@ -792,8 +834,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         ),
       ),
     /**
-     * Steers the prompt into the Thread's running turn. With no turn running (it ended, or the
-     * process exited, before this ran) the steer is late, and goes as a queued prompt instead.
+     * Steers the prompt into the Thread's running turn, or the one its process is starting. With
+     * no turn under way (it ended, or the process exited, before this ran) the steer is late, and
+     * goes as a queued prompt instead.
      */
     steer: (
       threadId: string,
@@ -804,7 +847,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         threadId,
         Effect.gen(function* () {
           const entry = live.get(threadId);
-          if (entry === undefined || entry.openTurnId === undefined) {
+          if (entry === undefined || !(yield* turnRunning(entry))) {
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
@@ -846,22 +889,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     interrupt: (
       threadId: string,
       options: { readonly atToolBoundary?: boolean } = {},
-    ): Effect.Effect<InterruptResult | "idle"> =>
-      Effect.suspend(() => {
-        const entry = live.get(threadId);
-        const turnId = entry?.openTurnId;
-        if (entry === undefined || turnId === undefined) return Effect.succeed("idle");
-        return entry.interrupter.interrupt(options).pipe(
-          // The turn ended by itself before the Harness took the interrupt.
-          Effect.map((result) =>
-            result === "interrupted" &&
-            entry.lastTurn?.turnId === turnId &&
-            entry.lastTurn.outcome !== "interrupted"
-              ? ("idle" as const)
-              : result,
-          ),
-        );
-      }),
+    ): Effect.Effect<InterruptResult | "idle"> => interruptTurn(threadId, options),
     /**
      * Hands Ben's answer to the process that asked. `false`: that process is gone, or no longer
      * waits for the request.
