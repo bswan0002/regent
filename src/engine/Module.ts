@@ -114,9 +114,13 @@ export interface QueryHandler {
 export interface Module {
   readonly name: string;
   readonly commands?: Readonly<Record<string, CommandHandler>>;
-  /** Applied in the command's transaction, in event order, keyed by event type. */
+  /**
+   * Applied in the command's transaction, in event order, keyed by event type. A projector
+   * that fails with `CommandRejected` rolls the whole command back and records the rejection,
+   * for invariants only the database can see, such as a unique index losing a race.
+   */
   readonly projectors?: Readonly<
-    Record<string, (event: StoredEvent) => Effect.Effect<void, SqlError>>
+    Record<string, (event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
   >;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;

@@ -5,7 +5,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Command, Flag } from "effect/cli";
+import { Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -17,13 +17,7 @@ import { STOP_GRACE } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, StatusResult, StopResult } from "../protocol.ts";
-
-const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Print JSON instead of human-readable output."),
-  Flag.withDefault(false),
-);
-
-const printJson = (value: unknown) => Console.log(JSON.stringify(value));
+import { jsonFlag, printJson, threadCommands } from "./threads.ts";
 
 const isAlive = (pid: number) => {
   try {
@@ -127,7 +121,7 @@ const daemonCommand = Command.make("daemon").pipe(
 
 const cli = Command.make("regent").pipe(
   Command.withDescription("Orchestrate coding agents as durable Threads."),
-  Command.withSubcommands([daemonCommand]),
+  Command.withSubcommands([...threadCommands, daemonCommand]),
 );
 
 /** Prints a command's failure as its message alone; `effect/cli` has already shown its own parse errors. */

@@ -1,0 +1,271 @@
+/**
+ * Ben's config: Daemon settings in `<configDir>/config.toml` and one Project per
+ * `<configDir>/projects/<name>.toml`.
+ *
+ * Follows t3code's settings decode (`apps/server/src/serverSettings.ts:518-549`, commit
+ * 73c1866): Schema-decode to an Exit and report each issue with its path. Deviations, from
+ * #1 and its prior-art comment (section 20):
+ * - TOML, not JSON, parsed with smol-toml.
+ * - A bad file is a hard failure with the file, key, and problem, not a silent fallback to
+ *   defaults. Its blast radius is the file: a bad `config.toml` fails Thread commands, and a
+ *   bad Project file disables only that Project.
+ * - Unknown keys are errors, so a typo never silently does nothing.
+ * - Files are read on every use, not watched, so an edit takes effect on the next command.
+ */
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as Toml from "smol-toml";
+import { Harness, NAME_PATTERN, PermissionMode } from "../threads/vocabulary.ts";
+
+/** Where Ben's config lives. One per user. */
+export const defaultConfigDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  env.REGENT_CONFIG_DIR ??
+  NodePath.join(env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"), "regent");
+
+/** One thing wrong with one config file. `key` is a dotted path, or absent for the whole file. */
+export interface ConfigProblem {
+  readonly file: string;
+  readonly key?: string;
+  readonly problem: string;
+}
+
+export const formatProblem = (problem: ConfigProblem): string =>
+  `${problem.file}: ${problem.key === undefined ? "" : `${problem.key}: `}${problem.problem}`;
+
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
+
+const SettingsFile = Schema.Struct({
+  wake_budget: Schema.optionalKey(PositiveInt),
+  headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
+  notify_command: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
+});
+
+export interface DaemonSettings {
+  /** Unsolicited Messages that may Wake a Thread before Ben next speaks to it. */
+  readonly wakeBudget: number;
+  /** How long a Headless process stays warm after a turn. */
+  readonly headlessIdleTimeoutSeconds: number;
+  /** argv run with each new Attention item as JSON on stdin. */
+  readonly notifyCommand: ReadonlyArray<string> | undefined;
+}
+
+/** #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). */
+const DEFAULT_SETTINGS: DaemonSettings = {
+  wakeBudget: 20,
+  headlessIdleTimeoutSeconds: 120,
+  notifyCommand: undefined,
+};
+
+const ProjectFile = Schema.Struct({
+  root: NonEmptyString,
+  repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
+  rex_session: Schema.optionalKey(NonEmptyString),
+  defaults: Schema.optionalKey(
+    Schema.Struct({
+      harness: Schema.optionalKey(Harness),
+      model: Schema.optionalKey(NonEmptyString),
+      permission_mode: Schema.optionalKey(PermissionMode),
+    }),
+  ),
+});
+
+export interface Project {
+  readonly name: string;
+  readonly file: string;
+  /** The Project's directory, absolute and with symlinks resolved. Threads run here in this step. */
+  readonly root: string;
+  /** Repo directories, absolute. A single-repo Project has its root as its one Repo. */
+  readonly repos: ReadonlyArray<string>;
+  readonly rexSession: string;
+  readonly defaults: {
+    readonly harness: Harness | undefined;
+    readonly model: string | undefined;
+    readonly permissionMode: PermissionMode | undefined;
+  };
+}
+
+export interface LoadedConfig {
+  readonly configDir: string;
+  readonly settings: DaemonSettings | ConfigProblem;
+  readonly projects: ReadonlyArray<Project>;
+  /** One per disabled Project file. */
+  readonly projectProblems: ReadonlyArray<ConfigProblem & { readonly project: string }>;
+}
+
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+const decodeOptions = { errors: "all", onExcessProperty: "error" } as const;
+
+const readToml = (
+  file: string,
+):
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; problem: ConfigProblem } => {
+  let text: string;
+  try {
+    text = NodeFS.readFileSync(file, "utf8");
+  } catch (error) {
+    return { ok: false, problem: { file, problem: `cannot be read (${String(error)})` } };
+  }
+  try {
+    return { ok: true, value: Toml.parse(text) };
+  } catch (error) {
+    if (error instanceof Toml.TomlError) {
+      const reason = error.message.split("\n")[0]!.replace(/^Invalid TOML document: /, "");
+      return {
+        ok: false,
+        problem: { file, problem: `line ${error.line}, column ${error.column}: ${reason}` },
+      };
+    }
+    return { ok: false, problem: { file, problem: `is not valid TOML (${String(error)})` } };
+  }
+};
+
+/** Decodes TOML data, returning the first issue as a problem with its dotted key. */
+const decode = <A>(
+  schema: Schema.Codec<A, any, never, never>,
+  file: string,
+  value: unknown,
+): { readonly ok: true; readonly value: A } | { readonly ok: false; problem: ConfigProblem } => {
+  const exit = Schema.decodeUnknownExit(schema)(value, decodeOptions);
+  if (exit._tag === "Success") return { ok: true, value: exit.value };
+  const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+  const issue =
+    failure !== undefined && Schema.isSchemaError(failure.error)
+      ? formatIssues(failure.error.issue).issues[0]
+      : undefined;
+  if (issue === undefined) return { ok: false, problem: { file, problem: "is not valid" } };
+  const key = (issue.path ?? []).map(String).join(".");
+  return {
+    ok: false,
+    problem: key === "" ? { file, problem: issue.message } : { file, key, problem: issue.message },
+  };
+};
+
+const expandHome = (path: string) =>
+  path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
+
+const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
+  const file = NodePath.join(configDir, "config.toml");
+  if (!NodeFS.existsSync(file)) return DEFAULT_SETTINGS;
+  const parsed = readToml(file);
+  if (!parsed.ok) return parsed.problem;
+  const decoded = decode(SettingsFile, file, parsed.value);
+  if (!decoded.ok) return decoded.problem;
+  return {
+    wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
+    headlessIdleTimeoutSeconds:
+      decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
+    notifyCommand: decoded.value.notify_command,
+  };
+};
+
+const realDirectory = (path: string): string | undefined => {
+  try {
+    const real = NodeFS.realpathSync(path);
+    return NodeFS.statSync(real).isDirectory() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const loadProject = (name: string, file: string): Project | ConfigProblem => {
+  if (!NAME_PATTERN.test(name)) {
+    return {
+      file,
+      problem: `"${name}" is not a valid Project name. Name the file with letters, digits, ".", "_", and "-", starting with a letter or digit.`,
+    };
+  }
+  const parsed = readToml(file);
+  if (!parsed.ok) return parsed.problem;
+  const decoded = decode(ProjectFile, file, parsed.value);
+  if (!decoded.ok) return decoded.problem;
+  const value = decoded.value;
+  const rootPath = expandHome(value.root);
+  if (!NodePath.isAbsolute(rootPath)) {
+    return {
+      file,
+      key: "root",
+      problem: `must be an absolute path or start with ~/, got "${value.root}"`,
+    };
+  }
+  const root = realDirectory(rootPath);
+  if (root === undefined) {
+    return { file, key: "root", problem: `${rootPath} is not an existing directory` };
+  }
+  const repos: Array<string> = [];
+  for (const [index, repo] of (value.repos ?? ["."]).entries()) {
+    const path = NodePath.resolve(root, expandHome(repo));
+    const real = realDirectory(path);
+    if (real === undefined) {
+      return { file, key: `repos.${index}`, problem: `${path} is not an existing directory` };
+    }
+    repos.push(real);
+  }
+  return {
+    name,
+    file,
+    root,
+    repos,
+    rexSession: value.rex_session ?? name,
+    defaults: {
+      harness: value.defaults?.harness,
+      model: value.defaults?.model,
+      permissionMode: value.defaults?.permission_mode,
+    },
+  };
+};
+
+const isProblem = (value: Project | ConfigProblem): value is ConfigProblem => "problem" in value;
+
+/** Reads every config file. Never fails: problems are returned for the caller to scope. */
+export const load = (configDir: string): LoadedConfig => {
+  const projectsDir = NodePath.join(configDir, "projects");
+  let entries: Array<string> = [];
+  try {
+    entries = NodeFS.readdirSync(projectsDir).filter((entry) => entry.endsWith(".toml"));
+  } catch {
+    // No Projects declared yet.
+  }
+  const projects: Array<Project> = [];
+  const projectProblems: Array<ConfigProblem & { readonly project: string }> = [];
+  for (const entry of entries.toSorted()) {
+    const name = entry.slice(0, -".toml".length);
+    const loaded = loadProject(name, NodePath.join(projectsDir, entry));
+    if (isProblem(loaded)) projectProblems.push({ ...loaded, project: name });
+    else projects.push(loaded);
+  }
+  return { configDir, settings: loadSettings(configDir), projects, projectProblems };
+};
+
+const contains = (root: string, candidate: string) => {
+  const relative = NodePath.relative(root, candidate);
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative))
+  );
+};
+
+/**
+ * The Project whose directory holds `cwd`; the deepest root wins. Follows t3code
+ * `apps/server/src/cli/thread.ts:358-425` `resolveProject`, comparing real paths. A Repo
+ * outside the root also counts, so a multi-repo Project is found from any of its Repos.
+ */
+export const projectAt = (config: LoadedConfig, cwd: string): Project | undefined => {
+  const target = realDirectory(cwd) ?? NodePath.resolve(cwd);
+  let best: { readonly project: Project; readonly depth: number } | undefined;
+  for (const project of config.projects) {
+    for (const directory of [project.root, ...project.repos]) {
+      if (contains(directory, target) && (best === undefined || directory.length > best.depth)) {
+        best = { project, depth: directory.length };
+      }
+    }
+  }
+  return best?.project;
+};
