@@ -4,11 +4,13 @@
  */
 import * as AdapterHub from "../adapters/AdapterHub.ts";
 import { makeAdapterModule } from "../adapters/AdapterModule.ts";
+import { attachedPiTurns } from "../adapters/pi/attachedTurns.ts";
 import { makeAttachModule } from "../attach/AttachModule.ts";
 import { type LayoutExecutor, makeRexLayout } from "../attach/Layout.ts";
 import { makeAttentionModule } from "../attention/AttentionModule.ts";
 import { configuredNotifier, type Notifier } from "../attention/notify.ts";
 import { type HiddenTui, makeRexHiddenTui } from "../birth/HiddenTui.ts";
+import { claudeTurns } from "../claude/turns.ts";
 import type { ModuleFactory } from "../engine/Module.ts";
 import { type HarnessRegistry, loadHarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
@@ -43,7 +45,9 @@ export interface DaemonModuleSet {
 
 /**
  * Every module reads the one Harness registry. Headless delivers to Attached Threads through
- * the Adapter hub where Attach registers their Adapters, so the two share it.
+ * the Adapter hub where Attach registers their Adapters, so the two share it. The Turn ledger's
+ * translators for reports other than Driver events are wired here, so the Headless module
+ * imports no Harness's code.
  */
 export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
   const { configDir, harnesses } = ports;
@@ -52,7 +56,13 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     threads: makeThreadsModule({ configDir, harnesses }),
     attention: makeAttentionModule({ configDir, notify: ports.notify }),
     adapter: makeAdapterModule,
-    headless: makeHeadlessModule({ configDir, harnesses, hiddenTui: ports.hiddenTui, adapters }),
+    headless: makeHeadlessModule({
+      configDir,
+      harnesses,
+      hiddenTui: ports.hiddenTui,
+      adapters,
+      turnTranslators: [claudeTurns, attachedPiTurns],
+    }),
     attach: makeAttachModule({ configDir, harnesses, layout: ports.layout, adapters }),
     requests: makeRequestsModule({ configDir, harnesses }),
     workspaces: makeWorkspacesModule({ configDir, ...ports.workspaces }),

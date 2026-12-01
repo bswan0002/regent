@@ -110,6 +110,11 @@ interface Live {
   sessionChanges: number;
   compactions: number;
   dialogs: number;
+  /**
+   * The process's own view of its turn, kept beside the Turn ledger: the ledger hears of a turn
+   * only once a report commits (for Claude, from hooks on another channel), and a process
+   * mid-turn must not be stopped as idle while that report is in flight or was lost.
+   */
   openTurnId: string | undefined;
   /** The delivery whose prompt started the open turn. */
   turnDeliveryId: string | undefined;
@@ -128,7 +133,10 @@ interface Live {
   readonly interrupter: Interrupter;
   /** When the last turn ended or the last prompt went in, for the pending-work cap. */
   lastActiveAt: number;
-  /** A delivery being prompted, or accepted but whose turn has not started yet. */
+  /**
+   * A delivery being prompted, or accepted but whose turn has not started yet: a prompt written
+   * that no report has told the ledger of, so only the process knows it is on its way.
+   */
   pendingDeliveryId: string | undefined;
   /** Whether pi has accepted the pending delivery's prompt. */
   pendingAccepted: boolean;
@@ -233,7 +241,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const isQuiet = (entry: Live) =>
     !entry.tuiAttached && entry.openTurnId === undefined && entry.pendingDeliveryId === undefined;
   /**
-   * Whether the Thread's turn is running, for a steer or interrupt. A Thread whose ledger comes
+   * Whether the Thread's turn is running, for a steer or interrupt: the process's view, which is
+   * ahead of a ledger its Driver events feed, or else the ledger. A Thread whose ledger comes
    * from hooks asks that ledger, as `routeSend` does: Claude's hook can open the turn before the
    * event pump has handled the Driver's `turn-started` (#65).
    */
