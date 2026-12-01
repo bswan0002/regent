@@ -110,3 +110,7 @@ describe("ownPaneEnv", () => {
     ).toEqual({ REX_BLOCK: "block:own", REX_SERVER: "unix:///own", TMUX_PANE: "%2" });
   });
 });
+
+it("DO NOT MERGE: fails on purpose to prove CI catches a broken test", () => {
+  expect(1).toBe(2);
+});
