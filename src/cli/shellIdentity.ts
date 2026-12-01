@@ -1,0 +1,60 @@
+/**
+ * Who the CLI speaks for (ticket #7, from #6's review). A Harness's children inherit
+ * `REGENT_THREAD` and `REGENT_TOKEN`, so a `regent` run from an agent's shell must never speak
+ * as `ben`: Ben speaking resets the Wake budget, and an agent could reset its own.
+ *
+ * - Neither variable set: Ben's own shell, so the CLI is `ben`.
+ * - Both set, and the shell names its Claude session (`CLAUDE_CODE_SESSION_ID`, which Claude
+ *   Code puts in its tools' env): the CLI sends as that Thread, with the credentials an Adapter
+ *   would use (`agentIdentity.ts`). A nested `claude` started from the agent's shell has its own
+ *   session, so the Daemon refuses it.
+ * - Otherwise (a pi shell, which names no session, or one variable alone): it cannot prove which
+ *   Thread it is, so it refuses rather than fall back to `ben`.
+ *
+ * This guards Ben's own CLI from an agent's shell. It is not authentication: the socket accepts
+ * anything the user's processes send.
+ */
+import * as Schema from "effect/Schema";
+import type { AgentCredentials } from "../adapters/agentIdentity.ts";
+
+/** A command refused in an agent's shell, before anything reaches the Daemon. */
+export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
+  "AgentShellRefused",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export interface ShellEnv {
+  readonly REGENT_THREAD?: string | undefined;
+  readonly REGENT_TOKEN?: string | undefined;
+  readonly CLAUDE_CODE_SESSION_ID?: string | undefined;
+}
+
+export type ShellIdentity =
+  | { readonly kind: "ben" }
+  | { readonly kind: "agent"; readonly from: AgentCredentials }
+  | { readonly kind: "refused"; readonly reason: string };
+
+const IN_AGENT_SHELL =
+  "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act as ben from it.";
+
+export const shellIdentity = (env: ShellEnv): ShellIdentity => {
+  const threadId = env.REGENT_THREAD ?? "";
+  const token = env.REGENT_TOKEN ?? "";
+  if (threadId === "" && token === "") return { kind: "ben" };
+  const session = env.CLAUDE_CODE_SESSION_ID ?? "";
+  if (threadId !== "" && token !== "" && session !== "") {
+    return { kind: "agent", from: { threadId, token, session } };
+  }
+  return {
+    kind: "refused",
+    reason: `${IN_AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`,
+  };
+};
+
+/** Why a command only Ben may run is refused here, or undefined in Ben's own shell. */
+export const benOnly = (env: ShellEnv, what: string): string | undefined =>
+  shellIdentity(env).kind === "ben" ? undefined : `${IN_AGENT_SHELL} Only Ben can ${what}.`;

@@ -56,7 +56,7 @@ export interface DaemonSettings {
 }
 
 /** #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). */
-const DEFAULT_SETTINGS: DaemonSettings = {
+export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
   notifyCommand: undefined,

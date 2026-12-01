@@ -131,6 +131,8 @@ const describeOutcome = (target: string, sent: SendResult): string => {
       return `Delivered: ${target} was idle and woke to read your Message (${sent.messageId}).`;
     case "queued":
       return `Queued: ${target} is mid-turn and gets your Message (${sent.messageId}) when that turn ends, with any other waiting Messages${sent.fallback === undefined ? "" : ` (${sent.fallback})`}.`;
+    case "held":
+      return `Held: ${target} has used up its Wake budget, so your Message (${sent.messageId}) waits in its Inbox until Ben speaks to ${target}. Do not resend it; end your turn.`;
     case "steer-requested":
       return `Steering: your Message (${sent.messageId}) is going into ${target}'s running turn. It counts as steered only once ${target} reads it; if not, ${target} gets it when the turn ends.`;
     case "interrupt-requested":

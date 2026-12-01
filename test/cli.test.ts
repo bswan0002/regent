@@ -171,6 +171,19 @@ describe("regent Thread commands", () => {
       problems: [],
     });
     expect(await json(["show", "claude-1"])).toMatchObject({ id: created.id, lease: null });
+    expect(await json(["budget", "claude-1"])).toEqual({
+      thread: "demo/claude-1",
+      threadId: created.id,
+      left: 20,
+      budget: 20,
+      held: 0,
+    });
+    expect(await json(["budget", "claude-1", "--reset"])).toEqual({
+      thread: "demo/claude-1",
+      threadId: created.id,
+      left: 20,
+      released: 0,
+    });
     expect(await json(["rename", "demo/claude-1", "lead"])).toMatchObject({
       id: created.id,
       name: "lead",
@@ -257,6 +270,31 @@ describe("regent --json failures", () => {
       tag: "DaemonStartFailed",
       message: expect.stringContaining("did not start"),
     });
+  });
+});
+
+describe("regent in an agent's shell", () => {
+  it("never sends or resets a Wake budget as ben, and starts no Daemon to refuse", async () => {
+    const stateDir = newStateDir();
+    const agent = { REGENT_STATE_DIR: stateDir, REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" };
+
+    // A pi shell names no session, so it cannot prove its Thread.
+    const send = await runCli(["send", "lead", "hi", "--json"], {
+      ...agent,
+      CLAUDE_CODE_SESSION_ID: "",
+    });
+    expect(send.code).toBe(1);
+    expect(JSON.parse(send.stdout).error).toMatchObject({
+      tag: "AgentShellRefused",
+      message: expect.stringContaining("will not act as ben"),
+    });
+    const reset = await runCli(["budget", "lead", "--reset"], {
+      ...agent,
+      CLAUDE_CODE_SESSION_ID: "s",
+    });
+    expect(reset.code).toBe(1);
+    expect(reset.stderr).toContain("Only Ben can reset a Wake budget.");
+    expect(daemonsFor(stateDir)).toEqual([]);
   });
 });
 

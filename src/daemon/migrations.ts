@@ -263,6 +263,51 @@ const attention = Effect.gen(function* () {
   `;
 });
 
+/**
+ * The Wake budget (ticket #7). A Message the spent budget holds waits in the Inbox as `held`;
+ * `budget_spent` marks a Message that has paid for its Wake, so a Message put back in the Inbox
+ * never pays twice. SQLite cannot change a CHECK constraint, so `messages` is rebuilt.
+ */
+const wakeBudget = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE messages_v2 (
+      message_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      body TEXT NOT NULL,
+      requested_mode TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      status TEXT NOT NULL
+        CHECK (status IN ('pending', 'held', 'delivering', 'delivered', 'failed')),
+      delivery_id TEXT,
+      created_at INTEGER NOT NULL,
+      delivered_at INTEGER,
+      failure TEXT,
+      budget_spent INTEGER NOT NULL DEFAULT 0
+    )
+  `;
+  yield* sql`
+    INSERT INTO messages_v2 (
+      rowid, message_id, thread_id, sender, body, requested_mode, outcome, status, delivery_id,
+      created_at, delivered_at, failure
+    )
+    SELECT rowid, message_id, thread_id, sender, body, requested_mode, outcome, status, delivery_id,
+      created_at, delivered_at, failure
+    FROM messages
+  `;
+  yield* sql`DROP TABLE messages`;
+  yield* sql`ALTER TABLE messages_v2 RENAME TO messages`;
+  yield* sql`CREATE INDEX messages_by_thread ON messages (thread_id, status)`;
+  // Wakes spent since Ben last spoke to the Thread. No row means none.
+  yield* sql`
+    CREATE TABLE wake_budgets (
+      thread_id TEXT PRIMARY KEY,
+      spent INTEGER NOT NULL
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -270,4 +315,5 @@ export const migrations = {
   "4_headless_claude": headlessClaude,
   "5_delivery_modes": deliveryModes,
   "6_attention": attention,
+  "7_wake_budget": wakeBudget,
 };

@@ -27,6 +27,7 @@ import * as Config from "../config/Config.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
 import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
+import * as WakeBudget from "../headless/wakeBudget.ts";
 import {
   Born,
   DEFAULT_PERMISSION_MODE,
@@ -108,10 +109,14 @@ export interface ThreadView {
   /** Headless until Attach exists (ticket #9, #10). */
   readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
-  /** Messages the Thread has not received yet. */
+  /** Messages the Thread has not received yet, held ones included. */
   readonly inboxCount: number;
-  /** The configured budget until the Wake budget is spent anywhere (ticket #7). */
+  /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
+  readonly heldCount: number;
+  /** Unsolicited Messages that may still Wake the Thread before Ben next speaks to it. */
   readonly wakeBudgetLeft: number;
+  /** The configured Wake budget. */
+  readonly wakeBudget: number;
   readonly createdAt: string;
   readonly archivedAt: string | null;
 }
@@ -134,9 +139,12 @@ export interface MessageView {
   readonly senderThreadId: string | null;
   readonly body: string;
   readonly deliveryMode: string;
-  /** What the send reported at once: `woke` or `queued`. */
+  /** What the send reported at once (`woke`, `queued`, `held`, ...), or a later change. */
   readonly outcome: string;
-  /** Where it is now: `pending` or `delivering` (in the Inbox), `delivered`, or `failed`. */
+  /**
+   * Where it is now: `pending`, `held`, or `delivering` (in the Inbox), `delivered`, or
+   * `failed`.
+   */
   readonly status: ReadModel.MessageRow["status"];
   readonly createdAt: string;
   readonly deliveredAt: string | null;
@@ -197,14 +205,22 @@ const iso = (millis: number | null) =>
 interface Runtime {
   readonly turnState: ReadModel.TurnState;
   readonly inboxCount: number;
+  readonly heldCount: number;
+  readonly wakeBudgetLeft: number;
 }
 
-const IDLE: Runtime = { turnState: "idle", inboxCount: 0 };
+/** A Thread with nothing recorded yet. */
+const fresh = (settings: Config.DaemonSettings): Runtime => ({
+  turnState: "idle",
+  inboxCount: 0,
+  heldCount: 0,
+  wakeBudgetLeft: settings.wakeBudget,
+});
 
 const toView = (
   row: ThreadRow,
   settings: Config.DaemonSettings,
-  runtime: Runtime = IDLE,
+  runtime: Runtime = fresh(settings),
 ): ThreadView => ({
   id: row.thread_id,
   name: row.name,
@@ -216,7 +232,9 @@ const toView = (
   mode: "headless",
   turnState: runtime.turnState,
   inboxCount: runtime.inboxCount,
-  wakeBudgetLeft: settings.wakeBudget,
+  heldCount: runtime.heldCount,
+  wakeBudgetLeft: runtime.wakeBudgetLeft,
+  wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
   archivedAt: iso(row.archived_at),
 });
@@ -255,15 +273,23 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const readModel = ReadModel.make(sql);
 
-  const runtimeOf = Effect.fn("ThreadsModule.runtimeOf")(function* (threadId: string) {
+  const runtimeOf = Effect.fn("ThreadsModule.runtimeOf")(function* (
+    threadId: string,
+    settings: Config.DaemonSettings,
+  ) {
+    const inbox = yield* readModel.inbox(threadId);
     return {
       turnState: yield* readModel.turnState(threadId),
-      inboxCount: (yield* readModel.inbox(threadId)).length,
+      inboxCount: inbox.length,
+      heldCount: inbox.filter((message) => message.status === "held").length,
+      wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
     } satisfies Runtime;
   });
 
   const viewOf = (row: ThreadRow, settings: Config.DaemonSettings) =>
-    runtimeOf(row.thread_id).pipe(Effect.map((runtime) => toView(row, settings, runtime)));
+    runtimeOf(row.thread_id, settings).pipe(
+      Effect.map((runtime) => toView(row, settings, runtime)),
+    );
 
   const detailOf = Effect.fn("ThreadsModule.detailOf")(function* (
     row: ThreadRow,

@@ -1,5 +1,5 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `send`, `peek`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `send`, `peek`, `budget`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -20,10 +20,12 @@ import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
 import {
+  type BudgetResetResult,
   DeliveryMode,
   MESSAGE_SEND,
   type SendResult,
   THREAD_PEEK,
+  WAKE_BUDGET_RESET,
 } from "../headless/HeadlessModule.ts";
 import {
   THREAD_ARCHIVE,
@@ -39,6 +41,7 @@ import {
 } from "../threads/ThreadsModule.ts";
 import { Born, Harness, PermissionMode } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
+import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
 
 const projectFlag = Flag.String("project").pipe(
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
@@ -104,14 +107,37 @@ const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
     .join("\n");
 };
 
-const sendMessage = (daemon: DaemonClient, thread: ThreadView, body: string, mode?: DeliveryMode) =>
-  daemon
-    .dispatch(
-      MESSAGE_SEND,
-      { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
-      thread.id,
-    )
-    .pipe(Effect.map((result) => result as SendResult));
+const refuseUnless = (reason: string | undefined) =>
+  reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
+
+/** Why this shell may not send at all, checked before the Daemon is started. */
+const sendRefusal = () => {
+  const identity = shellIdentity(process.env);
+  return identity.kind === "refused" ? identity.reason : undefined;
+};
+
+/** Sends as ben from Ben's shell, and as the Thread from an agent's (`shellIdentity.ts`). */
+const sendMessage = Effect.fn("cli/threads.sendMessage")(function* (
+  daemon: DaemonClient,
+  thread: ThreadView,
+  body: string,
+  mode?: DeliveryMode,
+) {
+  const identity = shellIdentity(process.env);
+  if (identity.kind === "refused") {
+    return yield* new AgentShellRefused({ reason: identity.reason });
+  }
+  const result = yield* daemon.dispatch(
+    MESSAGE_SEND,
+    {
+      body,
+      ...(mode === undefined ? {} : { deliveryMode: mode }),
+      ...(identity.kind === "agent" ? { from: identity.from } : {}),
+    },
+    thread.id,
+  );
+  return result as SendResult;
+});
 
 const describeSend = (thread: ThreadView, sent: SendResult) => {
   const name = qualified(thread);
@@ -121,6 +147,8 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
       return `Message ${sent.messageId} woke ${name}: its Headless process gets it now.`;
     case "queued":
       return `Message ${sent.messageId} queued in ${name}'s Inbox${sent.fallback === undefined ? "" : ` instead (${sent.fallback})`}: it is delivered when the current turn ends, with any other waiting Messages.`;
+    case "held":
+      return `Message ${sent.messageId} is held in ${name}'s Inbox: its Wake budget is spent. \`regent budget ${name} --reset\` releases it. ${later}`;
     case "steer-requested":
       return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the Harness reads it; otherwise it goes back to the Inbox. ${later}`;
     case "interrupt-requested":
@@ -162,27 +190,31 @@ const newCommand = Command.make("new", {
     "Create a Thread in a Project. With a message, the Thread runs its first turn on it Headless.",
   ),
   Command.withHandler((flags) =>
-    withDaemon((daemon) =>
-      Effect.gen(function* () {
-        const optional = (key: string, value: Option.Option<string>) =>
-          Option.match(value, { onNone: () => ({}), onSome: (inner) => ({ [key]: inner }) });
-        const thread = (yield* daemon.dispatch(THREAD_CREATE, {
-          ...scopeOf(flags.project),
-          ...optional("name", flags.name),
-          ...optional("harness", flags.harness),
-          ...optional("model", flags.model),
-          ...optional("permissionMode", flags.permissionMode),
-          ...optional("born", flags.born),
-        })) as ThreadView;
-        const sent = Option.isSome(flags.message)
-          ? yield* sendMessage(daemon, thread, flags.message.value)
-          : undefined;
-        if (flags.json) return yield* printJson(sent === undefined ? thread : { ...thread, sent });
-        yield* Console.log(
-          `Created Thread ${qualified(thread)} (${thread.id}): ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}.`,
-        );
-        if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
-      }),
+    Effect.andThen(
+      refuseUnless(Option.isSome(flags.message) ? sendRefusal() : undefined),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const optional = (key: string, value: Option.Option<string>) =>
+            Option.match(value, { onNone: () => ({}), onSome: (inner) => ({ [key]: inner }) });
+          const thread = (yield* daemon.dispatch(THREAD_CREATE, {
+            ...scopeOf(flags.project),
+            ...optional("name", flags.name),
+            ...optional("harness", flags.harness),
+            ...optional("model", flags.model),
+            ...optional("permissionMode", flags.permissionMode),
+            ...optional("born", flags.born),
+          })) as ThreadView;
+          const sent = Option.isSome(flags.message)
+            ? yield* sendMessage(daemon, thread, flags.message.value)
+            : undefined;
+          if (flags.json)
+            return yield* printJson(sent === undefined ? thread : { ...thread, sent });
+          yield* Console.log(
+            `Created Thread ${qualified(thread)} (${thread.id}): ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}.`,
+          );
+          if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
+        }),
+      ),
     ),
   ),
 );
@@ -270,8 +302,8 @@ const showCommand = Command.make("show", {
             `  cwd              ${thread.cwd}`,
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
-            `  Inbox            ${thread.inboxCount}`,
-            `  Wake budget left ${thread.wakeBudgetLeft}`,
+            `  Inbox            ${thread.inboxCount}${thread.heldCount === 0 ? "" : ` (${thread.heldCount} held by the Wake budget)`}`,
+            `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
             `  created          ${thread.createdAt}`,
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
             `  Harness session  ${thread.session.current ?? none}`,
@@ -379,22 +411,25 @@ const sendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a Thread a Message as ben. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes.",
+    "Send a Thread a Message as ben, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread, never as ben.",
   ),
   Command.withHandler((flags) =>
-    withDaemon((daemon) =>
-      Effect.gen(function* () {
-        const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const sent = yield* sendMessage(
-          daemon,
-          target,
-          flags.text,
-          Option.getOrUndefined(flags.mode),
-        );
-        yield* flags.json
-          ? printJson({ thread: qualified(target), threadId: target.id, ...sent })
-          : Console.log(describeSend(target, sent));
-      }),
+    Effect.andThen(
+      refuseUnless(sendRefusal()),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const target = yield* resolveThread(daemon, flags.thread, flags.project);
+          const sent = yield* sendMessage(
+            daemon,
+            target,
+            flags.text,
+            Option.getOrUndefined(flags.mode),
+          );
+          yield* flags.json
+            ? printJson({ thread: qualified(target), threadId: target.id, ...sent })
+            : Console.log(describeSend(target, sent));
+        }),
+      ),
     ),
   ),
 );
@@ -441,6 +476,12 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
       return undefined;
     case "dropped":
       return `           … ${event.count} event(s) dropped: Peek fell behind`;
+    case "held":
+      return `${time} ${ids(event.messageIds)} Message(s) held: the Wake budget is spent`;
+    case "wake-spent":
+      return `${time} Wake budget spent: ${event.count}`;
+    case "wake-reset":
+      return `${time} Wake budget reset`;
     default:
       return undefined;
   }
@@ -470,6 +511,57 @@ const peekCommand = Command.make("peek", {
   ),
 );
 
+const budgetCommand = Command.make("budget", {
+  thread: threadArgument,
+  reset: Flag.Boolean("reset").pipe(
+    Flag.withDescription(
+      "Reset the Wake budget to full and deliver the Messages it held, as messaging the Thread does.",
+    ),
+    Flag.withDefault(false),
+  ),
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before Ben next speaks to it, and how many it holds. --reset resets it.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.andThen(
+      refuseUnless(flags.reset ? benOnly(process.env, "reset a Wake budget") : undefined),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const target = yield* resolveThread(daemon, flags.thread, flags.project);
+          const name = qualified(target);
+          if (!flags.reset) {
+            const budget = {
+              thread: name,
+              threadId: target.id,
+              left: target.wakeBudgetLeft,
+              budget: target.wakeBudget,
+              held: target.heldCount,
+            };
+            return yield* flags.json
+              ? printJson(budget)
+              : Console.log(
+                  `${name}: Wake budget ${budget.left} of ${budget.budget} left, ${budget.held} Message(s) held.${budget.held === 0 ? "" : ` \`regent budget ${name} --reset\` releases them.`}`,
+                );
+          }
+          const reset = (yield* daemon.dispatch(
+            WAKE_BUDGET_RESET,
+            {},
+            target.id,
+          )) as BudgetResetResult;
+          yield* flags.json
+            ? printJson({ thread: name, threadId: target.id, ...reset })
+            : Console.log(
+                `${name}: Wake budget reset to ${reset.left}; ${reset.released} held Message(s) released.`,
+              );
+        }),
+      ),
+    ),
+  ),
+);
+
 export const threadCommands = [
   newCommand,
   listCommand,
@@ -478,4 +570,5 @@ export const threadCommands = [
   archiveCommand,
   sendCommand,
   peekCommand,
+  budgetCommand,
 ] as const;
