@@ -295,7 +295,8 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const ended = await turnEnded(ref, before);
       expect(ended, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
       await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
-      // Read in that turn, the steer never runs again as a turn of its own.
+      // Read in that turn, the steer never runs again as a turn of its own. Claude would start
+      // such a turn at once, well within the wait.
       await NodeTimersPromises.setTimeout(5_000);
       const thread = await show(ref);
       expect(thread.recentTurns[0].id, JSON.stringify(thread)).toBe(ended.id);

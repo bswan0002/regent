@@ -27,10 +27,9 @@ import {
   typeInto,
 } from "./liveFixture.ts";
 
-// The turn may end before the sleep does, steered or not (#65): a pi `exec` tool that yields
-// (Ben's Codex-conversion package sets `yield_time_ms`) leaves the command running in a shell
-// session, and the model ends its turn to wait for the completion report, which Wakes the
-// session later. The steps below check regent's outcomes, which hold either way.
+// The turn can end before the sleep does, steered or not (#65): an `exec` tool that yields
+// (a Codex-style one with `yield_time_ms`, as some pi packages add) leaves the command running in
+// a shell session, and the model ends its turn to wait for the completion report.
 const sleepTurn = (seconds: number) =>
   `Run the shell command \`sleep ${seconds}\` with your bash tool, then reply with just: slept`;
 
