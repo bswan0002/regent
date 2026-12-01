@@ -19,7 +19,7 @@ Moving between them has three verbs:
 
 - **Attach** opens the Thread's TUI in Rex, arranged by its Layout. A Role's Layout wins over the Project's.
 - **Detach** happens when you close that TUI. The Thread goes back to Headless and keeps working.
-- **Peek** shows a Headless Thread's live events (turns, Messages, and tool activity) without changing its Mode.
+- **Peek** shows a Thread's live events (turns, Messages, and tool activity), usually while it runs Headless. It's read-only and never changes the Mode.
 
 ## What you'll see
 
@@ -37,14 +37,14 @@ Sometimes a Thread can't continue on its own. If its Harness session is gone, or
 | Create one and open it straight in its TUI       | `regent new --attach`     |
 | See every Thread                                 | `regent list`             |
 | Read one Thread's record                         | `regent show <thread>`    |
-| Watch a Headless Thread work                     | `regent peek <thread>`    |
+| See what a Thread is doing                       | `regent peek <thread>`    |
 | Take over in the native TUI                      | `regent attach <thread>`  |
 | Hand it back                                     | Close the TUI             |
 | Stop it and every Thread below it                | `regent stop <thread>`    |
 | Put it away for good                             | `regent archive <thread>` |
 
-Peek is read-only. To say something to a Thread while you watch it, send it a Message with `regent send`. See [Messages, Requests, and delegation](./messages-and-delegation.md).
+Peek is read-only. To say something to a Thread while you Peek at it, send it a Message with `regent send`. See [Messages, Requests, and delegation](./messages-and-delegation.md).
 
 A stopped Thread is idle, not gone. Its Inbox waits until you next message it. An archived Thread is never deleted. `regent show` still reads it, and its name is free for a new Thread.
 
-To watch every Thread at once, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).
+To see every Thread at once, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).
