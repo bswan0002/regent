@@ -18,6 +18,7 @@ import {
   type Call,
   type Welcome,
 } from "../protocol.ts";
+import { checkSocketPath, type SocketPathTooLong } from "../paths.ts";
 
 /** No Daemon took the connection, so nothing the client meant to do happened. */
 export class DaemonUnreachable extends Schema.TaggedError<DaemonUnreachable>()("DaemonUnreachable", {
@@ -80,8 +81,9 @@ const unreachableReason = (error: NodeJS.ErrnoException) =>
 export const connect = (
   socketPath: string,
   options: ConnectOptions,
-): Effect.Effect<Connection, DaemonUnreachable | HandshakeRejected | ConnectionLost, Scope.Scope> =>
+): Effect.Effect<Connection, SocketPathTooLong | DaemonUnreachable | HandshakeRejected | ConnectionLost, Scope.Scope> =>
   Effect.gen(function* () {
+    yield* checkSocketPath(socketPath);
     const socket = yield* Effect.acquireRelease(
       Effect.callback<NodeNet.Socket, DaemonUnreachable>((resume) => {
         const socket = NodeNet.createConnection(socketPath);

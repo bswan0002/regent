@@ -69,6 +69,11 @@ export const make = (engine: Engine, options: WorkerOptions) => {
             Effect.catchTag("CommandRejected", (rejection) =>
               Effect.logInfo("An effect's report was rejected", { effectId: row.effect_id, reason: rejection.reason }),
             ),
+            // The report's id is taken: an earlier run already reported this effect, and the Daemon
+            // died before settling it. The outcome stands, so settle this run as succeeded.
+            Effect.catchTag("CommandIdConflict", () =>
+              Effect.logInfo("A re-run effect's outcome was already reported", { effectId: row.effect_id }),
+            ),
             Effect.asVoid,
           );
 

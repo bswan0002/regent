@@ -65,7 +65,8 @@ export const makeProbe = () => {
         return {
           type: "probe.done",
           ...(claimed.threadId === undefined ? {} : { threadId: claimed.threadId }),
-          payload: { key: claimed.payload.key },
+          // The attempt makes a re-run's report differ from the first one.
+          payload: { key: claimed.payload.key, attempt: claimed.attempt },
         };
       });
 
@@ -92,7 +93,7 @@ export const makeProbe = () => {
                 result: { started: payload.key },
               }),
         ),
-        "probe.done": command(Schema.Struct({ key: Schema.String }), ({ payload }) =>
+        "probe.done": command(Schema.Struct({ key: Schema.String, attempt: Schema.Number }), ({ payload }) =>
           Effect.succeed({ events: [{ type: "probe.done", payload }] }),
         ),
         "probe.cancel": command(Schema.Struct({}), () =>

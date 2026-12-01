@@ -108,6 +108,15 @@ describe("regent daemon", () => {
     expect(NodeFS.existsSync(NodePath.join(env.REGENT_STATE_DIR, "daemon.sock"))).toBe(false);
   });
 
+  it("explains a state directory too long for the socket, without a stack trace", async () => {
+    const env = { REGENT_STATE_DIR: NodePath.join(newStateDir(), "a-state-directory-name-long-enough-".repeat(3)) };
+    const run = await runCli(["daemon", "status"], env);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain(NodePath.join(env.REGENT_STATE_DIR, "daemon.sock"));
+    expect(run.stderr).toContain("REGENT_STATE_DIR");
+    expect(run.stderr).not.toMatch(/\n\s+at /);
+  });
+
   it("starts exactly one Daemon when two CLIs race with none running", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
 

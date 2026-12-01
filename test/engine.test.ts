@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -196,6 +198,37 @@ describe("engine cancellation within one command", () => {
 });
 
 describe("engine recovery", () => {
+  it.effect("settles a re-run effect whose outcome was already reported before the Daemon died", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      const before = makeProbe();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const daemon = yield* bootDaemon({ stateDir, modules: [before.module] });
+          const client = yield* connect(daemon.socketPath);
+          yield* client.dispatch({ commandId: "c-1", type: "probe.start", threadId: "t-1", payload: { key: "a" } });
+          yield* waitForHistory(client, "t-1", (types) => types.includes("probe.done"));
+        }),
+      );
+      // The Daemon died after the effect's report committed but before the effect was settled.
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "regent.sqlite"));
+      db.prepare("UPDATE effect_outbox SET status = 'running' WHERE effect_id = ?").run("probe:c-1");
+      db.close();
+
+      const after = makeProbe();
+      const daemon = yield* bootDaemon({ stateDir, modules: [after.module] });
+      const client = yield* connect(daemon.socketPath);
+      yield* waitFor(() => after.calls.length === 1);
+      yield* TestClock.adjust("10 minutes");
+      yield* settle;
+      yield* TestClock.adjust("10 minutes");
+      yield* settle;
+
+      expect(after.calls).toHaveLength(1);
+      expect(yield* historyTypes(client, "t-1")).toEqual(["probe.started", "probe.done"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("after a restart, re-runs a replay-safe effect that was running when the Daemon stopped", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;

@@ -16,7 +16,7 @@ import { coreModule } from "../engine/coreModule.ts";
 import * as Engine from "../engine/Engine.ts";
 import { DaemonModules } from "../engine/Module.ts";
 import * as Worker from "../engine/Worker.ts";
-import { type StatePaths, statePaths } from "../paths.ts";
+import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION, type StatusResult } from "../protocol.ts";
 import * as Database from "./Database.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
@@ -34,6 +34,7 @@ export interface RunningDaemon {
 }
 
 export type DaemonStartError =
+  | SocketPathTooLong
   | OwnershipLock.DaemonAlreadyRunning
   | OwnershipLock.OwnershipLockError
   | Database.DatabaseTooNew
@@ -46,6 +47,7 @@ export const start = (
 ): Effect.Effect<RunningDaemon, DaemonStartError, Scope.Scope | DaemonModules> =>
   Effect.gen(function* () {
     const paths = statePaths(config.stateDir);
+    yield* checkSocketPath(paths.socket);
     NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     yield* OwnershipLock.acquire(paths.lock);
     const sql = yield* Database.open(paths.database);

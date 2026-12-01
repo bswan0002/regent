@@ -62,6 +62,17 @@ describe("Daemon", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("refuses to start when the socket path is too long for a Unix socket, naming the path and limit", () =>
+    Effect.gen(function* () {
+      const stateDir = NodePath.join(yield* tempStateDir, "a-state-directory-name-long-enough-".repeat(3));
+      const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
+      expect(error._tag).toBe("SocketPathTooLong");
+      expect(error.message).toContain(NodePath.join(stateDir, "daemon.sock"));
+      expect(error.message).toMatch(/\b10[37] bytes\b/);
+      expect(error.message).toContain("REGENT_STATE_DIR");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses to start on a database schema newer than its own", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;

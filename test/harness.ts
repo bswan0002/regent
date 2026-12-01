@@ -11,6 +11,7 @@ import type * as Scope from "effect/Scope";
 import * as Connection from "../src/client/Connection.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
+import type { SocketPathTooLong } from "../src/paths.ts";
 import type { Call } from "../src/protocol.ts";
 
 /** Short, because macOS limits Unix socket paths to 104 bytes. */
@@ -50,7 +51,7 @@ export interface TestClient {
 export const connect = (
   socketPath: string,
   options: Partial<Connection.ConnectOptions> = {},
-): Effect.Effect<TestClient, Connection.DaemonUnreachable | Connection.HandshakeRejected | Connection.ConnectionLost, Scope.Scope> =>
+): Effect.Effect<TestClient, SocketPathTooLong | Connection.DaemonUnreachable | Connection.HandshakeRejected | Connection.ConnectionLost, Scope.Scope> =>
   Connection.connect(socketPath, { client: "cli", ...options }).pipe(
     Effect.map((connection) => ({
       call: connection.call,

@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { ALREADY_RUNNING_EXIT_CODE } from "../daemon/OwnershipLock.ts";
 import { scrubbedEnv } from "../env.ts";
-import type { StatePaths } from "../paths.ts";
+import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import * as Connection from "./Connection.ts";
 
 const DAEMON_ENTRY = NodePath.resolve(import.meta.dirname, "../daemon/main.ts");
@@ -79,7 +79,7 @@ export const connectOrStart = (
   options: Connection.ConnectOptions,
 ): Effect.Effect<
   Connection.Connection,
-  DaemonStartFailed | Connection.HandshakeRejected | Connection.ConnectionLost,
+  DaemonStartFailed | SocketPathTooLong | Connection.HandshakeRejected | Connection.ConnectionLost,
   Scope.Scope
 > =>
   Connection.connect(paths.socket, options).pipe(
