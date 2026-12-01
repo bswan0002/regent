@@ -36,8 +36,8 @@ export const coreModule: ModuleFactory = Effect.gen(function* () {
               summary: `regent could not run a ${payload.effectType} effect after ${payload.attempts} attempts: ${payload.error}`,
               hint:
                 threadId === undefined
-                  ? "Check the Daemon log, then retry what you asked for."
-                  : "Check `regent show` for the Thread and the Daemon log. Archiving the Thread clears this.",
+                  ? "Check the Daemon log, then retry what you asked for. This clears when the Daemon restarts."
+                  : "Check `regent show` for the Thread and the Daemon log. This clears when the Thread's next Headless process starts, or when it is archived.",
             });
             return combine(recorded, raised);
           }),

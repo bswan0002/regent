@@ -20,6 +20,7 @@
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the checkout root once, at module load.
 import * as NodePath from "node:path";
+import { Harness } from "./threads/vocabulary.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
 
@@ -43,7 +44,7 @@ export const AdapterIdentity = Schema.Struct({
   threadId: Schema.String,
   token: Schema.String,
   session: Schema.String,
-  harness: Schema.String,
+  harness: Harness,
 });
 export type AdapterIdentity = typeof AdapterIdentity.Type;
 
@@ -239,7 +240,7 @@ export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BU
 /** Splits a byte stream into LF-terminated lines. Splits on LF only, as t3code's pi RPC framing does. */
 export const buildMismatchMessage = (daemon: string, adapter: string): string =>
   `The Daemon runs regent build ${daemon} and this Adapter runs build ${adapter}, so the Adapter stays inert. ` +
-  "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and make sure Claude loads regent's plugin from that checkout.";
+  "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout.";
 
 export const makeLineSplitter = (onLine: (line: string) => void) => {
   let buffered = "";

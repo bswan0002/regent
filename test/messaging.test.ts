@@ -209,7 +209,7 @@ describe("Messages to ben", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("resolve their items when Ben answers the Thread", () =>
+  it.effect("stay open while unread, even after Ben messages the Thread", () =>
     Effect.gen(function* () {
       const { notifier, regent, wake, linkOf } = yield* setupMessaging;
       const a = yield* regent.create("a");
@@ -220,10 +220,13 @@ describe("Messages to ben", () => {
       yield* notifier.next;
       expect(yield* regent.attention()).toHaveLength(2);
 
+      // Attention and the Inbox agree: both clear only when Ben reads the Messages.
       yield* regent.send(a.id, "Answers: yes and no.");
+      expect(yield* regent.attention()).toHaveLength(2);
+      const inbox = yield* regent.inbox();
+      expect(inbox).toHaveLength(2);
+      yield* regent.readInbox(inbox.map((message) => message.id));
       expect(yield* regent.attention()).toEqual([]);
-      // Still in the Inbox until read.
-      expect(yield* regent.inbox()).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
 });

@@ -31,7 +31,10 @@ export type AttentionKind =
   | "adapter-mismatch"
   /** A delivery failed after every retry. Resolved when a later delivery reaches the Harness. */
   | "headless-failure"
-  /** An effect failed after every retry. Resolved when its Thread is archived. */
+  /**
+   * An effect failed after every retry. Resolved when the Thread's next Headless process starts,
+   * or, for an effect with no Thread, when the Daemon next starts.
+   */
   | "effect-failed"
   /**
    * A Headless Harness asked for a person (a pi extension dialog) and regent cancelled it.
@@ -97,7 +100,7 @@ export interface AttentionContribution {
 const NONE: AttentionContribution = { events: [], effects: [] };
 
 /** `project/name` for a Thread id, or null when there is none. */
-const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =>
+export const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =>
   threadId === null
     ? Effect.succeed(null)
     : sql<{ readonly project: string; readonly name: string }>`
@@ -152,7 +155,8 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
 
 export interface ResolveWhere {
   readonly causeKeys?: ReadonlyArray<string>;
-  readonly threadId?: string;
+  /** A Thread's items, or with null the items that concern no Thread. */
+  readonly threadId?: string | null;
   readonly kinds?: ReadonlyArray<AttentionKind>;
 }
 
@@ -163,12 +167,11 @@ export const resolveAttention = Effect.fn("attention.resolveAttention")(function
   resolution: string,
 ) {
   const rows = yield* sql<AttentionRow>`
-    SELECT * FROM attention_items WHERE resolved_at IS NULL
-      AND (${where.threadId ?? null} IS NULL OR thread_id = ${where.threadId ?? null})
-    ORDER BY rowid
+    SELECT * FROM attention_items WHERE resolved_at IS NULL ORDER BY rowid
   `;
   const matching = rows.filter(
     (row) =>
+      (where.threadId === undefined || row.thread_id === where.threadId) &&
       (where.causeKeys === undefined || where.causeKeys.includes(row.cause_key)) &&
       (where.kinds === undefined || where.kinds.includes(row.kind)),
   );

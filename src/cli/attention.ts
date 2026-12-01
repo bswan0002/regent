@@ -4,6 +4,9 @@
  * Each maps to one query, and `inbox` then marks what it showed as read with one command, as
  * the other CLI commands do (#1, "Daemon socket protocol"). Reading resolves those Messages'
  * Attention items.
+ *
+ * t3code has no counterpart: it has no Attention model and shows its user messages in its own
+ * UI (prior-art comment on #1, section 17).
  */
 import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";

@@ -11,7 +11,9 @@
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:241-298`, commit 73c1866): a send takes a
  * client request id that makes a retried call idempotent, and reports how the Message was
  * actually delivered. Deviations: regent addresses a Thread by name within the sender's Project
- * (or `project/name`), not by id; and `ben` is a recipient like any Thread, never offline.
+ * (or `project/name`), not by id; `ben` is a recipient like any Thread, never offline; and the
+ * link itself routes `ben` to Ben's Inbox command, where t3code has a separate `send_to_user`
+ * tool. A Thread named `ben` stays reachable as `project/ben`.
  */
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -64,7 +66,23 @@ export const SEND_INPUT_SCHEMA = {
 
 export const THREADS_INPUT_SCHEMA = { type: "object", properties: {} } as const;
 
-export interface SendInput {
+/** The send tool's arguments, or undefined when `to` or `body` is missing. */
+const parseSendInput = (args: Readonly<Record<string, unknown>>): SendInput | undefined => {
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const to = text(args["to"]);
+  const body = text(args["body"]);
+  if (to === undefined || body === undefined) return undefined;
+  const mode = text(args["mode"]);
+  const clientRequestId = text(args["client_request_id"]);
+  return {
+    to,
+    body,
+    ...(mode === undefined ? {} : { mode }),
+    ...(clientRequestId === undefined ? {} : { client_request_id: clientRequestId }),
+  };
+};
+
+interface SendInput {
   readonly to: string;
   readonly body: string;
   readonly mode?: string;
@@ -97,7 +115,8 @@ export type HandshakeState =
 export interface AgentLink {
   /** Connects now if not connected, so a version mismatch is found at start. */
   readonly handshake: Effect.Effect<HandshakeState>;
-  readonly send: (input: SendInput) => Effect.Effect<ToolReply>;
+  /** Takes the tool call's arguments as the Harness passed them, and checks them. */
+  readonly send: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly threads: Effect.Effect<ToolReply>;
   /** Closes the connection. */
   readonly close: Effect.Effect<void>;
@@ -208,7 +227,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { ok: true as const, value: project };
   });
 
-  const send = Effect.fn("AgentLink.send")(function* (input: SendInput) {
+  const send = Effect.fn("AgentLink.send")(function* (args: Readonly<Record<string, unknown>>) {
+    const input = parseSendInput(args);
+    if (input === undefined) return failed("regent_send needs `to` and `body` as strings.");
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     if (input.body.length === 0) return failed("The Message is empty.");

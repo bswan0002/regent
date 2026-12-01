@@ -56,9 +56,9 @@
  *
  * Agent senders (ticket #6): a Message carries the sending Thread's credentials when an agent
  * sent it through its Adapter (`agentIdentity.ts`), and is stored by the sender's id; without
- * them the sender is `ben`. The prompt names each sender in an envelope (`envelope.ts`). Ben
- * messaging a Thread clears the Attention items it raised for him, and a delivery that fails for
- * good raises one, which the next delivery to reach the Thread clears.
+ * them the sender is `ben`. The prompt names each sender in an envelope (`envelope.ts`). A
+ * delivery that fails for good raises an Attention item, which the next delivery to reach the
+ * Thread clears.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -934,13 +934,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             sender: senderId,
             deliveryMode,
           });
-          // Ben speaking to the Thread answers its Messages to him and the dialogs it could not
-          // ask him, so their Attention items clear.
+          // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
+          // him stay open until he reads them, so `attention` and `inbox` always agree.
           const answered =
             sender === undefined
               ? yield* resolveAttention(
                   sql,
-                  { threadId, kinds: ["message-to-ben", "dialog-cancelled"] },
+                  { threadId, kinds: ["dialog-cancelled"] },
                   "Ben sent the Thread a Message.",
                 )
               : [];
@@ -1144,6 +1144,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               payload: { sessionRef: payload.sessionRef, previous: thread.session_ref },
             });
           }
+          // A fresh process for the Thread is up, so an effect that failed for good on the last
+          // one (a stop that never finished) no longer matters.
+          events.push(
+            ...(yield* resolveAttention(
+              sql,
+              { threadId, kinds: ["effect-failed"] },
+              "A new Headless process for the Thread started.",
+            )),
+          );
           return { events };
         }),
       ),

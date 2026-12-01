@@ -11,12 +11,20 @@
  * commit 73c1866), which shows the user a message in the caller's own thread. regent has no chat
  * UI (ADR-0001), so a Message to Ben goes to an Inbox he reads from any terminal.
  */
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
-import { command, CommandRejected, effect, type ModuleFactory, query } from "../engine/Module.ts";
+import {
+  command,
+  CommandRejected,
+  DaemonEngine,
+  effect,
+  type ModuleFactory,
+  query,
+} from "../engine/Module.ts";
 import {
   ATTENTION_NOTIFY_EFFECT,
   ATTENTION_OPENED,
@@ -34,6 +42,9 @@ export const BEN_RECEIVE = "ben.receive";
 export const BEN_INBOX_READ = "ben.inbox.read";
 export const ATTENTION_LIST = "attention.list";
 export const BEN_INBOX = "ben.inbox";
+
+/** At Daemon start: the previous run's Daemon-wide effect failures are behind it. */
+const ATTENTION_DAEMON_STARTED = "attention.daemon-started";
 
 const BEN_MESSAGE_RECEIVED = "ben.message-received";
 const BEN_MESSAGES_READ = "ben.messages-read";
@@ -88,6 +99,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
   "AttentionModule.makeAttentionModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const engine = yield* DaemonEngine;
   const notify = options.notify ?? configuredNotifier(options.configDir);
 
   return {
@@ -124,6 +136,13 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           };
         }),
       ),
+      [ATTENTION_DAEMON_STARTED]: command(Schema.Struct({}), () =>
+        resolveAttention(
+          sql,
+          { threadId: null, kinds: ["effect-failed"] },
+          "The Daemon restarted.",
+        ).pipe(Effect.map((events) => ({ events }))),
+      ),
       [BEN_INBOX_READ]: command(ReadPayload, ({ payload }) =>
         Effect.gen(function* () {
           const unread = (yield* sql<{ readonly message_id: string }>`
@@ -144,6 +163,20 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
         }),
       ),
     },
+    recover: Effect.suspend(() =>
+      engine.dispatch({
+        commandId: `attention:daemon-started:${SecureRandom.uuidV4Unsafe()}`,
+        type: ATTENTION_DAEMON_STARTED,
+        payload: {},
+      }),
+    ).pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not clear the previous run's Attention items", {
+          cause: String(cause),
+        }),
+      ),
+    ),
     projectors: {
       [ATTENTION_OPENED]: (event) => {
         const p = event.payload as {

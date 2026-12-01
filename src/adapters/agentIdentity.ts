@@ -39,6 +39,14 @@ export interface AgentThread {
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
+/** Whether `token` is the one the Thread's Lease holder was launched with. */
+export const holdsLeaseToken = (sql: SqlClient.SqlClient, threadId: string, token: string) =>
+  sql<{ readonly token_hash: string | null }>`
+    SELECT token_hash FROM leases WHERE thread_id = ${threadId}
+  `.pipe(
+    Effect.map((rows) => rows[0]?.token_hash != null && rows[0].token_hash === hashToken(token)),
+  );
+
 /** The Thread the credentials prove, or a rejection saying why they do not. */
 export const authenticateAgent = Effect.fn("agentIdentity.authenticateAgent")(function* (
   sql: SqlClient.SqlClient,
@@ -56,10 +64,7 @@ export const authenticateAgent = Effect.fn("agentIdentity.authenticateAgent")(fu
   if (thread === undefined || thread.archived_at !== null) {
     return yield* reject(`Thread ${credentials.threadId} is unknown or archived.`);
   }
-  const lease = (yield* sql<{ readonly token_hash: string | null }>`
-    SELECT token_hash FROM leases WHERE thread_id = ${credentials.threadId}
-  `)[0];
-  if (lease?.token_hash == null || lease.token_hash !== hashToken(credentials.token)) {
+  if (!(yield* holdsLeaseToken(sql, credentials.threadId, credentials.token))) {
     return yield* reject(
       "This session's regent token does not belong to the process that holds the Thread's Lease, so it cannot act for the Thread.",
     );

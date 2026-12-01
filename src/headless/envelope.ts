@@ -6,8 +6,8 @@
  * commit 73c1866): an agent's Message gets a note before its text saying an agent sent it, not
  * the user, and text that starts with a slash command or a `$skill` mention is left as sent, so
  * the Harness still parses it. Deviations:
- * - The note names the sender by Thread name and Project, and says how to answer
- *   (`regent_send`), where t3code names the thread id.
+ * - The note names the sender by Thread name and Project, any Delivery mode other than `queue`
+ *   (#1, "Adapters"), and how to answer (`regent_send`), where t3code names the thread id.
  * - Several Messages delivered together (story 76; t3code has no batching) are numbered, and each
  *   names its sender, `ben` included.
  * - One Message from Ben has no note, as t3code leaves text a person typed: it reads as if he
@@ -20,6 +20,8 @@ export interface EnvelopeMessage {
   /** `ben`, or the sending Thread's id. */
   readonly sender: string;
   readonly body: string;
+  /** The Delivery mode the sender asked for. Named in the envelope unless it is `queue`. */
+  readonly requested_mode?: string;
 }
 
 export interface SenderLabel {
@@ -38,9 +40,15 @@ const describeSender = (
 ) => {
   if (message.sender === "ben") return undefined;
   const sender = senders.get(message.sender);
-  if (sender === undefined) return { who: `Thread ${message.sender}`, reply: message.sender };
+  const mode =
+    message.requested_mode === undefined || message.requested_mode === "queue"
+      ? ""
+      : ` (Delivery mode ${message.requested_mode})`;
+  if (sender === undefined) {
+    return { who: `Thread ${message.sender}${mode}`, reply: message.sender };
+  }
   return {
-    who: `Thread "${sender.name}" in Project "${sender.project}"`,
+    who: `Thread "${sender.name}" in Project "${sender.project}"${mode}`,
     reply: address(sender, recipientProject),
   };
 };

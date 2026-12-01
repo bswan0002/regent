@@ -106,7 +106,6 @@ export const makeChannelServer = (
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
-    const text = (value: unknown) => (typeof value === "string" ? value : undefined);
     let reply: AgentLink.ToolReply;
     if (link === undefined) {
       reply = {
@@ -114,21 +113,7 @@ export const makeChannelServer = (
         isError: true,
       };
     } else if (request.params.name === AgentLink.SEND_TOOL) {
-      const to = text(args["to"]);
-      const body = text(args["body"]);
-      const mode = text(args["mode"]);
-      const clientRequestId = text(args["client_request_id"]);
-      reply =
-        to === undefined || body === undefined
-          ? { text: "regent_send needs `to` and `body`.", isError: true }
-          : await Effect.runPromise(
-              link.send({
-                to,
-                body,
-                ...(mode === undefined ? {} : { mode }),
-                ...(clientRequestId === undefined ? {} : { client_request_id: clientRequestId }),
-              }),
-            );
+      reply = await Effect.runPromise(link.send(args));
     } else if (request.params.name === AgentLink.THREADS_TOOL) {
       reply = await Effect.runPromise(link.threads);
     } else {

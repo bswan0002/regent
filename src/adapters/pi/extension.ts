@@ -116,24 +116,7 @@ export const makeExtension =
       parameters: AgentLink.SEND_INPUT_SCHEMA,
       execute: async (_id, params, _signal, _onUpdate, ctx) => {
         remember(ctx);
-        const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-        const to = text(params["to"]);
-        const body = text(params["body"]);
-        if (to === undefined || body === undefined) {
-          return result({ text: "regent_send needs `to` and `body`.", isError: true });
-        }
-        const mode = text(params["mode"]);
-        const clientRequestId = text(params["client_request_id"]);
-        return result(
-          await Effect.runPromise(
-            link.send({
-              to,
-              body,
-              ...(mode === undefined ? {} : { mode }),
-              ...(clientRequestId === undefined ? {} : { client_request_id: clientRequestId }),
-            }),
-          ),
-        );
+        return result(await Effect.runPromise(link.send(params)));
       },
     });
     pi.registerTool({
