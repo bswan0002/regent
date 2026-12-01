@@ -10,7 +10,11 @@
  * - Events are normalized to regent's Turn ledger vocabulary, so the Daemon's turn and Inbox
  *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
  *   classification) stay inside the Driver.
- * - `attachCommand`, `interrupt`, and steer arrive with Attach (#9, #10) and Delivery modes (#8).
+ * - `attachCommand` arrives with Attach (#9, #10).
+ * - t3code's `steerTurn` and `interruptTurn` name the turn they act on; regent's act on the
+ *   running turn, because one process runs one Thread and the Supervisor checks the turn.
+ *   A steer's later fate comes back as events (`steer-read`, `input-dropped`), as t3code's
+ *   `steer.updated {pending|completed|cancelled}` does (`O2/Orchestrator.ts:3653-3790`).
  * - A Driver says where its Thread's Turn ledger comes from. pi's comes from the Driver's own
  *   events. Claude's comes from the Adapter plugin's hooks (ADR-0007), so the same ledger serves
  *   Headless and Attached sessions; the Claude Driver's turn events then only keep the process
@@ -58,6 +62,13 @@ export type DriverEvent =
       /** Why a turn failed, when it did. */
       readonly detail?: string;
     }
+  /** The Harness read a steer into the running turn: pi echoed it, Claude started it. */
+  | { readonly type: "steer-read"; readonly ref: string }
+  /**
+   * The Harness dropped a prompt or steer it had accepted, unread: it will never run (pi's
+   * `clear_queue` before an abort, Claude cancelling a queued command).
+   */
+  | { readonly type: "input-dropped"; readonly ref: string }
   /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
   | { readonly type: "session-changed"; readonly sessionRef: string }
   /** Live activity for Peek only. Not recorded. */
@@ -93,6 +104,25 @@ export interface HeadlessProcess {
     },
     DriverError
   >;
+  /**
+   * Delivers a prompt into the running turn, the way `steer` mode means: pi
+   * `streamingBehavior: "steer"`, Claude `priority: "next"`. `queued` means the Harness holds
+   * it for the running turn; whether it read it comes later as `steer-read` or
+   * `input-dropped`. `started` means no turn was running, so it started one.
+   */
+  readonly steer: (text: string) => Effect.Effect<
+    {
+      readonly disposition: "started" | "queued" | "handled";
+      readonly ref: string;
+    },
+    DriverError
+  >;
+  /**
+   * Stops the running turn, keeping the process. Resolves when the Harness acknowledges; the
+   * turn's end still arrives as `turn-ended` with outcome `interrupted`. Prompts and steers
+   * the Harness held unread are dropped first, and reported as `input-dropped`.
+   */
+  readonly interrupt: Effect.Effect<void, DriverError>;
   /** Ends when the process exits. */
   readonly events: Stream.Stream<DriverEvent>;
   /** Resolves when the process has exited. */

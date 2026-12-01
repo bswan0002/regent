@@ -113,10 +113,20 @@ const sendMessage = (daemon: DaemonClient, thread: ThreadView, body: string, mod
     )
     .pipe(Effect.map((result) => result as SendResult));
 
-const describeSend = (thread: ThreadView, sent: SendResult) =>
-  sent.outcome === "woke"
-    ? `Message ${sent.messageId} woke ${qualified(thread)}: its Headless process gets it now.`
-    : `Message ${sent.messageId} queued in ${qualified(thread)}'s Inbox: it is delivered when the current turn ends, with any other waiting Messages.`;
+const describeSend = (thread: ThreadView, sent: SendResult) => {
+  const name = qualified(thread);
+  const later = `\`regent show ${name}\` or \`regent peek ${name}\` shows what happens to it.`;
+  switch (sent.outcome) {
+    case "woke":
+      return `Message ${sent.messageId} woke ${name}: its Headless process gets it now.`;
+    case "queued":
+      return `Message ${sent.messageId} queued in ${name}'s Inbox${sent.fallback === undefined ? "" : ` instead (${sent.fallback})`}: it is delivered when the current turn ends, with any other waiting Messages.`;
+    case "steer-requested":
+      return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the Harness reads it; otherwise it goes back to the Inbox. ${later}`;
+    case "interrupt-requested":
+      return `Message ${sent.messageId} is interrupting ${name}'s running turn; it is delivered once the turn stops. ${later}`;
+  }
+};
 
 const newCommand = Command.make("new", {
   message: Argument.String("message").pipe(
@@ -361,7 +371,7 @@ const sendCommand = Command.make("send", {
   text: Argument.String("text").pipe(Argument.withDescription("The Message.")),
   mode: Flag.Literals("mode", DeliveryMode.literals).pipe(
     Flag.withDescription(
-      "Delivery mode for a busy Thread. queue (the default) delivers at its next turn.",
+      "Delivery mode for a busy Thread. queue (the default) delivers at its next turn; steer delivers into the running turn; interrupt stops the running turn, then delivers.",
     ),
     Flag.optional,
   ),
@@ -369,7 +379,7 @@ const sendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a Thread a Message as ben. An idle Thread Wakes; a busy one gets it at its next turn. Reports how it was delivered.",
+    "Send a Thread a Message as ben. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -402,6 +412,10 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
       return `${time} Message from ${event.sender} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
     case "delivering":
       return `${time} delivering ${ids(event.messageIds)} Message(s)`;
+    case "steering":
+      return `${time} steering ${ids(event.messageIds)} Message(s) into the running turn`;
+    case "outcome":
+      return `${time} ${ids(event.messageIds)} Message(s) now ${event.outcome}`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":

@@ -50,10 +50,14 @@ export interface LeaseRow {
   readonly acquired_at: number;
 }
 
+/** Whether a delivery's prompt goes after the running turn or into it. */
+export type DeliveryKind = "prompt" | "steer";
+
 export interface DeliveryRow {
   readonly delivery_id: string;
   readonly thread_id: string;
   readonly status: "scheduled" | "sent" | "done" | "failed" | "cancelled";
+  readonly kind: DeliveryKind;
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

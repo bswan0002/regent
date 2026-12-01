@@ -20,6 +20,11 @@
  *   (`:13122-13145`): an `aborted_*` result regent did not ask for can only come from one.
  * - After `interrupt()`, the stream's exception is a normal cut-off (`finalizeActiveTurnAfterQueryExit`,
  *   `:10832-10887`): the turn is `interrupted`, never `failed`.
+ * - A steer is a user message with `priority: "next"` and a fresh uuid (`:15312-15472`); `"now"`
+ *   would cancel the tool calls in flight. It is read once Claude starts it (`command_lifecycle`
+ *   `started`) or echoes its uuid, and dropped if Claude cancels, discards, or refuses it
+ *   (`markSteersAccepted`, `:10279-10328`).
+ * - Interrupt is `query.interrupt()` (`:15161-15247`); the Supervisor times it out.
  * - Pending background work keeps the process warm (`hasPendingBackgroundWork`,
  *   `:15576-15609`): the `background_tasks_changed` level and a pending `ScheduleWakeup`
  *   (`:6864-6930`). Activity-free (`ambient`) tasks do not count.
@@ -32,6 +37,12 @@
  *   arrive with #12 and lost sessions with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
  *   child's exit (prior-art comment on #1, section 6). t3code closes the query and moves on.
+ * - Interrupt keeps the process (#1, "Interrupt keeps the process"); t3code always closes the
+ *   query after `interrupt()` (`:15205`). A spike against Claude Code 2.x with the SDK at
+ *   0.3.332 confirmed the query takes more input after `interrupt()` and runs it as a new turn.
+ * - A steer still unread when its turn ends is late: Claude runs it as its next prompt, as
+ *   t3code notes (`:10360-10364`). It is not reported here; the Supervisor settles it at the
+ *   turn's end.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The Agent SDK spawns claude through a Node ChildProcess hook, and the transcript and PATH checks are synchronous.
 import * as NodeChildProcess from "node:child_process";
@@ -331,6 +342,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
 
     let inTurn = false;
     let stopping = false;
+    /** Steers Claude holds for the running turn and has not started. */
+    const pendingSteers = new Set<string>();
+    /** Commands Claude started: a later `cancelled` for one is the interrupt of its turn. */
+    const startedCommands = new Set<string>();
     let interruptRequested = false;
     let currentSession = sessionRef;
     const toolNames = new Map<string, string>();
@@ -355,7 +370,11 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       Effect.suspend(() => {
         if (!inTurn) return Effect.void;
         inTurn = false;
-        if (reading.outcome === "interrupted") interruptRequested = false;
+        // A steer still unread is late: Claude runs it next, as a prompt of its own.
+        pendingSteers.clear();
+        // Whatever ended it, the turn an interrupt was asked for is over: a later steer's
+        // stray `aborted_*` result must not read as an interruption.
+        interruptRequested = false;
         return emit({
           type: "turn-ended",
           outcome: reading.outcome,
@@ -365,7 +384,44 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         });
       });
 
+    const steerRead = (ref: string) =>
+      Effect.suspend(() =>
+        pendingSteers.delete(ref) ? emit({ type: "steer-read", ref }) : Effect.void,
+      );
+
+    /** Claude's account of a queued command: started, or dropped unread. */
+    const onLifecycle = Effect.fn("ClaudeDriver.onLifecycle")(function* (
+      ref: string,
+      state: string,
+    ) {
+      if (state === "started") {
+        startedCommands.add(ref);
+        return yield* steerRead(ref);
+      }
+      if (state === "completed") {
+        startedCommands.delete(ref);
+        return;
+      }
+      if (state !== "cancelled" && state !== "discarded" && state !== "refused") return;
+      if (startedCommands.delete(ref)) return;
+      pendingSteers.delete(ref);
+      yield* emit({ type: "input-dropped", ref });
+    });
+
     const handle = Effect.fn("ClaudeDriver.handle")(function* (message: SDKMessage) {
+      // Not in the SDK's types at 0.3.332, but sent by the CLI (t3code `claudePromptLifecycle`).
+      if ((message as { readonly type: string }).type === "command_lifecycle") {
+        const ref = stringField(message, "command_uuid");
+        const state = stringField(message, "state");
+        if (ref !== undefined && state !== undefined) yield* onLifecycle(ref, state);
+        return;
+      }
+      if (message.type !== "result") {
+        const echoed = field(message, "user_message_uuids");
+        if (Array.isArray(echoed)) {
+          for (const ref of echoed) if (typeof ref === "string") yield* steerRead(ref);
+        }
+      }
       switch (message.type) {
         case "system": {
           if (message.subtype === "init" && message.session_id !== currentSession) {
@@ -470,6 +526,9 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         ),
       ),
       Effect.ensuring(Queue.end(out)),
+      // With no one reading its messages the CLI is useless: end its input so it exits, and
+      // its exit puts any unread prompt back in the Inbox.
+      Effect.ensuring(Queue.end(prompts)),
       Effect.forkScoped,
     );
     // An iterator that never ends after the CLI exited must not hold the events open.
@@ -485,6 +544,38 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         Effect.timeoutOption(within),
         Effect.map((exit) => exit._tag === "Some"),
       );
+
+    /**
+     * Hands Claude a user message. `later` runs after the running turn (the `queue` mode);
+     * `next` goes into it at the next tool boundary (a steer).
+     */
+    const offer = Effect.fn("ClaudeDriver.offer")(function* (
+      text: string,
+      priority: "later" | "next",
+    ) {
+      const operation = priority === "next" ? "steer" : "deliver a prompt";
+      if (stopping || (yield* Deferred.isDone(exitDeferred))) {
+        return yield* new DriverError({ operation, detail: "claude has exited" });
+      }
+      const ref = SecureRandom.uuidV4Unsafe() as NonNullable<SDKUserMessage["uuid"]>;
+      const disposition = inTurn ? ("queued" as const) : ("started" as const);
+      // Registered before the offer: Claude can start the steer before the offer returns.
+      if (priority === "next" && inTurn) pendingSteers.add(ref);
+      const offered = yield* Queue.offer(prompts, {
+        type: "user",
+        message: { role: "user", content: text },
+        parent_tool_use_id: null,
+        priority,
+        uuid: ref,
+        session_id: currentSession,
+      });
+      if (!offered) {
+        pendingSteers.delete(ref);
+        return yield* new DriverError({ operation, detail: "claude is stopping" });
+      }
+      yield* startTurn;
+      return { disposition, ref };
+    });
 
     const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
       if (yield* Deferred.isDone(exitDeferred)) return yield* exited;
@@ -512,32 +603,15 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       get sessionRef() {
         return currentSession;
       },
-      prompt: Effect.fn("ClaudeDriver.prompt")(function* (text: string) {
-        if (stopping || (yield* Deferred.isDone(exitDeferred))) {
-          return yield* new DriverError({
-            operation: "deliver a prompt",
-            detail: "claude has exited",
-          });
-        }
-        const ref = SecureRandom.uuidV4Unsafe() as NonNullable<SDKUserMessage["uuid"]>;
-        const offered = yield* Queue.offer(prompts, {
-          type: "user",
-          message: { role: "user", content: text },
-          parent_tool_use_id: null,
-          // After the running turn, never into it: that is a steer (#8).
-          priority: "later",
-          uuid: ref,
-          session_id: currentSession,
-        });
-        if (!offered) {
-          return yield* new DriverError({
-            operation: "deliver a prompt",
-            detail: "claude is stopping",
-          });
-        }
-        const disposition = inTurn ? ("queued" as const) : ("started" as const);
-        yield* startTurn;
-        return { disposition, ref };
+      prompt: (text: string) => offer(text, "later"),
+      steer: (text: string) => offer(text, "next"),
+      interrupt: Effect.suspend(() => {
+        if (!inTurn) return Effect.void;
+        interruptRequested = true;
+        return Effect.tryPromise({
+          try: () => running.interrupt(),
+          catch: (cause) => new DriverError({ operation: "interrupt", detail: String(cause) }),
+        }).pipe(Effect.asVoid);
       }),
       events: Stream.fromQueue(out),
       exited,

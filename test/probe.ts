@@ -174,6 +174,26 @@ export const waitFor = (
     }
   });
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** Reads until the value passes `check`, as `waitFor` does for a plain condition. */
+export const eventually = <A, E>(
+  read: Effect.Effect<A, E>,
+  check: (value: A) => boolean,
+): Effect.Effect<A, E> =>
+  Effect.gen(function* () {
+    const deadline = (yield* realNow) + 5_000;
+    while (true) {
+      const value = yield* read;
+      if (check(value)) return value;
+      if ((yield* realNow) > deadline) {
+        const shown = yield* encodeJson(value).pipe(Effect.orElseSucceed(() => String(value)));
+        return yield* Effect.die(new Error(`eventually timed out; last value ${shown}`));
+      }
+      yield* realPause;
+    }
+  });
+
 /** Lets the Daemon run with no clock movement, to show that something does not happen. */
 export const settle: Effect.Effect<void> = Effect.gen(function* () {
   for (let i = 0; i < 10; i++) yield* realPause;

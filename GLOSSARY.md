@@ -128,6 +128,9 @@ _Avoid_: Queue, mailbox
 **Delivery mode**:
 How a **Message** reaches a **Thread** that is mid-turn: queued for its next turn, steered into the running one, or delivered after interrupting it. **Requests** are always queued.
 
+**Message outcome**:
+How a **Message** was actually delivered, as recorded on it. A send returns the first outcome: woke, queued, steer-requested, interrupt-requested, or held. A steer becomes steered only when the **Harness** reads it into the running turn; one it drops, or that arrives after the turn ends, is queued again. An interrupt-requested Message becomes interrupted once the turn stops for it.
+
 **Permission mode**:
 The set of actions a **Thread** may take without asking. A new Thread's is never broader than its **Creator**'s.
 _Avoid_: Policy, trust level

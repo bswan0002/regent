@@ -1,0 +1,100 @@
+/**
+ * Interrupting a Headless turn at once or at the next tool boundary, with the acknowledgement
+ * timeout that kills a Harness that never answers. Time moves only with the TestClock.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { makeInterrupter } from "../src/headless/Interrupter.ts";
+
+const setup = (options: { readonly ack: boolean }) =>
+  Effect.gen(function* () {
+    const calls = { interrupts: 0, kills: 0 };
+    const never = yield* Deferred.make<void>();
+    const interrupter = makeInterrupter({
+      interrupt: Effect.suspend(() => {
+        calls.interrupts++;
+        return options.ack ? Effect.void : Deferred.await(never);
+      }),
+      kill: Effect.sync(() => {
+        calls.kills++;
+      }),
+      ackTimeout: "15 seconds",
+      boundaryTimeout: "30 seconds",
+    });
+    return { calls, interrupter };
+  });
+
+describe("the interrupter", () => {
+  it.effect("interrupts at once and reports the acknowledgement", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      expect(yield* interrupter.interrupt()).toBe("interrupted");
+      expect(calls).toEqual({ interrupts: 1, kills: 0 });
+    }),
+  );
+
+  it.effect("kills the process when the Harness never acknowledges", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: false });
+      const running = yield* Effect.forkChild(interrupter.interrupt());
+      yield* TestClock.adjust("14 seconds");
+      expect(calls.kills).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(running)).toBe("killed");
+      expect(calls).toEqual({ interrupts: 1, kills: 1 });
+    }),
+  );
+
+  it.effect("waits for the next tool boundary", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      const running = yield* Effect.forkChild(interrupter.interrupt({ atToolBoundary: true }));
+      yield* TestClock.adjust("10 seconds");
+      expect(calls.interrupts).toBe(0);
+      yield* interrupter.toolBoundary;
+      expect(yield* Fiber.join(running)).toBe("interrupted");
+      expect(calls.interrupts).toBe(1);
+    }),
+  );
+
+  it.effect("interrupts at once when no tool boundary comes in time", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      const running = yield* Effect.forkChild(interrupter.interrupt({ atToolBoundary: true }));
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Fiber.join(running)).toBe("interrupted");
+      expect(calls.interrupts).toBe(1);
+    }),
+  );
+
+  it.effect("ignores the tool boundary its own abort causes", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: false });
+      const first = yield* Effect.forkChild(interrupter.interrupt());
+      // A boundary-armed interrupt joins the one under way instead of arming.
+      const second = yield* Effect.forkChild(interrupter.interrupt({ atToolBoundary: true }));
+      // pi ends the tool its abort cut with a tool_execution_end.
+      yield* interrupter.toolBoundary;
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* Fiber.join(first)).toBe("killed");
+      expect(yield* Fiber.join(second)).toBe("killed");
+      expect(calls).toEqual({ interrupts: 1, kills: 1 });
+    }),
+  );
+
+  it.effect("ignores tool boundaries while nothing is armed", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      yield* interrupter.toolBoundary;
+      expect(calls.interrupts).toBe(0);
+      const running = yield* Effect.forkChild(interrupter.interrupt({ atToolBoundary: true }));
+      yield* TestClock.adjust("1 second");
+      expect(calls.interrupts).toBe(0);
+      yield* interrupter.toolBoundary;
+      expect(yield* Fiber.join(running)).toBe("interrupted");
+    }),
+  );
+});

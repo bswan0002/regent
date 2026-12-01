@@ -64,7 +64,12 @@ const setup = Effect.gen(function* () {
       dispatch("thread.create", { cwd: alpha, ...payload }).pipe(
         Effect.map((view) => view as { id: string; name: string }),
       ),
-    send: (threadId: string, body: string) => dispatch("message.send", { body }, threadId),
+    send: (threadId: string, body: string, mode?: string) =>
+      dispatch(
+        "message.send",
+        { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
+        threadId,
+      ),
     show: (threadId: string) =>
       client
         .call({ type: "query", name: "thread.show", input: { ref: threadId } })
@@ -274,7 +279,10 @@ describe("a Headless Claude Thread", () => {
         // A turn Claude started with no UserPromptSubmit, such as a scheduled wakeup's.
         yield* hooks.stop("p5", "Woke up.");
 
-        const detail = yield* fixture.regent.show(thread.id);
+        const detail = yield* eventually(
+          fixture.regent.show(thread.id),
+          (detail) => detail.recentTurns.length === 5,
+        );
         expect(detail.recentTurns.map((turn: any) => turn.origin).toReversed()).toEqual([
           "regent",
           "continuation",
@@ -466,6 +474,111 @@ describe("a Headless Claude Thread", () => {
       const seen = [...(yield* Fiber.join(peek))] as Array<any>;
       expect(seen.map((event) => event.type)).toEqual(["turn-started", "activity", "turn-ended"]);
       expect(seen[1]).toMatchObject({ kind: "tool-started", tool: "Bash" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Delivery modes for a Headless Claude Thread", () => {
+  const messageOf = (detail: any, body: string) =>
+    detail.recentMessages.find((message: any) => message.body === body);
+
+  it.effect("keeps the turn open when the steer's own UserPromptSubmit reuses its prompt_id", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      expect(yield* fixture.regent.send(thread.id, "Also wave.", "steer")).toMatchObject({
+        outcome: "steer-requested",
+      });
+      yield* waitFor(() => process.steers.length === 1);
+      // Claude fires UserPromptSubmit for a steer it reads, with the open turn's prompt_id
+      // (spike for #8), and starts the command.
+      yield* hooks.prompt("p1", "Also wave.");
+      yield* process.readSteer(process.steers[0]!.ref);
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => messageOf(detail, "Also wave.")?.outcome === "steered",
+      );
+      yield* hooks.stop("p1", "Hello, waving.");
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => detail.turnState === "idle",
+      );
+      expect(detail.recentTurns).toMatchObject([{ status: "completed" }]);
+      expect(messageOf(detail, "Also wave.")).toMatchObject({ status: "delivered" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs a late steer as the next turn and records it as queued", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* fixture.regent.send(thread.id, "One more thing.", "steer");
+      yield* waitFor(() => process.steers.length === 1);
+
+      // The turn ends before Claude reads the steer.
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* hooks.stop("p1", "Hello.");
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) =>
+          messageOf(detail, "One more thing.")?.outcome === "queued" &&
+          detail.recentTurns.length === 1 &&
+          detail.recentTurns[0].status === "completed",
+      );
+
+      // Claude runs it as its next prompt; that turn delivers it.
+      yield* hooks.prompt("p2", "One more thing.");
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => messageOf(detail, "One more thing.")?.status === "delivered",
+      );
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "regent", status: "open" });
+      expect(process.prompts).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("queues a steer sent after the turn's result, behind the sender's late steer", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* fixture.regent.send(thread.id, "Late one.", "steer");
+      yield* waitFor(() => process.steers.length === 1);
+      // The turn ends before Claude reads the steer: it now waits behind the turn as a prompt.
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => messageOf(detail, "Late one.")?.outcome === "queued",
+      );
+      expect(yield* fixture.regent.send(thread.id, "Next one.", "steer")).toMatchObject({
+        outcome: "queued",
+        fallback: expect.any(String),
+      });
+      yield* settle;
+      expect(process.steers).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts the running turn and delivers the Message as the next prompt", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      expect(yield* fixture.regent.send(thread.id, "Stop.", "interrupt")).toMatchObject({
+        outcome: "interrupt-requested",
+      });
+      yield* waitFor(() => process.interrupts === 1);
+      // An interrupted Claude turn fires no Stop hook; the SDK result ends it.
+      yield* process.result({ outcome: "interrupted" });
+      yield* waitFor(() => process.prompts.length === 2);
+      expect(process.prompts[1]).toBe("Stop.");
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
+      );
+      expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
   );
 });
