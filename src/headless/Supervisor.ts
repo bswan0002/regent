@@ -18,7 +18,7 @@
  *   TUI. While one is on it, the process is never stopped for idleness or new settings;
  *   `tuiLeft` lifts that.
  * - A steer or interrupt into a Claude Thread asks the hook ledger whether a turn runs, as
- *   `routeSend` does, since a hook can open the turn before this process's events say so (#65).
+ *   the Inbox's routing does (`inbox.ts`), since a hook can open the turn before this process's events say so (#65).
  *   t3code has one ledger, its own, and parks a steer into a starting turn instead
  *   (`Orchestrator.ts:8149-8181`).
  */
@@ -243,7 +243,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   /**
    * Whether the Thread's turn is running, for a steer or interrupt: the process's view, which is
    * ahead of a ledger its Driver events feed, or else the ledger. A Thread whose ledger comes
-   * from hooks asks that ledger, as `routeSend` does: Claude's hook can open the turn before the
+   * from hooks asks that ledger, as the Inbox's routing does: Claude's hook can open the turn before the
    * event pump has handled the Driver's `turn-started` (#65).
    */
   const turnRunning = (entry: Live) =>

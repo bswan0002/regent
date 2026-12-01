@@ -10,7 +10,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Decision, NewEvent } from "../engine/Module.ts";
+import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
+import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
 
 // Attach's events that more than the Attach module emits. Their projectors are the Attach
@@ -39,7 +41,11 @@ type DetachOutcome = (typeof DetachResult.Type)["outcome"];
  * for the TUI lost their effects and go back to the Inbox too.
  */
 export const detach = Effect.fn("detach")(function* (
-  decisions: Decisions.Decisions,
+  kit: {
+    readonly decisions: Decisions.Decisions;
+    readonly inbox: Inbox;
+    readonly continuations: Continuations;
+  },
   commandId: string,
   now: number,
   row: Decisions.AttachmentRow,
@@ -53,7 +59,8 @@ export const detach = Effect.fn("detach")(function* (
     readonly benStopped?: boolean;
   } = {},
 ) {
-  const { readModel } = decisions;
+  const { inbox, continuations } = kit;
+  const { readModel } = kit.decisions;
   const threadId = row.thread_id;
   const events: Array<NewEvent> = [{ type: ATTACH_ENDED, payload: { detail } }];
   // The TUI was a second client of the Headless process (Codex, ADR-0012), which keeps the
@@ -78,34 +85,33 @@ export const detach = Effect.fn("detach")(function* (
       payload: { generation: row.attach_id, detail },
     });
   }
-  const requeued =
-    options.afterCrash === true
-      ? yield* decisions.requeueUnfinished(threadId)
-      : yield* decisions.requeueAccepted(threadId);
+  const requeued = yield* inbox.requeue({
+    threadId,
+    status: options.afterCrash === true ? "unfinished" : "sent",
+  });
   events.push(...requeued.events);
   const open = yield* readModel.openTurn(threadId);
   if (open !== undefined && options.benStopped === true) {
     // Ben's stop holds the Inbox (amendment 11 of #1), so nothing goes out.
-    const held = yield* decisions.inboxHeld(threadId);
     return {
       events: [
         ...events,
         ...(yield* cutOpenTurn(readModel, threadId, "Ben stopped it")),
-        ...(held ? [] : [{ type: Decisions.INBOX_HELD, payload: {} }]),
+        ...(yield* inbox.hold(threadId)),
       ],
       result: { outcome: "held" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
   const continued =
     open !== undefined
-      ? yield* decisions.continuation(
+      ? yield* continuations.continuation(
           commandId,
           threadId,
           open.turn_id,
           "The TUI Ben had open on this session closed while you were working, so regent resumed you Headless.",
         )
       : row.cut_turn_id !== null && row.continued === 0
-        ? yield* decisions.continuation(
+        ? yield* continuations.continuation(
             commandId,
             threadId,
             row.cut_turn_id,
@@ -124,7 +130,7 @@ export const detach = Effect.fn("detach")(function* (
   }
   // Ben left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
   // past the crash-loop cap, a stop.
-  const serving = yield* decisions.servingContinuation(commandId, threadId, now);
+  const serving = yield* continuations.servingContinuation(commandId, threadId, now);
   if (serving !== undefined) {
     return {
       events: [...events, ...serving.events],
@@ -132,10 +138,8 @@ export const detach = Effect.fn("detach")(function* (
       result: { outcome: (serving.continued ? "continued" : "held") satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
-  const held = yield* decisions.inboxHeld(threadId);
-  const next = yield* decisions.deliverWaiting(commandId, threadId, requeued.requeued, {
-    assume: "headless",
-  });
+  const held = (yield* inbox.holdOf(threadId)) !== undefined;
+  const next = yield* inbox.deliver(commandId, threadId, { requeued, attach: "headless" });
   return {
     events: [...events, ...next.events],
     effects: next.effects,

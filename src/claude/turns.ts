@@ -105,8 +105,8 @@ const typedBy = (transcript: typeof HookPayload.Type.transcript): TypedBy | unde
         ]),
       );
 
-export const claudeTurns: TurnTranslator = ({ sql, decisions, ledger, harnesses }) => {
-  const { readModel, deliveringOf, promptFor, threadById } = decisions;
+export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, harnesses }) => {
+  const { readModel, threadById } = decisions;
 
   const leaseToken = (threadId: string) =>
     sql<{
@@ -123,9 +123,9 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, ledger, harnesses 
     prompt: string,
   ) {
     for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
-      const messages = yield* deliveringOf(delivery.delivery_id);
+      const messages = (yield* inbox.unfinished(delivery.delivery_id))?.messages ?? [];
       if (messages.length === 0) continue;
-      if (prompt.includes((yield* promptFor(threadId, messages)).trim())) {
+      if (prompt.includes((yield* inbox.promptFor(threadId, messages)).trim())) {
         return delivery.delivery_id;
       }
     }

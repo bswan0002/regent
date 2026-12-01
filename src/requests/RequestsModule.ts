@@ -71,6 +71,7 @@ import {
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
+import * as Inbox from "../headless/inbox.ts";
 import { contextReminder } from "./reminder.ts";
 import {
   endRequest,
@@ -166,56 +167,27 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
-  const decisions = Decisions.make(sql, options.configDir);
+  const decisions = Decisions.make(sql);
+  const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const { readModel } = decisions;
 
   /**
-   * Delivers the Request endings waiting in the Thread's Inbox, all at once: a prompt for an
-   * idle Thread, a steer into a running turn regent can reach, or nothing, for the turn's end
-   * to deliver.
+   * Delivers the Request endings waiting in the Thread's Inbox, all at once, as a steer of them
+   * would go (`Inbox.offer`): a prompt for an idle Thread, a steer into a running turn regent
+   * can reach, or nothing, for the turn's end to deliver.
    */
   const deliverEndings = Effect.fn("RequestsModule.deliverEndings")(function* (
     commandId: string,
     threadId: string,
   ) {
-    const thread = yield* decisions.threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return {};
-    const inbox = yield* readModel.inbox(threadId);
-    const endings = inbox.filter(
+    const endings = (yield* readModel.inbox(threadId)).filter(
       (message) => message.status === "pending" && message.request_part === "ending",
     );
-    if (endings.length === 0) return {};
-    const open = yield* readModel.openTurn(threadId);
-    const unfinished = yield* readModel.unfinishedDeliveries(threadId);
-    if (open === undefined && unfinished.length === 0) {
-      const woke = yield* decisions.deliverWaiting(commandId, threadId);
-      return { events: woke.events, effects: woke.effects };
-    }
-    // A prompt on its way has no turn to steer into yet; the endings go after it.
-    if (open === undefined || !(yield* decisions.mayDeliver(threadId))) return {};
-    const steers = options.harnesses.get(thread.harness)?.steersWhileAttached === true;
-    if (!(yield* decisions.steerReachable(threadId, steers))) return {};
-    const senders = new Set(endings.map((message) => message.sender));
-    for (const delivery of unfinished) {
-      const inFlight = yield* decisions.deliveringOf(delivery.delivery_id);
-      // A responder's earlier Message queued behind the turn would be overtaken by a steer.
-      const unreadSteer =
-        delivery.kind === "steer" &&
-        inFlight.every((message) => message.outcome === "steer-requested");
-      if (!unreadSteer && inFlight.some((message) => senders.has(message.sender))) return {};
-    }
-    const steered = inbox.filter(
-      (message) => message.status === "pending" && senders.has(message.sender),
-    );
-    const delivery = decisions.scheduleDelivery(
+    return yield* inbox.offer(
       commandId,
-      steered.map((message) => message.message_id),
-      "steer",
+      threadId,
+      new Set(endings.map((message) => message.sender)),
     );
-    return {
-      events: [...decisions.outcomeChange(steered, "steer-requested"), ...delivery.events],
-      effects: delivery.effects,
-    };
   });
 
   const stalledAt = (now: number) => stalledRequests(sql, now, stalledAfterMs(options.configDir));
@@ -468,7 +440,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const named = yield* labels([sender]);
           // An ending waits for `REQUEST_ENDINGS_DELIVER`, which takes every ending then waiting.
           const ending = part === "ending";
-          const queued = yield* decisions.queueMessage(commandId, threadId, {
+          const queued = yield* inbox.compose(commandId, threadId, {
             messageId,
             sender,
             senderName: sender === "ben" ? "ben" : (named.get(sender) ?? sender),
