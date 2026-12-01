@@ -15,7 +15,7 @@ import type { NewEvent } from "../engine/Module.ts";
 import { failServedRequests, servedRequests } from "../requests/requests.ts";
 import * as Decisions from "./decisions.ts";
 import { CONTINUATION_COUNTED, type ResumeCause, type ThreadRow } from "./decisions.ts";
-import type { Inbox, Requeued } from "./inbox.ts";
+import type { Inbox, Requeued, Staged } from "./inbox.ts";
 
 /**
  * The crash-loop cap (amendment 10 of #1; t3code `MAX_CONTINUATION_CHAIN = 3` within 5 minutes,
@@ -57,8 +57,12 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     threadId: string,
     turnId: string,
     why: string,
-    /** A planned restart's Continuation spends no Wake (prior-art comment on #1, section 18). */
-    options: { readonly free?: boolean } = {},
+    options: {
+      /** A planned restart's Continuation spends no Wake (prior-art comment on #1, section 18). */
+      readonly free?: boolean;
+      /** The Attach state this command commits (`Staged`). */
+      readonly attach?: Staged["attach"];
+    } = {},
   ) {
     const latest = (yield* readModel.recentTurns(threadId, 1))[0];
     if (latest === undefined || latest.turn_id !== turnId) return undefined;
@@ -68,7 +72,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       startedAt: DateTime.formatIso(DateTime.makeUnsafe(latest.started_at)),
       lastText: latest.final_text,
     });
-    return yield* inbox.continueWith(commandId, threadId, body, options.free === true);
+    return yield* inbox.continueWith(commandId, threadId, body, {
+      free: options.free === true,
+      ...(options.attach === undefined ? {} : { attach: options.attach }),
+    });
   });
 
   /** Automatic Continuations the Thread had within the cap's window. */
@@ -176,6 +183,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     if (turnToContinue !== undefined) {
       const continued = yield* continuation(commandId, threadId, turnToContinue, input.why, {
         free: planned,
+        ...(input.attach === undefined ? {} : { attach: input.attach }),
       });
       if (continued !== undefined) {
         return { events: [...counted, ...continued.events], effects: continued.effects };
@@ -239,7 +247,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       commandId,
       threadId,
       `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. Ben's turns in his TUI were not your Reply.]`,
-      true,
+      { free: true, attach: "headless" },
     );
     return {
       events: [

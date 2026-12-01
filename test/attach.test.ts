@@ -162,6 +162,61 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #122: the process crashes before the turn reaches the tool boundary the Attach waits for.
+  it.effect("gives the TUI the one Continuation for a turn cut by a crash during the handoff", () =>
+    Effect.gen(function* () {
+      const { fake, layout, regent, wrapperFor, loadExtension } = yield* setupAttach();
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Long task.");
+      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      const process = fake.latest;
+      yield* process.startTurn;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      const seen: Array<PeekEvent> = [];
+      yield* regent.peek(thread.id).pipe(
+        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        Effect.forkScoped,
+      );
+      yield* regent.attach(thread.id);
+      yield* waitFor(() =>
+        seen.some((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
+      );
+
+      yield* process.exit(1);
+      // The Continuation waits for the TUI: it goes out through no Headless process.
+      const crashed = yield* eventually(
+        regent.messages(thread.id),
+        (messages) => messages.length === 2,
+      );
+      expect(crashed[1]).toEqual([
+        expect.stringMatching(/Headless process exited unexpectedly/),
+        "queued",
+        "pending",
+      ]);
+      // The handoff goes on at once: no boundary is coming.
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      const tui = yield* wrapper.ready();
+      yield* wrapper.started;
+      const pi = loadExtension(wrapper.env, tui.args[1]!);
+      yield* pi.emit("session_start", { reason: "startup" });
+
+      yield* waitFor(() => pi.sent.length === 1);
+      expect(pi.sent[0]!.content).toMatch(/Headless process exited unexpectedly/);
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      yield* pi.settles();
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+      yield* settle;
+      // One Continuation for the cut turn, and nothing regent sent is left to go out later.
+      expect(pi.sent).toHaveLength(1);
+      expect((yield* regent.messages(thread.id)).map((message) => message[2])).toEqual([
+        "delivered",
+        "delivered",
+      ]);
+      expect(fake.processes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("gives up an Attach whose TUI never starts, and the Thread stays Headless", () =>
     Effect.gen(function* () {
       const { fake, layout, regent, idleThread } = yield* setupAttach();
