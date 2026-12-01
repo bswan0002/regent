@@ -36,7 +36,8 @@ import {
 import type { CommandEnvelope } from "../protocol.ts";
 import * as Outbox from "./Outbox.ts";
 
-class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
+/** @public Part of `DispatchError`, so callers can name it. */
+export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
   commandType: Schema.String,
 }) {
   override get message(): string {
@@ -44,7 +45,8 @@ class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownComman
   }
 }
 
-class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
+/** @public Part of the query error union, so callers can name it. */
+export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
   name: Schema.String,
 }) {
   override get message(): string {
@@ -52,7 +54,8 @@ class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
   }
 }
 
-class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("InvalidPayload", {
+/** @public Part of `DispatchError` and the query error union, so callers can name it. */
+export class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("InvalidPayload", {
   target: Schema.String,
   issue: Schema.String,
 }) {
@@ -61,10 +64,16 @@ class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("InvalidPayloa
   }
 }
 
-/** A command id reused for a different command, Thread, or payload. */
-class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()("CommandIdConflict", {
-  commandId: Schema.String,
-}) {
+/**
+ * A command id reused for a different command, Thread, or payload.
+ * @public Part of `DispatchError`, so callers can name it.
+ */
+export class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()(
+  "CommandIdConflict",
+  {
+    commandId: Schema.String,
+  },
+) {
   override get message(): string {
     return `Command id ${this.commandId} was already used for a different command. Use a new id for a new command, and the same id only to retry the same one.`;
   }

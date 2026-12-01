@@ -1,3 +1,6 @@
+# The Vite+ setup from t3code's pnpm-workspace.yaml (commit 73c1866), MIT, see
+# THIRD_PARTY_NOTICES.md. vite.config.ts lists what regent leaves out.
+
 catalog:
   "@effect/vitest": 4.1.6
   vite-plus: 1.8.0

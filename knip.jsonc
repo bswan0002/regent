@@ -1,4 +1,5 @@
 {
+  // Adapted from t3code's knip.jsonc (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // Exported types are part of our contracts even before they have consumers.
   "rules": { "types": "off", "nsTypes": "off" },

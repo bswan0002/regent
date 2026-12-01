@@ -3,9 +3,13 @@
  * staged pre-commit checks.
  *
  * Copied from t3code's root `vite.config.ts` (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
+ * So are `.vite-hooks/pre-commit`, `patches/@effect__vitest@4.1.6.patch` (verbatim), and the
+ * Vite+ parts of `pnpm-workspace.yaml`, `knip.jsonc`, and the package.json scripts.
  * Deviations from t3code, each with its reason:
  * - No `run` block. t3code uses it for a remote task cache and to run two knip passes side by
  *   side; regent has one package, so one knip pass and no cache.
+ * - package.json `test` is `vp test run`, t3code's per-package test script; t3code's root runs
+ *   `vp run -r test` across its workspaces, and regent has one package.
  * - package.json has `knip` and `knip:check` only. t3code splits `knip:check` into a files pass
  *   and a per-workspace exports pass, which a single package does not need. It also has
  *   `knip:production`, left out because regent's only consumers of its Module and client APIs
@@ -14,18 +18,23 @@
  * - pnpm-workspace.yaml keeps only t3code's Vite+ entries: the vite-plus and @effect/vitest
  *   pins, the vite override, the @effect/vitest patch and package extension, the vite peer
  *   rules, and `strictPeerDependencies`. The vite override is inline rather than a catalog
- *   entry, because knip reports a catalog entry that no package.json names. regent drops the
- *   `@effect/vitest>vitest` edge, as t3code does, but has no other overrides yet.
+ *   entry, because knip reports a catalog entry that no package.json names. Left out, because
+ *   they serve t3code's other dependencies: `allowBuilds`, `permissions`, `publicHoistPattern`,
+ *   the other overrides and patches, and `minimumReleaseAgeExclude` (pnpm installs today's
+ *   Vite+ pins here without it).
  * - Tests import `vite-plus/test`, as t3code's do, and lint bans a bare `vitest` import.
  * - `typecheck` stays `tsc` (TypeScript 7). t3code's packages run `effect-tsgo`; adopting it is
  *   a separate change.
  * - No `resolve.alias`. The `~` alias points into t3code's web app; regent has none.
- * - `test` keeps regent's own settings (`include`, a 30 s `testTimeout`) and takes only
- *   `environment`, `allowOnly`, and `retry` from t3code. t3code's root test config exists to
+ * - `test` keeps regent's own settings (`include`, a 30 s `testTimeout` where t3code has 60 s)
+ *   and takes only `environment`, `allowOnly`, and `retry` from t3code. Dropped: `hookTimeout`
+ *   (60 s; the default suits regent's hooks), `env`, `exclude`, `setupFiles`, `fakeTimers`, and
+ *   `projects`. t3code's root test config exists to
  *   split per-package projects, and its setup files and fake-timer list serve its web and git
  *   tests; regent's tests drive time through Effect's TestClock.
- * - `fmt.ignorePatterns` lists only paths regent has, plus the vendored skills (`.agents/`,
- *   `.claude/`, `skills-lock.json`), which upstream tools rewrite.
+ * - `fmt.ignorePatterns` and `lint.ignorePatterns` list only paths regent has, plus the vendored
+ *   skills (`.agents/`, `.claude/`, and for fmt `skills-lock.json`), which upstream tools rewrite.
+ * - No `fmt.overrides`: t3code's one override formats a devcontainer file regent does not have.
  * - `lint.plugins` drops `react`, and `lint.jsPlugins` drops `oxlint-plugin-t3code` and
  *   `@shadcn/lint`, with every rule and override that names them. Follow-up: the t3code plugin's
  *   Effect rules (`prefer-effect-fn`, `prefer-catch-tags`, `no-manual-effect-runtime-in-tests`,
