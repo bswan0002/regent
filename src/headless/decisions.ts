@@ -15,7 +15,7 @@ import { openAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
-import type { RequestPart, RequestRow } from "../requests/requests.ts";
+import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import * as ReadModel from "./readModel.ts";
 import { type DeliveryKind, TURN_ENDED_EVENT } from "./readModel.ts";
@@ -235,11 +235,19 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
         : yield* sql<RequestRow>`
             SELECT * FROM requests WHERE ${sql.in("request_id", requestIds)}
           `;
+    // A Question names the Request its asker serves, which it is about (#51).
+    const withConcerns = yield* Effect.forEach(requests, (request) =>
+      request.kind !== "question"
+        ? Effect.succeed(request)
+        : questionConcerns(sql, request).pipe(
+            Effect.map((concerns) => (concerns === undefined ? request : { ...request, concerns })),
+          ),
+    );
     return formatPrompt(
       messages,
       senders,
       recipient?.project ?? "",
-      new Map(requests.map((request) => [request.request_id, request] as const)),
+      new Map(withConcerns.map((request) => [request.request_id, request] as const)),
     );
   });
 

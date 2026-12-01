@@ -1,6 +1,6 @@
 /**
  * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`,
- * `budget`, `roles`, `delegate`, and `requests`.
+ * `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -51,7 +51,14 @@ import { type AttachResult, THREAD_ATTACH } from "../attach/AttachModule.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
-import { REQUEST_LIST, type RequestListResult } from "../requests/RequestsModule.ts";
+import {
+  type AnswerResult,
+  QUESTION_ANSWER,
+  REQUEST_GET,
+  REQUEST_LIST,
+  type RequestListResult,
+  type RequestView,
+} from "../requests/RequestsModule.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
 
@@ -948,6 +955,45 @@ const requestsCommand = Command.make("requests", {
   ),
 );
 
+const answerCommand = Command.make("answer", {
+  question: Argument.String("question").pipe(
+    Argument.withDescription(
+      "The Question's id, as `regent requests` or `regent attention` shows it.",
+    ),
+  ),
+  answer: Argument.String("answer").pipe(
+    Argument.withDescription("The answer, sent to the Child."),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.",
+  ),
+  Command.withHandler((flags) =>
+    // From an agent's shell, it answers as that agent, which must be the Parent asked.
+    Effect.flatMap(sender, (identity) =>
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const from = identity.kind === "agent" ? { from: identity.from } : {};
+          const question = (yield* daemon.query(REQUEST_GET, {
+            requestId: flags.question,
+            ...from,
+          })) as RequestView;
+          const result = (yield* daemon.dispatch(
+            QUESTION_ANSWER,
+            { questionId: question.id, answer: flags.answer, ...from },
+            question.requesterId ?? undefined,
+          )) as AnswerResult;
+          if (flags.json) return yield* printJson(result);
+          yield* Console.log(
+            `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
 export const threadCommands = [
   newCommand,
   listCommand,
@@ -962,4 +1008,5 @@ export const threadCommands = [
   rolesCommand,
   delegateCommand,
   requestsCommand,
+  answerCommand,
 ] as const;

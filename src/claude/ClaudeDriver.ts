@@ -93,6 +93,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import {
   type ApprovalAnswer,
+  ASK_REDIRECT,
   type AttachSpec,
   type BirthSpec,
   DriverError,
@@ -608,6 +609,15 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       toolInput: Record<string, unknown>,
       callback: Parameters<CanUseTool>[2],
     ) {
+      // A Child asks its Parent instead, with regent_ask (#51); a parentless Thread's question
+      // stays an Attention item (amendment 9 of #1).
+      if (toolName === "AskUserQuestion" && spec.hasParent === true) {
+        return {
+          behavior: "deny",
+          message: ASK_REDIRECT,
+          toolUseID: callback.toolUseID,
+        } satisfies PermissionResult;
+      }
       const dialog = dialogFor(toolName, toolInput);
       if (dialog !== undefined) {
         yield* emit(dialog.event);
