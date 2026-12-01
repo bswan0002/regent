@@ -11,7 +11,11 @@
  * an Attached Thread, or one being Attached (#9). It fails the open Requests the Thread was to
  * answer (#48) and cancels the Questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
  * sparing the effects that deliver those endings.
- * Cascading to Children adds a call here; the result already lists every Thread archived.
+ * It cascades to the Thread's live Children, depth first, in the same transaction (#50): each goes
+ * through the one-Thread path, `archiveOne`, and the result lists every Thread archived, each
+ * Child before its Parent. t3code archives one thread per command and stops a parent's delegates
+ * with `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`); regent archives the subtree
+ * in one transaction, so a restart never leaves a live Child under an archived Parent.
  *
  * `thread.delegate` (#48) is t3code's `delegate_task` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts`,
  * `OrchestratorMcpService.ts`) as one engine command: resolve the Role, check the Permission cap
@@ -64,6 +68,8 @@ import {
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
+import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { liveDescendants } from "./tree.ts";
 import {
   Born,
   didYouMean,
@@ -826,6 +832,66 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
   });
 
+  /**
+   * Archives one Thread, for `thread.archive` to commit with the rest of its cascade (#50): its
+   * Headless part, the Requests it leaves open, and the Attention items it caused. `root` is the
+   * Thread Ben archived; `handled` collects the Requests this cascade already ended, which a
+   * later Thread's reads cannot see yet. Each event and effect names its Thread.
+   */
+  const archiveOne = Effect.fn("ThreadsModule.archiveOne")(function* (
+    commandId: string,
+    now: number,
+    thread: ThreadRow,
+    root: ThreadRow,
+    handled: Set<string>,
+  ) {
+    const id = thread.thread_id;
+    const key = id === root.thread_id ? commandId : `${commandId}:${id}`;
+    const headless = yield* archiveContribution(sql, readModel, id, key);
+    // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
+    // A requester archived in this same cascade takes nothing.
+    const ended = yield* Requests.endRequestsOnArchive(
+      sql,
+      commandId,
+      now,
+      id,
+      id === root.thread_id
+        ? `${thread.project}/${thread.name} was archived before it replied.`
+        : `${thread.project}/${thread.name} was archived with ${root.project}/${root.name}, above it, before it replied.`,
+      handled,
+    );
+    for (const requestId of ended.handled) handled.add(requestId);
+    // Its causes went with it. Messages it sent Ben stay until he reads them.
+    const resolved = yield* resolveAttention(
+      sql,
+      {
+        threadId: id,
+        kinds: [
+          "adapter-mismatch",
+          "headless-failure",
+          "effect-failed",
+          "dialog-cancelled",
+          "session-held",
+          "lost-session",
+          "approval-expired",
+        ],
+      },
+      "The Thread was archived.",
+    );
+    const stamp = <A extends { readonly threadId?: string }>(item: A): A =>
+      item.threadId === undefined ? { ...item, threadId: id } : item;
+    return {
+      events: [
+        { type: THREAD_ARCHIVED, payload: {} },
+        ...headless.events,
+        ...resolved,
+        ...ended.events,
+      ].map(stamp),
+      effects: [...headless.effects, ...ended.effects].map(stamp),
+      failedMessages: headless.failedMessages,
+    };
+  });
+
   return {
     name: "threads",
     commands: {
@@ -1031,67 +1097,75 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_ARCHIVE]: command(ArchivePayload, ({ commandId, threadId }, { now }) =>
-        Effect.gen(function* () {
-          const { settings } = yield* loadValidConfig;
-          if (threadId === undefined) return yield* reject("Archive needs a Thread.");
-          const row = yield* threadById(threadId);
-          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (row.archived_at !== null) {
-            return yield* reject(
-              `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
-            );
-          }
-          if ((yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`).length > 0) {
-            return yield* reject(
-              `Thread ${row.project}/${row.name} is Attached. Close its TUI, then archive it.`,
-            );
-          }
-          const headless = yield* archiveContribution(sql, readModel, threadId, commandId);
-          // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
-          const failed = yield* Requests.endRequestsOnArchive(
-            sql,
-            commandId,
-            now,
-            threadId,
-            `${row.project}/${row.name} was archived before it replied.`,
-          );
-          // Its causes went with it. Messages it sent Ben stay until he reads them.
-          const resolved = yield* resolveAttention(
-            sql,
-            {
-              threadId,
-              kinds: [
-                "adapter-mismatch",
-                "headless-failure",
-                "effect-failed",
-                "dialog-cancelled",
-                "session-held",
-                "lost-session",
-                "approval-expired",
-              ],
-            },
-            "The Thread was archived.",
-          );
-          return {
-            events: [
-              { type: THREAD_ARCHIVED, payload: {} },
-              ...headless.events,
-              ...resolved,
-              ...failed.events,
-            ],
-            effects: [...headless.effects, ...failed.effects],
-            // Its Replies and failures still reach their requesters.
-            cancelUnsettledEffects: {
-              reason: "Thread archived.",
-              spareEffectTypes: [Requests.REQUEST_SEND_EFFECT],
-            },
-            result: {
-              archived: [toView({ ...row, archived_at: now }, settings)],
-              failedMessages: headless.failedMessages,
-            } satisfies ArchiveResult,
-          };
-        }),
+      // Archive cascades (#44, story 61; #50): each live Child is archived, and so stopped,
+      // before its Parent, all in this one transaction, under every archived Thread's lock.
+      [THREAD_ARCHIVE]: command(
+        ArchivePayload,
+        ({ commandId, threadId }, { now }) =>
+          Effect.gen(function* () {
+            const { settings } = yield* loadValidConfig;
+            if (threadId === undefined) return yield* reject("Archive needs a Thread.");
+            const row = yield* threadById(threadId);
+            if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            if (row.archived_at !== null) {
+              return yield* reject(
+                `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
+              );
+            }
+            const below = yield* liveDescendants(sql, threadId);
+            const order: Array<ThreadRow> = [];
+            for (const child of below) {
+              const childRow = yield* threadById(child.thread_id);
+              if (childRow !== undefined) order.push(childRow);
+            }
+            order.push(row);
+            const ids = order.map((thread) => thread.thread_id);
+            const attached = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM attachments WHERE ${sql.in("thread_id", ids)}
+            `;
+            if (attached.length > 0) {
+              const names = order
+                .filter((thread) => attached.some((a) => a.thread_id === thread.thread_id))
+                .map((thread) => `${thread.project}/${thread.name}`);
+              return yield* reject(
+                attached.some((a) => a.thread_id === threadId)
+                  ? `Thread ${row.project}/${row.name} is Attached. Close its TUI, then archive it.`
+                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} Attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.`,
+              );
+            }
+            const events: Array<NewEvent> = [];
+            const effects: Array<NewEffect> = [];
+            const failedMessages: Array<FailedMessage> = [];
+            const handled = new Set<string>();
+            for (const thread of order) {
+              const one = yield* archiveOne(commandId, now, thread, row, handled);
+              events.push(...one.events);
+              effects.push(...one.effects);
+              failedMessages.push(...one.failedMessages);
+            }
+            return {
+              events,
+              effects,
+              // Its Replies and failures still reach their requesters.
+              cancelUnsettledEffects: {
+                reason: "Thread archived.",
+                threadIds: ids,
+                spareEffectTypes: [Requests.REQUEST_SEND_EFFECT],
+              },
+              result: {
+                archived: order.map((thread) => toView({ ...thread, archived_at: now }, settings)),
+                failedMessages,
+              } satisfies ArchiveResult,
+            };
+          }),
+        {
+          lockThreads: ({ threadId }) =>
+            threadId === undefined
+              ? Effect.succeed([])
+              : liveDescendants(sql, threadId).pipe(
+                  Effect.map((rows) => [threadId, ...rows.map((thread) => thread.thread_id)]),
+                ),
+        },
       ),
     },
     projectors: {

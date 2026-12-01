@@ -16,6 +16,7 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import {
+  failServedRequests,
   questionConcerns,
   type RequestPart,
   type RequestRow,
@@ -58,8 +59,11 @@ export const RESUME_TAKEN = "resume.taken";
 const CONTINUATION_CAP = 3;
 const CONTINUATION_WINDOW_MS = 5 * 60_000;
 
-/** Why a Thread's Inbox is held until Ben next speaks to it. */
-export type InboxHoldReason = "ben-stopped" | "crash-loop";
+/**
+ * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
+ * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50).
+ */
+export type InboxHoldReason = "ben-stopped" | "crash-loop" | "stopped";
 
 /** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
 export type ResumeCause = "daemon-crash" | "process-exit" | "daemon-stop";
@@ -101,6 +105,8 @@ export interface ThreadRow {
   readonly session_held: string | null;
   readonly session_released: string | null;
   readonly session_seed: string | null;
+  /** What the next delivered prompt opens with: who stopped the Thread, and why (#50). */
+  readonly pending_note: string | null;
   /** When regent's Lease on the current session was last released. */
   readonly session_left_at: number | null;
   /** The Role the Thread was created from; null before Roles (#47). */
@@ -161,7 +167,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     sql<ThreadRow>`
         SELECT thread_id, project, name, harness, session_ref, born, archived_at, session_ending,
           session_ending_generation, session_held, session_released, session_seed, session_left_at,
-          role, role_instructions, layout
+          role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 
@@ -596,14 +602,23 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
       summary: `${label} ${what}, so regent stopped continuing it. Its cut-off turn and waiting Messages stay where they are.`,
       hint: `Check \`regent show ${label}\` and the Daemon log for why it keeps failing, then send it a Message (\`regent send ${label} "..."\`), which clears this and lets it run again.`,
     });
+    // A dead responder ends the Requests it serves: their requesters hear why (#44, story 35).
+    const failed = yield* failServedRequests(
+      sql,
+      commandId,
+      now,
+      threadId,
+      `${label} ${what}, so regent stopped continuing it before it replied.`,
+    );
     return {
       events: [
         ...(held
           ? []
           : [{ type: INBOX_HELD, payload: { reason: "crash-loop" satisfies InboxHoldReason } }]),
         ...raised.events,
+        ...failed.events,
       ],
-      effects: [...raised.effects],
+      effects: [...raised.effects, ...failed.effects],
     } satisfies Planned;
   });
 

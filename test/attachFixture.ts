@@ -267,6 +267,9 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         client.call({ type: "query", name, input }).pipe(Effect.map((reply) => reply as any)),
       peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
       archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
+      /** Ben's `regent stop` (#50). */
+      stop: (threadId: string, payload: Record<string, unknown> = {}) =>
+        dispatch("thread.stop", payload, threadId),
       show,
       /** Open Attention items. */
       attention: client

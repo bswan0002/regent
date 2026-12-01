@@ -83,6 +83,8 @@ describe("the Claude channel server", () => {
         ["regent_request", { "anthropic/alwaysLoad": true }],
         ["regent_ask", { "anthropic/alwaysLoad": true }],
         ["regent_answer", { "anthropic/alwaysLoad": true }],
+        ["regent_cancel", { "anthropic/alwaysLoad": true }],
+        ["regent_stop", { "anthropic/alwaysLoad": true }],
       ]);
 
       const listed = yield* Effect.promise(() =>
@@ -210,6 +212,8 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
         "regent_request",
         "regent_ask",
         "regent_answer",
+        "regent_cancel",
+        "regent_stop",
       ]);
       const listed = yield* Effect.promise(() =>
         client.callTool({ name: "regent_threads", arguments: {} }),

@@ -281,20 +281,18 @@ describe("Questions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Question to an archived Parent waits for Ben", () =>
+  // Archive cascades (#50): the asking Child goes with its Parent, so its Question is cancelled.
+  it.effect("archiving the Parent archives the asking Child and cancels its Question", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
       yield* waitFor(() => f.leadProcess.prompts.length === 2);
       yield* piTurn(f.leadProcess, "Later.");
-      yield* fixture.regent.archive(f.lead.id);
-      const [item] = yield* eventually(unanswered(fixture), (items) => items.length === 1);
-      expect(item.summary).toContain("because its Parent was archived");
-      expect((yield* fixture.regent.request(asked.id)).state).toBe("open");
-      yield* fixture.regent.answer(asked.id, "8080.");
-      yield* waitFor(() => f.workerProcess.prompts.length === 2);
-      expect(f.workerProcess.prompts[1]).toContain("8080.");
+      const result = (yield* fixture.regent.archive(f.lead.id)) as any;
+      expect(result.archived.map((thread: any) => thread.name)).toEqual(["worker", "lead"]);
+      expect((yield* fixture.regent.request(asked.id)).state).toBe("cancelled");
+      expect(yield* unanswered(fixture)).toEqual([]);
     }).pipe(Effect.scoped),
   );
 

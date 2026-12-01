@@ -544,6 +544,31 @@ const requests = Effect.gen(function* () {
   yield* sql`ALTER TABLE turns ADD COLUMN background_pending INTEGER NOT NULL DEFAULT 0`;
 });
 
+/**
+ * Cancel and stop (#50): a stop holds the Thread's Inbox for a new reason, `stopped`, and leaves
+ * a note for whatever next Wakes it. SQLite cannot change a CHECK, so `inbox_holds` is rebuilt.
+ */
+const cancelStop = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE inbox_holds_next (
+      thread_id TEXT PRIMARY KEY,
+      held_at INTEGER NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'ben-stopped'
+        CHECK (reason IN ('ben-stopped', 'crash-loop', 'stopped'))
+    )
+  `;
+  yield* sql`
+    INSERT INTO inbox_holds_next (thread_id, held_at, reason)
+    SELECT thread_id, held_at, reason FROM inbox_holds
+  `;
+  yield* sql`DROP TABLE inbox_holds`;
+  yield* sql`ALTER TABLE inbox_holds_next RENAME TO inbox_holds`;
+  // What the Thread is told with its next delivered prompt: who stopped it, and which of its
+  // Requests were cancelled. Cleared by the turn that delivery starts.
+  yield* sql`ALTER TABLE threads ADD COLUMN pending_note TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -559,4 +584,5 @@ export const migrations = {
   "12_crash_recovery": crashRecovery,
   "13_roles": roles,
   "14_requests": requests,
+  "15_cancel_stop": cancelStop,
 };
