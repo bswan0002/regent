@@ -27,7 +27,8 @@
  *   agent senders needs a Message from regent itself, which no ticket has built yet; an agent
  *   sees the failure in `regent_threads` no longer listing the Thread.
  * - Turn origin is `regent` for a turn started by a delivery and `harness` for one pi started
- *   by itself. `ben` arrives with Attach, where Ben types (#9, #10).
+ *   by itself. `ben` arrives with Attach, where Ben types (#9, #10). In an Attached Claude TUI
+ *   it is confirmed from the transcript when the turn ends (`benTurnEnded`).
  *
  * Headless Claude Threads (ticket #5) record turns from the Adapter plugin's hooks, not from the
  * Driver (ADR-0007): `UserPromptSubmit` opens a turn keyed by `prompt_id`, `Stop` closes it with

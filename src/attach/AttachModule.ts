@@ -1,6 +1,6 @@
 /**
- * Attach and Detach (ticket #9): handing a Thread from its Headless process to the Harness's
- * native TUI in Rex, and back when the TUI exits.
+ * Attach and Detach (tickets #9 for pi, #10 for Claude): handing a Thread from its Headless
+ * process to the Harness's native TUI in Rex, and back when the TUI exits.
  *
  * Attach (#1, "Attach / Detach and the attached-run wrapper"):
  * 1. `thread.attach` refuses an archived Thread, focuses the block of one already Attached, and
@@ -19,7 +19,13 @@
  * Detach, on the wrapper's exit report (or an Attach that never got its TUI running), decides by
  * the Turn ledger: a turn still open died mid-turn, so it is cut and resumed Headless with a
  * Continuation; otherwise the Thread is idle, and its waiting Messages are delivered Headless,
- * unless Ben stopped its last turn (amendment 11 of #1).
+ * unless Ben stopped its last turn (amendment 11 of #1). pi reports Ben's stop itself. Claude
+ * fires no hook for it, so its `SessionEnd` hook reads the transcript: a turn ending in Claude's
+ * user-interrupt marker is closed there as Ben's stop, and one without it stays open for Detach
+ * (`HeadlessModule` `decideHook`).
+ *
+ * A Claude Thread with no session yet (`regent new --attach`) is born in the TUI: Attach picks
+ * its session id, and the TUI creates the session with `--session-id`.
  *
  * t3code has no TUI handoff (ADR-0003), so this module follows #1 and the shapes of t3code's
  * engine: each step is a command whose decider calls the Headless module's helpers and commits
