@@ -13,7 +13,7 @@ import type * as Stream from "effect/Stream";
 import * as Connection from "../src/client/Connection.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
-import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
+import { DaemonModules, type EngineHandle, type ModuleFactory } from "../src/engine/Module.ts";
 import type { SocketPathTooLong } from "../src/paths.ts";
 import type { Call, Versions } from "../src/protocol.ts";
 
@@ -87,3 +87,16 @@ export const connect = (
       subscribe: connection.subscribe,
     })),
   );
+
+/**
+ * Wraps the engine a module reports to, so `run` happens as soon as a command of `type` the
+ * module dispatched commits, before the module's next step. Provide it to a module factory with
+ * `Effect.updateService(DaemonEngine, ...)`.
+ */
+export const afterCommit =
+  (type: string, run: Effect.Effect<void>) =>
+  (engine: EngineHandle): EngineHandle => ({
+    ...engine,
+    dispatch: (command) =>
+      engine.dispatch(command).pipe(Effect.tap(() => (command.type === type ? run : Effect.void))),
+  });

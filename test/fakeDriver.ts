@@ -41,6 +41,12 @@ export interface FakeProcess {
   readonly dropInput: (ref: string) => Effect.Effect<void>;
   stopRequested: boolean;
   exited: boolean;
+  /**
+   * Waits until the Supervisor has handled every event this process emitted so far, reports
+   * included: what they record is committed. Waiting on a read model after an event can pass
+   * on the state from before it.
+   */
+  readonly handled: Effect.Effect<void>;
   readonly startTurn: Effect.Effect<void>;
   readonly endTurn: (outcome?: TurnOutcome, finalText?: string) => Effect.Effect<void>;
   /** A turn end that names the prompts it consumed, as Claude's SDK `result` does. */
@@ -96,6 +102,12 @@ export interface FakeDriverOptions {
   readonly noLiveSettings?: boolean;
 }
 
+/** An event, and what resolves once the Supervisor has handled it. */
+interface Emitted {
+  readonly event: DriverEvent;
+  readonly handled: Deferred.Deferred<void>;
+}
+
 export const FAKE_CLAUDE = "/fake/bin/claude";
 
 export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
@@ -134,7 +146,14 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             ...(modifiedAt === undefined ? {} : { modifiedAt }),
           });
         }
-        const events = yield* Queue.unbounded<DriverEvent, Cause.Done>();
+        const events = yield* Queue.unbounded<Emitted, Cause.Done>();
+        let lastHandled: Deferred.Deferred<void> | undefined;
+        const emit = (event: DriverEvent) =>
+          Effect.gen(function* () {
+            const handled = yield* Deferred.make<void>();
+            lastHandled = handled;
+            yield* Queue.offer(events, { event, handled });
+          });
         const exitDeferred = yield* Deferred.make<ProcessExit>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
@@ -161,38 +180,38 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           interrupts: 0,
           ackInterrupt: Effect.suspend(() => Deferred.succeed(interruptAck, undefined)),
           releaseSteer: Effect.suspend(() => Deferred.succeed(steerRelease, undefined)),
-          readSteer: (ref) => Queue.offer(events, { type: "steer-read", ref }).pipe(Effect.asVoid),
-          dropInput: (ref) =>
-            Queue.offer(events, { type: "input-dropped", ref }).pipe(Effect.asVoid),
+          readSteer: (ref) => emit({ type: "steer-read", ref }),
+          dropInput: (ref) => emit({ type: "input-dropped", ref }),
           promptRefs: [],
           pendingWork: false,
           stopRequested: false,
           exited: false,
-          startTurn: Queue.offer(events, { type: "turn-started" }).pipe(Effect.asVoid),
+          handled: Effect.suspend(() =>
+            lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
+          ),
+          startTurn: emit({ type: "turn-started" }),
           endTurn: (outcome = "completed", finalText) =>
-            Queue.offer(events, { type: "turn-ended", outcome, finalText }).pipe(Effect.asVoid),
+            emit({ type: "turn-ended", outcome, finalText }),
           result: ({ outcome, finalText, promptRefs }) =>
-            Queue.offer(events, {
+            emit({
               type: "turn-ended",
               outcome,
               finalText,
               promptRefs: promptRefs ?? [],
-            }).pipe(Effect.asVoid),
-          activity: (activity) =>
-            Queue.offer(events, { type: "activity", activity }).pipe(Effect.asVoid),
-          changeSession: (ref) =>
-            Queue.offer(events, { type: "session-changed", sessionRef: ref }).pipe(Effect.asVoid),
+            }),
+          activity: (activity) => emit({ type: "activity", activity }),
+          changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
           dialog: (method, title, detail) =>
-            Queue.offer(events, {
+            emit({
               type: "dialog-cancelled",
               method,
               title,
               ...(detail === undefined ? {} : { detail }),
-            }).pipe(Effect.asVoid),
+            }),
           requestApproval: (request) =>
             Effect.suspend(() => {
               held.add(request.requestId);
-              return Queue.offer(events, {
+              return emit({
                 type: "approval-requested",
                 request: { tool: "Write", input: {}, suggestions: [], ...request },
               });
@@ -200,7 +219,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           withdrawApproval: (requestId) =>
             Effect.suspend(() => {
               held.delete(requestId);
-              return Queue.offer(events, { type: "approval-withdrawn", requestId });
+              return emit({ type: "approval-withdrawn", requestId });
             }).pipe(Effect.asVoid),
           forgetApproval: (requestId) => {
             held.delete(requestId);
@@ -261,7 +280,17 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                     fake.settings.push(settings);
                   }),
               }),
-          events: Stream.fromQueue(events),
+          // The Supervisor handles events one at a time, so its pull past an event means it
+          // finished handling that event.
+          events: Stream.fromQueue(events).pipe(
+            Stream.flatMap(({ event, handled }) =>
+              Stream.make(event).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(handled, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            ),
+          ),
           exited: Deferred.await(exitDeferred),
           stop: Effect.gen(function* () {
             fake.stopRequested = true;

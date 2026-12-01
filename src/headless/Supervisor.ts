@@ -381,13 +381,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           entry.pendingDeliveryId = undefined;
           entry.pendingAccepted = false;
         }
-        yield* report(`${turnId}:ended`, TURN_ENDED, threadId, {
+        // Armed before the end is reported, as on the hooks path: a Thread that reads idle
+        // always has its idle timer running.
+        if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
+        return yield* report(`${turnId}:ended`, TURN_ENDED, threadId, {
           turnId,
           outcome: event.outcome,
           ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
         });
-        if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
-        return;
       }
       case "session-changed":
         return yield* report(
@@ -549,6 +550,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     };
     live.set(threadId, entry);
 
+    // One event at a time, each handled (its reports committed) before the next is pulled.
+    // Tests rely on this: the fake Driver's `handled` resolves when the pump pulls past an event.
     const pump = yield* spawned.events.pipe(
       Stream.runForEach((event) => onEvent(entry, event)),
       Effect.forkIn(fibers),

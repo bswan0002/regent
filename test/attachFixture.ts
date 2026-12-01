@@ -246,7 +246,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       const process = fake.latest;
       yield* process.startTurn;
       yield* process.endTurn("completed", "Did it.");
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+      yield* process.handled;
       return { thread, process };
     });
 

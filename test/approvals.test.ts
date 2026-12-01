@@ -456,6 +456,7 @@ describe("an Approval that can no longer be answered", () => {
       yield* fixture.regent.answer(approvalId, { decision: "allow" });
       yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Wrote it." });
       yield* waitFor(() => process.answers.length === 1);
+      // The turn was open before the Stop hook, so idle comes from its end.
       yield* eventually(fixture.regent.show(thread.id), (detail) => detail.turnState === "idle");
       expect(yield* fixture.regent.attention()).toEqual([]);
       expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
@@ -638,7 +639,7 @@ describe("regent set", () => {
       const first = yield* fixture.wake(thread.id);
       yield* first.startTurn;
       yield* first.endTurn("completed", "Done.");
-      yield* eventually(fixture.regent.show(thread.id), (detail) => detail.turnState === "idle");
+      yield* first.handled;
       const set = yield* fixture.regent.set(thread.id, {
         model: "model-b",
         permissionMode: "plan",

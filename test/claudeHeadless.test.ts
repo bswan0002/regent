@@ -14,12 +14,13 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
+import { DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { PROTOCOL_VERSION } from "../src/protocol.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { afterCommit, bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
 
 const MODEL = "claude-opus-5-5";
@@ -32,57 +33,61 @@ const realPause = TestClock.withLive(Effect.sleep("5 millis"));
 let counter = 0;
 const nextId = () => `claude-cmd-${++counter}`;
 
-const setup = Effect.gen(function* () {
-  const root = yield* tempStateDir;
-  const configDir = NodePath.join(root, "config");
-  const alpha = NodePath.join(root, "alpha");
-  NodeFS.mkdirSync(alpha, { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-  NodeFS.writeFileSync(
-    NodePath.join(configDir, "projects", "alpha.toml"),
-    `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n`,
-  );
-  const fake = makeFakeDriver({ turnLedger: "hooks" });
-  const daemon = yield* bootDaemon({
-    stateDir: yield* tempStateDir,
-    modules: [
-      makeThreadsModule({ configDir }),
-      makeHeadlessModule({
-        configDir,
-        drivers: { claude: fake.driver },
-        hiddenTui: unusedHiddenTui,
-      }),
-    ],
-  });
-  const client = yield* connect(daemon.socketPath);
-  const dispatch = (type: string, payload: unknown, threadId?: string) =>
-    client
-      .dispatch({
-        commandId: nextId(),
-        type,
-        ...(threadId === undefined ? {} : { threadId }),
-        payload,
-      })
-      .pipe(Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)));
-  const regent = {
-    create: (payload: Record<string, unknown> = { born: "headless" }) =>
-      dispatch("thread.create", { cwd: alpha, ...payload }).pipe(
-        Effect.map((view) => view as { id: string; name: string }),
-      ),
-    send: (threadId: string, body: string, mode?: string) =>
-      dispatch(
-        "message.send",
-        { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
-        threadId,
-      ),
-    show: (threadId: string) =>
+const setupWith = (wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine) =>
+  Effect.gen(function* () {
+    const root = yield* tempStateDir;
+    const configDir = NodePath.join(root, "config");
+    const alpha = NodePath.join(root, "alpha");
+    NodeFS.mkdirSync(alpha, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(configDir, "projects", "alpha.toml"),
+      `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n`,
+    );
+    const fake = makeFakeDriver({ turnLedger: "hooks" });
+    const daemon = yield* bootDaemon({
+      stateDir: yield* tempStateDir,
+      modules: [
+        makeThreadsModule({ configDir }),
+        makeHeadlessModule({
+          configDir,
+          drivers: { claude: fake.driver },
+          hiddenTui: unusedHiddenTui,
+        }).pipe(Effect.updateService(DaemonEngine, wrapEngine)),
+      ],
+    });
+    const client = yield* connect(daemon.socketPath);
+    const dispatch = (type: string, payload: unknown, threadId?: string) =>
       client
-        .call({ type: "query", name: "thread.show", input: { ref: threadId } })
-        .pipe(Effect.map((detail) => detail as any)),
-    peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
-  };
-  return { alpha, fake, regent, socketPath: daemon.socketPath };
-});
+        .dispatch({
+          commandId: nextId(),
+          type,
+          ...(threadId === undefined ? {} : { threadId }),
+          payload,
+        })
+        .pipe(
+          Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
+        );
+    const regent = {
+      create: (payload: Record<string, unknown> = { born: "headless" }) =>
+        dispatch("thread.create", { cwd: alpha, ...payload }).pipe(
+          Effect.map((view) => view as { id: string; name: string }),
+        ),
+      send: (threadId: string, body: string, mode?: string) =>
+        dispatch(
+          "message.send",
+          { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
+          threadId,
+        ),
+      show: (threadId: string) =>
+        client
+          .call({ type: "query", name: "thread.show", input: { ref: threadId } })
+          .pipe(Effect.map((detail) => detail as any)),
+      peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
+    };
+    return { alpha, fake, regent, socketPath: daemon.socketPath };
+  });
+const setup = setupWith();
 
 /** Runs the plugin's hook script as Claude Code would, with `env` as the session's env. */
 const runHook = (
@@ -195,10 +200,9 @@ describe("a Headless Claude Thread", () => {
         finalText: "Hello, Ben.",
         promptRefs: process.promptRefs,
       });
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (d) => d.turnState === "idle",
-      );
+      yield* process.handled;
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.turnState).toBe("idle");
       expect(detail.recentTurns).toMatchObject([
         { origin: "regent", status: "completed", finalText: "Hello, Ben." },
       ]);
@@ -319,10 +323,9 @@ describe("a Headless Claude Thread", () => {
         finalText: "Done.",
         promptRefs: [process.promptRefs[2]!],
       });
-      const detail = yield* eventually(
-        show(),
-        (d) => d.recentTurns.length === 3 && d.turnState === "idle",
-      );
+      yield* process.handled;
+      const detail = yield* show();
+      expect(detail.turnState).toBe("idle");
       expect(
         detail.recentTurns.map((turn: any) => [turn.origin, turn.status, turn.finalText]),
       ).toEqual([
@@ -391,11 +394,7 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.stop("p1", "Started.");
       process.pendingWork = true;
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
-      yield* eventually(
-        fixture.regent.show(thread.id),
-        (d) => d.recentTurns[0]?.status === "completed",
-      );
-      yield* settle;
+      yield* process.handled;
 
       for (let hour = 0; hour < 3; hour++) {
         yield* TestClock.adjust("1 hour");
@@ -413,16 +412,26 @@ describe("a Headless Claude Thread", () => {
   it.effect("stops after the idle timeout once background work is done", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
-      const { thread, process, hooks } = yield* woken(fixture);
+      const { process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
       yield* hooks.stop("p1", "Hello.");
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
-      yield* eventually(
-        fixture.regent.show(thread.id),
-        (d) => d.recentTurns[0]?.status === "completed",
-      );
-      yield* settle;
+      yield* process.handled;
       yield* TestClock.adjust("120 seconds");
+      yield* waitFor(() => process.stopRequested);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("arms the idle timer before it reports the turn's result", () =>
+    Effect.gen(function* () {
+      // The whole idle timeout passes the moment the result commits: only a timer armed
+      // before the report sees it.
+      const fixture = yield* setupWith(afterCommit("turn.result", TestClock.adjust("120 seconds")));
+      const { process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* hooks.stop("p1", "Hello.");
+      yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
+      yield* process.handled;
       yield* waitFor(() => process.stopRequested);
     }).pipe(Effect.scoped),
   );
@@ -568,6 +577,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
         (detail) => messageOf(detail, "Also wave.")?.outcome === "steered",
       );
       yield* hooks.stop("p1", "Hello, waving.");
+      // The turn was open before the Stop hook, so idle comes from its end.
       const detail = yield* eventually(
         fixture.regent.show(thread.id),
         (detail) => detail.turnState === "idle",

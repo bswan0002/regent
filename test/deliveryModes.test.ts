@@ -121,7 +121,7 @@ describe("steer", () => {
 
       // Read, so the turn's end has nothing left to deliver.
       yield* process.endTurn();
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+      yield* process.handled;
       yield* settle;
       expect(fake.prompts).toHaveLength(1);
       expect(process.steers).toHaveLength(1);
@@ -172,7 +172,7 @@ describe("steer", () => {
         ),
       );
       yield* process.endTurn();
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+      yield* process.handled;
       expect(yield* regent.messages(thread.id)).toContainEqual([
         "Fast echo.",
         "steered",

@@ -12,12 +12,17 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { CommandRejected, type ModuleFactory } from "../src/engine/Module.ts";
+import {
+  CommandRejected,
+  DaemonEngine,
+  type EngineHandle,
+  type ModuleFactory,
+} from "../src/engine/Module.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { afterCommit, bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
@@ -49,6 +54,8 @@ const boot = (
   stateDir: string,
   options: FakeDriverOptions = {},
   extraModules: ReadonlyArray<ModuleFactory> = [],
+  /** Wraps the engine the Headless module reports to, to act at a report's commit. */
+  wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine,
 ) =>
   Effect.gen(function* () {
     const fake = makeFakeDriver(options);
@@ -60,7 +67,7 @@ const boot = (
           configDir: fixture.configDir,
           drivers: { pi: fake.driver },
           hiddenTui: unusedHiddenTui,
-        }),
+        }).pipe(Effect.updateService(DaemonEngine, wrapEngine)),
         ...extraModules,
       ],
     });
@@ -97,10 +104,17 @@ const boot = (
     return { fake, regent };
   });
 
-const setup = (options: FakeDriverOptions = {}, extraModules: ReadonlyArray<ModuleFactory> = []) =>
+const setup = (
+  options: FakeDriverOptions = {},
+  extraModules: ReadonlyArray<ModuleFactory> = [],
+  wrapEngine?: (engine: EngineHandle) => EngineHandle,
+) =>
   Effect.gen(function* () {
     const fixture = yield* makeFixture;
-    return { fixture, ...(yield* boot(fixture, yield* tempStateDir, options, extraModules)) };
+    return {
+      fixture,
+      ...(yield* boot(fixture, yield* tempStateDir, options, extraModules, wrapEngine)),
+    };
   });
 
 const realNow = TestClock.withLive(Clock.currentTimeMillis);
@@ -177,6 +191,7 @@ describe("a Headless pi Thread", () => {
       yield* regent.send(thread.id, "First task.");
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
+      yield* fake.latest.handled;
 
       const second = yield* regent.send(thread.id, "Second.");
       const third = yield* regent.send(thread.id, "Third.");
@@ -221,7 +236,7 @@ describe("a Headless pi Thread", () => {
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn();
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+      yield* fake.latest.handled;
 
       yield* TestClock.adjust("100 seconds");
       expect(yield* regent.send(thread.id, "Two.")).toMatchObject({ outcome: "woke" });
@@ -243,7 +258,8 @@ describe("a Headless pi Thread", () => {
         const first = fake.latest;
         yield* first.startTurn;
         yield* first.endTurn();
-        yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+        yield* first.handled;
+        expect((yield* regent.show(thread.id)).turnState).toBe("idle");
 
         yield* TestClock.adjust("119 seconds");
         yield* settle;
@@ -267,6 +283,25 @@ describe("a Headless pi Thread", () => {
         // Stops are held in this test, so let the process go for the Daemon's shutdown.
         yield* fake.latest.exit(0);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("arms the idle timer before it reports the turn end", () =>
+    Effect.gen(function* () {
+      // The whole idle timeout passes the moment the turn end commits: only a timer armed
+      // before the report sees it.
+      const { fake, regent } = yield* setup(
+        {},
+        [],
+        afterCommit("turn.ended", TestClock.adjust("120 seconds")),
+      );
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Work.");
+      yield* waitFor(() => fake.prompts.length === 1);
+      yield* fake.latest.startTurn;
+      yield* fake.latest.endTurn();
+      yield* fake.latest.handled;
+      yield* waitFor(() => fake.latest.stopRequested);
+    }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -425,6 +460,7 @@ describe("archiving a Headless Thread", () => {
       yield* regent.send(thread.id, "Working on it.");
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
+      yield* fake.latest.handled;
       yield* regent.send(thread.id, "Waiting one.");
       yield* regent.send(thread.id, "Waiting two.");
 
@@ -454,6 +490,7 @@ describe("archiving a Headless Thread", () => {
       yield* regent.send(thread.id, "Working on it.");
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
+      yield* fake.latest.handled;
       yield* regent.send(thread.id, "Waiting.");
 
       expect(yield* regent.archive(thread.id)).toMatchObject({
