@@ -1,0 +1,161 @@
+# regent
+
+regent orchestrates coding agents across harnesses as durable **Threads** that keep working while Ben is away and hand off to the native TUI when he returns.
+
+## Threads
+
+**Thread**:
+One agent's durable record, owned by the **Daemon** and independent of any running process. It belongs to one **Harness** and one **Harness session**.
+_Avoid_: Agent (for the record), session, conversation
+
+**Thread name**:
+The human-facing handle of a **Thread**, unique within its **Project** and renameable. Agents and Ben address Threads by name.
+_Avoid_: Alias, handle, title
+
+**Role**:
+A named preset that a **Thread** starts from: its **Harness** and launch settings, **Permission mode**, **Layout**, default **Workspace** isolation, and standing instructions.
+_Avoid_: Profile, agent type, persona
+
+**Harness**:
+The agent program a **Thread** runs in: Claude Code or pi.
+_Avoid_: Provider, backend, runtime
+
+**Harness session**:
+The harness's own conversation, identified by a Claude session id or a pi session file, that a **Thread** continues across **Modes**.
+_Avoid_: Transcript (that is its stored form)
+
+**Daemon**:
+The long-running regent process that owns every **Thread** and drives **Headless** ones.
+
+## Modes
+
+**Mode**:
+Whether a **Thread** is currently **Headless** or **Attached**. A Thread is in exactly one Mode at a time.
+_Avoid_: State, status
+
+**Headless**:
+The **Mode** in which the **Daemon** drives the **Harness** with no TUI.
+_Avoid_: Background, detached
+
+**Attached**:
+The **Mode** in which the harness's native TUI runs in a Rex tab with an **Adapter** loaded.
+_Avoid_: Interactive, foreground
+
+**Attach**:
+Moving a **Thread** from **Headless** to **Attached**.
+_Avoid_: Open, take over
+
+**Peek**:
+A read-only live view of a **Headless** **Thread** that can send it **Messages**. It takes no **Lease** and does not change the **Mode**.
+_Avoid_: Watch, preview
+
+**Detach**:
+Moving a **Thread** from **Attached** back to **Headless**, triggered by the TUI exiting.
+_Avoid_: Close, release
+
+**Continuation**:
+The **Message** the **Daemon** sends a **Thread** whose turn was cut off (by **Attach**, **Detach**, or a crash) so it picks the turn back up, saying where it stopped and which **Request** it was serving.
+_Avoid_: Proceed, resume message, nudge
+
+**Turn ledger**:
+The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted.
+
+**Lease**:
+The exclusive claim one process holds on a **Harness session**, so that no two processes ever write to it at once.
+_Avoid_: Lock
+
+**Adapter**:
+The regent component loaded inside an **Attached** harness that delivers messages and exposes regent's tools: a channel in Claude Code, an extension in pi.
+_Avoid_: Plugin, bridge, relay
+
+**Driver**:
+The per-**Harness** part of regent that runs that harness **Headless** and launches it **Attached**.
+_Avoid_: Adapter (the Adapter lives inside the harness; the Driver lives in the Daemon), provider
+
+## Orchestration
+
+**Delegate**:
+To create a **Child** thread with only its task and send it a **Request**. Also the name of the agent tool that does so.
+_Avoid_: Spawn, fork, subagent
+
+**Parent**:
+The one **Thread** that supervises another: stopping it stops its Children, and its Children appear under it. Parents form a tree, though **Requests** may run between any Threads.
+_Avoid_: Owner, supervisor
+
+**Child**:
+A **Thread** with a **Parent**. Usually created by its Parent through **Delegate**, but a Child created for another **Project** takes a Thread there as its Parent.
+_Avoid_: Subagent, worker
+
+**Creator**:
+The **Thread** that created another. It caps the new Thread's **Permission mode** and is otherwise only a record.
+
+**Message**:
+Anything one **Thread** sends another. A plain Message expects nothing back.
+
+**Request**:
+A **Message** that expects a **Reply**. It is open until it ends as replied, failed, or cancelled; it never stays open because its responder died.
+_Avoid_: Task, job, ask
+
+**Reply**:
+The answer to one **Request**, delivered to the **Thread** that sent it.
+_Avoid_: Result, response
+
+**Wake policy**:
+How the replies to a batch of **Requests** **Wake** the sender: on each, on the first, or once when all have ended.
+_Avoid_: Join, barrier
+
+**Question**:
+A **Child**'s request for information while working on a **Request**. Its **Parent** or Ben may answer it. Unlike an **Approval**, an agent can answer it.
+
+**Wake**:
+To start a turn in an idle **Thread** because a **Message** arrived.
+_Avoid_: Ping, poll, notify
+
+**Wake budget**:
+How many unsolicited **Messages** (anything but **Replies**) may **Wake** a **Thread** before Ben next speaks to it or to a Thread above it in its **Parent** chain. Once it is spent, they wait in the **Inbox** and Ben gets an **Attention item**.
+_Avoid_: Hop limit, rate limit
+
+**Inbox**:
+The **Messages** addressed to a **Thread** that it has not yet received.
+_Avoid_: Queue, mailbox
+
+**Delivery mode**:
+How a **Message** reaches a **Thread** that is mid-turn: queued for its next turn, steered into the running one, or delivered after interrupting it. **Requests** are always queued.
+
+**Permission mode**:
+The set of actions a **Thread** may take without asking. A new Thread's is never broader than its **Creator**'s.
+_Avoid_: Policy, trust level
+
+**Approval**:
+A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals.
+_Avoid_: Permission prompt, confirmation
+
+**Attention item**:
+Something only Ben can unblock, surfaced rather than left silent: a pending **Approval**, an unanswered **Question**, a spent **Wake budget**, or a long-open **Request**.
+_Avoid_: Notification, alert
+
+## Projects and workspaces
+
+**Project**:
+A named set of one or more **Repos** that **Threads** work on together, with shared defaults.
+_Avoid_: Workspace, repo (when several are meant)
+
+**Repo**:
+One git repository in a **Project**.
+
+**Workspace**:
+The single directory a **Thread** runs in. For a multi-repo **Project**, it holds a checkout of each **Repo**.
+_Avoid_: Worktree (one way to make a Workspace), checkout, sandbox
+
+**Isolated workspace** / **Shared workspace**:
+A **Child**'s **Workspace** is either a new one from the **Project**'s **Workspace provider** (isolated) or its **Parent**'s own (shared).
+
+**Workspace provider**:
+The configured way a **Project** creates and removes **Workspaces**, such as sharing the **Project**'s directories, plain git worktrees, or a user command like wt.
+_Avoid_: Worktree strategy
+
+## Rex
+
+**Layout**:
+How Rex arranges an **Attached** thread and anything opened beside it (splits, sizes, side panes, floating panes), either declared in config or handled by a user's Rex script.
+_Avoid_: Workspace, arrangement, template

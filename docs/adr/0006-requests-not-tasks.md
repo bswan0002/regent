@@ -1,0 +1,9 @@
+# Requests and Replies, not Tasks, carry delegated work
+
+t3code's unit of delegated work is a Task: one edge created only by `delegate_task`, which says at once that the parent created the child, supervises it, and receives its result. regent splits that edge. A Request is any Message that expects a Reply, and any Thread may send one to any other; Delegate is "create a Child, send it a Request". Supervision is a separate tree of Parents, and the Creator only caps permissions. Ben's workflows need the split: a researcher asking the orchestrator a question and waiting for the answer, one wake when n researchers have all replied, and an implementor in one project starting an implementor that answers to another project's orchestrator. t3code's single edge expresses none of these. Research: `docs/research/t3code-vs-regent.md`.
+
+## Consequences
+
+- t3code's best property, that completion is structural so no agent can forget to reply, is kept for the common case: a Thread's final message is the Reply when one Request started the turn and the Thread has no outgoing Requests still open. Other Replies are explicit, nudged once, then closed as unconfirmed.
+- Every Request ends (replied, failed, cancelled), and the Daemon fails those whose responder dies, so batch wakes never hang.
+- Build in t3code's shape first: Delegate with one Request per Child before Requests between existing Threads, then cross-project Parents.
