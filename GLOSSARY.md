@@ -24,6 +24,12 @@ _Avoid_: Provider, backend, runtime
 The harness's own conversation, identified by a Claude session id or a pi session file, that a **Thread** continues across **Modes**.
 _Avoid_: Transcript (that is its stored form)
 
+**Lost session**:
+A **Harness session** with turns that the **Harness** can no longer resume: its transcript or session file is gone or holds no conversation. The **Thread** gets a new session seeded with its own record (its **Messages** and turn finals) and Ben gets an **Attention item**. If the old session might still be live, the Thread is **on hold** instead.
+
+**On hold** (a Thread):
+A **Thread** waiting for Ben because its session is **lost** but might still be live, so a new session could fork it. Its **Messages** wait in the **Inbox** with outcome held. Ben's next Message to it tells regent to replace the session.
+
 **Daemon**:
 The long-running regent process that owns every **Thread** and drives **Headless** ones.
 
@@ -144,7 +150,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to `ben`, a failed delivery, a cancelled dialog, or a **Thread** born **Headless** because its **hidden TUI** could not run.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to `ben`, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, or a Thread **on hold**.
 _Avoid_: Notification, alert
 
 ## Projects and workspaces

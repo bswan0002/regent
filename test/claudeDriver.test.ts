@@ -130,7 +130,15 @@ const result = (fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 
-const start = (options: { sessionRef?: string; configDir?: string } = {}) =>
+const start = (
+  options: {
+    sessionRef?: string;
+    configDir?: string;
+    mustResume?: boolean;
+    /** The session's transcript, written before the start. */
+    transcript?: string;
+  } = {},
+) =>
   Effect.gen(function* () {
     const dir = yield* tempStateDir;
     const cwd = NodeFS.realpathSync(dir);
@@ -140,6 +148,11 @@ const start = (options: { sessionRef?: string; configDir?: string } = {}) =>
       REGENT_THREAD: "thread-1",
       CLAUDE_CONFIG_DIR: options.configDir ?? NodePath.join(cwd, "claude-config"),
     };
+    if (options.transcript !== undefined && options.sessionRef !== undefined) {
+      const path = claudeTranscriptPath(env, cwd, options.sessionRef);
+      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+      NodeFS.writeFileSync(path, options.transcript);
+    }
     const driver = makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" });
     const process_ = yield* driver.start({
       threadId: "thread-1",
@@ -147,6 +160,7 @@ const start = (options: { sessionRef?: string; configDir?: string } = {}) =>
       model: "claude-opus-5-5",
       permissionMode: "manual",
       sessionRef: options.sessionRef,
+      mustResume: options.mustResume ?? false,
       env,
     });
     const events: Array<DriverEvent> = [];
@@ -195,7 +209,7 @@ describe("the Claude Driver", () => {
       const dir = NodeFS.realpathSync(yield* tempStateDir);
       const transcript = claudeTranscriptPath({ CLAUDE_CONFIG_DIR: configDir }, dir, sessionId);
       NodeFS.mkdirSync(NodePath.dirname(transcript), { recursive: true });
-      NodeFS.writeFileSync(transcript, "{}\n");
+      NodeFS.writeFileSync(transcript, '{"type":"summary"}\n{"type":"user","message":{}}\n');
       expect(transcript).toContain(dir.replace(/[^A-Za-z0-9]/g, "-"));
       const { query, fake } = makeFakeQuery();
       yield* makeClaudeDriver({ query, claudePath: "/bin/true" }).start({
@@ -204,6 +218,7 @@ describe("the Claude Driver", () => {
         model: "m",
         permissionMode: "auto",
         sessionRef: sessionId,
+        mustResume: true,
         env: { PATH: TEST_PATH, CLAUDE_CONFIG_DIR: configDir },
       });
       expect(fake.options).toMatchObject({ resume: sessionId });
@@ -487,4 +502,106 @@ describe("a Claude turn's origin", () => {
     expect(origin(`${CONTINUATION_TEXT} …`, true, false)).toBe("continuation");
     expect(origin('  <agent-message from="a1">done</agent-message>', false, true)).toBe("subagent");
   });
+});
+
+const SESSION = "33333333-3333-3333-3333-333333333333";
+const CONVERSATION = '{"type":"user","message":{"role":"user","content":"hi"}}\n';
+
+describe("the Claude Driver and lost sessions (#14)", () => {
+  it.effect("refuses to start a session with turns whose transcript is missing or empty", () =>
+    Effect.gen(function* () {
+      const missing = yield* Effect.flip(start({ sessionRef: SESSION, mustResume: true }));
+      expect(missing).toMatchObject({
+        _tag: "SessionLost",
+        sessionRef: SESSION,
+        detail: "its transcript is missing",
+      });
+      expect(missing._tag === "SessionLost" && missing.modifiedAt).toBeFalsy();
+
+      const empty = yield* Effect.flip(
+        start({ sessionRef: SESSION, mustResume: true, transcript: '{"type":"summary"}\n' }),
+      );
+      expect(empty).toMatchObject({
+        _tag: "SessionLost",
+        detail: "its transcript holds no conversation",
+      });
+      expect(empty._tag === "SessionLost" && typeof empty.modifiedAt).toBe("number");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts a session with no turns by id, even with no transcript", () =>
+    Effect.gen(function* () {
+      const { fake } = yield* start({ sessionRef: SESSION, mustResume: false });
+      expect(fake.options).toMatchObject({ sessionId: SESSION });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports Claude finding no conversation to resume as a failed resume", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start({
+        sessionRef: SESSION,
+        mustResume: true,
+        transcript: CONVERSATION,
+      });
+      expect(fake.options).toMatchObject({ resume: SESSION });
+      yield* process.prompt("Hello.");
+      fake.push(
+        result({
+          subtype: "error_during_execution",
+          terminal_reason: undefined,
+          errors: [`No conversation found with session ID: ${SESSION}`],
+        }),
+      );
+      // The result is read once its turn has ended.
+      yield* waitFor(() => turnEvents(events).length === 2);
+      const exit = yield* process.stop;
+      expect(exit.resumeFailed).toMatchObject({
+        sessionRef: SESSION,
+        detail: "Claude found no conversation to resume",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends a Headless resume that raises the resume_return dialog as a failed resume", () =>
+    Effect.gen(function* () {
+      const { fake, process } = yield* start({
+        sessionRef: SESSION,
+        mustResume: true,
+        transcript: CONVERSATION,
+      });
+      // Claude is not asked to raise it, so it resumes with the full history.
+      expect(fake.options?.supportedDialogKinds).toBeUndefined();
+      const answer = yield* Effect.promise(() =>
+        fake.options!.onUserDialog!(
+          { dialogKind: "resume_return", payload: { sessionAgeMinutes: 900 } },
+          { signal: new AbortController().signal, requestId: "r1" },
+        ),
+      );
+      expect(answer).toEqual({ behavior: "cancelled" });
+      const exit = yield* process.exited;
+      expect(fake.closed).toBe(true);
+      expect(exit.resumeFailed).toMatchObject({
+        sessionRef: SESSION,
+        detail: "Claude asked whether to compact the session before resuming it",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("cancels any other dialog and keeps the process", () =>
+    Effect.gen(function* () {
+      const { fake } = yield* start({
+        sessionRef: SESSION,
+        mustResume: true,
+        transcript: CONVERSATION,
+      });
+      const answer = yield* Effect.promise(() =>
+        fake.options!.onUserDialog!(
+          { dialogKind: "refusal_fallback_prompt", payload: {} },
+          { signal: new AbortController().signal, requestId: "r2" },
+        ),
+      );
+      expect(answer).toEqual({ behavior: "cancelled" });
+      expect(fake.closed).toBe(false);
+    }).pipe(Effect.scoped),
+  );
 });

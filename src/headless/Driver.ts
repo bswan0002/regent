@@ -36,6 +36,29 @@ export class DriverError extends Schema.TaggedError<DriverError>()("DriverError"
   }
 }
 
+/**
+ * The Harness cannot resume the Thread's session: its transcript or session file is gone or
+ * holds no conversation, or the Harness said so ("No conversation found"). The Thread recovers
+ * in a new session seeded from its own record, unless the old one may still be live (#14).
+ */
+export class SessionLost extends Schema.TaggedError<SessionLost>()("SessionLost", {
+  sessionRef: Schema.String,
+  detail: Schema.String,
+  /** When the session's file last changed, if it exists: a recent change may mean a writer. */
+  modifiedAt: Schema.optionalKey(Schema.Number),
+}) {
+  override get message(): string {
+    return `The Harness cannot resume session ${this.sessionRef}: ${this.detail}`;
+  }
+}
+
+/** A lost session as a command payload reports it. */
+export const lostReport = (lost: SessionLost) => ({
+  sessionRef: lost.sessionRef,
+  detail: lost.detail,
+  ...(lost.modifiedAt === undefined ? {} : { modifiedAt: lost.modifiedAt }),
+});
+
 export interface StartSpec {
   readonly threadId: string;
   readonly cwd: string;
@@ -43,6 +66,11 @@ export interface StartSpec {
   readonly permissionMode: PermissionMode;
   /** The Harness session to resume, or undefined to create one. */
   readonly sessionRef: string | undefined;
+  /**
+   * The session has turns, so it must be resumed. Its transcript or file missing or empty is
+   * then a lost session (`SessionLost`), never a cue to start it anew under the same ref.
+   */
+  readonly mustResume: boolean;
   /** Already scrubbed, with regent's variables set. */
   readonly env: Readonly<Record<string, string>>;
 }
@@ -89,6 +117,11 @@ export type DriverEvent =
 export interface ProcessExit {
   readonly code: number | undefined;
   readonly detail: string;
+  /**
+   * The process could not resume its session after all (Claude's "No conversation found", or
+   * its `resume_return` dialog in a Headless resume), so it ended.
+   */
+  readonly resumeFailed?: SessionLost;
 }
 
 export interface HeadlessProcess {
@@ -168,7 +201,9 @@ export interface HeadlessDriver {
   /** How to run a birth in a hidden TUI, for a Harness whose Threads can be born `tui`. */
   readonly birthCommand?: (spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>;
   /** The process lives until `stop`, its own exit, or the scope closing. */
-  readonly start: (spec: StartSpec) => Effect.Effect<HeadlessProcess, DriverError, Scope.Scope>;
+  readonly start: (
+    spec: StartSpec,
+  ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
 }
 
 export type HeadlessDrivers = Partial<Record<Harness, HeadlessDriver>>;

@@ -38,6 +38,8 @@ import {
   type DriverEvent,
   type HeadlessDrivers,
   type HeadlessProcess,
+  lostReport,
+  type SessionLost,
   type TurnOutcome,
 } from "./Driver.ts";
 import { type InterruptResult, type Interrupter, makeInterrupter } from "./Interrupter.ts";
@@ -408,6 +410,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       });
     }
     const generation = SecureRandom.uuidV4Unsafe();
+    // A session with turns must be resumed: one the Harness can no longer resume is lost (#14).
+    const mustResume =
+      thread.session_ref !== null &&
+      (yield* sql`
+        SELECT 1 FROM turns WHERE thread_id = ${threadId} AND session_ref = ${thread.session_ref}
+        LIMIT 1
+      `.pipe(Effect.orDie)).length > 0;
     // The launch's credential: its hooks and Adapter prove with it that they belong to this
     // Lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
@@ -419,6 +428,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         model: thread.model,
         permissionMode: thread.permission_mode,
         sessionRef: thread.session_ref ?? undefined,
+        mustResume,
         env: launchEnv({ threadId, socketPath: options.socketPath, token, headless: true }),
       })
       .pipe(
@@ -495,6 +505,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             generation,
             ...(exit.code === undefined ? {} : { code: exit.code }),
             detail: entry.stopping ? `stopped by regent (${exit.detail})` : exit.detail,
+            ...(exit.resumeFailed === undefined
+              ? {}
+              : { resumeFailed: lostReport(exit.resumeFailed) }),
           });
         }),
       ),
@@ -577,7 +590,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     prompt: string,
   ): Effect.fn.Return<
     { readonly disposition: "started" | "queued" | "handled"; readonly ref?: string },
-    DriverError
+    DriverError | SessionLost
   > {
     // The birth's turn carries the prompt; the hooks record it, and later deliveries resume
     // the session Headless.
@@ -610,7 +623,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       threadId: string,
       deliveryId: string,
       prompt: string,
-    ): Effect.Effect<HandOff, DriverError> =>
+    ): Effect.Effect<HandOff, DriverError | SessionLost> =>
       lock.withLock(
         threadId,
         deliverLocked(threadId, deliveryId, prompt).pipe(
@@ -625,7 +638,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       threadId: string,
       deliveryId: string,
       prompt: string,
-    ): Effect.Effect<HandOff, DriverError> =>
+    ): Effect.Effect<HandOff, DriverError | SessionLost> =>
       lock.withLock(
         threadId,
         Effect.gen(function* () {

@@ -305,7 +305,11 @@ const showCommand = Command.make("show", {
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
             `  created          ${thread.createdAt}`,
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
-            `  Harness session  ${thread.session.current ?? none}`,
+            `  Harness session  ${thread.session.current ?? none}${
+              thread.session.held === true
+                ? " (cannot be resumed, but may be live: held until you message the Thread)"
+                : ""
+            }`,
             ...thread.session.superseded.map((session) => `    superseded     ${session}`),
             `  Lease holder     ${
               thread.lease === null
@@ -466,6 +470,10 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
       return `${time} Headless process exited: ${event.detail}`;
     case "session-changed":
       return `${time} session is now ${event.sessionRef}`;
+    case "session-replaced":
+      return `${time} session ${event.previous} could not be resumed; the next start opens a new one`;
+    case "session-held":
+      return `${time} session ${event.sessionRef} could not be resumed but may be live: held`;
     case "activity":
       if (event.kind === "tool-started") return `           tool ${event.tool} ${event.summary}`;
       if (event.kind === "tool-ended")

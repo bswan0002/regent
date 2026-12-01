@@ -308,6 +308,33 @@ const wakeBudget = Effect.gen(function* () {
   `;
 });
 
+/**
+ * Session changes and lost sessions (ticket #14).
+ * - `turns.session_ref`: the Harness session a turn ran in, so a start knows whether the
+ *   Thread's session has turns and must be resumed, never started anew. Older turns are taken
+ *   to belong to the Thread's current session.
+ * - `threads.session_ending` and `session_ending_generation`: the Thread's Claude session ended
+ *   for `/clear` under that Lease generation, so the `SessionStart` that follows is its new one.
+ * - `threads.session_held`: a session that could not be resumed but may still be live, so the
+ *   Thread waits for Ben. `session_released`: the one Ben told regent to replace.
+ * - `threads.session_seed`: the summary a replacement session's first prompt opens with.
+ */
+const sessionChanges = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE turns ADD COLUMN session_ref TEXT`;
+  yield* sql`
+    UPDATE turns SET session_ref = (
+      SELECT session_ref FROM threads WHERE threads.thread_id = turns.thread_id
+    )
+  `;
+  yield* sql`CREATE INDEX turns_by_session ON turns (thread_id, session_ref)`;
+  yield* sql`ALTER TABLE threads ADD COLUMN session_ending TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN session_ending_generation TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN session_held TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN session_released TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN session_seed TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -316,4 +343,5 @@ export const migrations = {
   "5_delivery_modes": deliveryModes,
   "6_attention": attention,
   "7_wake_budget": wakeBudget,
+  "8_session_changes": sessionChanges,
 };

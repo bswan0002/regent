@@ -18,6 +18,9 @@
  *   (`:2235-2267,2788-2839`), because `agent_settled` means "won't continue on its own", not
  *   idle (amendment 6 of #1).
  * - The session file is re-read at settle (`:2221-2233`), so a session switch is followed.
+ * - A session with turns whose file is missing or empty is lost (#14): `pi --session` would
+ *   start a new, empty session there. t3code checks Claude transcripts this way
+ *   (`ClaudeAdapterV2.ts:15529-15564`) and has no pi counterpart.
  * - Interruption is read from the assistant `stopReason: "aborted"` as well as
  *   `agent_settled.aborted`, which pi sometimes omits (`:1547,3771`; amendment 6).
  * - Extension dialogs are answered `cancelled` so they never hang Headless pi (amendment 9),
@@ -30,6 +33,8 @@
  * - During compaction t3code terminates pi instead of aborting (`:3770-3800`). regent aborts;
  *   if pi does not acknowledge, the Supervisor's acknowledgement timeout kills it.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous check that a session file is there to resume.
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the Adapter extension's path once, at module load.
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -45,6 +50,7 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   type ProcessExit,
+  SessionLost,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { buildPiRpcLaunch } from "./launch.ts";
@@ -127,6 +133,23 @@ export const PI_ADAPTER_EXTENSION = NodePath.resolve(
 
 export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => ({
   start: Effect.fn("PiDriver.start")(function* (spec) {
+    if (spec.sessionRef !== undefined && spec.mustResume) {
+      const file = spec.sessionRef;
+      const stat = yield* Effect.sync(() => {
+        try {
+          return NodeFS.statSync(file);
+        } catch {
+          return undefined;
+        }
+      });
+      if (stat === undefined || stat.size === 0) {
+        return yield* new SessionLost({
+          sessionRef: file,
+          detail: stat === undefined ? "its session file is missing" : "its session file is empty",
+          ...(stat === undefined ? {} : { modifiedAt: stat.mtimeMs }),
+        });
+      }
+    }
     const connection = yield* makePiRpcConnection({
       command: options.command ?? "pi",
       args: buildPiRpcLaunch({

@@ -21,7 +21,7 @@ export const ATTENTION_RESOLVED = "attention.resolved";
 export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
 
 /**
- * The kinds raised so far. Later tickets add theirs (pending Approval, lost session).
+ * The kinds raised so far. Later tickets add theirs (pending Approval).
  */
 export type AttentionKind =
   /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
@@ -50,7 +50,18 @@ export type AttentionKind =
    * was born Headless (#11). Resolved when Ben next messages the Thread, which shows he has
    * seen it.
    */
-  | "birth-fallback";
+  | "birth-fallback"
+  /**
+   * A Thread's session could not be resumed, so regent gave it a new session seeded with a
+   * summary of its own record (#14). Resolved when Ben next messages the Thread.
+   */
+  | "lost-session"
+  /**
+   * A Thread's session could not be resumed, but it may still be live (its Lease holder may be
+   * running, or its file changed recently), so the Thread waits instead of forking it (#14).
+   * Resolved when Ben messages the Thread, which tells regent to replace the session.
+   */
+  | "session-held";
 
 export interface AttentionItemView {
   readonly id: string;

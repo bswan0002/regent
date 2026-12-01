@@ -65,6 +65,25 @@
  * `deliverWaiting`, which pays one Wake for a prompt carrying unsolicited Messages and holds
  * them when no Wake is left (#35). A `ben` Message, a turn Ben typed, and `wake.budget.reset`
  * reset it and release what it held.
+ *
+ * Session changes and lost sessions (ticket #14). A Thread follows its Harness session: pi's
+ * session switch and the Claude Driver's `init` come as `session-changed` from the Driver, and a
+ * Claude `/clear` comes as hooks. `/clear` fires `SessionEnd{reason:"clear"}` on the old session,
+ * then `SessionStart{source:"clear"}` with a new id (observed on Claude Code 2.1.333;
+ * `/compact` keeps the id). The Thread follows the new id only when its own session ended that
+ * way under the same Lease generation, so a nested `claude` that inherited the token cannot move
+ * it. A session that cannot be resumed (`SessionLost`) is replaced by a new one whose first
+ * prompt opens with a summary of the Thread's Messages and turn finals, and Ben hears of it,
+ * unless the old one may still be live: then the Thread is held, and Ben's next Message tells
+ * regent to replace it. Prior art, t3code at commit 73c1866: a new `session_id` in `init` is
+ * recorded (`ClaudeAdapterV2.ts:14590-14597`); a missing conversation moves the thread to a
+ * fresh session with a context handoff (`ProviderTurnStartService.ts:2061-2160`), except when
+ * the session may be in use, because "a fresh session would split the conversation"
+ * (`:2120-2128`). Deviations:
+ * - t3code hands off its own transcript of the thread; regent has no transcript of its own, so
+ *   the seed is built from the message log and turn finals (#1, "Session changes").
+ * - t3code has no "file changed recently" test: it learns a session is in use from the
+ *   provider's error. regent cannot ask Claude, so a write within `RECENT_SESSION_WRITE` counts.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -96,7 +115,7 @@ import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
 import type { Born, Harness } from "../threads/vocabulary.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
-import type { HeadlessDrivers } from "./Driver.ts";
+import { type HeadlessDrivers, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
 import * as ReadModel from "./readModel.ts";
@@ -112,6 +131,11 @@ import * as WakeBudget from "./wakeBudget.ts";
 export const MESSAGE_SEND = "message.send";
 /** `regent budget --reset`: Ben resets a Thread's Wake budget (ticket #7). */
 export const WAKE_BUDGET_RESET = "wake.budget.reset";
+/** A session file written this recently may have a live writer, so it is never replaced (#14). */
+const RECENT_SESSION_WRITE_MS = 5 * 60_000;
+/** The seed's record of the Thread: at most this many entries, newest kept. */
+const SEED_ENTRIES = 40;
+const SEED_ENTRY_CHARS = 2_000;
 /** Wall time, not the Daemon clock: the OS reaps the process on its own schedule. */
 const ORPHAN_EXIT_WAIT_MS = 5_000;
 export const THREAD_PEEK = "thread.peek";
@@ -125,6 +149,8 @@ const HEADLESS_DELIVER_EFFECT = "headless.deliver";
 const HEADLESS_STEER_EFFECT = "headless.steer";
 const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 const HEADLESS_STOP_EFFECT = "headless.stop";
+/** A delivery's start found the Thread's session lost (#14). */
+const SESSION_LOST = "session.lost";
 
 // Events. Each carries what its projector writes.
 const MESSAGE_QUEUED = "message.queued";
@@ -144,6 +170,14 @@ const SUBAGENT_ENDED = "subagent.ended";
 const SESSION_UNBORN = "session.unborn";
 /** Claude's trust dialog blocked a hidden-TUI birth, so the Thread is born Headless. */
 const THREAD_BORN_HEADLESS = "thread.born-headless";
+/** The Thread's Claude session ended for `/clear`: the next `SessionStart` is its new one. */
+const SESSION_ENDING = "session.ending";
+/** The Thread's session is lost but may be live, so the Thread waits for Ben. */
+const SESSION_HELD = "session.held";
+/** Ben told regent to replace the held session. */
+const SESSION_RELEASED = "session.released";
+/** The lost session is superseded; the next start opens a new one, seeded. */
+const SESSION_REPLACED = "session.replaced";
 
 export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
 export type DeliveryMode = typeof DeliveryMode.Type;
@@ -211,10 +245,24 @@ const BirthFellBackPayload = Schema.Struct({
   cause: Schema.Literals(["trust-dialog", "no-terminal"]),
   detail: Schema.optionalKey(Schema.String),
 });
+const LostReport = Schema.Struct({
+  sessionRef: Schema.String,
+  detail: Schema.String,
+  modifiedAt: Schema.optionalKey(Schema.Number),
+});
+type LostReport = typeof LostReport.Type;
 const ExitedPayload = Schema.Struct({
   generation: Schema.String,
   code: Schema.optionalKey(Schema.Number),
   detail: Schema.String,
+  /** The process could not resume its session after all. */
+  resumeFailed: Schema.optionalKey(LostReport),
+});
+const SessionLostPayload = Schema.Struct({
+  deliveryId: Schema.String,
+  lost: LostReport,
+  /** Whether a process holding the Thread's Lease may still be running. */
+  holderAlive: Schema.Boolean,
 });
 const SessionChangedPayload = Schema.Struct({
   generation: Schema.String,
@@ -270,6 +318,11 @@ interface ThreadRow {
   readonly session_ref: string | null;
   readonly born: Born;
   readonly archived_at: number | null;
+  readonly session_ending: string | null;
+  readonly session_ending_generation: string | null;
+  readonly session_held: string | null;
+  readonly session_released: string | null;
+  readonly session_seed: string | null;
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
@@ -328,6 +381,10 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
       return { type: "process-exited", at, detail: payload["detail"] };
     case SESSION_CHANGED:
       return { type: "session-changed", at, sessionRef: payload["sessionRef"] };
+    case SESSION_REPLACED:
+      return { type: "session-replaced", at, previous: payload["previous"] };
+    case SESSION_HELD:
+      return { type: "session-held", at, sessionRef: payload["sessionRef"] };
     case SUBAGENT_STARTED:
       return {
         type: "subagent-started",
@@ -410,7 +467,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, session_ref, born, archived_at
+        SELECT thread_id, project, name, harness, session_ref, born, archived_at, session_ending,
+          session_ending_generation, session_held, session_released, session_seed
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 
@@ -489,6 +547,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     readonly reset: boolean;
     /** Held Messages this same command releases. */
     readonly released: ReadonlySet<string>;
+    /** Ben released the Thread's held session in this same command (#14). */
+    readonly sessionReleased: boolean;
   }): Effect.fn.Return<RoutedSend, SqlError> {
     const { commandId, threadId, messageId, sender, deliveryMode } = input;
     const queued = (fallback?: string): RoutedSend => ({
@@ -515,6 +575,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         fullBudget: input.reset,
         released: input.released,
         extra: { message_id: messageId, sender, budget_spent: 0 },
+        sessionReleased: input.sessionReleased,
       });
       const outcome = scheduled.held.includes(messageId) ? "held" : "woke";
       return { outcome, events: scheduled.events, effects: scheduled.effects } satisfies RoutedSend;
@@ -600,11 +661,21 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       readonly fullBudget?: boolean;
       readonly released?: ReadonlySet<string>;
       readonly extra?: WakeBudget.Candidate;
+      /** Ben released the Thread's held session in this same command. */
+      readonly sessionReleased?: boolean;
     } = {},
   ) {
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) {
       return { events: [], effects: [], held: [] };
+    }
+    // A Thread whose lost session may be live waits for Ben (#14); its Messages stay pending.
+    if (thread.session_held !== null && budget.sessionReleased !== true) {
+      const waiting = (yield* readModel.inbox(threadId))
+        .filter((row) => row.status === "pending" || requeued.has(row.message_id))
+        .map((row) => row.message_id);
+      if (budget.extra !== undefined) waiting.push(budget.extra.message_id);
+      return { events: [], effects: [], held: waiting };
     }
     const released = budget.released ?? new Set<string>();
     // A Message Ben released goes free, as the reset's projector records.
@@ -677,8 +748,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     );
 
   const leaseToken = (threadId: string) =>
-    sql<{ readonly token_hash: string | null; readonly holder_kind: string }>`
-      SELECT token_hash, holder_kind FROM leases WHERE thread_id = ${threadId}
+    sql<{
+      readonly token_hash: string | null;
+      readonly holder_kind: string;
+      readonly generation: string;
+    }>`
+      SELECT token_hash, holder_kind, generation FROM leases WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]));
 
   const turnByPrompt = (threadId: string, promptId: string) =>
@@ -714,6 +789,141 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
+   * The summary a replacement session's first prompt opens with: the Thread's Messages and the
+   * final text of each turn, oldest first, as regent recorded them (#1, "Session changes").
+   */
+  const seedFor = Effect.fn("HeadlessModule.seedFor")(function* (
+    thread: ThreadRow,
+    lost: LostReport,
+  ) {
+    const messages = yield* sql<ReadModel.MessageRow>`
+      SELECT * FROM messages WHERE thread_id = ${thread.thread_id} AND status = 'delivered'
+      ORDER BY rowid
+    `;
+    const turns = yield* sql<ReadModel.TurnRow>`
+      SELECT * FROM turns
+      WHERE thread_id = ${thread.thread_id} AND final_text IS NOT NULL AND final_text <> ''
+      ORDER BY started_at, rowid
+    `;
+    const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
+      (sender) => sender !== "ben",
+    );
+    const names = new Map(
+      (senderIds.length === 0
+        ? []
+        : yield* sql<{
+            readonly thread_id: string;
+            readonly project: string;
+            readonly name: string;
+          }>`
+            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
+          `
+      ).map((row) => [row.thread_id, `${row.project}/${row.name}`] as const),
+    );
+    const clip = (text: string) =>
+      text.length > SEED_ENTRY_CHARS ? `${text.slice(0, SEED_ENTRY_CHARS)} […]` : text;
+    const when = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
+    const entries = [
+      ...messages.map((message) => ({
+        at: message.delivered_at ?? message.created_at,
+        text: `${when(message.delivered_at ?? message.created_at)} Message from ${
+          message.sender === "ben" ? "ben" : (names.get(message.sender) ?? message.sender)
+        }:\n${clip(message.body)}`,
+      })),
+      ...turns.map((turn) => ({
+        at: turn.ended_at ?? turn.started_at,
+        text: `${when(turn.ended_at ?? turn.started_at)} Your final reply in that turn${
+          turn.status === "completed" ? "" : ` (${turn.status})`
+        }:\n${clip(turn.final_text ?? "")}`,
+      })),
+    ]
+      .sort((a, b) => a.at - b.at)
+      .slice(-SEED_ENTRIES);
+    return [
+      `[regent] Your previous session (${lost.sessionRef}) could not be resumed: ${lost.detail}. This is a new session for the same Thread, ${describe(thread)}. Below is regent's record of the Thread so far, oldest first: the Messages you received and the final reply of each of your turns${entries.length === SEED_ENTRIES ? `, the last ${SEED_ENTRIES} of them` : ""}. Your tool results and working notes are not in it. Pick up from where it ends.`,
+      "<regent-record>",
+      entries.length === 0 ? "(nothing recorded yet)" : entries.map((e) => e.text).join("\n\n"),
+      "</regent-record>",
+    ].join("\n");
+  });
+
+  /**
+   * A start found the Thread's session lost (#14). Unless it may still be live, the session is
+   * replaced: the next start opens a new one whose first prompt carries the seed. A session that
+   * may be live holds the Thread until Ben messages it, which tells regent to replace it.
+   * `requeued` are Messages this same command puts back in the Inbox, and `closing` the
+   * deliveries it ends, as `deliverWhenIdle` takes them.
+   */
+  const decideLost = Effect.fn("HeadlessModule.decideLost")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+    report: {
+      readonly lost: LostReport;
+      readonly holderAlive: boolean;
+      readonly requeued: ReadonlySet<string>;
+      readonly closing: number;
+    },
+  ) {
+    const { lost, requeued, closing } = report;
+    const thread = yield* threadById(threadId);
+    if (thread === undefined || thread.archived_at !== null) return { events: [], effects: [] };
+    // The Thread moved on from that session meanwhile: try again on the one it has now.
+    if (thread.session_ref !== lost.sessionRef) {
+      return yield* deliverWhenIdle(commandId, threadId, closing, requeued);
+    }
+    const recent = lost.modifiedAt !== undefined && now - lost.modifiedAt < RECENT_SESSION_WRITE_MS;
+    if (thread.session_released !== lost.sessionRef && (report.holderAlive || recent)) {
+      const waiting = (yield* readModel.inbox(threadId)).filter(
+        (row) => row.status === "pending" || requeued.has(row.message_id),
+      );
+      const seconds = Math.max(0, Math.round((now - (lost.modifiedAt ?? now)) / 1000));
+      const why = report.holderAlive
+        ? "a process holding its Lease may still be running"
+        : `its session file changed ${seconds} second${seconds === 1 ? "" : "s"} ago`;
+      return combine(
+        {
+          events: [
+            { type: SESSION_HELD, payload: { sessionRef: lost.sessionRef, detail: lost.detail } },
+            ...outcomeChange(waiting, "held"),
+          ],
+        },
+        yield* openAttention(sql, commandId, now, {
+          kind: "session-held",
+          threadId,
+          causeKey: `session-held:${threadId}`,
+          summary: `${describe(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), but ${why}, so a new session could fork it. The Thread is held, and its Messages wait in its Inbox.`,
+          hint: `Make sure nothing else is using that session (an open \`claude --resume\` or \`pi --session\`), then send the Thread a Message (\`regent send ${describe(thread)} "..."\`): regent then gives it a new session seeded with a summary of its record.`,
+        }),
+      );
+    }
+    const seed = yield* seedFor(thread, lost);
+    return combine(
+      {
+        events: [
+          {
+            type: SESSION_REPLACED,
+            payload: { previous: lost.sessionRef, detail: lost.detail, seed },
+          },
+          ...(yield* resolveAttention(
+            sql,
+            { threadId, kinds: ["session-held"] },
+            "regent gave the Thread a new session.",
+          )),
+        ],
+      },
+      yield* openAttention(sql, commandId, now, {
+        kind: "lost-session",
+        threadId,
+        causeKey: `lost-session:${threadId}`,
+        summary: `${describe(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), so regent gave it a new session, seeded with a summary of its Messages and turn finals. Its tool results and working notes from the old session are gone.`,
+        hint: `Check that it picked up where it left off with \`regent show ${describe(thread)}\` or \`regent peek ${describe(thread)}\`. Messaging the Thread clears this.`,
+      }),
+      yield* deliverWhenIdle(commandId, threadId, closing, requeued),
+    );
+  });
+
+  /**
    * Records a Claude hook event in the Turn ledger. Only the Lease holder's launch may: its
    * token must match the Lease, and its session must be the Thread's. Anything else (a stale
    * launch, a nested `claude` that inherited the env, a duplicate) is refused or does nothing.
@@ -737,8 +947,28 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       const sessionId = hookString(input, "session_id");
       if (sessionId === undefined) return yield* reject("The hook reported no session_id.");
       // A nested `claude` started from the agent's shell inherits the env, token included, but
-      // runs its own session. Following the holder across `/clear` (#14) must tell the two apart
-      // by more than a SessionStart, which a nested claude fires as well.
+      // runs its own session, and fires its own SessionStarts. So the Thread follows a new
+      // session only when its own session just ended for `/clear` under this Lease (#14).
+      // `/compact` keeps the session id (Claude Code 2.1.333), so it needs no following.
+      const source = hookString(input, "source");
+      if (
+        event === "SessionStart" &&
+        sessionId !== thread.session_ref &&
+        source === "clear" &&
+        thread.session_ref !== null &&
+        thread.session_ending === thread.session_ref &&
+        thread.session_ending_generation === lease.generation
+      ) {
+        return {
+          events: [
+            {
+              type: SESSION_CHANGED,
+              payload: { sessionRef: sessionId, previous: thread.session_ref },
+            },
+            { type: SESSION_STARTED_EVENT, payload: { sessionId, source } },
+          ],
+        };
+      }
       if (sessionId !== thread.session_ref) {
         return yield* reject(
           `The hook's session ${sessionId} is not the Thread's session, so it is another claude.`,
@@ -834,7 +1064,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return { events: [...events, ...next.events], effects: next.effects };
         }
         case "SessionEnd":
-          return { events: interruptOpenTurn("the session ended before it finished") };
+          return {
+            events: [
+              ...interruptOpenTurn("the session ended before it finished"),
+              // `/clear`: the SessionStart that follows carries the session's successor.
+              ...(hookString(input, "reason") === "clear"
+                ? [
+                    {
+                      type: SESSION_ENDING,
+                      payload: { sessionRef: sessionId, generation: lease.generation },
+                    },
+                  ]
+                : []),
+            ],
+          };
         case "SubagentStart": {
           const agentId = hookString(input, "agent_id");
           if (agentId === undefined) return {};
@@ -999,6 +1242,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         payload: { sessionRef: payload.sessionRef, previous: thread.session_ref },
       });
     }
+    // A held session that a process could open after all was not lost (#14).
+    if (thread.session_held !== null) {
+      events.push(
+        { type: SESSION_RELEASED, payload: { sessionRef: thread.session_held } },
+        ...(yield* resolveAttention(
+          sql,
+          { threadId, kinds: ["session-held"] },
+          "A process opened the Thread's session.",
+        )),
+      );
+    }
     // A fresh process for the Thread is up, so an effect that failed for good on the last
     // one (a stop that never finished) no longer matters.
     if (holderKind === "headless") {
@@ -1021,8 +1275,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     commandId: string,
     threadId: string | undefined,
     payload: typeof ExitedPayload.Type,
+    now: number,
   ) => Effect.Effect<Decision, SqlError> = Effect.fn("HeadlessModule.decideExited")(
-    function* (commandId, threadId, payload) {
+    function* (commandId, threadId, payload, now) {
       if (threadId === undefined) return {};
       const held = yield* readModel.lease(threadId);
       if (held === undefined || held.generation !== payload.generation) return {};
@@ -1034,6 +1289,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ...(yield* cutOpenTurn(threadId, payload.detail)),
       ];
       const unfinished = yield* readModel.unfinishedDeliveries(threadId);
+      const requeued = new Set<string>();
       // A prompt pi accepted but never started a turn for was never read: its Messages go
       // back to the Inbox. They are not redelivered at once, so a pi that dies on every
       // prompt cannot loop; the next send or turn end takes them. Automatic resumption,
@@ -1041,6 +1297,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       for (const delivery of unfinished) {
         if (delivery.status !== "sent") continue;
         const requeue = yield* deliveringOf(delivery.delivery_id);
+        for (const message of requeue) requeued.add(message.message_id);
         events.push(
           {
             type: DELIVERY_CANCELLED,
@@ -1050,6 +1307,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             },
           },
           ...steerRequeued(requeue),
+        );
+      }
+      // The process could not resume its session after all: recover, then deliver (#14). A
+      // replacement session cannot be lost, so this cannot loop.
+      if (payload.resumeFailed !== undefined) {
+        return combine(
+          { events },
+          yield* decideLost(commandId, threadId, now, {
+            lost: payload.resumeFailed,
+            holderAlive: false,
+            requeued,
+            closing: unfinished.filter((delivery) => delivery.status === "sent").length,
+          }),
         );
       }
       // A scheduled delivery starts a new process itself.
@@ -1077,7 +1347,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         if (delivery === undefined || delivery.status !== "scheduled") return;
         const messages = yield* deliveringOf(payload.deliveryId);
         if (messages.length === 0) return;
-        const prompt = yield* promptFor(threadId, messages);
+        // A replacement session's first prompt opens with its seed (#14).
+        const seed = (yield* threadById(threadId))?.session_seed ?? null;
+        const messagesPrompt = yield* promptFor(threadId, messages);
+        const prompt = seed === null ? messagesPrompt : `${seed}\n\n${messagesPrompt}`;
         const sent = yield* Effect.result(
           kind === "steer"
             ? supervisor.steer(threadId, payload.deliveryId, prompt)
@@ -1091,6 +1364,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               deliveryId: payload.deliveryId,
               disposition: sent.success.disposition,
               ...(sent.success.late ? { late: true } : {}),
+            },
+          };
+        }
+        if (sent.failure._tag === "SessionLost") {
+          const lease = yield* readModel.lease(threadId);
+          return {
+            type: SESSION_LOST,
+            threadId,
+            payload: {
+              deliveryId: payload.deliveryId,
+              lost: lostReport(sent.failure),
+              holderAlive: lease !== undefined && isSameProcess(lease.pid, lease.process_start),
             },
           };
         }
@@ -1137,6 +1422,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             sender === undefined
               ? yield* WakeBudget.benSpokeTo(sql, threadId, "Ben sent the Thread a Message.")
               : { events: [], released: [] };
+          // Ben messaging a Thread held for a lost session tells regent to replace it (#14).
+          const sessionReleased = sender === undefined && thread.session_held !== null;
           const routed = yield* routeSend({
             commandId,
             threadId,
@@ -1145,6 +1432,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             deliveryMode,
             reset: sender === undefined,
             released: new Set(spoke.released),
+            sessionReleased,
           });
           // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
           // him stay open until he reads them, so `attention` and `inbox` always agree.
@@ -1152,13 +1440,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             sender === undefined
               ? yield* resolveAttention(
                   sql,
-                  { threadId, kinds: ["dialog-cancelled", "birth-fallback"] },
+                  {
+                    threadId,
+                    kinds: ["dialog-cancelled", "birth-fallback", "lost-session", "session-held"],
+                  },
                   "Ben sent the Thread a Message.",
                 )
               : [];
           return {
             events: [
               ...spoke.events,
+              ...(sessionReleased
+                ? [{ type: SESSION_RELEASED, payload: { sessionRef: thread.session_held } }]
+                : []),
               {
                 type: MESSAGE_QUEUED,
                 payload: {
@@ -1363,20 +1657,54 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             });
           }),
       ),
-      [Supervisor.HEADLESS_EXITED]: command(ExitedPayload, ({ commandId, threadId, payload }) =>
-        decideExited(commandId, threadId, payload),
+      [Supervisor.HEADLESS_EXITED]: command(
+        ExitedPayload,
+        ({ commandId, threadId, payload }, { now }) =>
+          decideExited(commandId, threadId, payload, now),
+      ),
+      // A delivery's start found the session lost. Its Messages go back to the Inbox, and the
+      // Thread recovers in a new session or waits for Ben (#14).
+      [SESSION_LOST]: command(SessionLostPayload, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const delivery = yield* deliveryById(payload.deliveryId);
+          if (!isUnfinished(delivery)) return {};
+          const requeue = yield* deliveringOf(payload.deliveryId);
+          return combine(
+            {
+              events: [
+                {
+                  type: DELIVERY_CANCELLED,
+                  payload: {
+                    deliveryId: payload.deliveryId,
+                    requeue: requeue.map((message) => message.message_id),
+                  },
+                },
+                ...steerRequeued(requeue),
+              ],
+            },
+            yield* decideLost(commandId, threadId, now, {
+              lost: payload.lost,
+              holderAlive: payload.holderAlive,
+              requeued: new Set(requeue.map((message) => message.message_id)),
+              closing: 1,
+            }),
+          );
+        }),
       ),
       // A birth that ended before its first turn started leaves the Thread unborn, so the next
       // delivery births it again, in a new session, and the session never makes its first model
       // request outside the TUI.
-      [BIRTH_EXITED]: command(BirthExitedPayload, ({ commandId, threadId, payload }) =>
+      [BIRTH_EXITED]: command(BirthExitedPayload, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const releases = (yield* readModel.lease(threadId))?.generation === payload.generation;
-          const exited = yield* decideExited(commandId, threadId, {
-            generation: payload.generation,
-            detail: payload.detail,
-          });
+          const exited = yield* decideExited(
+            commandId,
+            threadId,
+            { generation: payload.generation, detail: payload.detail },
+            now,
+          );
           if (!releases || payload.turnStarted) return exited;
           return combine(exited, { events: [{ type: SESSION_UNBORN, payload: {} }] });
         }),
@@ -1669,7 +1997,43 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 VALUES (${event.threadId!}, ${p.previous}, ${event.occurredAt})
               `;
         }
-        yield* sql`UPDATE threads SET session_ref = ${p.sessionRef} WHERE thread_id = ${event.threadId!}`;
+        yield* sql`
+              UPDATE threads SET session_ref = ${p.sessionRef}, session_ending = NULL,
+                session_ending_generation = NULL, session_held = NULL, session_released = NULL
+              WHERE thread_id = ${event.threadId!}
+            `;
+      }),
+      [SESSION_ENDING]: (event) => {
+        const p = event.payload as { sessionRef: string; generation: string };
+        return sql`
+            UPDATE threads SET session_ending = ${p.sessionRef}, session_ending_generation = ${p.generation}
+            WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid);
+      },
+      [SESSION_HELD]: (event) => {
+        const p = event.payload as { sessionRef: string };
+        return sql`
+            UPDATE threads SET session_held = ${p.sessionRef} WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid);
+      },
+      [SESSION_RELEASED]: (event) => {
+        const p = event.payload as { sessionRef: string };
+        return sql`
+            UPDATE threads SET session_held = NULL, session_released = ${p.sessionRef}
+            WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid);
+      },
+      [SESSION_REPLACED]: Effect.fn("HeadlessModule.projectSessionReplaced")(function* (event) {
+        const p = event.payload as { previous: string; seed: string };
+        yield* sql`
+              INSERT INTO superseded_sessions (thread_id, session_ref, superseded_at)
+              VALUES (${event.threadId!}, ${p.previous}, ${event.occurredAt})
+            `;
+        yield* sql`
+              UPDATE threads SET session_ref = NULL, session_seed = ${p.seed}, session_ending = NULL,
+                session_ending_generation = NULL, session_held = NULL, session_released = NULL
+              WHERE thread_id = ${event.threadId!}
+            `;
       }),
       [SESSION_UNBORN]: (event) =>
         sql`UPDATE threads SET session_ref = NULL WHERE thread_id = ${event.threadId!}`.pipe(
@@ -1687,13 +2051,21 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           promptId?: string;
         };
         yield* sql`
-              INSERT INTO turns (turn_id, thread_id, origin, delivery_id, status, started_at, prompt_id)
+              INSERT INTO turns (
+                turn_id, thread_id, origin, delivery_id, status, started_at, prompt_id, session_ref
+              )
               VALUES (
                 ${p.turnId}, ${event.threadId!}, ${p.origin}, ${p.deliveryId}, 'open',
-                ${event.occurredAt}, ${p.promptId ?? null}
+                ${event.occurredAt}, ${p.promptId ?? null},
+                (SELECT session_ref FROM threads WHERE thread_id = ${event.threadId!})
               )
             `;
         if (p.deliveryId === null) return;
+        // The delivery that started this turn carried a replacement session's seed, if any.
+        yield* sql`
+              UPDATE threads SET session_seed = NULL
+              WHERE thread_id = ${event.threadId!} AND session_seed IS NOT NULL
+            `;
         yield* sql`
               UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId}

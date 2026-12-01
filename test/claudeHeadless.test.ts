@@ -481,6 +481,48 @@ describe("a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("follows its session across /clear, and show lists the superseded id", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* hooks.stop("p1", "Hello.");
+      // As Claude Code 2.1.333 fires them for /clear: the old session ends, a new one starts.
+      yield* hooks.fire("SessionEnd", { reason: "clear" });
+      yield* hooks.fire("SessionStart", { session_id: "cleared-session", source: "clear" });
+
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.session).toEqual({
+        current: "cleared-session",
+        superseded: [process.sessionRef],
+      });
+      // The new session's hooks are the Thread's now, and the old one's are not.
+      yield* hooks.fire("UserPromptSubmit", {
+        session_id: "cleared-session",
+        prompt_id: "p2",
+        prompt: "What next?",
+      });
+      yield* hooks.prompt("p3", "Stale.");
+      const after = yield* fixture.regent.show(thread.id);
+      expect(after.recentTurns.map((turn: any) => turn.status)).toEqual(["open", "completed"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not follow a nested claude's /clear, though its session ends the same way", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.fire("SessionStart", { session_id: "nested-session", source: "startup" });
+      yield* hooks.fire("SessionEnd", { session_id: "nested-session", reason: "clear" });
+      yield* hooks.fire("SessionStart", { session_id: "nested-cleared", source: "clear" });
+      // The Thread's own session ending for another reason is no /clear either.
+      yield* hooks.fire("SessionEnd", { reason: "prompt_input_exit" });
+      yield* hooks.fire("SessionStart", { session_id: "nested-cleared-2", source: "clear" });
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.session).toEqual({ current: process.sessionRef, superseded: [] });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("shows turns and tool activity in Peek", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;

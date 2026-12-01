@@ -14,6 +14,15 @@
  *   exit (`spawnClaudeProcessGroup`, `:421-490`), so it dies with the Daemon (amendment 5).
  * - New versus resume (`:14379-14384`): a session id with a transcript is resumed; a fresh one
  *   is passed as `sessionId`. Reusing `sessionId` on a session with turns fails "already in use".
+ * - Lost sessions (#14): a session with turns whose transcript is missing or holds no
+ *   conversation (`claudeTranscriptState`, `:15529-15564`) cannot be resumed, and neither can one
+ *   Claude answers "No conversation found with session ID:" for, as a result error or on stderr
+ *   (`:418-419,2007-2035`). Either is a `SessionLost`, which the Daemon recovers from.
+ * - The `resume_return` dialog ("compact or keep history" on resuming an old session,
+ *   `:13972-14030,14435`) is not declared in `supportedDialogKinds`, so Claude never raises it
+ *   Headless and resumes with the full history. One that arrives anyway is a failed resume
+ *   (amendment 14 of #1): it is cancelled and the process ends. t3code declares it and asks the
+ *   user instead.
  * - The result classifier (`terminalStatusFromResult`, `:5228-5259`): `aborted_*` terminal
  *   reasons are interruptions, and a `success` result carrying `is_error`, a 429, or a 529 is a
  *   failure (amendment 7). The extra mid-turn result a steer produces is ignored
@@ -72,6 +81,7 @@ import {
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
+  SessionLost,
   type HeadlessProcess,
   type ProcessExit,
   type TurnOutcome,
@@ -141,6 +151,41 @@ export const claudeTranscriptPath = (
     cwd.replace(/[^A-Za-z0-9]/g, "-"),
     `${sessionId}.jsonl`,
   );
+
+/** Claude Code's answer to a `--resume` whose session is gone (t3code `ClaudeAdapterV2.ts:418-419`). */
+const CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+
+/** A transcript line that is part of the conversation, not metadata. */
+const isConversationLine = (line: string): boolean => {
+  try {
+    const type = (JSON.parse(line) as { readonly type?: unknown }).type;
+    return type === "user" || type === "assistant";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Whether a session's transcript can be resumed: it holds a conversation, holds only metadata
+ * (`empty`), or is `missing`. Follows t3code's `claudeTranscriptState`, which also scans other
+ * Projects' folders; regent's Threads keep their cwd, so only the cwd's is read.
+ */
+const claudeTranscriptState = (
+  path: string,
+): { readonly state: "conversation" | "empty" | "missing"; readonly modifiedAt?: number } => {
+  let text: string;
+  let modifiedAt: number;
+  try {
+    modifiedAt = NodeFS.statSync(path).mtimeMs;
+    text = NodeFS.readFileSync(path, "utf8");
+  } catch {
+    return { state: "missing" };
+  }
+  return {
+    state: text.split("\n").some(isConversationLine) ? "conversation" : "empty",
+    modifiedAt,
+  };
+};
 
 /**
  * Claude Code's names for Permission modes, which the CLI takes as given. The SDK's type
@@ -275,11 +320,24 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const query = options.query ?? sdkQuery;
     const claudePath = options.claudePath ?? findClaude(spec.env);
     if (claudePath === undefined) return yield* noClaude("start");
-    // A session with a transcript is resumed; a new or never-used one is started by id.
+    // A session with a conversation is resumed; a new or never-used one is started by id. One
+    // with turns but no conversation is lost: started by id, it would be a new, empty session.
     const sessionRef = spec.sessionRef ?? SecureRandom.uuidV4Unsafe();
-    const resume =
-      spec.sessionRef !== undefined &&
-      NodeFS.existsSync(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef));
+    const transcript =
+      spec.sessionRef === undefined
+        ? undefined
+        : claudeTranscriptState(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef));
+    const resume = transcript?.state === "conversation";
+    if (transcript !== undefined && !resume && spec.mustResume) {
+      return yield* new SessionLost({
+        sessionRef,
+        detail:
+          transcript.state === "missing"
+            ? "its transcript is missing"
+            : "its transcript holds no conversation",
+        ...(transcript.modifiedAt === undefined ? {} : { modifiedAt: transcript.modifiedAt }),
+      });
+    }
 
     const prompts = yield* Queue.unbounded<SDKUserMessage, Cause.Done>();
     const input = Stream.fromQueue(prompts).pipe(Stream.toAsyncIterable);
@@ -288,6 +346,19 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const exitDeferred = yield* Deferred.make<ProcessExit>();
     const spawned = yield* Deferred.make<number>();
     let stderrTail = "";
+    /** Why the resume failed after the CLI started, if it did. */
+    let resumeFailed: string | undefined;
+    const lostOnExit = (): SessionLost | undefined => {
+      const why =
+        resumeFailed ??
+        (resume && stderrTail.includes(CONVERSATION_NOT_FOUND)
+          ? "Claude found no conversation to resume"
+          : undefined);
+      if (why === undefined) return undefined;
+      // No `modifiedAt`: this process held the Lease and may have written the file itself, so
+      // a recent write says nothing about another writer.
+      return new SessionLost({ sessionRef, detail: why });
+    };
 
     const spawnClaudeCodeProcess = (spawnOptions: SpawnOptions): SpawnedProcess => {
       const child = NodeChildProcess.spawn(
@@ -313,6 +384,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       child.on("error", () => {});
       child.once("exit", (code, signal) => {
         if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+        const lost = lostOnExit();
         Deferred.doneUnsafe(
           exitDeferred,
           Effect.succeed({
@@ -321,6 +393,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
               signal !== null
                 ? `claude exited on ${signal}`
                 : `claude exited with code ${code}${code === 0 || stderrTail === "" ? "" : `: ${stderrTail.trim().split("\n").at(-1)}`}`,
+            ...(lost === undefined ? {} : { resumeFailed: lost }),
           }),
         );
       });
@@ -340,6 +413,16 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       ...(resume ? { resume: sessionRef } : { sessionId: sessionRef }),
       stderr: () => {},
       spawnClaudeCodeProcess,
+      // No `supportedDialogKinds`, so Claude raises no dialog Headless (see the header). A
+      // `resume_return` that comes anyway fails the resume; anything else is cancelled.
+      onUserDialog: (request) => {
+        if (request.dialogKind === "resume_return" && resume && resumeFailed === undefined) {
+          resumeFailed = "Claude asked whether to compact the session before resuming it";
+          // The process ends here; its exit reports the failed resume.
+          running.close();
+        }
+        return Promise.resolve({ behavior: "cancelled" });
+      },
     };
     const running: Query = yield* Effect.try({
       try: () => query({ prompt: input, options: sdkOptions }),
@@ -516,6 +599,13 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           return;
         }
         case "result": {
+          if (
+            resume &&
+            message.subtype !== "success" &&
+            message.errors.some((error) => error.startsWith(CONVERSATION_NOT_FOUND))
+          ) {
+            resumeFailed ??= "Claude found no conversation to resume";
+          }
           const reading = readResult(message, interruptRequested);
           if (reading.kind === "ignore") return;
           return yield* endTurn(reading, message.user_message_uuids ?? []);
