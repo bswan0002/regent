@@ -13,7 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { CODEX_MCP_SERVER, makeCodexDriver } from "../src/codex/CodexDriver.ts";
 import { codexPolicy, parseCodexModel } from "../src/codex/policy.ts";
-import type { DriverEvent } from "../src/headless/Driver.ts";
+import { ASK_REDIRECT, type DriverEvent } from "../src/headless/Driver.ts";
 import type { PermissionMode } from "../src/threads/vocabulary.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -34,6 +34,7 @@ const start = (
     readonly mustResume?: boolean;
     readonly permissionMode?: PermissionMode;
     readonly launchArgs?: ReadonlyArray<string>;
+    readonly hasParent?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -51,6 +52,7 @@ const start = (
       sessionRef: options.sessionRef,
       mustResume: options.mustResume ?? false,
       launchArgs: options.launchArgs ?? [],
+      ...(options.hasParent === undefined ? {} : { hasParent: options.hasParent }),
       env: {
         ...(process.env as Record<string, string>),
         FAKE_CODEX_LOG: logFile,
@@ -429,6 +431,33 @@ describe("the Codex Driver", () => {
         method: "mcpServer/elicitation/request",
         title: "docs asked: Which page?",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("answers request_user_input empty and reports it, for a Thread with no Parent", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("ask-input");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({ finalText: "input: {}" });
+      expect(events).toContainEqual({
+        type: "dialog-cancelled",
+        method: "item/tool/requestUserInput",
+        title: "Codex asked for input",
+        detail: "Which branch?",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("redirects a Child's request_user_input to regent_ask, with no Attention item", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start({ hasParent: true });
+      yield* spawned.prompt("ask-input");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({
+        finalText: `input: {"branch":{"answers":["${ASK_REDIRECT}"]}}`,
+      });
+      expect(events.some((event) => event.type === "dialog-cancelled")).toBe(false);
     }).pipe(Effect.scoped),
   );
 

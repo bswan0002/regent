@@ -99,7 +99,9 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
     const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
 
     // A row is claimable only when no earlier pending row and no running row exist for its
-    // Thread, so retry backoff holds back the Thread's later effects.
+    // Thread, so retry backoff holds back the Thread's later effects. A timer (an effect enqueued
+    // with `delayMs` and not yet tried) holds back only effects due after it, so a Question's
+    // timer never delays the Thread's deliveries (#51).
     const claimable = (availableBefore: number | undefined) => sql`
       ${availableBefore === undefined ? sql`1 = 1` : sql`candidate.available_at <= ${availableBefore}`}
       AND candidate.status = 'pending'
@@ -108,7 +110,10 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         WHERE active.thread_id IS candidate.thread_id
           AND (
             active.status = 'running'
-            OR (active.status = 'pending' AND active.rowid < candidate.rowid)
+            OR (
+              active.status = 'pending' AND active.rowid < candidate.rowid
+              AND NOT (active.attempt_count = 0 AND active.available_at > candidate.available_at)
+            )
           )
       )
     `;

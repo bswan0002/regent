@@ -11,6 +11,7 @@
  * - `approve`: asks a command Approval and replies `approval: <decision>`. An interrupt
  *   withdraws it (`serverRequest/resolved`).
  * - `elicit`: asks an MCP elicitation and replies `elicitation: <action>`.
+ * - `ask-input`: asks `request_user_input` and replies `input: <answers as JSON>`.
  * - `fail`: the turn fails with `model overloaded`.
  * - `then-ben` / `then-self`: replies, then a turn starts that regent did not ask for: one Ben
  *   typed in a TUI (its input carries the TUI's client id), or Codex's own (no input of a client).
@@ -137,6 +138,24 @@ const runTurn = (text: string, clientId: string | null) => {
       mode: "form",
       message: "Which page?",
     }).then((answer) => finish(turnId, "completed", `elicitation: ${String(answer["action"])}`));
+    return;
+  }
+  if (text === "ask-input") {
+    void askServer("item/tool/requestUserInput", {
+      threadId,
+      turnId,
+      itemId: `input-${turnId}`,
+      questions: [
+        {
+          id: "branch",
+          header: "Branch",
+          question: "Which branch?",
+          isOther: false,
+          isSecret: false,
+          options: null,
+        },
+      ],
+    }).then((answer) => finish(turnId, "completed", `input: ${JSON.stringify(answer["answers"])}`));
     return;
   }
   if (text === "then-ben" || text === "then-self") {

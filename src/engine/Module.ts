@@ -41,6 +41,10 @@ export interface NewEffect {
   readonly id: string;
   readonly type: string;
   readonly payload: unknown;
+  /**
+   * Runs it no sooner than this: a timer. Until it is first tried, it does not hold back the
+   * Thread's effects that are due before it.
+   */
   readonly delayMs?: number;
 }
 

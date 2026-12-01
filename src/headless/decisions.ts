@@ -203,11 +203,26 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
         : yield* sql<RequestRow>`
             SELECT * FROM requests WHERE ${sql.in("request_id", requestIds)}
           `;
+    // A Question names the Request its asker serves, which it is about (#51).
+    const withConcerns = yield* Effect.forEach(requests, (request) =>
+      request.kind !== "question"
+        ? Effect.succeed(request)
+        : sql<{ readonly request_id: string; readonly task: string }>`
+            SELECT request_id, task FROM requests
+            WHERE responder = ${request.requester} AND kind = 'delegate'
+              AND created_at <= ${request.created_at}
+            ORDER BY rowid DESC LIMIT 1
+          `.pipe(
+            Effect.map((rows) =>
+              rows[0] === undefined ? request : { ...request, concerns: rows[0] },
+            ),
+          ),
+    );
     return formatPrompt(
       messages,
       senders,
       recipient?.project ?? "",
-      new Map(requests.map((request) => [request.request_id, request] as const)),
+      new Map(withConcerns.map((request) => [request.request_id, request] as const)),
     );
   });
 

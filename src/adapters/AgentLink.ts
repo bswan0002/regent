@@ -1,6 +1,6 @@
 /**
- * The agent side of an Adapter: one connection to the Daemon that the Claude channel server and
- * the pi extension share, and the two tools it serves, `regent_send` and `regent_threads`.
+ * The agent side of an Adapter: one connection to the Daemon that the Claude channel server, the
+ * pi extension, and the Codex MCP server share, and the tools it serves (`agentTools`).
  *
  * The connection opens with a `hello` that carries the Adapter's protocol and build versions and
  * its identity. A Daemon that refuses the versions makes the link inert for good: every tool
@@ -45,6 +45,10 @@ import {
   type ThreadView,
 } from "../threads/ThreadsModule.ts";
 import {
+  type AnswerResult,
+  type AskResult,
+  QUESTION_ANSWER,
+  QUESTION_ASK,
   REQUEST_GET,
   REQUEST_LIST,
   type RequestListResult,
@@ -57,6 +61,8 @@ const THREADS_TOOL = "regent_threads";
 const DELEGATE_TOOL = "regent_delegate";
 const ROLES_TOOL = "regent_roles";
 const REQUEST_TOOL = "regent_request";
+const ASK_TOOL = "regent_ask";
+const ANSWER_TOOL = "regent_answer";
 
 const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to Ben as "ben". An idle Thread wakes to read it. Reports how it was actually delivered.';
@@ -69,7 +75,7 @@ const AGENT_INSTRUCTIONS =
 
 /** The agent instructions both Adapters show, with the Delegate guidance for their Harness. */
 export const agentInstructions = (subagentTool: string | undefined): string =>
-  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. ${delegateGuidance(subagentTool)}`;
+  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your Parent, or to Ben if you have none. While you run Headless nobody is at your terminal to answer a native question tool. ${delegateGuidance(subagentTool)}`;
 
 const SEND_INPUT_SCHEMA = {
   type: "object",
@@ -147,6 +153,31 @@ const REQUEST_INPUT_SCHEMA = {
   },
 } as const;
 
+const ASK_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    question: {
+      type: "string",
+      description:
+        "What you need to know, with the context your Parent needs to answer it without your conversation.",
+    },
+    client_request_id: {
+      type: "string",
+      description: "Optional. Reuse it only to retry the same Question; a retry never asks twice.",
+    },
+  },
+  required: ["question"],
+} as const;
+
+const ANSWER_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    question_id: { type: "string", description: "The Question's id, from its [regent: ...] note." },
+    answer: { type: "string", description: "The answer. The Child gets it as you write it." },
+  },
+  required: ["question_id", "answer"],
+} as const;
+
 /** A regent tool as both Adapters register it. */
 export interface AgentTool {
   readonly name: string;
@@ -218,6 +249,26 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     readOnly: true,
     run: (link, args) => link.request(args),
   },
+  {
+    name: ASK_TOOL,
+    label: "regent ask",
+    description:
+      "Ask your Parent a Question when you are missing information you cannot find or safely assume (Ben, if you have no Parent). Use it instead of asking in your final message, and instead of a native question tool while nobody is at your terminal. Returns at once; the answer Wakes you.",
+    promptSnippet: "Ask your Parent (or Ben) a Question; the answer Wakes you",
+    inputSchema: ASK_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.ask(args),
+  },
+  {
+    name: ANSWER_TOOL,
+    label: "regent answer",
+    description:
+      'Answer a Question one of your Children asked you. The first answer wins: yours, or Ben\'s if he answered first. Answer only when it follows from your task; otherwise ask Ben with regent_send to "ben" first.',
+    promptSnippet: "Answer a Question your Child asked",
+    inputSchema: ANSWER_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.answer(args),
+  },
 ];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
@@ -276,6 +327,10 @@ export interface AgentLink {
   readonly delegate: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly roles: Effect.Effect<ToolReply>;
   readonly request: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_ask`: takes the tool call's arguments as the Harness passed them. */
+  readonly ask: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_answer`: takes the tool call's arguments as the Harness passed them. */
+  readonly answer: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -586,6 +641,67 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
+  const ask = Effect.fn("AgentLink.ask")(function* (args: Readonly<Record<string, unknown>>) {
+    const question = args["question"];
+    if (typeof question !== "string" || question.trim() === "") {
+      return failed("regent_ask needs a `question` string.");
+    }
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const clientRequestId = args["client_request_id"];
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:ask:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
+        type: QUESTION_ASK,
+        threadId: options.threadId,
+        payload: { question, from },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as AskResult;
+    return ok(
+      [
+        "status: asked",
+        `question_id: ${result.questionId}`,
+        `to: ${result.to === "ben" ? "ben (you have no Parent)" : result.to}`,
+        `next: ${result.next}`,
+      ].join("\n"),
+    );
+  });
+
+  const answer = Effect.fn("AgentLink.answer")(function* (args: Readonly<Record<string, unknown>>) {
+    const questionId = args["question_id"];
+    const text = args["answer"];
+    if (typeof questionId !== "string" || typeof text !== "string" || text.trim() === "") {
+      return failed("regent_answer needs `question_id` and `answer` as strings.");
+    }
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const got = yield* call({
+      type: "query",
+      name: REQUEST_GET,
+      input: { requestId: questionId, from },
+    });
+    if (!got.ok) return failed(got.text);
+    const question = got.value as RequestView;
+    if (question.kind !== "question" || question.requesterId === null) {
+      return failed(`${questionId} is not a Question.`);
+    }
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:answer:${questionId}`,
+        type: QUESTION_ANSWER,
+        threadId: question.requesterId,
+        payload: { questionId, answer: text, from },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as AnswerResult;
+    return ok(`Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`);
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -602,7 +718,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         "- ben: Ben, the human. Always reachable: a Message to ben goes to his Inbox and notifies him.",
         ...list.threads.map(
           (thread) =>
-            `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
+            `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (Ben answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
         ),
       ].join("\n"),
     );
@@ -661,6 +777,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     delegate,
     roles,
     request,
+    ask,
+    answer,
     report,
     listen,
     close: drop,

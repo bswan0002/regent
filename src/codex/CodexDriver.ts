@@ -53,6 +53,7 @@ import { agentInstructions } from "../adapters/AgentLink.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
+  ASK_REDIRECT,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -431,6 +432,16 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         }
         case "item/tool/requestUserInput": {
           const questions = field(request.params, "questions");
+          // A Child asks its Parent instead, with regent_ask (#51): each question's answer
+          // says so, since the response carries no other text for the model.
+          if (spec.hasParent === true) {
+            const ids = Array.isArray(questions)
+              ? questions.flatMap((question) => stringField(question, "id") ?? [])
+              : [];
+            return {
+              answers: Object.fromEntries(ids.map((id) => [id, { answers: [ASK_REDIRECT] }])),
+            };
+          }
           const asked = Array.isArray(questions)
             ? questions.map((question) => stringField(question, "question") ?? "").join("\n")
             : "";
