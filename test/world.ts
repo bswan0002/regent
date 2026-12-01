@@ -89,6 +89,8 @@ export interface WorldOptions {
   readonly probes?: ReadonlyArray<ModuleFactory>;
   /** Plays an older or newer Daemon, and connects as a client of the same versions. */
   readonly versions?: Versions;
+  /** A smaller engine stream buffer, for a reader that falls behind. */
+  readonly streamBuffer?: number;
 }
 
 /** The `claude` on a test machine's PATH: a hidden TUI's command line names it; nothing runs it. */
@@ -207,7 +209,12 @@ export const makeWorld = (options: WorldOptions = {}) =>
       ...(options.probes ?? []),
     ];
     const versions = options.versions === undefined ? {} : { versions: options.versions };
-    const daemon = yield* bootDaemon({ stateDir, modules, ...versions });
+    const daemon = yield* bootDaemon({
+      stateDir,
+      modules,
+      ...versions,
+      ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
+    });
     const client = yield* connect(daemon.socketPath, options.versions);
 
     const addressed = (threadId?: string, commandId = nextCommandId()) => ({

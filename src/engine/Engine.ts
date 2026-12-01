@@ -194,7 +194,9 @@ const collect = <H extends { readonly operation?: { readonly name: string } } | 
 export const make: (
   sql: SqlClient.SqlClient,
   modules: ReadonlyArray<Module>,
-) => Effect.Effect<Engine> = Effect.fn("Engine.make")(function* (sql, modules) {
+  options?: { readonly streamBuffer?: number },
+) => Effect.Effect<Engine> = Effect.fn("Engine.make")(function* (sql, modules, options = {}) {
+  const streamBuffer = options.streamBuffer ?? STREAM_BUFFER;
   const commands = collect<CommandHandler>(modules, (module) => module.commands);
   const effects = collect<EffectHandler>(modules, (module) => module.effects);
   const queries = collect<QueryHandler>(modules, (module) => module.queries);
@@ -455,7 +457,7 @@ export const make: (
             Effect.flatMap((decoded) =>
               handler.boundsItself
                 ? handler.run(decoded)
-                : Effect.flatMap(handler.run(decoded), (source) => bounded(source, STREAM_BUFFER)),
+                : Effect.flatMap(handler.run(decoded), (source) => bounded(source, streamBuffer)),
             ),
           );
         },

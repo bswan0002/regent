@@ -2,7 +2,6 @@
 import * as Schema from "effect/Schema";
 import { AdapterFrame } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
-import { Dropped } from "../engine/boundedFeed.ts";
 import { commandOperation, streamOperation } from "../engine/Operation.ts";
 import { DetachResult } from "./detach.ts";
 
@@ -71,10 +70,10 @@ export const AttachExited = commandOperation(ATTACH_EXITED, {
 });
 
 /**
- * An Attached Thread's Adapter registers here and gets its deliveries. A reader that falls
- * behind gets a `dropped` marker, as every stream the engine bounds does.
+ * An Attached Thread's Adapter registers here and gets its deliveries, every one: a reader that
+ * falls behind gets them late, never a `dropped` marker in their place (#107).
  */
 export const AdapterDeliveries = streamOperation(ADAPTER_DELIVERIES, {
   input: Schema.Struct({ from: AgentCredentials }),
-  event: Schema.Union([AdapterFrame, Dropped]),
+  event: AdapterFrame,
 });

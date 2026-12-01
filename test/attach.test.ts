@@ -3,6 +3,9 @@
  * attached-run wrapper, and the pi extension drive it, with a fake Driver, a fake Layout, and a
  * fake pi that regent's real extension loads into.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- A raw socket plays an Adapter that stops reading, and the database shows what was pushed to it.
+import * as NodeNet from "node:net";
+import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +15,9 @@ import type { FakeProcess } from "./fakeDriver.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { rejected } from "./harness.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
+import { ADAPTER_DELIVERIES } from "../src/attach/operations.ts";
+import { statePaths } from "../src/paths.ts";
+import { BUILD_VERSION, makeLineSplitter, PROTOCOL_VERSION } from "../src/protocol.ts";
 
 describe("Attach", () => {
   it.effect("stops an idle Thread's process, waits for its exit, then opens the TUI", () =>
@@ -309,6 +315,46 @@ describe("Messages to an Attached pi Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("lose no delivery to an Adapter that stops reading and falls behind", () =>
+    Effect.gen(function* () {
+      // Every stream the engine bounds holds 5 events here, so 40 overflow it.
+      const { regent, idleThread, attachRunning, dirs } = yield* setupAttach({ streamBuffer: 5 });
+      const { thread } = yield* idleThread;
+      const { pi, wrapper, tui } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+
+      // A second Adapter for the Thread takes over, as after a pi session switch. Its process
+      // then stops reading, so the Daemon's writes back up behind it.
+      const adapter = yield* rawAdapter(wrapper.env.REGENT_SOCKET, {
+        threadId: thread.id,
+        token: wrapper.env.REGENT_TOKEN,
+        session: tui.args[1]!,
+      });
+      yield* regent.send(thread.id, "First.", "steer");
+      yield* waitFor(() => adapter.events.length === 1);
+      adapter.socket.pause();
+
+      // Each steer is too big for the socket's buffers to hide.
+      const count = 40;
+      const padding = "x".repeat(20_000);
+      for (let i = 1; i <= count; i++) {
+        yield* regent.send(thread.id, `Steer ${i}. ${padding}`, "steer");
+      }
+      // Every steer is pushed before the Adapter reads again.
+      yield* waitFor(() => deliveries(dirs.stateDir, thread.id).scheduled === 0);
+      const pushed = deliveries(dirs.stateDir, thread.id).sent;
+      expect(pushed).toBeGreaterThan(5);
+      adapter.socket.resume();
+      yield* waitFor(() => adapter.events.length >= pushed);
+      yield* settle;
+      expect(adapter.events.filter((event) => event.type !== "deliver")).toEqual([]);
+      expect(adapter.events).toHaveLength(pushed);
+      const prompts = adapter.events.map((event) => event.prompt ?? "").join("\n");
+      for (let i = 1; i <= count; i++) expect(prompts).toContain(`Steer ${i}. `);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("interrupt the running turn through the extension, then deliver", () =>
     Effect.gen(function* () {
       const { regent, idleThread, attachRunning } = yield* setupAttach();
@@ -549,3 +595,56 @@ describe("Detach", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+/** How many of the Thread's deliveries wait to be pushed, and how many went out. */
+const deliveries = (stateDir: string, threadId: string) => {
+  const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, { readOnly: true });
+  try {
+    return db
+      .prepare(
+        `SELECT count(*) FILTER (WHERE status = 'scheduled') AS scheduled,
+                count(*) FILTER (WHERE status = 'sent') AS sent
+         FROM deliveries WHERE thread_id = ?`,
+      )
+      .get(threadId) as { readonly scheduled: number; readonly sent: number };
+  } finally {
+    db.close();
+  }
+};
+
+/**
+ * An Adapter on a raw socket, so the test can stop it reading: the Daemon client drains its
+ * socket whatever its reader does.
+ */
+const rawAdapter = (
+  socketPath: string,
+  from: { readonly threadId: string; readonly token: string; readonly session: string },
+) =>
+  Effect.gen(function* () {
+    const events: Array<{ readonly type: string; readonly prompt?: string }> = [];
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeNet.createConnection(socketPath)),
+      (socket) => Effect.sync(() => socket.destroy()),
+    );
+    socket.setEncoding("utf8");
+    socket.on(
+      "data",
+      makeLineSplitter((line) => {
+        const frame = JSON.parse(line) as { readonly id?: string; readonly event?: never };
+        if (frame.id === "deliveries" && frame.event !== undefined) events.push(frame.event);
+      }),
+    );
+    const send = (frame: unknown) => socket.write(`${JSON.stringify(frame)}\n`);
+    send({
+      type: "hello",
+      protocol: PROTOCOL_VERSION,
+      build: BUILD_VERSION,
+      client: "adapter",
+      adapter: { ...from, harness: "pi" },
+    });
+    send({
+      id: "deliveries",
+      call: { type: "subscribe", name: ADAPTER_DELIVERIES, input: { from } },
+    });
+    return { socket, events };
+  });

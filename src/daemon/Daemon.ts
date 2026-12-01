@@ -35,6 +35,8 @@ export interface DaemonConfig {
   readonly stateDir: string;
   /** Overrides for tests that play an older or newer Daemon. */
   readonly versions?: Versions;
+  /** Overrides the engine's stream buffer, for tests whose reader falls behind. */
+  readonly streamBuffer?: number;
 }
 
 export interface RunningDaemon {
@@ -85,7 +87,11 @@ export const start: (
       Effect.provideService(DaemonSocketPath, paths.socket),
     ),
   );
-  const engine = yield* Engine.make(sql, modules);
+  const engine = yield* Engine.make(
+    sql,
+    modules,
+    config.streamBuffer === undefined ? {} : { streamBuffer: config.streamBuffer },
+  );
   yield* Deferred.succeed(engineReady, engine);
 
   // Recovery, before the worker claims anything (amendment 1 of #1; t3code
