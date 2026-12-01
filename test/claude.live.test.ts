@@ -12,7 +12,7 @@
  *   its origin, is hook events the Daemon received.
  * - `regent new --attach` births a Thread in an Attached TUI; closing its Rex window mid-turn
  *   Detaches it, and the turn continues Headless.
- * - Steer and interrupt, Headless.
+ * - Steer and interrupt, Headless, with a steer sent as the turn opens (#65).
  * - A Thread in a folder Claude does not trust falls back to born Headless.
  * - After `/compact`, a Child serving a Request gets regent's context reminder from the
  *   `SessionStart` hook (#52), and its Request stays open.
@@ -196,6 +196,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       );
       const ref = `steer/${created.name}`;
       await live.turnEnded(ref, undefined);
+      await live.steerEarly(ref, sleepTurn);
       await live.steerAndInterrupt(ref, sleepTurn);
     },
     SCENARIO_TIMEOUT,

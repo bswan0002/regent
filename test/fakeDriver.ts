@@ -106,6 +106,11 @@ export interface FakeDriverOptions {
    * `releaseSteer`: the echo wins the race with the steer's own reply.
    */
   readonly echoSteersEarly?: boolean;
+  /**
+   * With `turnLedger: "hooks"`: a prompt does not emit `turn-started`, so the test emits it with
+   * `startTurn` later, as a Driver event the Supervisor has not handled yet when the hook arrives.
+   */
+  readonly lateTurnStarts?: boolean;
   /** As pi's Driver: no live settings, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
   /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
@@ -296,7 +301,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   const ref = `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
                   // As the Claude Driver does: a prompt starts the Harness working.
-                  if (options.turnLedger === "hooks") yield* fake.startTurn;
+                  if (options.turnLedger === "hooks" && options.lateTurnStarts !== true) {
+                    yield* fake.startTurn;
+                  }
                   return { disposition: "started" as const, ref };
                 }),
           steer: (text: string) =>

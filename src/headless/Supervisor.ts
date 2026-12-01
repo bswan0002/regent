@@ -214,6 +214,16 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     return Duration.seconds("problem" in settings ? 120 : settings.headlessIdleTimeoutSeconds);
   });
 
+  /**
+   * Whether the process is working on a turn: one whose start this Supervisor has handled, or a
+   * prompt the Harness accepted whose `turn-started` the event pump has not handled yet. For
+   * Claude the hook ledger can open the turn inside that gap, so a steer or interrupt `routeSend`
+   * sent for it must still find the turn running (#65).
+   */
+  const turnUnderWay = (entry: Live) =>
+    entry.openTurnId !== undefined ||
+    (entry.pendingDeliveryId !== undefined && entry.pendingAccepted);
+
   const cancelIdle = (entry: Live) =>
     Effect.suspend(() => {
       const timer = entry.idleTimer;
@@ -792,8 +802,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         ),
       ),
     /**
-     * Steers the prompt into the Thread's running turn. With no turn running (it ended, or the
-     * process exited, before this ran) the steer is late, and goes as a queued prompt instead.
+     * Steers the prompt into the Thread's running turn, or the one its process is starting. With
+     * no turn under way (it ended, or the process exited, before this ran) the steer is late, and
+     * goes as a queued prompt instead.
      */
     steer: (
       threadId: string,
@@ -804,7 +815,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         threadId,
         Effect.gen(function* () {
           const entry = live.get(threadId);
-          if (entry === undefined || entry.openTurnId === undefined) {
+          if (entry === undefined || !turnUnderWay(entry)) {
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
@@ -849,8 +860,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     ): Effect.Effect<InterruptResult | "idle"> =>
       Effect.suspend(() => {
         const entry = live.get(threadId);
-        const turnId = entry?.openTurnId;
-        if (entry === undefined || turnId === undefined) return Effect.succeed("idle");
+        if (entry === undefined || !turnUnderWay(entry)) return Effect.succeed("idle");
+        // A turn still starting has no id yet: the next one to start is the one interrupted.
+        const turnId = entry.openTurnId ?? `${entry.generation}:${entry.turns + 1}`;
         return entry.interrupter.interrupt(options).pipe(
           // The turn ended by itself before the Harness took the interrupt.
           Effect.map((result) =>
