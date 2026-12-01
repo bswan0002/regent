@@ -21,6 +21,8 @@
     "fmt:check": "vp fmt --check",
     "docs:dev": "vitepress dev docs/user",
     "docs:build": "vitepress build docs/user",
+    "docs:cli": "node scripts/generate-cli-reference.ts",
+    "docs:cli:check": "node scripts/generate-cli-reference.ts --check",
     "docs:preview": "vitepress preview docs/user"
   },
   "dependencies": {
