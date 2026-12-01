@@ -8,6 +8,8 @@
  * Deviations:
  * - Migrations run through `effect/sql/Migrator` in one transaction, without t3code's
  *   history-divergence checks; regent has one migration so far.
+ * - `synchronous = FULL` with `fullfsync`, where t3code uses NORMAL: acknowledged commits
+ *   survive a power cut (docs/research/async-sqlite.md).
  * - `auto_vacuum = INCREMENTAL` is set as in t3code, but regent has no counterpart yet to
  *   t3code's `DatabaseStorage.ts` job that runs `incremental_vacuum`. Freed pages are reused
  *   for new rows rather than returned to the disk.
@@ -69,6 +71,16 @@ const openError = (databasePath: string) => (cause: unknown) =>
     ? new DatabaseDamaged({ databasePath, cause })
     : new DatabaseOpenError({ databasePath, cause });
 
+/** The writer worker died. It is never replaced, so the Daemon must end and a fresh one start. */
+export class DatabaseWriterExited extends Schema.TaggedError<DatabaseWriterExited>()("DatabaseWriterExited", {
+  databasePath: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `The regent Daemon's database writer for ${this.databasePath} stopped (${this.detail}), so no write can succeed. The Daemon is ending; the next regent command starts a fresh one.`;
+  }
+}
+
 export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()("DatabaseOpenError", {
   databasePath: Schema.String,
   cause: Schema.Defect(),
@@ -109,10 +121,13 @@ const setup = Effect.gen(function* () {
   const tables = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
   if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
-  // FULL fsyncs every commit; NORMAL syncs only at WAL checkpoints. A Daemon crash loses
-  // nothing; an OS crash or power loss can roll back commits since the last checkpoint.
-  yield* sql`PRAGMA synchronous = NORMAL;`;
-  // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
+  // FULL syncs the WAL on every commit, so a commit the Daemon has acknowledged (a turn
+  // boundary a hook reported, say) survives a power cut, not only a Daemon crash. Writes run
+  // in the writer worker, so the ~4 ms sync does not block the event loop.
+  yield* sql`PRAGMA synchronous = FULL;`;
+  // macOS fsync misses drive caches; F_FULLFSYNC flushes them on commit and at checkpoints.
+  // Both are ignored elsewhere.
+  yield* sql`PRAGMA fullfsync = ON;`;
   yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
   // Keep statement journals and sort spills off the disk.
   yield* sql`PRAGMA temp_store = MEMORY;`;
@@ -133,6 +148,8 @@ const setup = Effect.gen(function* () {
  */
 export const open = (
   databasePath: string,
+  /** Called once if the writer worker dies while the database is open. */
+  onWriterExit: (error: DatabaseWriterExited) => void,
 ): Effect.Effect<SqlClient.SqlClient, DatabaseTooNew | DatabaseDamaged | DatabaseOpenError, Scope.Scope> =>
   Effect.gen(function* () {
     const databaseHead = yield* Effect.try({
@@ -144,7 +161,12 @@ export const open = (
     }
     // Reads and writes run on worker threads, so a slow disk delays them instead of freezing the socket.
     const context = yield* Layer.build(
-      NodeSqliteClient.layer({ filename: databasePath, readerWorker: true, writerWorker: true }),
+      NodeSqliteClient.layer({
+        filename: databasePath,
+        readerWorker: true,
+        writerWorker: true,
+        onWriterExit: (detail) => onWriterExit(new DatabaseWriterExited({ databasePath, detail })),
+      }),
     ).pipe(
       Effect.mapError(openError(databasePath)),
     );

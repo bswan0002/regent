@@ -4,7 +4,17 @@
  *
  * Copied from t3code `packages/shared/src/nodeSqliteClient.ts` (commit 73c1866), MIT,
  * see THIRD_PARTY_NOTICES.md.
- * Changes: none; the code below is verbatim. Its service keys keep their `@t3tools` names.
+ *
+ * Deviations from the verbatim copy, each marked `regent:` where it is made
+ * (research: docs/research/async-sqlite.md):
+ * 1. Requires Node >=24.15 (t3code accepts >=22.16). Earlier Node 24 releases bundle a SQLite
+ *    with the WAL-reset corruption bug, which a writer and a checkpoint worker on one file can
+ *    trigger.
+ * 2. `onWriterExit` config: called once when the writer worker exits other than by this
+ *    client's close. t3code lets every later write fail; regent ends the Daemon instead.
+ * 3. Passes `onCommitFailure` to `Client.make`, rolling back after a failed COMMIT as
+ *    Effect's `makeSqliteAcquirers` does, so the writer is not left inside a transaction.
+ * 4. Service keys are named `regent/sqlite/NodeSqliteClient/...` instead of `@t3tools/...`.
  */
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
@@ -45,11 +55,16 @@ export interface SqliteClientConfig {
   readonly readerWorker?: boolean | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
+  /**
+   * regent: called once if the writer worker exits or fails other than by this client's own
+   * close. The writer is never replaced, so every later write would fail.
+   */
+  readonly onWriterExit?: ((message: string) => void) | undefined;
 }
 
 // SqlClient masks transaction acquisition, so readOnly carries the caller's interruption policy.
 const ReadOnly = Context.Reference<typeof Effect.interruptible | undefined>(
-  "@t3tools/shared/nodeSqliteClient/ReadOnly",
+  "regent/sqlite/NodeSqliteClient/ReadOnly",
   { defaultValue: () => undefined },
 );
 
@@ -111,7 +126,7 @@ const TransactionAcquire = Context.Reference<
       restore: typeof Effect.interruptible | undefined;
     }
   | undefined
->("@t3tools/shared/nodeSqliteClient/TransactionAcquire", { defaultValue: () => undefined });
+>("regent/sqlite/NodeSqliteClient/TransactionAcquire", { defaultValue: () => undefined });
 
 export class UnsupportedNodeSqliteVersionError extends Schema.TaggedError<UnsupportedNodeSqliteVersionError>()(
   "UnsupportedNodeSqliteVersionError",
@@ -138,13 +153,15 @@ const checkNodeSqliteCompat = Effect.fn("checkNodeSqliteCompat")(function () {
   const parts = process.versions.node.split(".").map(Number);
   const major = parts[0] ?? 0;
   const minor = parts[1] ?? 0;
-  const supported = (major === 22 && minor >= 16) || (major === 23 && minor >= 11) || major >= 24;
+  // regent: Node 24.15 bundles SQLite 3.51.3, the first without the WAL-reset bug that this
+  // client's writer plus checkpoint worker can trigger (https://www.sqlite.org/wal.html#walresetbug).
+  const supported = (major === 24 && minor >= 15) || major > 24;
 
   if (!supported) {
     return Effect.die(
       new UnsupportedNodeSqliteVersionError({
         nodeVersion: process.versions.node,
-        requirement: "Node.js >=22.16, >=23.11, or >=24",
+        requirement: "Node.js >=24.15",
       }),
     );
   }
@@ -371,6 +388,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly role: "reader" | "writer";
   readonly readOnly: boolean;
   readonly onReply?: () => void;
+  readonly onUnexpectedExit?: ((message: string) => void) | undefined;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -386,6 +404,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   const pendingSavepoints: string[] = [];
   // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
   let writerStopped: string | undefined;
+  // regent: set by the finalizer, so its own close is not reported as an unexpected exit.
+  let closing = false;
 
   const start = () => {
     const worker = new NodeWorkerThreads.Worker(workerSource, {
@@ -414,7 +434,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     >();
     const stop = (message: string) => {
       stoppedMessage = message;
-      if (options.role === "writer") writerStopped = message;
+      if (options.role === "writer") {
+        if (writerStopped === undefined && !closing) options.onUnexpectedExit?.(message);
+        writerStopped = message;
+      }
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
       for (const [id, request] of pending) {
@@ -550,6 +573,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
 
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      closing = true;
       const open = current;
       if (open === undefined) return;
       if (options.role === "writer") {
@@ -943,6 +967,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         role: "writer",
         readOnly: options.readonly ?? false,
         onReply: () => checkpointAfterWrite?.(),
+        onUnexpectedExit: options.onWriterExit,
       })
     : Effect.succeed(yield* makeConnection);
   // Opening now fails the layer for a file that is not a database, not its first query.
@@ -1127,6 +1152,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
     transactionAcquirer,
     // BEGIN IMMEDIATE avoids read-then-write SQLITE_BUSY_SNAPSHOT, which busy_timeout cannot resolve.
     beginTransaction: options.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE",
+    // regent: SQLite can keep a transaction open after COMMIT fails (a deferred foreign key, a
+    // full disk). Roll it back so the next BEGIN IMMEDIATE on this connection can start, as
+    // Effect's own makeSqliteAcquirers does. "No transaction is active" means nothing to undo.
+    onCommitFailure: (connection) =>
+      connection.executeUnprepared("ROLLBACK", [], undefined).pipe(
+        Effect.asVoid,
+        Effect.catchIf(
+          (error) => /no transaction is active/i.test(String(error.reason.cause ?? error.message)),
+          () => Effect.void,
+        ),
+      ),
     spanAttributes: [
       ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "sqlite"],

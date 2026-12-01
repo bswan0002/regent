@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Connection from "../src/client/Connection.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
+import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
 import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
 import type { SocketPathTooLong } from "../src/paths.ts";
 import type { Call } from "../src/protocol.ts";
@@ -22,7 +23,7 @@ export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.ac
 
 export interface TestDaemon {
   readonly socketPath: string;
-  readonly stopRequested: Effect.Effect<void>;
+  readonly untilStop: Effect.Effect<void, DatabaseWriterExited>;
 }
 
 export interface BootOptions {
@@ -34,7 +35,7 @@ export interface BootOptions {
 export const bootDaemon = (options: BootOptions): Effect.Effect<TestDaemon, Daemon.DaemonStartError, Scope.Scope> =>
   Daemon.start({ stateDir: options.stateDir }).pipe(
     Effect.provideService(DaemonModules, options.modules ?? []),
-    Effect.map((daemon) => ({ socketPath: daemon.paths.socket, stopRequested: daemon.stopRequested })),
+    Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
   );
 
 export interface TestClient {

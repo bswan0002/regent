@@ -6,7 +6,7 @@ regent orchestrates coding agents across harnesses. Each agent is a durable thre
 
 ## Development
 
-regent runs on Node 24.10 or later, straight from TypeScript (ADR-0009), and uses pnpm.
+regent runs on Node 24.15 or later, straight from TypeScript (ADR-0009), and uses pnpm.
 
 ```sh
 pnpm install

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqlite from "node:sqlite";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
@@ -171,6 +172,36 @@ describe("engine retries and cancellation", () => {
 
       expect(probe.calls.filter((call) => call.key === "a")).toHaveLength(1);
       expect(yield* historyTypes(client, "t-1")).toEqual(["probe.started", "probe.cancelled"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("engine storage", () => {
+  it.live("keeps answering the socket while a write waits on another process's database lock", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      const probe = makeProbe();
+      const daemon = yield* bootDaemon({ stateDir, modules: [probe.module] });
+      const client = yield* connect(daemon.socketPath);
+      // Ben's sqlite3 shell, say, holding the write lock.
+      const outside = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
+      outside.exec("BEGIN IMMEDIATE");
+
+      const write = yield* Effect.forkChild(
+        client.dispatch({ commandId: "c-1", type: "probe.start", threadId: "t-1", payload: { key: "a" } }),
+      );
+      yield* Effect.sleep("100 millis");
+      const started = Date.now();
+      const status = yield* client.call({ type: "status" });
+      const statusMs = Date.now() - started;
+      const writePending = write.pollUnsafe() === undefined;
+      outside.exec("ROLLBACK");
+      outside.close();
+
+      expect(status).toMatchObject({ type: "status" });
+      expect(statusMs).toBeLessThan(500);
+      expect(writePending).toBe(true);
+      expect(yield* Fiber.join(write)).toMatchObject({ replayed: false });
     }).pipe(Effect.scoped),
   );
 });

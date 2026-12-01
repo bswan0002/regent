@@ -30,7 +30,14 @@ const program = Effect.scoped(
   Effect.gen(function* () {
     const daemon = yield* Daemon.start({ stateDir: defaultStateDir() });
     yield* Effect.logInfo(`regent Daemon ready on ${daemon.paths.socket}`);
-    yield* daemon.stopRequested;
+    yield* daemon.untilStop.pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          process.exitCode = 1;
+        }).pipe(Effect.andThen(Effect.logError(error.message))),
+      ),
+      Effect.ignore,
+    );
     yield* Effect.logInfo("regent Daemon stopping");
     armGraceExit();
   }),

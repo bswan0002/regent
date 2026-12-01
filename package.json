@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=24.10"
+    "node": ">=24.15"
   },
   "packageManager": "pnpm@12.25.1",
   "bin": {

@@ -30,8 +30,8 @@ export interface DaemonConfig {
 
 export interface RunningDaemon {
   readonly paths: StatePaths;
-  /** Completes when a client asks the Daemon to stop. */
-  readonly stopRequested: Effect.Effect<void>;
+  /** Completes when a client asks the Daemon to stop; fails if the Daemon can no longer run. */
+  readonly untilStop: Effect.Effect<void, Database.DatabaseWriterExited>;
 }
 
 export type DaemonStartError =
@@ -52,7 +52,8 @@ export const start = (
     yield* checkSocketPath(paths.socket);
     NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     yield* OwnershipLock.acquire(paths.lock);
-    const sql = yield* Database.open(paths.database);
+    const stop = yield* Deferred.make<void, Database.DatabaseWriterExited>();
+    const sql = yield* Database.open(paths.database, (error) => Deferred.doneUnsafe(stop, Effect.fail(error)));
 
     const factories = yield* DaemonModules;
     const modules = yield* Effect.forEach([coreModule, ...factories], (factory) =>
@@ -74,7 +75,6 @@ export const start = (
     const worker = Worker.make(engine, { workerId: `daemon:${process.pid}:${NodeCrypto.randomUUID()}` });
     yield* Effect.forkScoped(worker.run);
 
-    const stop = yield* Deferred.make<void>();
     const status: Effect.Effect<StatusResult, never> = sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM threads WHERE archived_at IS NULL
     `.pipe(
@@ -107,5 +107,5 @@ export const start = (
       () => Effect.sync(() => NodeFS.rmSync(paths.runtime, { force: true })),
     );
 
-    return { paths, stopRequested: Deferred.await(stop) };
+    return { paths, untilStop: Deferred.await(stop) };
   });
