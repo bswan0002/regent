@@ -593,6 +593,7 @@ const sendCommand = Command.make("send", {
 );
 
 const clock = (at: string) => at.slice(11, 19);
+const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
 /** One Peek event as a line, or undefined to skip it. */
 const formatPeek = (event: PeekEvent): string | undefined => {
@@ -616,19 +617,19 @@ const formatPeek = (event: PeekEvent): string | undefined => {
   const time = clock(event.at);
   switch (event.type) {
     case "message":
-      return `${time} Message from ${event.sender} (${event.outcome}): ${event.body.split("\n")[0]}`;
+      return `${time} Message from ${event.sender} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
     case "delivering":
-      return `${time} delivering ${event.messageIds.length} Message(s)`;
+      return `${time} delivering ${count(event.messageIds)} Message(s)`;
     case "steering":
-      return `${time} steering ${event.messageIds.length} Message(s) into the running turn`;
+      return `${time} steering ${count(event.messageIds)} Message(s) into the running turn`;
     case "outcome":
-      return `${time} ${event.messageIds.length} Message(s) now ${event.outcome}`;
+      return `${time} ${count(event.messageIds)} Message(s) now ${event.outcome}`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":
-      return `${time} delivered ${event.messageIds.length} Message(s)`;
+      return `${time} delivered ${count(event.messageIds)} Message(s)`;
     case "messages-failed":
-      return `${time} ${event.messageIds.length} Message(s) failed: ${event.reason}`;
+      return `${time} ${count(event.messageIds)} Message(s) failed: ${event.reason}`;
     case "turn-started":
       return `${time} turn started (${event.origin})`;
     case "turn-ended":
@@ -644,7 +645,7 @@ const formatPeek = (event: PeekEvent): string | undefined => {
     case "session-held":
       return `${time} session ${event.sessionRef} could not be resumed but may be live: held`;
     case "held":
-      return `${time} ${event.messageIds.length} Message(s) held: the Wake budget is spent`;
+      return `${time} ${count(event.messageIds)} Message(s) held: the Wake budget is spent`;
     case "wake-spent":
       return `${time} Wake budget spent: ${event.count}`;
     case "wake-reset":

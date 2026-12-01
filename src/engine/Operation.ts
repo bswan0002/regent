@@ -1,19 +1,8 @@
 /**
- * The command catalogue (#99): each operation the Daemon serves, as its name, its payload or
- * input Schema, its result or event Schema, and, for a command, whether only Ben may send it.
- * Modules declare their operations beside their handlers and build the handlers from them
- * (`Module.ts` `command`, `query`, `stream`); `DaemonClient.ts` calls them, typed by the same
- * declaration.
- *
- * t3code declares its operations with `Rpc.make(name, { payload, success, error })` in its
- * contracts package (`packages/contracts/src/rpc.ts`, commit 73c1866), and keeps client
- * permissions in a separate list (`clientRpcPermissions.ts`). regent declares each operation in
- * the module area that handles it and puts Ben-only on the operation, so a payload change or a
- * permission is one edit beside the handler. The engine keeps its string-keyed handlers
- * underneath, so test probe modules can still register handlers from a bare Schema.
- *
- * A result or event Schema is the value as it crosses the wire: its decoded and encoded forms
- * are the same type, so a client can check a stored result without rewriting it.
+ * An operation the Daemon serves: its name, payload or input Schema, result or event Schema, and
+ * for a command whether only Ben may send it (ADR-0008, #99 amendment). A result or event Schema's
+ * decoded and encoded forms are the same type, so a client can check a stored result without
+ * rewriting it.
  */
 import * as Schema from "effect/Schema";
 

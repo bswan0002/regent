@@ -34,9 +34,10 @@ describe("the typed Daemon client", () => {
       const created = accepted(
         yield* world.client.tryDispatch(ThreadCreate, payload, { commandId: "stored" }),
       );
-      // The receipt as a build from before the catalogue wrote it, with a field this build
-      // does not declare: no migration rewrites it.
-      const stored = { ...created.result, fromAnEarlierBuild: true };
+      // The receipt as an earlier build wrote it: without a field this build added, and with
+      // one it no longer declares. No migration rewrites it.
+      const { servedRequest: _added, ...earlier } = created.result;
+      const stored = { ...earlier, fromAnEarlierBuild: true };
       const database = new NodeSqlite.DatabaseSync(statePaths(world.stateDir).database);
       try {
         database

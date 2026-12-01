@@ -120,12 +120,12 @@ export const AdapterEventReport = commandOperation(ADAPTER_EVENT, {
 });
 
 const at = { at: Schema.String };
-const messageIds = { ...at, messageIds: Schema.Array(Schema.String) };
+const ids = { ...at, messageIds: Schema.optionalKey(Schema.Array(Schema.String)) };
 
 /**
  * One Peek event: the Thread's snapshot first, then what is recorded for it and its live tool
- * and text activity. Fields read from recorded event payloads are optional where an event may
- * lack them.
+ * and text activity. Recorded events are built from untyped event payloads, so every field but
+ * `type` and `at` is optional: an event an earlier build recorded still shows.
  */
 export const PeekEvent = Schema.Union([
   Schema.Struct({
@@ -141,70 +141,98 @@ export const PeekEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("message"),
     ...at,
-    messageId: Schema.String,
-    sender: Schema.String,
-    body: Schema.String,
-    outcome: Schema.String,
+    messageId: Schema.optionalKey(Schema.String),
+    sender: Schema.optionalKey(Schema.String),
+    body: Schema.optionalKey(Schema.String),
+    outcome: Schema.optionalKey(Schema.String),
   }),
-  Schema.Struct({ type: Schema.Literal("outcome"), ...messageIds, outcome: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("outcome"),
+    ...ids,
+    outcome: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literals(["delivering", "steering", "delivered", "held"]),
-    ...messageIds,
+    ...ids,
   }),
-  Schema.Struct({ type: Schema.Literal("accepted"), ...at, deliveryId: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("accepted"),
+    ...at,
+    deliveryId: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("messages-failed"),
-    ...messageIds,
+    ...ids,
     reason: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("turn-started"),
     ...at,
-    turnId: Schema.String,
-    origin: Schema.String,
+    turnId: Schema.optionalKey(Schema.String),
+    origin: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("turn-ended"),
     ...at,
-    turnId: Schema.String,
-    outcome: Schema.String,
+    turnId: Schema.optionalKey(Schema.String),
+    outcome: Schema.optionalKey(Schema.String),
     finalText: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
-  Schema.Struct({ type: Schema.Literal("process-started"), ...at, pid: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("process-exited"), ...at, detail: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("process-started"),
+    ...at,
+    pid: Schema.optionalKey(Schema.Number),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("process-exited"),
+    ...at,
+    detail: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literals(["session-changed", "session-held"]),
     ...at,
-    sessionRef: Schema.String,
+    sessionRef: Schema.optionalKey(Schema.String),
   }),
-  Schema.Struct({ type: Schema.Literal("session-replaced"), ...at, previous: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("session-replaced"),
+    ...at,
+    previous: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("subagent-started"),
     ...at,
-    agentId: Schema.String,
+    agentId: Schema.optionalKey(Schema.String),
     agentType: Schema.optionalKey(Schema.String),
   }),
-  Schema.Struct({ type: Schema.Literal("subagent-ended"), ...at, agentId: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("wake-spent"), ...at, count: Schema.Number }),
+  Schema.Struct({
+    type: Schema.Literal("subagent-ended"),
+    ...at,
+    agentId: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("wake-spent"),
+    ...at,
+    count: Schema.optionalKey(Schema.Number),
+  }),
   Schema.Struct({ type: Schema.Literal("wake-reset"), ...at }),
   Schema.Struct({
     type: Schema.Literal("approval-requested"),
     ...at,
-    approvalId: Schema.String,
-    tool: Schema.String,
-    input: Schema.Unknown,
+    approvalId: Schema.optionalKey(Schema.String),
+    tool: Schema.optionalKey(Schema.String),
+    input: Schema.optionalKey(Schema.Unknown),
   }),
   Schema.Struct({
     type: Schema.Literal("approval-answered"),
     ...at,
-    approvalId: Schema.String,
-    decision: Schema.Literals(["allow", "deny"]),
+    approvalId: Schema.optionalKey(Schema.String),
+    decision: Schema.optionalKey(Schema.Literals(["allow", "deny"])),
   }),
   Schema.Struct({
     type: Schema.Literal("approval-expired"),
     ...at,
-    approvalId: Schema.String,
-    reason: Schema.String,
+    approvalId: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("activity"),

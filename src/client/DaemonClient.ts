@@ -1,14 +1,8 @@
 /**
- * The one typed Daemon client (#99). The CLI, the Adapters' agent tools, the Attach wrapper, the
- * TUI, and the test world all call the Daemon through it, by the operations the modules declare
- * (`engine/Operation.ts`), so a payload is checked against its Schema at compile time and a
- * result's fields are known. It is the only code that writes command envelopes, apart from the
- * Claude hook script, which writes its own frames (ADR-0008, amendment).
- *
- * Payloads go as given: the Daemon decodes them, so a bad payload reads as the Daemon's
- * `invalid_payload` error, as before. A result or event is checked against its Schema and handed
- * on as the Daemon sent it, so `--json` prints every field and a result stored by an earlier
- * build replays unchanged.
+ * The one typed Daemon client, and the only writer of command envelopes apart from the Claude
+ * hook script (ADR-0008, #99 amendment). Payloads go as given, so the Daemon still reports a bad
+ * one; a fresh result is checked against its Schema but handed on as sent, so no field is dropped,
+ * and a replayed one comes back as stored.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -117,10 +111,14 @@ export const make = (connection: Connection.Connection): DaemonClient => {
       .pipe(
         Effect.flatMap(checkReply),
         Effect.flatMap((reply) =>
-          checked(
-            operation.result,
-            operation.name,
-          )(reply.result).pipe(Effect.map((result) => ({ result, replayed: reply.replayed }))),
+          // A replay hands back what was stored, perhaps by an earlier build whose result
+          // lacked a field this one declares: it replays as stored, unchecked.
+          reply.replayed
+            ? Effect.succeed({ result: reply.result as ResultOf<Op>, replayed: true })
+            : checked(
+                operation.result,
+                operation.name,
+              )(reply.result).pipe(Effect.map((result) => ({ result, replayed: false }))),
         ),
       );
   return {
