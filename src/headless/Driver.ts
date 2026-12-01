@@ -79,7 +79,18 @@ export interface StartSpec {
    * was validated. The Driver maps them onto its launch.
    */
   readonly launchArgs: ReadonlyArray<string>;
+  /**
+   * The Thread has a Parent, so a native question the Harness asks while Headless is redirected
+   * to `regent_ask` instead of becoming an Attention item (#51). Absent: no Parent.
+   */
+  readonly hasParent?: boolean;
 }
+
+/**
+ * What a Headless Child is told when it asks a native question (Claude's AskUserQuestion, Codex's
+ * `request_user_input`): its Parent answers Questions through `regent_ask` (#44, story 73).
+ */
+export const ASK_REDIRECT = "Use regent_ask; nobody is at this terminal.";
 
 /** How a turn ended. A turn regent or Ben cut short is `interrupted`, never `failed`. */
 export type TurnOutcome = "completed" | "interrupted" | "failed";

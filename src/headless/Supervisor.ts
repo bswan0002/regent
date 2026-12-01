@@ -143,6 +143,7 @@ interface ThreadRow {
   readonly archived_at: number | null;
   /** The Role's `[launch]` table, as JSON. */
   readonly launch: string | null;
+  readonly parent: string | null;
 }
 
 export interface SupervisorOptions {
@@ -172,7 +173,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const live = new Map<string, Live>();
   const threadRow = (threadId: string) =>
     sql<ThreadRow>`
-      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at, launch
+      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at, launch, parent
       FROM threads WHERE thread_id = ${threadId}
     `.pipe(
       Effect.orDie,
@@ -508,6 +509,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         mustResume,
         env,
         launchArgs: role.args,
+        hasParent: thread.parent !== null,
       })
       .pipe(
         Scope.provide(scope),

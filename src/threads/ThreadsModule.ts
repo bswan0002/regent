@@ -9,7 +9,8 @@
  * decider also calls Headless's `archiveContribution` to cancel deliveries, fail the Inbox, and
  * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). It refuses
  * an Attached Thread, or one being Attached (#9). It fails the open Requests the Thread was to
- * answer (#48, `requests.ts` `failRequestsTo`), sparing the effects that deliver those endings.
+ * answer (#48) and cancels the Questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
+ * sparing the effects that deliver those endings.
  * Cascading to Children adds a call here; the result already lists every Thread archived.
  *
  * `thread.delegate` (#48) is t3code's `delegate_task` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts`,
@@ -213,6 +214,11 @@ export interface ThreadView {
   /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
   readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
+  /**
+   * A tool call waits for Ben's Approval (#12). A Parent sees its Child as blocked on it in
+   * `regent_threads`, and is not Woken for it (#51).
+   */
+  readonly blockedOnApproval: boolean;
   /** Messages the Thread has not received yet, held ones included. */
   readonly inboxCount: number;
   /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
@@ -371,6 +377,7 @@ const iso = (millis: number | null) =>
 interface Runtime {
   readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
+  readonly blockedOnApproval: boolean;
   readonly inboxCount: number;
   readonly heldCount: number;
   readonly wakeBudgetLeft: number;
@@ -380,6 +387,7 @@ interface Runtime {
 const fresh = (settings: Config.DaemonSettings): Runtime => ({
   mode: "headless",
   turnState: "idle",
+  blockedOnApproval: false,
   inboxCount: 0,
   heldCount: 0,
   wakeBudgetLeft: settings.wakeBudget,
@@ -408,6 +416,7 @@ const toView = (
   },
   mode: runtime.mode,
   turnState: runtime.turnState,
+  blockedOnApproval: runtime.blockedOnApproval,
   inboxCount: runtime.inboxCount,
   heldCount: runtime.heldCount,
   wakeBudgetLeft: runtime.wakeBudgetLeft,
@@ -462,6 +471,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return {
       mode: attached.length > 0 ? ("attached" as const) : ("headless" as const),
       turnState: yield* readModel.turnState(threadId),
+      blockedOnApproval: (yield* pendingApprovals(sql, threadId)).length > 0,
       inboxCount: inbox.length,
       heldCount: inbox.filter((message) => message.status === "held").length,
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
@@ -1039,7 +1049,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const headless = yield* archiveContribution(sql, readModel, threadId, commandId);
           // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
-          const failed = yield* Requests.failRequestsTo(
+          const failed = yield* Requests.endRequestsOnArchive(
             sql,
             commandId,
             now,

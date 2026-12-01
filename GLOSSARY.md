@@ -131,7 +131,7 @@ How the replies to a batch of **Requests** **Wake** the sender: on each, on the 
 _Avoid_: Join, barrier
 
 **Question**:
-A **Child**'s request for information while serving a **Request**. Its **Parent** or Ben may answer it, whichever comes first. Unlike an **Approval**, an agent can answer it.
+A **Thread**'s request for information, sent with `regent_ask`: usually a **Child**'s while serving a **Request**. Its **Parent** or Ben may answer it, whichever comes first; a Thread with no Parent asks Ben. Unlike an **Approval**, an agent can answer it.
 
 **Wake**:
 To start a turn in an idle **Thread** because a **Message** arrived.
@@ -156,7 +156,7 @@ The set of actions a **Thread** may take without asking. A new Thread's is never
 _Avoid_: Policy, trust level
 
 **Approval**:
-A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals. An Approval that can no longer be answered (its turn ended, its process exited, or the Daemon restarted) expires: the action did not run, and regent does not continue the Thread on its own until Ben next speaks to it. Dialogs a Harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog, Codex's `request_user_input`) are not Approvals; Headless, they are answered at once and become **Attention items**.
+A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals. An Approval that can no longer be answered (its turn ended, its process exited, or the Daemon restarted) expires: the action did not run, and regent does not continue the Thread on its own until Ben next speaks to it. Dialogs a Harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog, Codex's `request_user_input`) are not Approvals; Headless, they are answered at once and become **Attention items**, except that a **Child**'s AskUserQuestion or `request_user_input` is answered by pointing it to `regent_ask`, so it asks a **Question** instead.
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:

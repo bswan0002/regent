@@ -20,6 +20,14 @@
  * Endings never spend the Wake budget, so it never holds them. One prompt inlines at most 16 KB
  * of them (`envelope.ts`).
  *
+ * Questions (#51) are Requests of kind `question`, from a Thread to its Parent, or to Ben without
+ * one. `question.ask` opens one under the asker's lock, with a timer effect that opens its
+ * `question-unanswered` Attention item if it is still open after
+ * `question_attention_after_seconds`; its delivery to the Parent opens that item at once when the
+ * Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived).
+ * `question.answer` runs under the asker's lock too, so of two answers the first wins and the
+ * second is refused with who answered. Only the Parent asked, or Ben, may answer.
+ *
  * `request-stalled` (#44, "Requests"): a fiber checks every minute for Requests open longer than
  * `request_attention_after_seconds` whose responder is idle with nothing holding its Reply, and
  * dispatches `REQUEST_STALLED_CHECK` only when it finds one, so a quiet Daemon writes nothing.
@@ -35,15 +43,21 @@
  *   same way without editing a delivery that may already be on its way.
  * - t3code has no Attention model; its `request-stalled` counterpart is none. The check follows
  *   the quiescence rule (`delegatedTaskProgress`) for what holds a Reply.
+ * - t3code's child asks through the Harness's own question tool, and
+ *   `DelegatedTaskQuestionReactor` wakes the parent to answer it with `t3_pending_request respond`;
+ *   regent has a dedicated `regent_ask`, since a Headless native question has nobody to answer it,
+ *   and redirects the native tools to it (#44, "Questions").
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { pendingApprovals } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import {
   command,
@@ -56,8 +70,11 @@ import {
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
 import {
+  endRequest,
   firstLine,
+  openRequest,
   openStalled,
+  questionUnanswered,
   stalledRequests,
   REQUEST_DELIVER,
   REQUEST_ENDED,
@@ -68,6 +85,14 @@ import {
   type RequestState,
   requestById,
 } from "./requests.ts";
+
+/** `regent_ask`: a Thread asks its Parent, or Ben without one, a Question (#51). */
+export const QUESTION_ASK = "question.ask";
+/** `regent_answer` and `regent answer`: the Parent or Ben answers a Question; the first wins. */
+export const QUESTION_ANSWER = "question.answer";
+/** A Question's timer ran out: opens its Attention item if it is still open. */
+const QUESTION_OVERDUE = "question.overdue";
+const QUESTION_TIMER_EFFECT = "question.timer";
 
 /** One Request's full state, or the caller's open outgoing Requests. */
 export const REQUEST_GET = "request.get";
@@ -83,6 +108,14 @@ const REQUEST_STALLED_CHECK = "request.stalled.check";
 const STALLED_CHECK_INTERVAL = Duration.minutes(1);
 
 const DeliverPayload = Schema.Struct({ requestId: Schema.String });
+const AskPayload = Schema.Struct({ question: Schema.String, from: AgentCredentials });
+const AnswerPayload = Schema.Struct({
+  questionId: Schema.String,
+  answer: Schema.String,
+  /** The Parent answering. Absent: Ben. */
+  from: Schema.optionalKey(AgentCredentials),
+});
+const OverduePayload = Schema.Struct({ requestId: Schema.String });
 const SendEffectPayload = Schema.Struct({ requestId: Schema.String, to: Schema.String });
 
 const GetInput = Schema.Struct({
@@ -115,6 +148,25 @@ export interface RequestView {
   /** Seconds since it opened, to its end if it ended. */
   readonly ageSeconds: number;
 }
+
+/** What `regent_ask` returns at once. */
+export interface AskResult {
+  readonly questionId: string;
+  /** Who was asked: the Parent as `project/name`, or `ben`. */
+  readonly to: string;
+  readonly next: string;
+}
+
+/** What answering a Question returns. */
+export interface AnswerResult {
+  readonly questionId: string;
+  /** The Thread that asked, as `project/name`. */
+  readonly child: string;
+}
+
+/** What `regent_ask` tells the asker to do next (#44, story 64). */
+const ASK_NEXT =
+  "The answer will Wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.";
 
 export interface RequestListResult {
   readonly requests: ReadonlyArray<RequestView>;
@@ -223,6 +275,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     }
   });
   yield* Effect.forkScoped(watchStalled);
+  /** The Daemon settings, or the defaults while `config.toml` is invalid. */
+  const loadSettings = () => {
+    const settings = Config.load(options.configDir).settings;
+    return "problem" in settings ? Config.DEFAULT_SETTINGS : settings;
+  };
 
   const labels = Effect.fn("RequestsModule.labels")(function* (ids: ReadonlyArray<string>) {
     const threadIds = [...new Set(ids)].filter((id) => id !== "ben" && id !== "regent");
@@ -274,25 +331,37 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
        * Queues a Request at its responder, or its ending at its requester, whichever Thread this
        * is. Each part is queued once, by its Message id, so a re-run effect does nothing.
        */
-      [REQUEST_DELIVER]: command(DeliverPayload, ({ commandId, threadId, payload }) =>
+      [REQUEST_DELIVER]: command(DeliverPayload, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Request is delivered to a Thread.");
           const request = yield* requestById(sql, payload.requestId);
           if (request === undefined) return yield* reject(`No Request ${payload.requestId}.`);
           const thread = yield* decisions.threadById(threadId);
-          // An archived Thread takes nothing; its own Requests were failed when it was archived.
-          if (thread === undefined || thread.archived_at !== null) return {};
           const part =
             threadId === request.responder && request.state === "open"
               ? ("request" as const)
               : threadId === request.requester && request.state !== "open"
                 ? ("ending" as const)
                 : undefined;
+          const question = request.kind === "question" && part === "request";
+          // An archived Thread takes nothing; its own Requests were failed when it was archived.
+          // A Question to an archived Parent waits for Ben.
+          if (thread === undefined || thread.archived_at !== null) {
+            return question
+              ? yield* questionUnanswered(sql, commandId, now, request, "its Parent is archived")
+              : {};
+          }
           if (part === undefined) return {};
           const messageId = `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};
-          const sender = part === "request" ? request.requester : request.responder;
+          // A Question's answer comes from whoever answered it: the Parent, or Ben.
+          const sender =
+            part === "request"
+              ? request.requester
+              : request.kind === "question" && request.ended_by !== null
+                ? request.ended_by
+                : request.responder;
           const named = yield* labels([sender]);
           // An ending waits for `REQUEST_ENDINGS_DELIVER`, which takes every ending then waiting.
           const ending = part === "ending";
@@ -303,15 +372,28 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             body: part === "request" ? request.task : (request.outcome ?? ""),
             requestId: request.request_id,
             requestPart: part,
-            // A Request spends its responder's Wake budget; an ending never spends its
-            // requester's (#44, stories 39 and 79).
+            // A Request or Question spends its responder's Wake budget; an ending, an answer
+            // included, never spends its requester's (#44, stories 39, 71, and 79).
             free: ending,
             wake: !ending,
           });
+          // A Parent that cannot be Woken for a Question sends Ben to it at once (#44, story 72).
+          const blocked = !question
+            ? undefined
+            : queued.outcome === "held"
+              ? "its Parent's Wake budget is spent"
+              : (yield* pendingApprovals(sql, threadId)).length > 0
+                ? "its Parent is blocked on an Approval"
+                : undefined;
+          const attention =
+            blocked === undefined
+              ? { events: [], effects: [] }
+              : yield* questionUnanswered(sql, commandId, now, request, blocked);
           return {
-            events: queued.events,
+            events: [...queued.events, ...attention.events],
             effects: [
               ...queued.effects,
+              ...attention.effects,
               ...(ending
                 ? [
                     {
@@ -323,6 +405,131 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                 : []),
             ],
           };
+        }),
+      ),
+      [QUESTION_ASK]: command(AskPayload, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const asker = yield* authenticateAgent(sql, payload.from);
+          if (asker.thread_id !== threadId) {
+            return yield* reject("An agent asks from its own Thread.");
+          }
+          const text = payload.question.trim();
+          if (text === "") return yield* reject("The Question is empty.");
+          const parentId = (yield* sql<{ readonly parent: string | null }>`
+            SELECT parent FROM threads WHERE thread_id = ${threadId}
+          `)[0]?.parent;
+          const parent = parentId == null ? undefined : yield* decisions.threadById(parentId);
+          const requestId = `question-${SecureRandom.uuidV4Unsafe()}`;
+          const responder = parent?.thread_id ?? "ben";
+          const opened = openRequest({
+            requestId,
+            kind: "question",
+            requester: threadId,
+            responder,
+            task: text,
+          });
+          const row: RequestRow = {
+            request_id: requestId,
+            kind: "question",
+            requester: threadId,
+            responder,
+            task: text,
+            state: "open",
+            outcome: null,
+            ended_by: null,
+            reply_turn_id: null,
+            created_at: now,
+            ended_at: null,
+          };
+          // A parentless Thread asks Ben, whose Attention item is the Question itself.
+          if (parent === undefined) {
+            const raised = yield* questionUnanswered(
+              sql,
+              commandId,
+              now,
+              row,
+              "it was asked of you",
+            );
+            return {
+              events: [...opened.events, ...raised.events],
+              effects: [...raised.effects],
+              result: { questionId: requestId, to: "ben", next: ASK_NEXT } satisfies AskResult,
+            };
+          }
+          const settings = loadSettings();
+          return {
+            events: opened.events,
+            effects: [
+              ...opened.effects,
+              {
+                id: `effect:question-timer:${requestId}`,
+                type: QUESTION_TIMER_EFFECT,
+                payload: { requestId },
+                delayMs: settings.questionAttentionAfterSeconds * 1000,
+              },
+            ],
+            result: {
+              questionId: requestId,
+              to: `${parent.project}/${parent.name}`,
+              next: ASK_NEXT,
+            } satisfies AskResult,
+          };
+        }),
+      ),
+      [QUESTION_ANSWER]: command(AnswerPayload, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const question = yield* requestById(sql, payload.questionId);
+          if (question === undefined || question.kind !== "question") {
+            return yield* reject(`No Question ${payload.questionId}.`);
+          }
+          // Under the asking Thread's lock, so two answers are decided one after the other.
+          if (threadId !== question.requester) {
+            return yield* reject("A Question is answered on the Thread that asked it.");
+          }
+          const who = yield* asker(payload.from);
+          if (who !== "ben" && who !== question.responder) {
+            return yield* reject(
+              `Only the Parent that was asked, or Ben, can answer Question ${question.request_id}.`,
+            );
+          }
+          const named = yield* labels([question.requester, question.ended_by ?? "ben"]);
+          const label = (id: string) => (id === "ben" ? "Ben" : (named.get(id) ?? id));
+          if (question.state !== "open") {
+            return yield* reject(
+              question.state === "replied"
+                ? `Question ${question.request_id} was already answered by ${label(question.ended_by ?? "ben")}.`
+                : `Question ${question.request_id} was ${question.state}: ${question.outcome ?? ""}`,
+            );
+          }
+          if (payload.answer.trim() === "") return yield* reject("The answer is empty.");
+          const ended = yield* endRequest(sql, commandId, now, {
+            request: question,
+            state: "replied",
+            outcome: payload.answer,
+            endedBy: who,
+          });
+          return {
+            events: ended.events,
+            effects: ended.effects,
+            result: {
+              questionId: question.request_id,
+              child: label(question.requester),
+            } satisfies AnswerResult,
+          };
+        }),
+      ),
+      [QUESTION_OVERDUE]: command(OverduePayload, ({ commandId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const question = yield* requestById(sql, payload.requestId);
+          if (question === undefined || question.state !== "open") return {};
+          const minutes = Math.round((now - question.created_at) / 60_000);
+          return yield* questionUnanswered(
+            sql,
+            commandId,
+            now,
+            question,
+            `nobody answered it in ${minutes} minute${minutes === 1 ? "" : "s"}`,
+          );
         }),
       ),
       [REQUEST_ENDINGS_DELIVER]: command(Schema.Struct({}), ({ commandId, threadId }) =>
@@ -374,6 +581,15 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               ? undefined
               : { type: REQUEST_ENDINGS_DELIVER, threadId, payload: {} },
           ),
+      }),
+      [QUESTION_TIMER_EFFECT]: effect(OverduePayload, {
+        processBound: false,
+        execute: ({ payload, threadId }) =>
+          Effect.succeed({
+            type: QUESTION_OVERDUE,
+            ...(threadId === undefined ? {} : { threadId }),
+            payload: { requestId: payload.requestId },
+          }),
       }),
       [REQUEST_SEND_EFFECT]: effect(SendEffectPayload, {
         processBound: false,

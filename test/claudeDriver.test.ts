@@ -157,6 +157,7 @@ const start = (
     configDir?: string;
     mustResume?: boolean;
     launchArgs?: ReadonlyArray<string>;
+    hasParent?: boolean;
     /** The session's transcript, written before the start. */
     transcript?: string;
   } = {},
@@ -184,6 +185,7 @@ const start = (
       sessionRef: options.sessionRef,
       mustResume: options.mustResume ?? false,
       launchArgs: options.launchArgs ?? [],
+      ...(options.hasParent === undefined ? {} : { hasParent: options.hasParent }),
       env,
     });
     const events: Array<DriverEvent> = [];
@@ -622,6 +624,26 @@ describe("the Claude Driver's Approvals", () => {
       expect(yield* process.answerApproval!("toolu_1", { decision: "allow", scope: "once" })).toBe(
         false,
       );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("redirects a Child's AskUserQuestion to regent_ask, with no Attention item", () =>
+    Effect.gen(function* () {
+      const { fake, events } = yield* start({ hasParent: true });
+      const asked = yield* askToUse(fake, "AskUserQuestion", {
+        questions: [{ question: "Which database?", header: "DB", options: [], multiSelect: false }],
+      });
+      expect(asked).toMatchObject({
+        behavior: "deny",
+        message: "Use regent_ask; nobody is at this terminal.",
+      });
+      // ExitPlanMode is not a Question: it still goes to Ben.
+      const planned = yield* askToUse(fake, "ExitPlanMode", { plan: "1. Do it." });
+      expect(planned).toMatchObject({ behavior: "deny", message: PLAN_DENIED });
+      yield* waitFor(() => events.some((event) => event.type === "dialog-cancelled"));
+      expect(
+        events.filter((event) => event.type === "dialog-cancelled").map((event) => event.method),
+      ).toEqual(["ExitPlanMode"]);
     }).pipe(Effect.scoped),
   );
 

@@ -12,6 +12,7 @@
  *   names its sender, `ben` included.
  * - One Message from Ben has no note, as t3code leaves text a person typed: it reads as if he
  *   typed it, and its turn counts as Ben speaking.
+ * - A Question (#51) tells the Parent how to answer it, and its answer names who answered.
  * - A Request (#48) says who delegated it and that the final message is its Reply, so the
  *   responder never answers it with `regent_send`; its ending names the responder and the
  *   Request it answers, with the task's first line, so the requester can tell what came back
@@ -70,8 +71,11 @@ export interface EnvelopeMessage {
 /** What the envelope of a Request or its ending names. */
 export interface EnvelopeRequest {
   readonly request_id: string;
+  readonly kind?: "delegate" | "question";
   readonly task: string;
   readonly state: "open" | "replied" | "failed" | "cancelled";
+  /** A Question's: the Request its asker serves, which the Question is about (#51). */
+  readonly concerns?: { readonly request_id: string; readonly task: string };
 }
 
 /** The note for a Request or its ending, or undefined for a plain Message. */
@@ -94,6 +98,7 @@ const requestNote = (
     message.sender === "ben"
       ? "Ben"
       : `"${sender === undefined ? message.sender : address(sender, recipientProject)}"`;
+  if (request.kind === "question") return questionNote(message, request, who);
   if (message.request_part === "request") {
     return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to ${back} as your Reply, so make it your answer; do not send it with regent_send.]`;
   }
@@ -106,6 +111,26 @@ const requestNote = (
     default:
       return `[regent: Your Request ${request.request_id} to ${who} ("${task}") was ${request.state}.]`;
   }
+};
+
+/**
+ * A Question to a Parent, or its answer to the Child that asked (#51). Follows t3code's
+ * `DelegatedTaskQuestionReactor` wake text: answer when it follows from the task, otherwise ask
+ * the user first.
+ */
+const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: string) => {
+  const id = question.request_id;
+  if (message.request_part === "request") {
+    const about =
+      question.concerns === undefined
+        ? ""
+        : ` while serving Request ${question.concerns.request_id} ("${firstLine(question.concerns.task)}")`;
+    return `[regent: ${who} asks you a Question (${id})${about}. If the answer follows from your task, answer it with regent_answer, question_id "${id}". Otherwise ask Ben with regent_send to "ben", then pass his answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]`;
+  }
+  const task = firstLine(question.task);
+  return question.state === "replied"
+    ? `[regent: ${who} answered your Question ${id} ("${task}"). The answer follows.]`
+    : `[regent: Your Question ${id} ("${task}") was ${question.state}.]`;
 };
 
 export interface SenderLabel {
