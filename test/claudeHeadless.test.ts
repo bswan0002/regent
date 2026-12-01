@@ -279,7 +279,10 @@ describe("a Headless Claude Thread", () => {
         // A turn Claude started with no UserPromptSubmit, such as a scheduled wakeup's.
         yield* hooks.stop("p5", "Woke up.");
 
-        const detail = yield* fixture.regent.show(thread.id);
+        const detail = yield* eventually(
+          fixture.regent.show(thread.id),
+          (detail) => detail.recentTurns.length === 5,
+        );
         expect(detail.recentTurns.map((turn: any) => turn.origin).toReversed()).toEqual([
           "regent",
           "continuation",
