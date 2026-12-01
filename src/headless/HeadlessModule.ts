@@ -2956,11 +2956,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       `;
       const benStopped = new Set<string>();
       for (const row of deadTuis) {
-        const endedByBen = options.harnesses.driver(row.harness)?.endedByBen;
+        const transcript = options.harnesses.get(row.harness)?.transcript;
         if (attachedAlive.has(row.thread_id) || row.session_ref === null) continue;
-        if (endedByBen === undefined) continue;
+        if (transcript === undefined) continue;
         const env = scrubbedEnv(process.env, {});
-        if (yield* endedByBen({ cwd: row.cwd, sessionRef: row.session_ref, env })) {
+        if (yield* transcript.endedByBen({ cwd: row.cwd, sessionRef: row.session_ref, env })) {
           benStopped.add(row.thread_id);
         }
       }

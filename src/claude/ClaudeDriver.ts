@@ -3,8 +3,8 @@
  * with streaming input, and turns its messages into Driver events.
  *
  * Its turn events keep the process warm and cross-check the Turn ledger, which comes from the
- * Adapter plugin's hooks (`turnLedger: "hooks"`, ADR-0007). The plugin is loaded into every
- * session it starts, so the ledger works whether or not Ben installed the plugin.
+ * Adapter plugin's hooks (`turnLedger: "hooks"` on the registry entry, ADR-0007). The plugin is
+ * loaded into every session it starts, so the ledger works whether or not Ben installed it.
  *
  * Follows t3code's Claude adapter (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`,
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md:
@@ -66,8 +66,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The Agent SDK spawns claude through a Node ChildProcess hook, and the transcript and PATH checks are synchronous.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import {
   type CanUseTool,
   type ElicitationResult,
@@ -94,8 +92,6 @@ import * as Stream from "effect/Stream";
 import {
   type ApprovalAnswer,
   ASK_REDIRECT,
-  type AttachSpec,
-  type BirthSpec,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -105,12 +101,9 @@ import {
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import { transcriptTip } from "../headless/transcriptTip.ts";
+import { ADAPTER_PLUGIN_DIR, findClaude, noClaude } from "./launch.ts";
 import { sdkLaunchOptions } from "./launchArgs.ts";
-import { transcriptFacts } from "./transcript.ts";
-
-/** The Adapter plugin, loaded into every session the Driver starts. */
-export const ADAPTER_PLUGIN_DIR = NodePath.resolve(import.meta.dirname, "../../plugins/regent");
+import { claudeTranscriptPath } from "./transcript.ts";
 
 const SPAWN_TIMEOUT = Duration.seconds(30);
 const INTERRUPT_TIMEOUT = Duration.seconds(10);
@@ -141,38 +134,6 @@ const signalGroup = (pid: number, signal: NodeJS.Signals) => {
   }
 };
 
-/** The `claude` on the launch's PATH, the installed CLI. */
-const findClaude = (env: Readonly<Record<string, string>>): string | undefined => {
-  for (const dir of (env["PATH"] ?? "").split(NodePath.delimiter)) {
-    if (dir === "") continue;
-    const candidate = NodePath.join(dir, "claude");
-    try {
-      NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
-      return candidate;
-    } catch {
-      // Not here.
-    }
-  }
-  return undefined;
-};
-
-/**
- * Where Claude Code keeps a session's transcript: `<config>/projects/<cwd, non-alphanumerics as
- * "-">/<session>.jsonl`, with the config directory from `CLAUDE_CONFIG_DIR` (t3code
- * `claudeTranscriptState`, `ClaudeAdapterV2.ts:15529-15564`).
- */
-export const claudeTranscriptPath = (
-  env: Readonly<Record<string, string>>,
-  cwd: string,
-  sessionId: string,
-): string =>
-  NodePath.join(
-    env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(NodeOS.homedir(), ".claude"),
-    "projects",
-    cwd.replace(/[^A-Za-z0-9]/g, "-"),
-    `${sessionId}.jsonl`,
-  );
-
 /** Claude Code's answer to a `--resume` whose session is gone (t3code `ClaudeAdapterV2.ts:418-419`). */
 const CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 
@@ -184,23 +145,6 @@ const isConversationLine = (line: string): boolean => {
   } catch {
     return false;
   }
-};
-
-/**
- * A prompt in a Claude transcript: a user entry with text, not a tool result or Claude's own
- * metadata. Only a process with the session open writes one, so it marks who wrote last.
- */
-export const isClaudePrompt = (entry: Record<string, unknown>): boolean => {
-  if (entry["type"] !== "user" || entry["isMeta"] === true) return false;
-  const message = entry["message"];
-  if (typeof message !== "object" || message === null) return false;
-  const content = (message as { readonly content?: unknown }).content;
-  if (typeof content === "string") return true;
-  return (
-    Array.isArray(content) &&
-    content.some((block) => (block as { readonly type?: unknown })?.type === "text") &&
-    !content.some((block) => (block as { readonly type?: unknown })?.type === "tool_result")
-  );
 };
 
 /**
@@ -430,87 +374,7 @@ export interface ClaudeDriverOptions {
   readonly pluginDir?: string;
 }
 
-/** The hidden TUI's command line for a birth (#1, "Driver interface"; #11). */
-export const birthArgv = (input: {
-  readonly claude: string;
-  readonly pluginDir: string;
-  readonly spec: BirthSpec;
-}): ReadonlyArray<string> => [
-  input.claude,
-  "--session-id",
-  input.spec.sessionId,
-  "--model",
-  input.spec.model,
-  "--permission-mode",
-  input.spec.permissionMode,
-  // The Adapter's hooks report the birth turn, as they do for the Driver's own sessions.
-  "--plugin-dir",
-  input.pluginDir,
-  // The Role's `[launch] args` (#64), checked against `CLAUDE_ROLE_LAUNCH`.
-  ...input.spec.launchArgs,
-  // After `--`, so a first Message that starts with "-" is never read as a flag.
-  "--",
-  input.spec.prompt,
-];
-
-/**
- * The plugin whose channel an Attached TUI loads: the installed, allow-listed marketplace plugin
- * (`regent doctor` checks both). Channels need an installed plugin; a `--plugin-dir` one is
- * refused (turn spike, finding 9).
- */
-const ADAPTER_CHANNEL = "plugin:regent@regent";
-
-/**
- * The TUI's command line for Attach (#1, story 45): `claude --resume <session>` on the Thread's
- * model and Permission mode, with regent's channel, which delivers Messages while Attached. A
- * Thread with no session yet is born in the TUI with `--session-id` (#11's `regent new --attach`).
- * The wrapper runs it in the Thread's cwd.
- */
-const attachArgv = (input: { readonly spec: AttachSpec }): ReadonlyArray<string> => [
-  ...(input.spec.newSession === true
-    ? ["--session-id", input.spec.sessionRef]
-    : ["--resume", input.spec.sessionRef]),
-  "--model",
-  input.spec.model,
-  "--permission-mode",
-  input.spec.permissionMode,
-  "--channels",
-  ADAPTER_CHANNEL,
-  ...input.spec.launchArgs,
-];
-
-const noClaude = (operation: string) =>
-  new DriverError({
-    operation,
-    detail: "no claude executable on PATH. Install Claude Code, or put it on the Daemon's PATH.",
-  });
-
 export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDriver => ({
-  turnLedger: "hooks",
-  attachCreatesSession: true,
-  // The wrapper runs it with regent's launch env, whose PATH finds the installed `claude`.
-  attachCommand: (spec) => ({
-    command: options.claudePath ?? "claude",
-    args: attachArgv({ spec }),
-  }),
-  birthCommand: (spec) =>
-    Effect.suspend(() => {
-      const claude = options.claudePath ?? findClaude(spec.env);
-      if (claude === undefined) return Effect.fail(noClaude("be born in a hidden TUI"));
-      return Effect.succeed({
-        argv: birthArgv({ claude, pluginDir: options.pluginDir ?? ADAPTER_PLUGIN_DIR, spec }),
-        transcriptPath: claudeTranscriptPath(spec.env, spec.cwd, spec.sessionId),
-      });
-    }),
-  transcriptTip: (spec) =>
-    Effect.sync(() =>
-      transcriptTip(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef), isClaudePrompt),
-    ),
-  endedByBen: (spec) =>
-    Effect.sync(
-      () =>
-        transcriptFacts(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef)).userInterrupted,
-    ),
   start: Effect.fn("ClaudeDriver.start")(function* (spec) {
     const query = options.query ?? sdkQuery;
     const claudePath = options.claudePath ?? findClaude(spec.env);

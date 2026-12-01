@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { type Check, type DoctorHost, probeVersion } from "../doctor/probe.ts";
 import { compareVersions } from "../version.ts";
 
-/** The extension, relative to the checkout (`PI_ADAPTER_EXTENSION` in `./PiDriver.ts`). */
+/** The extension, relative to the checkout (`PI_ADAPTER_EXTENSION` in `./launch.ts`). */
 const PI_EXTENSION = "src/adapters/pi/extension.ts";
 
 /** pi before 0.84.4 rejects `clear_queue`, which steer and interrupt need (#8). */

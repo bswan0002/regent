@@ -7,7 +7,7 @@
  * Message, so birth costs no extra model turn (turn spike, candidate decision 7).
  *
  * The sequence (turn spike `bin/hidden`, findings section C):
- * 1. Open a detached Rex session that runs the Driver's birth command (Claude:
+ * 1. Open a detached Rex session that runs the Harness's birth command (Claude:
  *    `claude --session-id <uuid> --model <model> --permission-mode <mode> "<first Message>"`) in
  *    the Workspace, waiting at a gate.
  * 2. Record the `birth` Lease with the TUI's pid and launch token, then open the gate.
@@ -31,7 +31,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { EngineHandle, StoredEvent } from "../engine/Module.ts";
-import { DriverError, type HeadlessDriver } from "../headless/Driver.ts";
+import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
+import { DriverError } from "../headless/Driver.ts";
 import type { RoleLaunchSettings } from "../harness/roleLaunch.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { hashToken, newToken } from "../headless/launchToken.ts";
@@ -134,7 +135,7 @@ export const makeBirth = (options: BirthOptions) => {
    * cancelling the delivery) still kills the TUI and records its exit.
    */
   const birth = Effect.fn("Birth.birth")(function* (
-    driver: HeadlessDriver,
+    birthCommand: HarnessDefinition["birthCommand"],
     thread: BirthThread,
     prompt: string,
   ): Effect.fn.Return<BirthOutcome, DriverError> {
@@ -151,10 +152,10 @@ export const makeBirth = (options: BirthOptions) => {
       headless: false,
       roleEnv: thread.launch.env,
     });
-    if (driver.birthCommand === undefined) {
+    if (birthCommand === undefined) {
       return yield* failed("its Harness has no hidden TUI to be born in");
     }
-    const command = yield* driver.birthCommand({
+    const command = yield* birthCommand({
       sessionId,
       cwd: thread.cwd,
       model: thread.model,

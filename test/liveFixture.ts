@@ -22,7 +22,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { expect } from "@effect/vitest";
-import { claudeTranscriptPath } from "../src/claude/ClaudeDriver.ts";
+import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import { BIN, runCli } from "./cliProcess.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";

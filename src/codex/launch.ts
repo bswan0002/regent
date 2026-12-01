@@ -12,7 +12,7 @@
  * attached TUI rely on, its authentication, the model regent sets, and the ones that print and
  * exit or sign Ben out.
  */
-import type { AttachSpec } from "../headless/Driver.ts";
+import type { AttachSpec } from "../harness/HarnessDefinition.ts";
 import { makeRoleLaunch } from "../harness/roleLaunch.ts";
 import { parseCodexModel } from "./policy.ts";
 
