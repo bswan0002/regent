@@ -5,6 +5,8 @@
  * MIT, see THIRD_PARTY_NOTICES.md. Kept: in-order claims per Thread, settlement guarded by
  * `claim_owner`, cancellation signals armed at claim, and the process-loss reconcile.
  * Dropped: title-generation slots and restart-continuation exclusions, which regent lacks.
+ * Deviation: a timer (an effect enqueued with `delayMs`, not yet tried) does not hold back the
+ * Thread's effects that are due before it (#51), so in-order claims hold among due effects only.
  */
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

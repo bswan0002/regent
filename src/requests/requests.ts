@@ -9,7 +9,10 @@
  * - `implicitReply` is the one rule every turn end shares (pi's Driver ledger, an Attached pi's
  *   Adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
  *   message is the Reply when the Thread serves exactly one open Request and nothing holds it.
- * - `failRequestsTo` ends the open Requests a Thread can no longer answer (it was archived).
+ * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the Delegates it was
+ *   to answer, cancels the Questions it asked, and sends Ben to the Questions it was asked.
+ * - `questionUnanswered` opens a Question's `question-unanswered` Attention item (#51).
+ * - `questionConcerns` finds the Request a Question is about, for its envelope.
  * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
  *   requester's Thread through the same effect.
  *
@@ -267,7 +270,7 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
  * - each Question it asked is cancelled, since nobody waits for the answer any more;
  * - each Question it was asked stays open for Ben, who gets its `question-unanswered` item now.
  */
-export const failRequestsTo = Effect.fn("requests.failRequestsTo")(function* (
+export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
@@ -326,6 +329,18 @@ export const failRequestsTo = Effect.fn("requests.failRequestsTo")(function* (
   }
   return planned;
 });
+
+/**
+ * The Request a Question is about: the one its asker serves, else the last it was sent before
+ * asking. Undefined when it serves none.
+ */
+export const questionConcerns = (sql: SqlClient.SqlClient, question: RequestRow) =>
+  sql<{ readonly request_id: string; readonly task: string }>`
+    SELECT request_id, task FROM requests
+    WHERE responder = ${question.requester} AND kind = 'delegate'
+      AND created_at <= ${question.created_at}
+    ORDER BY state = 'open' DESC, rowid DESC LIMIT 1
+  `.pipe(Effect.map((rows) => rows[0]));
 
 /** The cause key of a Question's `question-unanswered` Attention item. */
 const questionCause = (requestId: string) => `question-unanswered:${requestId}`;

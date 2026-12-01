@@ -9,7 +9,8 @@
  * decider also calls Headless's `archiveContribution` to cancel deliveries, fail the Inbox, and
  * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). It refuses
  * an Attached Thread, or one being Attached (#9). It fails the open Requests the Thread was to
- * answer (#48, `requests.ts` `failRequestsTo`), sparing the effects that deliver those endings.
+ * answer (#48) and cancels the Questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
+ * sparing the effects that deliver those endings.
  * Cascading to Children adds a call here; the result already lists every Thread archived.
  *
  * `thread.delegate` (#48) is t3code's `delegate_task` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts`,
@@ -1048,7 +1049,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const headless = yield* archiveContribution(sql, readModel, threadId, commandId);
           // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
-          const failed = yield* Requests.failRequestsTo(
+          const failed = yield* Requests.endRequestsOnArchive(
             sql,
             commandId,
             now,

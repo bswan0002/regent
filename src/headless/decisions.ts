@@ -15,7 +15,7 @@ import { openAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
-import type { RequestPart, RequestRow } from "../requests/requests.ts";
+import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import * as ReadModel from "./readModel.ts";
 import { type DeliveryKind, TURN_ENDED_EVENT } from "./readModel.ts";
@@ -207,15 +207,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     const withConcerns = yield* Effect.forEach(requests, (request) =>
       request.kind !== "question"
         ? Effect.succeed(request)
-        : sql<{ readonly request_id: string; readonly task: string }>`
-            SELECT request_id, task FROM requests
-            WHERE responder = ${request.requester} AND kind = 'delegate'
-              AND created_at <= ${request.created_at}
-            ORDER BY rowid DESC LIMIT 1
-          `.pipe(
-            Effect.map((rows) =>
-              rows[0] === undefined ? request : { ...request, concerns: rows[0] },
-            ),
+        : questionConcerns(sql, request).pipe(
+            Effect.map((concerns) => (concerns === undefined ? request : { ...request, concerns })),
           ),
     );
     return formatPrompt(
