@@ -1,0 +1,140 @@
+/**
+ * A probe domain module for engine tests. Its fake port records every effect execution,
+ * as the spec's fake Driver records deliveries. Tests read state only through its query
+ * and the recorded calls.
+ */
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
+import { command, CommandRejected, effect, type ModuleFactory, query } from "../src/engine/Module.ts";
+
+export interface ProbeCall {
+  readonly effectId: string;
+  readonly effectType: string;
+  readonly key: string;
+  readonly attempt: number;
+  readonly at: number;
+  /** Whether the command that asked for the effect was visible as committed when it ran. */
+  readonly sawCommit: boolean;
+}
+
+const StartPayload = Schema.Struct({
+  key: Schema.String,
+  failTimes: Schema.optionalKey(Schema.Number),
+  processBound: Schema.optionalKey(Schema.Boolean),
+  /** Makes the projector fail inside the transaction, after the effect is enqueued. */
+  poison: Schema.optionalKey(Schema.Boolean),
+});
+const EffectPayload = Schema.Struct({ key: Schema.String, failTimes: Schema.Number });
+
+export const makeProbe = () => {
+  const calls: Array<ProbeCall> = [];
+
+  const module: ModuleFactory = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    const execute = (claimed: { id: string; type: string; threadId: string | undefined; attempt: number; payload: typeof EffectPayload.Type }) =>
+      Effect.gen(function* () {
+        const committed = yield* sql`
+          SELECT 1 FROM events WHERE event_type = 'probe.started'
+            AND json_extract(payload_json, '$.key') = ${claimed.payload.key}
+        `;
+        calls.push({
+          effectId: claimed.id,
+          effectType: claimed.type,
+          key: claimed.payload.key,
+          attempt: claimed.attempt,
+          at: yield* Clock.currentTimeMillis,
+          sawCommit: committed.length > 0,
+        });
+        if (claimed.attempt <= claimed.payload.failTimes) {
+          return yield* Effect.fail(new Error(`probe ${claimed.payload.key} failed attempt ${claimed.attempt}`));
+        }
+        return {
+          type: "probe.done",
+          ...(claimed.threadId === undefined ? {} : { threadId: claimed.threadId }),
+          payload: { key: claimed.payload.key },
+        };
+      });
+
+    return {
+      name: "probe",
+      commands: {
+        "probe.start": command(StartPayload, ({ commandId, payload }) =>
+          payload.key.startsWith("reject")
+            ? Effect.fail(new CommandRejected({ reason: `Probe ${payload.key} is refused.` }))
+            : Effect.succeed({
+                events: [{ type: "probe.started", payload }],
+                effects: [
+                  {
+                    id: `probe:${commandId}`,
+                    type: payload.processBound === true ? "probe.bound-effect" : "probe.effect",
+                    payload: { key: payload.key, failTimes: payload.failTimes ?? 0 },
+                  },
+                ],
+                result: { started: payload.key },
+              }),
+        ),
+        "probe.done": command(Schema.Struct({ key: Schema.String }), ({ payload }) =>
+          Effect.succeed({ events: [{ type: "probe.done", payload }] }),
+        ),
+        "probe.cancel": command(Schema.Struct({}), () =>
+          Effect.succeed({
+            events: [{ type: "probe.cancelled", payload: {} }],
+            cancelUnsettledEffects: { reason: "Probe cancelled." },
+          }),
+        ),
+      },
+      projectors: {
+        "probe.started": (event) =>
+          (event.payload as { poison?: boolean }).poison === true
+            ? sql`INSERT INTO no_such_table VALUES (1)`.pipe(Effect.asVoid)
+            : Effect.void,
+      },
+      effects: {
+        "probe.effect": effect(EffectPayload, { processBound: false, execute }),
+        "probe.bound-effect": effect(EffectPayload, { processBound: true, execute }),
+      },
+      queries: {
+        "probe.history": query(Schema.Struct({ threadId: Schema.String }), ({ threadId }) =>
+          sql<{ readonly event_type: string; readonly payload_json: string }>`
+            SELECT event_type, payload_json FROM events WHERE thread_id = ${threadId} ORDER BY sequence
+          `.pipe(
+            Effect.map((rows) => rows.map((row) => ({ type: row.event_type, payload: JSON.parse(row.payload_json) }))),
+          ),
+        ),
+      },
+    };
+  });
+
+  return { module, calls };
+};
+
+const realPause = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+
+/**
+ * Waits for a condition the Daemon reaches asynchronously. With `advance`, also moves the
+ * TestClock forward that much on each poll, so retries and timers come due.
+ */
+export const waitFor = (
+  check: () => boolean,
+  options: { readonly advance?: Duration.Input; readonly timeoutMs?: number } = {},
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + (options.timeoutMs ?? 5_000);
+    while (!check()) {
+      if (Date.now() > deadline) return yield* Effect.die(new Error("waitFor timed out"));
+      yield* realPause;
+      if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
+    }
+  });
+
+/** Lets the Daemon run with no clock movement, to show that something does not happen. */
+export const settle: Effect.Effect<void> = Effect.gen(function* () {
+  for (let i = 0; i < 10; i++) yield* realPause;
+});
+
+export const seconds = (n: number) => Duration.seconds(n);

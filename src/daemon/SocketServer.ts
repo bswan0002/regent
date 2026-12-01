@@ -1,0 +1,175 @@
+/**
+ * The Daemon side of the socket protocol (see `src/protocol.ts`).
+ *
+ * Deviation from t3code, which serves `effect/rpc` over HTTP and WebSocket: regent is
+ * local-only and its clients include tiny hook commands and a pi extension with no Effect
+ * runtime, so the transport is a Unix socket with hand-framed, Schema-checked NDJSON.
+ */
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type { SqlError } from "effect/sql/SqlError";
+import type { Engine } from "../engine/Engine.ts";
+import {
+  BUILD_VERSION,
+  type ErrorCode,
+  Hello,
+  makeLineSplitter,
+  PROTOCOL_VERSION,
+  type ProtocolError,
+  protocolMismatchMessage,
+  type Request,
+  RequestFrame,
+  type StatusResult,
+} from "../protocol.ts";
+
+export class SocketListenError extends Schema.TaggedError<SocketListenError>()("SocketListenError", {
+  socketPath: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `The regent Daemon could not listen on ${this.socketPath}: ${String(this.cause)}`;
+  }
+}
+
+export interface ServerHandlers {
+  readonly engine: Engine;
+  readonly status: Effect.Effect<StatusResult, SqlError>;
+  /** Called after the reply to `stop` is flushed. */
+  readonly requestStop: Effect.Effect<void>;
+}
+
+const decodeHello = Schema.decodeUnknownExit(Schema.fromJsonString(Hello));
+const decodeRequest = Schema.decodeUnknownExit(Schema.fromJsonString(RequestFrame));
+
+const errorCodes: Partial<Record<string, ErrorCode>> = {
+  UnknownCommand: "unknown_command",
+  UnknownQuery: "unknown_query",
+  InvalidPayload: "invalid_payload",
+  CommandRejected: "rejected",
+  CommandIdConflict: "command_id_conflict",
+};
+
+const toProtocolError = (cause: Cause.Cause<unknown>): ProtocolError => {
+  const failure = Cause.findErrorOption(cause);
+  if (failure._tag === "Some") {
+    const error = failure.value as { readonly _tag?: string; readonly message?: string };
+    const code = error._tag === undefined ? undefined : errorCodes[error._tag];
+    if (code !== undefined) return { code, message: error.message ?? code };
+  }
+  return { code: "internal", message: `The Daemon failed to handle the request: ${Cause.pretty(cause)}` };
+};
+
+/** Listens until the scope closes. The caller must hold the ownership lock: it unlinks a stale socket. */
+export const listen = (
+  socketPath: string,
+  handlers: ServerHandlers,
+): Effect.Effect<void, SocketListenError, Scope.Scope> =>
+  Effect.gen(function* () {
+    const fibers = yield* FiberSet.make<unknown, unknown>();
+    const runFork = yield* FiberSet.runtime(fibers)<never>();
+    const sockets = new Set<NodeNet.Socket>();
+
+    const handle = (request: Request): Effect.Effect<unknown, unknown> => {
+      switch (request.type) {
+        case "status":
+          return handlers.status;
+        case "stop":
+          return Effect.succeed({ type: "stopping", pid: process.pid });
+        case "dispatch":
+          return handlers.engine.dispatch(request.command);
+        case "query":
+          return handlers.engine.query(request.name, request.input);
+      }
+    };
+
+    const onConnection = (socket: NodeNet.Socket) => {
+      sockets.add(socket);
+      socket.setEncoding("utf8");
+      socket.on("error", () => {});
+      socket.on("close", () => sockets.delete(socket));
+      const write = (frame: unknown, done?: () => void) => {
+        if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`, done);
+      };
+      let welcomed = false;
+      socket.on(
+        "data",
+        makeLineSplitter((line) => {
+          if (!welcomed) {
+            const hello = decodeHello(line);
+            if (hello._tag === "Failure") {
+              write({ type: "error", error: { code: "bad_frame", message: "The first frame must be a valid hello." } });
+              socket.end();
+              return;
+            }
+            if (hello.value.protocol !== PROTOCOL_VERSION) {
+              write({
+                type: "error",
+                error: {
+                  code: "protocol_mismatch",
+                  message: protocolMismatchMessage(PROTOCOL_VERSION, hello.value.protocol),
+                },
+              });
+              socket.end();
+              return;
+            }
+            welcomed = true;
+            write({ type: "welcome", protocol: PROTOCOL_VERSION, build: BUILD_VERSION, pid: process.pid });
+            return;
+          }
+          const frame = decodeRequest(line);
+          if (frame._tag === "Failure") {
+            const id = (() => {
+              try {
+                const parsed: unknown = JSON.parse(line);
+                return typeof parsed === "object" && parsed !== null && "id" in parsed && typeof parsed.id === "string"
+                  ? parsed.id
+                  : "";
+              } catch {
+                return "";
+              }
+            })();
+            write({ id, ok: false, error: { code: "bad_frame", message: "The request frame is not valid." } });
+            return;
+          }
+          const { id, request } = frame.value;
+          runFork(
+            Effect.exit(handle(request)).pipe(
+              Effect.flatMap((exit) =>
+                Effect.sync(() =>
+                  exit._tag === "Success"
+                    ? write({ id, ok: true, result: exit.value }, () => {
+                        if (request.type === "stop") runFork(handlers.requestStop);
+                      })
+                    : write({ id, ok: false, error: toProtocolError(exit.cause) }),
+                ),
+              ),
+            ),
+          );
+        }),
+      );
+    };
+
+    const server = NodeNet.createServer(onConnection);
+    yield* Effect.acquireRelease(
+      Effect.callback<void, SocketListenError>((resume) => {
+        try {
+          NodeFS.rmSync(socketPath, { force: true });
+        } catch (cause) {
+          resume(Effect.fail(new SocketListenError({ socketPath, cause })));
+          return;
+        }
+        server.once("error", (cause) => resume(Effect.fail(new SocketListenError({ socketPath, cause }))));
+        server.listen(socketPath, () => resume(Effect.void));
+      }),
+      () =>
+        Effect.callback<void>((resume) => {
+          for (const socket of sockets) socket.destroy();
+          server.close(() => resume(Effect.void));
+        }).pipe(Effect.andThen(Effect.sync(() => NodeFS.rmSync(socketPath, { force: true })))),
+    );
+  });

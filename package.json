@@ -1,0 +1,30 @@
+{
+  "name": "regent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Harness-agnostic agent orchestrator",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.10"
+  },
+  "packageManager": "pnpm@12.25.1",
+  "bin": {
+    "regent": "./bin/regent.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.1.6",
+    "@effect/sql-sqlite-node": "4.1.6",
+    "effect": "4.1.6"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.6",
+    "@types/node": "^24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,47 @@
+/**
+ * The Daemon process entry. The CLI starts it detached (see `src/client/ensureDaemon.ts`);
+ * it reads its state directory from `REGENT_STATE_DIR`.
+ */
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import { scrubProcessEnv } from "../env.ts";
+import { DaemonModules } from "../engine/Module.ts";
+import { defaultStateDir } from "../paths.ts";
+import * as Daemon from "./Daemon.ts";
+import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
+import { STOP_GRACE } from "./stopGrace.ts";
+
+/** Domain modules the production Daemon runs. Later tickets add Threads, Messages, and the rest. */
+const productionModules = [] as const;
+
+const armGraceExit = () => {
+  setTimeout(() => {
+    process.stderr.write(`regent Daemon did not shut down within ${Duration.format(STOP_GRACE)}; exiting.\n`);
+    process.exit(1);
+  }, Duration.toMillis(STOP_GRACE)).unref();
+};
+
+scrubProcessEnv();
+process.once("SIGTERM", armGraceExit);
+process.once("SIGINT", armGraceExit);
+
+const program = Effect.scoped(
+  Effect.gen(function* () {
+    const daemon = yield* Daemon.start({ stateDir: defaultStateDir() });
+    yield* Effect.logInfo(`regent Daemon ready on ${daemon.paths.socket}`);
+    yield* daemon.stopRequested;
+    yield* Effect.logInfo("regent Daemon stopping");
+    armGraceExit();
+  }),
+).pipe(
+  Effect.provideService(DaemonModules, productionModules),
+  Effect.catchTag("DaemonAlreadyRunning", (error) =>
+    Effect.sync(() => {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = ALREADY_RUNNING_EXIT_CODE;
+    }),
+  ),
+);
+
+NodeRuntime.runMain(program);

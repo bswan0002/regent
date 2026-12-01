@@ -1,0 +1,170 @@
+/**
+ * A client connection to the Daemon socket. The CLI and the test harness both use it,
+ * so tests drive the Daemon exactly as the CLI does.
+ */
+import * as NodeNet from "node:net";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import {
+  BUILD_VERSION,
+  type ClientKind,
+  HelloReply,
+  makeLineSplitter,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  ReplyFrame,
+  type Request,
+  type Welcome,
+} from "../protocol.ts";
+
+/** No Daemon took the connection, so nothing the client meant to do happened. */
+export class DaemonUnreachable extends Schema.TaggedError<DaemonUnreachable>()("DaemonUnreachable", {
+  socketPath: Schema.String,
+  reason: Schema.Literals(["absent", "refused", "other"]),
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `No regent Daemon is listening on ${this.socketPath} (${this.detail}).`;
+  }
+}
+
+export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()("HandshakeRejected", {
+  error: ProtocolError,
+}) {
+  override get message(): string {
+    return this.error.message;
+  }
+}
+
+/** The Daemon answered the request with an error. */
+export class RequestFailed extends Schema.TaggedError<RequestFailed>()("RequestFailed", {
+  error: ProtocolError,
+}) {
+  override get message(): string {
+    return this.error.message;
+  }
+}
+
+/**
+ * The connection ended before a reply arrived. The request may or may not have taken effect:
+ * retry a command only with the same command id.
+ */
+export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("ConnectionLost", {
+  socketPath: Schema.String,
+}) {
+  override get message(): string {
+    return `The connection to the regent Daemon at ${this.socketPath} closed before it replied. The request may or may not have taken effect.`;
+  }
+}
+
+export interface Connection {
+  readonly welcome: Welcome;
+  readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed | ConnectionLost>;
+}
+
+export interface ConnectOptions {
+  readonly client: ClientKind;
+  /** Overrides for tests that play an out-of-date client. */
+  readonly protocol?: number;
+  readonly build?: string;
+}
+
+const decodeHelloReply = Schema.decodeUnknownExit(Schema.fromJsonString(HelloReply));
+const decodeReply = Schema.decodeUnknownExit(Schema.fromJsonString(ReplyFrame));
+
+const unreachableReason = (error: NodeJS.ErrnoException) =>
+  error.code === "ENOENT" ? "absent" : error.code === "ECONNREFUSED" ? "refused" : "other";
+
+export const connect = (
+  socketPath: string,
+  options: ConnectOptions,
+): Effect.Effect<Connection, DaemonUnreachable | HandshakeRejected | ConnectionLost, Scope.Scope> =>
+  Effect.gen(function* () {
+    const socket = yield* Effect.acquireRelease(
+      Effect.callback<NodeNet.Socket, DaemonUnreachable>((resume) => {
+        const socket = NodeNet.createConnection(socketPath);
+        const onError = (error: NodeJS.ErrnoException) =>
+          resume(
+            Effect.fail(
+              new DaemonUnreachable({
+                socketPath,
+                reason: unreachableReason(error),
+                detail: error.code ?? error.message,
+              }),
+            ),
+          );
+        socket.once("error", onError);
+        socket.once("connect", () => {
+          socket.off("error", onError);
+          resume(Effect.succeed(socket));
+        });
+      }),
+      (socket) => Effect.sync(() => socket.destroy()),
+    );
+    socket.setEncoding("utf8");
+    // Errors after connect surface as "close"; the listener keeps them from throwing.
+    socket.on("error", () => {});
+
+    const welcome = Deferred.makeUnsafe<Welcome, HandshakeRejected | ConnectionLost>();
+    const pending = new Map<string, Deferred.Deferred<unknown, RequestFailed | ConnectionLost>>();
+    let welcomed = false;
+    let nextId = 0;
+    const lost = new ConnectionLost({ socketPath });
+
+    socket.on(
+      "data",
+      makeLineSplitter((line) => {
+        if (!welcomed) {
+          welcomed = true;
+          const reply = decodeHelloReply(line);
+          if (reply._tag === "Failure") {
+            Deferred.doneUnsafe(welcome, Effect.fail(lost));
+          } else if (reply.value.type === "welcome") {
+            Deferred.doneUnsafe(welcome, Effect.succeed(reply.value));
+          } else {
+            Deferred.doneUnsafe(welcome, Effect.fail(new HandshakeRejected({ error: reply.value.error })));
+          }
+          return;
+        }
+        const reply = decodeReply(line);
+        if (reply._tag === "Failure") return;
+        const waiter = pending.get(reply.value.id);
+        if (waiter === undefined) return;
+        pending.delete(reply.value.id);
+        Deferred.doneUnsafe(
+          waiter,
+          reply.value.ok
+            ? Effect.succeed(reply.value.result)
+            : Effect.fail(new RequestFailed({ error: reply.value.error })),
+        );
+      }),
+    );
+    socket.on("close", () => {
+      Deferred.doneUnsafe(welcome, Effect.fail(lost));
+      for (const waiter of pending.values()) Deferred.doneUnsafe(waiter, Effect.fail(lost));
+      pending.clear();
+    });
+
+    const write = (frame: unknown) => Effect.sync(() => socket.write(`${JSON.stringify(frame)}\n`));
+
+    yield* write({
+      type: "hello",
+      protocol: options.protocol ?? PROTOCOL_VERSION,
+      build: options.build ?? BUILD_VERSION,
+      client: options.client,
+    });
+
+    return {
+      welcome: yield* Deferred.await(welcome),
+      request: (request) =>
+        Effect.suspend(() => {
+          if (socket.destroyed) return Effect.fail(lost);
+          const id = String(nextId++);
+          const waiter = Deferred.makeUnsafe<unknown, RequestFailed | ConnectionLost>();
+          pending.set(id, waiter);
+          return write({ id, request }).pipe(Effect.andThen(Deferred.await(waiter)));
+        }),
+    } satisfies Connection;
+  });
