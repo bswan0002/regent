@@ -1,5 +1,5 @@
 /**
- * The Inbox and Turn ledger decisions that more than one module's deciders make: the Headless
+ * The Inbox decisions that more than one module's deciders make: the Headless
  * module's own commands, and Attach and Detach (ticket #9), which commit Headless's part of a
  * handoff in their own transaction. This is t3code's shape for cross-concern work: the owning
  * decider calls per-concern helpers (`Orchestrator.ts:5904-6075`, commit 73c1866), as
@@ -24,7 +24,7 @@ import {
 } from "../requests/requests.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import * as ReadModel from "./readModel.ts";
-import { type DeliveryKind, TURN_ENDED_EVENT } from "./readModel.ts";
+import type { DeliveryKind } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
 // Events. Each carries what its projector (in the Headless module) writes.
@@ -407,21 +407,6 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
   const deliveryById = (deliveryId: string) =>
     sql<ReadModel.DeliveryRow>`SELECT * FROM deliveries WHERE delivery_id = ${deliveryId}`.pipe(
       Effect.map((rows) => rows[0]),
-    );
-
-  /** Closes the open turn as interrupted, for a process that went away mid-turn. */
-  const cutOpenTurn = (threadId: string, detail: string) =>
-    readModel.openTurn(threadId).pipe(
-      Effect.map((turn): Array<NewEvent> =>
-        turn === undefined
-          ? []
-          : [
-              {
-                type: TURN_ENDED_EVENT,
-                payload: { turnId: turn.turn_id, outcome: "interrupted", detail },
-              },
-            ],
-      ),
     );
 
   /** Waiting Messages go out once no turn is open and no delivery is under way. */
@@ -809,7 +794,6 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     isUnfinished,
     deliveringOf,
     deliveryById,
-    cutOpenTurn,
     deliverWhenIdle,
     requeueAccepted,
     requeue,
