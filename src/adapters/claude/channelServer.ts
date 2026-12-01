@@ -37,6 +37,7 @@ import * as Fiber from "effect/Fiber";
 import { BUILD_VERSION } from "../../protocol.ts";
 import type { AdapterFrame } from "../AdapterHub.ts";
 import * as AgentLink from "../AgentLink.ts";
+import { CLAUDE_HARNESS } from "../../claude/harness.ts";
 
 /** The notification Claude Code shows the model as `<channel source="regent" …>`. */
 const CHANNEL_NOTIFICATION = "notifications/claude/channel";
@@ -88,51 +89,43 @@ export const makeChannelServer = (
     { name: "regent", version: BUILD_VERSION },
     {
       capabilities: enabled ? { tools: {}, experimental: { "claude/channel": {} } } : { tools: {} },
-      ...(enabled ? { instructions: AgentLink.AGENT_INSTRUCTIONS } : {}),
+      ...(enabled
+        ? { instructions: AgentLink.agentInstructions(CLAUDE_HARNESS.subagentTool) }
+        : {}),
     },
   );
+
+  const tools = AgentLink.agentTools(CLAUDE_HARNESS.subagentTool);
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools:
       link === undefined
         ? []
-        : [
-            {
-              name: AgentLink.SEND_TOOL,
-              description: AgentLink.SEND_DESCRIPTION,
-              inputSchema: AgentLink.SEND_INPUT_SCHEMA as unknown as {
-                type: "object";
-                properties: Record<string, object>;
-              },
-              _meta: ALWAYS_LOAD,
+        : tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema as unknown as {
+              type: "object";
+              properties: Record<string, object>;
             },
-            {
-              name: AgentLink.THREADS_TOOL,
-              description: AgentLink.THREADS_DESCRIPTION,
-              inputSchema: AgentLink.THREADS_INPUT_SCHEMA as unknown as {
-                type: "object";
-                properties: Record<string, object>;
-              },
-              annotations: { readOnlyHint: true },
-              _meta: ALWAYS_LOAD,
-            },
-          ],
+            ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}),
+            _meta: ALWAYS_LOAD,
+          })),
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+    const tool = tools.find((candidate) => candidate.name === request.params.name);
     let reply: AgentLink.ToolReply;
     if (link === undefined) {
       reply = {
         text: "regent tools work only in sessions regent launched.",
         isError: true,
       };
-    } else if (request.params.name === AgentLink.SEND_TOOL) {
-      reply = await Effect.runPromise(link.send(args));
-    } else if (request.params.name === AgentLink.THREADS_TOOL) {
-      reply = await Effect.runPromise(link.threads);
-    } else {
+    } else if (tool === undefined) {
       reply = { text: `No regent tool named ${request.params.name}.`, isError: true };
+    } else {
+      reply = await Effect.runPromise(tool.run(link, args));
     }
     return {
       content: [{ type: "text", text: reply.text }],

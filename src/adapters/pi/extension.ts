@@ -34,6 +34,7 @@ import * as Fiber from "effect/Fiber";
 import type { AdapterEvent } from "../../headless/HeadlessModule.ts";
 import type { AdapterFrame } from "../AdapterHub.ts";
 import * as AgentLink from "../AgentLink.ts";
+import { PI_HARNESS } from "../../pi/harness.ts";
 
 export type PiEventName =
   | "session_start"
@@ -185,31 +186,23 @@ export const makeExtension =
       if (file !== undefined) session = file;
     };
 
-    pi.registerTool({
-      name: AgentLink.SEND_TOOL,
-      label: "regent send",
-      description: AgentLink.SEND_DESCRIPTION,
-      promptSnippet: "Message another agent's Thread, or Ben as ben",
-      promptGuidelines: [AgentLink.AGENT_INSTRUCTIONS],
-      exposure: "direct",
-      parameters: AgentLink.SEND_INPUT_SCHEMA,
-      execute: async (_id, params, _signal, _onUpdate, ctx) => {
-        remember(ctx);
-        return result(await Effect.runPromise(link.send(params)));
-      },
-    });
-    pi.registerTool({
-      name: AgentLink.THREADS_TOOL,
-      label: "regent threads",
-      description: AgentLink.THREADS_DESCRIPTION,
-      promptSnippet: "List the Threads you can message with regent_send",
-      exposure: "direct",
-      parameters: AgentLink.THREADS_INPUT_SCHEMA,
-      execute: async (_id, _params, _signal, _onUpdate, ctx) => {
-        remember(ctx);
-        return result(await Effect.runPromise(link.threads));
-      },
-    });
+    for (const tool of AgentLink.agentTools(PI_HARNESS.subagentTool)) {
+      pi.registerTool({
+        name: tool.name,
+        label: tool.label,
+        description: tool.description,
+        promptSnippet: tool.promptSnippet,
+        ...(tool.promptGuidelines === undefined
+          ? {}
+          : { promptGuidelines: [...tool.promptGuidelines] }),
+        exposure: "direct",
+        parameters: tool.inputSchema,
+        execute: async (_id, params, _signal, _onUpdate, ctx) => {
+          remember(ctx);
+          return result(await Effect.runPromise(tool.run(link, params as Record<string, unknown>)));
+        },
+      });
+    }
 
     const attached = env.REGENT_HEADLESS !== "1";
     // Reports go out one at a time, in the order pi emitted them.

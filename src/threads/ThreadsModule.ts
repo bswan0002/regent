@@ -8,9 +8,17 @@
  * its unsettled effects in the same transaction, and refuse later commands on it. The archive
  * decider also calls Headless's `archiveContribution` to cancel deliveries, fail the Inbox, and
  * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). It refuses
- * an Attached Thread, or one being Attached (#9). Cascading to Children arrives with Parents: it
- * adds a call here, and the result already lists every Thread archived, so it does not change
- * the command's interface.
+ * an Attached Thread, or one being Attached (#9). It fails the open Requests the Thread was to
+ * answer (#48, `requests.ts` `failRequestsTo`), sparing the effects that deliver those endings.
+ * Cascading to Children adds a call here; the result already lists every Thread archived.
+ *
+ * `thread.delegate` (#48) is t3code's `delegate_task` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts`,
+ * `OrchestratorMcpService.ts`) as one engine command: resolve the Role, check the Permission cap
+ * and the delegation limits, create the Child with Parent and Creator set, and open its Request,
+ * whose delivery is an effect. It shares `thread.create`'s Role resolution and naming
+ * (`planThread`). Deviations: a Child shares its Parent's Workspace only, until isolated
+ * Workspaces land; and Ben's `--parent` makes the Parent the requester and Ben the Creator, so
+ * the Reply goes to the Parent while Ben's Delegate stays uncapped.
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -45,11 +53,14 @@ import {
 import * as ReadModel from "../headless/readModel.ts";
 import {
   GENERAL_ROLE,
+  Isolation,
   listRoles,
   resolveRole,
   type RoleCreator,
   type RoleList,
+  type RoleOverrides,
 } from "../roles/Roles.ts";
+import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import {
@@ -71,6 +82,15 @@ export const THREAD_RESOLVE = "thread.resolve";
 export const THREAD_SET = "thread.set";
 /** `regent roles`: the Roles a Project can use, with where each field came from. */
 export const ROLE_LIST = "role.list";
+/**
+ * `regent_delegate` and `regent delegate` (#48): create a Child from a Role and send it a
+ * Request, in one command. Addressed to the Parent's Thread, or to none for Ben's own Delegate.
+ */
+export const THREAD_DELEGATE = "thread.delegate";
+
+/** What a Delegate tells its caller to do next (#44, story 3). */
+const DELEGATE_NEXT =
+  "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
 
 /** Where a command was run, so a Thread or Project can be found from it. */
 const Where = {
@@ -93,6 +113,26 @@ const CreatePayload = Schema.Struct({
    * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
    * Role's `overridable` list limits the fields above. Absent: Ben, uncapped.
    */
+  from: Schema.optionalKey(AgentCredentials),
+});
+
+const DelegatePayload = Schema.Struct({
+  ...Where,
+  task: Schema.String,
+  role: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
+  isolation: Schema.optionalKey(Isolation),
+  /** Role fields to override: an agent only those its Role's `overridable` lists. */
+  overrides: Schema.optionalKey(
+    Schema.Struct({
+      harness: Schema.optionalKey(Schema.String),
+      model: Schema.optionalKey(Schema.String),
+      permissionMode: Schema.optionalKey(PermissionMode),
+      born: Schema.optionalKey(Born),
+      layout: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  /** The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited. */
   from: Schema.optionalKey(AgentCredentials),
 });
 
@@ -135,6 +175,11 @@ const CreatedEvent = Schema.Struct({
   layout: Schema.optionalKey(Schema.String),
   launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   instructions: Schema.optionalKey(Schema.String),
+  // Absent on Threads created before Delegate (#48).
+  creator: Schema.optionalKey(Schema.String),
+  parent: Schema.optionalKey(Schema.String),
+  workspaceProvider: Schema.optionalKey(Schema.String),
+  workspaceBranch: Schema.optionalKey(Schema.String),
 });
 const RenamedEvent = Schema.Struct({ name: Schema.String });
 const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
@@ -155,6 +200,16 @@ export interface ThreadView {
   readonly role: string | null;
   /** Its Role's Layout script, which Attach opens it in, or null for the Project's Layout. */
   readonly layout: string | null;
+  /** Its Parent's id, or null for a Thread with no Parent. */
+  readonly parent: string | null;
+  /** The Thread that created it, or `ben`; null for a Thread from before Delegate. */
+  readonly creator: string | null;
+  /** Its Workspace: its cwd, and how it was made. */
+  readonly workspace: {
+    readonly path: string;
+    readonly provider: string;
+    readonly branch: string | null;
+  };
   /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
   readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
@@ -269,6 +324,16 @@ export interface RoleListResult extends RoleList {
   readonly projectProblem?: string;
 }
 
+/** What `thread.delegate` returns at once (#44, story 2). */
+export interface DelegateResult {
+  readonly status: "started";
+  /** The Child. */
+  readonly thread: CreateResult;
+  readonly requestId: string;
+  readonly workspace: { readonly path: string; readonly isolation: "shared" | "isolated" };
+  readonly next: string;
+}
+
 export interface ListResult {
   /** The Project listed, or null for every Project. */
   readonly project: string | null;
@@ -287,6 +352,10 @@ interface ThreadRow {
   readonly cwd: string;
   readonly role: string | null;
   readonly layout: string | null;
+  readonly parent: string | null;
+  readonly creator: string | null;
+  readonly workspace_provider: string | null;
+  readonly workspace_branch: string | null;
   readonly session_ref: string | null;
   /** Absent on a row built before insertion. */
   readonly session_held?: string | null;
@@ -330,6 +399,13 @@ const toView = (
   cwd: row.cwd,
   role: row.role,
   layout: row.layout,
+  parent: row.parent,
+  creator: row.creator,
+  workspace: {
+    path: row.cwd,
+    provider: row.workspace_provider ?? "shared",
+    branch: row.workspace_branch,
+  },
   mode: runtime.mode,
   turnState: runtime.turnState,
   inboxCount: runtime.inboxCount,
@@ -623,6 +699,123 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       `Project "${project}" already has a live Thread named "${name}". Pick another name, or rename or archive that Thread first.`,
     );
 
+  /** The Thread the credentials prove, with its record: the Creator of what it creates. */
+  const callerOf = Effect.fn("ThreadsModule.callerOf")(function* (from: AgentCredentials) {
+    const agent = yield* authenticateAgent(sql, from);
+    return (yield* threadById(agent.thread_id))!;
+  });
+
+  /** The Thread's ancestors, nearest first. */
+  const ancestorsOf = Effect.fn("ThreadsModule.ancestorsOf")(function* (threadId: string) {
+    const rows = yield* sql<{ readonly thread_id: string }>`
+      WITH RECURSIVE up(thread_id, parent, depth) AS (
+        SELECT thread_id, parent, 0 FROM threads WHERE thread_id = ${threadId}
+        UNION ALL
+        SELECT t.thread_id, t.parent, up.depth + 1 FROM threads t JOIN up ON t.thread_id = up.parent
+        WHERE up.depth < 64
+      )
+      SELECT thread_id FROM up WHERE depth > 0 ORDER BY depth
+    `;
+    return rows.map((row) => row.thread_id);
+  });
+
+  /**
+   * A new Thread from a Role, as `thread.create` and `thread.delegate` both make it: resolve the
+   * Role for its Creator (the caller, or Ben), name it, and place it. A Child shares its Parent's
+   * Workspace.
+   */
+  const planThread = Effect.fn("ThreadsModule.planThread")(function* (input: {
+    readonly settings: Config.DaemonSettings;
+    readonly project: Config.Project;
+    readonly now: number;
+    readonly roleName: string;
+    /** What a default name starts with; the Harness's name when undefined. */
+    readonly nameStem: string | undefined;
+    readonly name: string | undefined;
+    /** The agent creating it; undefined for Ben. */
+    readonly caller: ThreadRow | undefined;
+    readonly overrides: RoleOverrides;
+    readonly overridesBy: "ben" | "agent";
+    readonly parent: ThreadRow | undefined;
+  }) {
+    const { project, caller, parent } = input;
+    const creator: RoleCreator =
+      caller === undefined
+        ? "ben"
+        : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode };
+    const resolved = resolveRole({
+      configDir: options.configDir,
+      project,
+      harnesses,
+      name: input.roleName,
+      creator,
+      overrides: input.overrides,
+      overridesBy: input.overridesBy,
+    });
+    if ("refused" in resolved) return yield* reject(resolved.refused);
+    const { role } = resolved;
+    const { harness, model, permissionMode, born } = role;
+    const live = yield* liveInProject(project.name);
+    const taken = new Set(live.map((row) => row.name));
+    let name = input.name;
+    if (name === undefined) {
+      // The Role's name plus the lowest free counter (#44, story 88). With no Role named,
+      // the Harness's, as before Roles.
+      const stem = input.nameStem ?? harness;
+      let counter = 1;
+      while (taken.has(`${stem}-${counter}`)) counter++;
+      name = `${stem}-${counter}`;
+    } else {
+      const problem = nameProblem(name);
+      if (problem !== undefined) return yield* reject(problem);
+      if (taken.has(name)) return yield* nameTaken(project.name, name);
+    }
+    const created = {
+      threadId: SecureRandom.uuidV4Unsafe(),
+      project: project.name,
+      name,
+      harness,
+      model,
+      permissionMode,
+      // A Child works in its Parent's Workspace (a shared Workspace, #44, story 108).
+      cwd: parent?.cwd ?? project.root,
+      born,
+      role: role.name,
+      ...(role.layout === undefined ? {} : { layout: role.layout }),
+      ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
+      ...(role.instructions === undefined ? {} : { instructions: role.instructions }),
+      creator: caller?.thread_id ?? "ben",
+      ...(parent === undefined ? {} : { parent: parent.thread_id }),
+      workspaceProvider: "shared",
+    };
+    const row: ThreadRow = {
+      session_ref: null,
+      thread_id: created.threadId,
+      project: created.project,
+      name: created.name,
+      harness: created.harness,
+      model: created.model,
+      permission_mode: created.permissionMode,
+      cwd: created.cwd,
+      role: created.role,
+      layout: created.layout ?? null,
+      parent: parent?.thread_id ?? null,
+      creator: created.creator,
+      workspace_provider: "shared",
+      workspace_branch: null,
+      created_at: input.now,
+      archived_at: null,
+    };
+    return {
+      created,
+      isolation: role.isolation,
+      result: {
+        ...toView(row, input.settings),
+        ...(role.steppedDownFrom === undefined ? {} : { steppedDownFrom: role.steppedDownFrom }),
+      } satisfies CreateResult,
+    };
+  });
+
   return {
     name: "threads",
     commands: {
@@ -630,84 +823,117 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = yield* projectForNewThread(config, payload);
-          let creator: RoleCreator = "ben";
-          if (payload.from !== undefined) {
-            const agent = yield* authenticateAgent(sql, payload.from);
-            const row = (yield* threadById(agent.thread_id))!;
-            creator = {
-              harness: row.harness,
-              model: row.model,
-              permissionMode: row.permission_mode,
-            };
-          }
-          const resolved = resolveRole({
-            configDir: options.configDir,
+          const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
+          const planned = yield* planThread({
+            settings,
             project,
-            harnesses,
-            name: payload.role ?? GENERAL_ROLE,
-            creator,
+            now,
+            roleName: payload.role ?? GENERAL_ROLE,
+            nameStem: payload.role,
+            name: payload.name,
+            caller,
             overrides: {
               harness: payload.harness,
               model: payload.model,
               permissionMode: payload.permissionMode,
               born: payload.born,
             },
-            overridesBy: creator === "ben" ? "ben" : "agent",
+            overridesBy: caller === undefined ? "ben" : "agent",
+            parent: undefined,
           });
-          if ("refused" in resolved) return yield* reject(resolved.refused);
-          const { role } = resolved;
-          const { harness, model, permissionMode, born } = role;
-          const live = yield* liveInProject(project.name);
-          const taken = new Set(live.map((row) => row.name));
-          let name = payload.name;
-          if (name === undefined) {
-            // The Role's name plus the lowest free counter (#44, story 88). With no Role named,
-            // the Harness's, as before Roles.
-            const stem = payload.role ?? harness;
-            let counter = 1;
-            while (taken.has(`${stem}-${counter}`)) counter++;
-            name = `${stem}-${counter}`;
-          } else {
-            const problem = nameProblem(name);
-            if (problem !== undefined) return yield* reject(problem);
-            if (taken.has(name)) return yield* nameTaken(project.name, name);
-          }
-          const created = {
-            threadId: SecureRandom.uuidV4Unsafe(),
-            project: project.name,
-            name,
-            harness,
-            model,
-            permissionMode,
-            cwd: project.root,
-            born,
-            role: role.name,
-            ...(role.layout === undefined ? {} : { layout: role.layout }),
-            ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
-            ...(role.instructions === undefined ? {} : { instructions: role.instructions }),
-          };
-          const row: ThreadRow = {
-            session_ref: null,
-            thread_id: created.threadId,
-            project: created.project,
-            name: created.name,
-            harness: created.harness,
-            model: created.model,
-            permission_mode: created.permissionMode,
-            cwd: created.cwd,
-            role: created.role,
-            layout: created.layout ?? null,
-            created_at: now,
-            archived_at: null,
-          };
           return {
-            events: [{ type: THREAD_CREATED, payload: created }],
+            events: [{ type: THREAD_CREATED, payload: planned.created }],
+            result: planned.result,
+          };
+        }),
+      ),
+      [THREAD_DELEGATE]: command(DelegatePayload, ({ threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const { config, settings } = yield* loadValidConfig;
+          // An agent delegates as itself, under its own lock; Ben with --parent under the
+          // Parent's; Ben alone, Daemon-wide.
+          const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
+          if (caller !== undefined && caller.thread_id !== threadId) {
+            return yield* reject("An agent delegates from its own Thread.");
+          }
+          const parent = threadId === undefined ? undefined : yield* threadById(threadId);
+          if (threadId !== undefined && (parent === undefined || parent.archived_at !== null)) {
+            return yield* reject(
+              `Thread ${threadId} is unknown or archived, so it cannot be a Parent.`,
+            );
+          }
+          // A Child belongs to its Parent's Project in this step (#44, story 16).
+          const project =
+            parent === undefined
+              ? yield* projectForNewThread(config, payload)
+              : yield* projectForNewThread(config, { project: parent.project });
+          const task = payload.task.trim();
+          if (task === "") return yield* reject("The task is empty.");
+          const overrides = payload.overrides ?? {};
+          const planned = yield* planThread({
+            settings,
+            project,
+            now,
+            roleName: payload.role ?? project.defaultRole ?? GENERAL_ROLE,
+            nameStem: payload.role ?? project.defaultRole ?? GENERAL_ROLE,
+            name: payload.name,
+            caller,
+            overrides: {
+              harness: overrides.harness,
+              model: overrides.model,
+              permissionMode: overrides.permissionMode,
+              born: overrides.born,
+              layout: overrides.layout,
+              isolation: payload.isolation,
+            },
+            overridesBy: caller === undefined ? "ben" : "agent",
+            parent,
+          });
+          if (planned.isolation === "isolated") {
+            return yield* reject(
+              "Isolated Workspaces are not built yet, so a Child can only share its Parent's Workspace. Pass isolation shared, or start from a Role whose isolation is shared.",
+            );
+          }
+          if (harnesses.get(planned.created.harness) === undefined) {
+            return yield* reject(`No Harness named ${planned.created.harness}.`);
+          }
+          if (caller !== undefined) {
+            const limits = { ...settings.limits, ...project.limits };
+            const depth = (yield* ancestorsOf(caller.thread_id)).length + 1;
+            if (depth > limits.maxDelegateDepth) {
+              return yield* reject(
+                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. Do the work yourself, or ask Ben.`,
+              );
+            }
+            const live = yield* sql<{ readonly name: string }>`
+              SELECT name FROM threads WHERE parent = ${caller.thread_id} AND archived_at IS NULL
+            `;
+            if (live.length >= limits.maxLiveChildren) {
+              return yield* reject(
+                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: you already have ${live.length} live Children (${live.map((row) => row.name).join(", ")}). Archive finished Children (\`regent archive <name>\`) to make room.`,
+              );
+            }
+          }
+          const requestId = `request-${SecureRandom.uuidV4Unsafe()}`;
+          const opened = Requests.openRequest({
+            requestId,
+            kind: "delegate",
+            // The requester is always the Parent in this step: Ben without one.
+            requester: parent?.thread_id ?? "ben",
+            responder: planned.created.threadId,
+            task,
+          });
+          const workspace = { path: planned.created.cwd, isolation: "shared" as const };
+          return {
+            events: [{ type: THREAD_CREATED, payload: planned.created }, ...opened.events],
+            effects: opened.effects,
             result: {
-              ...toView(row, settings),
-              ...(role.steppedDownFrom === undefined
-                ? {}
-                : { steppedDownFrom: role.steppedDownFrom }),
-            } satisfies CreateResult,
+              status: "started",
+              thread: planned.result,
+              requestId,
+              workspace,
+              next: DELEGATE_NEXT,
+            } satisfies DelegateResult,
           };
         }),
       ),
@@ -812,6 +1038,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             );
           }
           const headless = yield* archiveContribution(sql, readModel, threadId, commandId);
+          // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
+          const failed = yield* Requests.failRequestsTo(
+            sql,
+            commandId,
+            now,
+            threadId,
+            `${row.project}/${row.name} was archived before it replied.`,
+          );
           // Its causes went with it. Messages it sent Ben stay until he reads them.
           const resolved = yield* resolveAttention(
             sql,
@@ -830,9 +1064,18 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             "The Thread was archived.",
           );
           return {
-            events: [{ type: THREAD_ARCHIVED, payload: {} }, ...headless.events, ...resolved],
-            effects: headless.effects,
-            cancelUnsettledEffects: { reason: "Thread archived." },
+            events: [
+              { type: THREAD_ARCHIVED, payload: {} },
+              ...headless.events,
+              ...resolved,
+              ...failed.events,
+            ],
+            effects: [...headless.effects, ...failed.effects],
+            // Its Replies and failures still reach their requesters.
+            cancelUnsettledEffects: {
+              reason: "Thread archived.",
+              spareEffectTypes: [Requests.REQUEST_SEND_EFFECT],
+            },
             result: {
               archived: [toView({ ...row, archived_at: now }, settings)],
               failedMessages: headless.failedMessages,
@@ -847,13 +1090,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         yield* sql`
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at, born,
-                role, layout, launch, role_instructions
+                role, layout, launch, role_instructions, creator, parent, workspace_provider,
+                workspace_branch
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
                 ${created.born ?? "headless"}, ${created.role ?? null}, ${created.layout ?? null},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
-                ${created.instructions ?? null}
+                ${created.instructions ?? null}, ${created.creator ?? null},
+                ${created.parent ?? null}, ${created.workspaceProvider ?? null},
+                ${created.workspaceBranch ?? null}
               )
             `.pipe(
           Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),

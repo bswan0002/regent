@@ -46,6 +46,7 @@ export interface Outbox {
     readonly commandId: string;
     readonly threadId: string | undefined;
     readonly effectTypes: ReadonlyArray<string> | undefined;
+    readonly spareEffectTypes?: ReadonlyArray<string> | undefined;
     readonly reason: string;
     readonly now: number;
   }) => Effect.Effect<ReadonlyArray<string>, SqlError>;
@@ -153,7 +154,9 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
           `,
           { discard: true },
         ),
-      cancelUnsettled: ({ commandId, threadId, effectTypes, reason, now }) =>
+      // Deviation from t3code's `cancelUnsettledEffects`: `spareEffectTypes` leaves effects that
+      // act for other Threads, such as a Reply's delivery to its requester (#48).
+      cancelUnsettled: ({ commandId, threadId, effectTypes, spareEffectTypes, reason, now }) =>
         effectTypes !== undefined && effectTypes.length === 0
           ? Effect.succeed([])
           : sql<{ readonly effect_id: string }>`
@@ -164,6 +167,11 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
                 AND command_id != ${commandId}
                 AND status IN ('pending', 'running')
                 AND ${effectTypes === undefined ? sql`1 = 1` : sql.in("effect_type", effectTypes)}
+                AND ${
+                  spareEffectTypes === undefined || spareEffectTypes.length === 0
+                    ? sql`1 = 1`
+                    : sql`NOT (${sql.in("effect_type", spareEffectTypes)})`
+                }
               RETURNING effect_id
             `.pipe(Effect.map((rows) => rows.map((row) => row.effect_id))),
       signalCancellations: Effect.fn("Outbox.signalCancellations")(function* (effectIds) {

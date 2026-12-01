@@ -89,6 +89,49 @@ const iso = (millis: number | null) =>
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
+/**
+ * A Message to Ben's Inbox from a Thread, with its Attention item: what `ben.receive` commits,
+ * and what a Reply to one of Ben's own Requests commits in the deciding command (#48). The
+ * caller picks `messageId`, so a replay never stores two.
+ */
+export const benReceives = Effect.fn("AttentionModule.benReceives")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
+  input: {
+    readonly messageId: string;
+    readonly sender: {
+      readonly thread_id: string;
+      readonly project: string;
+      readonly name: string;
+    };
+    readonly body: string;
+    /** What the item says the Thread sent. Defaults to "sent you a Message". */
+    readonly what?: string;
+  },
+) {
+  const { messageId, sender, body } = input;
+  const preview = body.split("\n")[0]!.slice(0, 120);
+  const raised = yield* openAttention(sql, commandId, now, {
+    kind: "message-to-ben",
+    threadId: sender.thread_id,
+    causeKey: benMessageCause(messageId),
+    summary: `${sender.project}/${sender.name} ${input.what ?? "sent you a Message"}: ${preview}`,
+    hint: `Read it with \`regent inbox\`, or answer with \`regent send ${sender.project}/${sender.name} "..."\`.`,
+  });
+  return combine(
+    {
+      events: [
+        {
+          type: BEN_MESSAGE_RECEIVED,
+          payload: { messageId, senderThreadId: sender.thread_id, body },
+        },
+      ],
+    },
+    raised,
+  );
+});
+
 export interface AttentionModuleOptions {
   readonly configDir: string;
   /** Defaults to running the configured notify command. */
@@ -112,26 +155,13 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           }
           const sender = yield* authenticateAgent(sql, payload.from);
           const messageId = `ben:${commandId}`;
-          const preview = payload.body.split("\n")[0]!.slice(0, 120);
-          const raised = yield* openAttention(sql, commandId, now, {
-            kind: "message-to-ben",
-            threadId: sender.thread_id,
-            causeKey: benMessageCause(messageId),
-            summary: `${sender.project}/${sender.name} sent you a Message: ${preview}`,
-            hint: `Read it with \`regent inbox\`, or answer with \`regent send ${sender.project}/${sender.name} "..."\`.`,
+          const received = yield* benReceives(sql, commandId, now, {
+            messageId,
+            sender,
+            body: payload.body,
           });
           return {
-            ...combine(
-              {
-                events: [
-                  {
-                    type: BEN_MESSAGE_RECEIVED,
-                    payload: { messageId, senderThreadId: sender.thread_id, body: payload.body },
-                  },
-                ],
-              },
-              raised,
-            ),
+            ...received,
             result: { messageId, outcome: "delivered" } satisfies BenReceiveResult,
           };
         }),

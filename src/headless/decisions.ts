@@ -15,6 +15,7 @@ import { openAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { RequestPart, RequestRow } from "../requests/requests.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import * as ReadModel from "./readModel.ts";
 import { type DeliveryKind, TURN_ENDED_EVENT } from "./readModel.ts";
@@ -195,7 +196,19 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
             SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
           `;
     const senders = new Map(rows.map((row) => [row.thread_id, row] as const));
-    return formatPrompt(messages, senders, recipient?.project ?? "");
+    const requestIds = [...new Set(messages.flatMap((message) => message.request_id ?? []))];
+    const requests =
+      requestIds.length === 0
+        ? []
+        : yield* sql<RequestRow>`
+            SELECT * FROM requests WHERE ${sql.in("request_id", requestIds)}
+          `;
+    return formatPrompt(
+      messages,
+      senders,
+      recipient?.project ?? "",
+      new Map(requests.map((request) => [request.request_id, request] as const)),
+    );
   });
 
   /** A delivery of the given Messages, when there are any. */
@@ -460,6 +473,71 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     } satisfies Planned;
   });
 
+  /**
+   * Queues a Message regent composes, such as a Request or its ending (#48), and Wakes the
+   * Thread when nothing is under way, as a `queue`-mode send does (`routeSend`). A `free` Message
+   * never spends the Wake budget, so the budget never holds it. Callers check the Thread is live.
+   */
+  const queueMessage = Effect.fn("decisions.queueMessage")(function* (
+    commandId: string,
+    threadId: string,
+    message: {
+      readonly messageId: string;
+      readonly sender: string;
+      readonly senderName: string;
+      readonly body: string;
+      readonly requestId?: string;
+      readonly requestPart?: RequestPart;
+      readonly free: boolean;
+    },
+  ) {
+    const queued = (outcome: SendOutcome): NewEvent => ({
+      type: MESSAGE_QUEUED,
+      payload: {
+        messageId: message.messageId,
+        sender: message.sender,
+        senderName: message.senderName,
+        body: message.body,
+        deliveryMode: "queue",
+        outcome,
+        ...(message.free ? { free: true } : {}),
+        ...(message.requestId === undefined ? {} : { requestId: message.requestId }),
+        ...(message.requestPart === undefined ? {} : { requestPart: message.requestPart }),
+      },
+    });
+    const waits =
+      (yield* inboxHeld(threadId)) ||
+      !(yield* mayDeliver(threadId)) ||
+      (yield* readModel.openTurn(threadId)) !== undefined ||
+      (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
+    if (waits) {
+      // A busy Thread with its budget spent holds an unsolicited Message at once, as a send does.
+      const size = budgetSize();
+      if (!message.free && (yield* WakeBudget.remaining(sql, threadId, size)) === 0) {
+        const held = yield* WakeBudget.hold(sql, commandId, threadId, [message.messageId], size);
+        return {
+          outcome: "held" as SendOutcome,
+          events: [queued("held"), ...held.events],
+          effects: [...held.effects],
+        };
+      }
+      return { outcome: "queued" as SendOutcome, events: [queued("queued")], effects: [] };
+    }
+    const scheduled = yield* deliverWaiting(commandId, threadId, new Set(), {
+      extra: {
+        message_id: message.messageId,
+        sender: message.sender,
+        budget_spent: message.free ? 1 : 0,
+      },
+    });
+    const outcome: SendOutcome = scheduled.held.includes(message.messageId) ? "held" : "woke";
+    return {
+      outcome,
+      events: [queued(outcome), ...scheduled.events],
+      effects: [...scheduled.effects],
+    };
+  });
+
   /** Automatic Continuations the Thread had within the cap's window. */
   const recentContinuations = (threadId: string, now: number) =>
     sql<{ readonly count: number }>`
@@ -576,6 +654,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     requeueUnfinished,
     continuation,
     resumeAfterLoss,
+    queueMessage,
   };
 };
 

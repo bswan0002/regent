@@ -322,6 +322,7 @@ export const make: (
                   commandId: envelope.commandId,
                   threadId: envelope.threadId,
                   effectTypes: decision.cancelUnsettledEffects.effectTypes,
+                  spareEffectTypes: decision.cancelUnsettledEffects.spareEffectTypes,
                   reason: decision.cancelUnsettledEffects.reason,
                   now,
                 });

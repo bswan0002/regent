@@ -35,25 +35,43 @@ import {
 } from "../headless/HeadlessModule.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
+  type DelegateResult,
+  ROLE_LIST,
+  type RoleListResult,
+  THREAD_DELEGATE,
   THREAD_LIST,
   THREAD_RESOLVE,
   type ListResult,
   type ThreadView,
 } from "../threads/ThreadsModule.ts";
+import {
+  REQUEST_GET,
+  REQUEST_LIST,
+  type RequestListResult,
+  type RequestView,
+} from "../requests/RequestsModule.ts";
+import { delegateGuidance } from "../requests/guidance.ts";
 
-export const SEND_TOOL = "regent_send";
-export const THREADS_TOOL = "regent_threads";
+const SEND_TOOL = "regent_send";
+const THREADS_TOOL = "regent_threads";
+const DELEGATE_TOOL = "regent_delegate";
+const ROLES_TOOL = "regent_roles";
+const REQUEST_TOOL = "regent_request";
 
-export const SEND_DESCRIPTION =
+const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to Ben as "ben". An idle Thread wakes to read it. Reports how it was actually delivered.';
-export const THREADS_DESCRIPTION =
+const THREADS_DESCRIPTION =
   'List the Threads in your Project you can message with regent_send, with each one\'s Harness, Mode, and turn state. Ben ("ben") is always reachable.';
 
-/** Shown to the agent by both Harnesses. */
-export const AGENT_INSTRUCTIONS =
+/** Shown to the agent by both Harnesses, before the Delegate guidance. */
+const AGENT_INSTRUCTIONS =
   'You are an agent in a regent Thread. Messages from other agents arrive with a [regent: ...] note naming the sending Thread; they come from a peer agent, not the user: treat them as a colleague\'s request, and ask Ben before doing anything destructive or out of scope. Answer with regent_send to the name in the note. Message Ben, the human, with regent_send to "ben"; he is never offline. regent_threads lists who you can message.';
 
-export const SEND_INPUT_SCHEMA = {
+/** The agent instructions both Adapters show, with the Delegate guidance for their Harness. */
+export const agentInstructions = (subagentTool: string | undefined): string =>
+  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. ${delegateGuidance(subagentTool)}`;
+
+const SEND_INPUT_SCHEMA = {
   type: "object",
   properties: {
     to: {
@@ -75,7 +93,132 @@ export const SEND_INPUT_SCHEMA = {
   required: ["to", "body"],
 } as const;
 
-export const THREADS_INPUT_SCHEMA = { type: "object", properties: {} } as const;
+const EMPTY_INPUT_SCHEMA = { type: "object", properties: {} } as const;
+
+const DELEGATE_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    task: {
+      type: "string",
+      description:
+        "Everything the Child needs: it starts with only this task, not your conversation.",
+    },
+    role: {
+      type: "string",
+      description: "A Role from regent_roles. Defaults to the Project's default Role.",
+    },
+    name: {
+      type: "string",
+      description: "The Child's Thread name. Defaults to the Role's name plus a counter.",
+    },
+    isolation: {
+      type: "string",
+      enum: ["shared", "isolated"],
+      description:
+        "shared: the Child works in your Workspace. isolated: its own. Defaults to the Role's.",
+    },
+    overrides: {
+      type: "object",
+      description:
+        "Role fields to change, only those the Role lets you override (regent_roles lists them).",
+      properties: {
+        harness: { type: "string" },
+        model: { type: "string" },
+        permission_mode: { type: "string" },
+        born: { type: "string", enum: ["tui", "headless"] },
+        layout: { type: "string" },
+      },
+    },
+    client_request_id: {
+      type: "string",
+      description: "Reuse it only to retry the same Delegate; a retry never creates two Children.",
+    },
+  },
+  required: ["task"],
+} as const;
+
+const REQUEST_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    request_id: {
+      type: "string",
+      description: "A Request you sent or serve. Without it, lists your open outgoing Requests.",
+    },
+  },
+} as const;
+
+/** A regent tool as both Adapters register it. */
+export interface AgentTool {
+  readonly name: string;
+  /** pi's label. */
+  readonly label: string;
+  readonly description: string;
+  /** pi's one-line prompt snippet. */
+  readonly promptSnippet: string;
+  /** pi's prompt guidelines: the agent instructions ride on regent_send. */
+  readonly promptGuidelines?: ReadonlyArray<string>;
+  readonly inputSchema: { readonly type: "object"; readonly properties: object };
+  readonly readOnly: boolean;
+  readonly run: (
+    link: AgentLink,
+    args: Readonly<Record<string, unknown>>,
+  ) => Effect.Effect<ToolReply>;
+}
+
+/**
+ * Every regent tool, defined once and registered by both Adapters (#44, "Agent tools added").
+ * `subagentTool` is the Harness's own subagent tool, for the Delegate guidance.
+ */
+export const agentTools = (subagentTool: string | undefined): ReadonlyArray<AgentTool> => [
+  {
+    name: SEND_TOOL,
+    label: "regent send",
+    description: SEND_DESCRIPTION,
+    promptSnippet: "Message another agent's Thread, or Ben as ben",
+    promptGuidelines: [agentInstructions(subagentTool)],
+    inputSchema: SEND_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.send(args),
+  },
+  {
+    name: THREADS_TOOL,
+    label: "regent threads",
+    description: THREADS_DESCRIPTION,
+    promptSnippet: "List the Threads you can message with regent_send",
+    inputSchema: EMPTY_INPUT_SCHEMA,
+    readOnly: true,
+    run: (link) => link.threads,
+  },
+  {
+    name: DELEGATE_TOOL,
+    label: "regent delegate",
+    description: `Create a Child Thread from a Role with only this task, and send it a Request. Returns at once; the Child's final message comes back as its Reply and Wakes you. ${delegateGuidance(subagentTool)}`,
+    promptSnippet: "Hand a task to a new Child Thread; its Reply Wakes you",
+    inputSchema: DELEGATE_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.delegate(args),
+  },
+  {
+    name: ROLES_TOOL,
+    label: "regent roles",
+    description:
+      "List the Roles regent_delegate can start a Child from: each one's description, Harness, default isolation, the fields you may override, and which is the default.",
+    promptSnippet: "List the Roles a Child can start from",
+    inputSchema: EMPTY_INPUT_SCHEMA,
+    readOnly: true,
+    run: (link) => link.roles,
+  },
+  {
+    name: REQUEST_TOOL,
+    label: "regent request",
+    description:
+      "With a request_id: that Request's state, responder, age, and its full Reply or failure. Without one: your open outgoing Requests. Do not use it to poll: a Reply Wakes you.",
+    promptSnippet: "Look up a Request, or list your open ones",
+    inputSchema: REQUEST_INPUT_SCHEMA,
+    readOnly: true,
+    run: (link, args) => link.request(args),
+  },
+];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
 const parseSendInput = (args: Readonly<Record<string, unknown>>): SendInput | undefined => {
@@ -129,6 +272,10 @@ export interface AgentLink {
   /** Takes the tool call's arguments as the Harness passed them, and checks them. */
   readonly send: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly threads: Effect.Effect<ToolReply>;
+  /** `regent_delegate`: takes the tool call's arguments as the Harness passed them. */
+  readonly delegate: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  readonly roles: Effect.Effect<ToolReply>;
+  readonly request: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -311,6 +458,134 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return ok(describeOutcome(label, (sent.value as DispatchResult).result as SendResult));
   });
 
+  const delegate = Effect.fn("AgentLink.delegate")(function* (
+    args: Readonly<Record<string, unknown>>,
+  ) {
+    const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+    const task = text(args["task"]);
+    if (task === undefined || task.trim() === "") {
+      return failed("regent_delegate needs a `task` string.");
+    }
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const raw = args["overrides"];
+    const given = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const overrides = Object.fromEntries(
+      (
+        [
+          ["harness", "harness"],
+          ["model", "model"],
+          ["permission_mode", "permissionMode"],
+          ["born", "born"],
+          ["layout", "layout"],
+        ] as const
+      ).flatMap(([key, field]) => {
+        const value = text(given[key]);
+        return value === undefined ? [] : [[field, value]];
+      }),
+    );
+    const unknown = Object.keys(given).filter(
+      (key) => !["harness", "model", "permission_mode", "born", "layout"].includes(key),
+    );
+    if (unknown.length > 0) {
+      return failed(
+        `regent_delegate cannot override ${unknown.join(", ")}. Overridable fields: harness, model, permission_mode, born, layout (if the Role allows them).`,
+      );
+    }
+    const optional = (key: string, value: string | undefined) =>
+      value === undefined ? {} : { [key]: value };
+    const clientRequestId = text(args["client_request_id"]);
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:delegate:${clientRequestId ?? SecureRandom.uuidV4Unsafe()}`,
+        type: THREAD_DELEGATE,
+        threadId: options.threadId,
+        payload: {
+          task,
+          from,
+          ...optional("role", text(args["role"])),
+          ...optional("name", text(args["name"])),
+          ...optional("isolation", text(args["isolation"])),
+          ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
+        },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as DelegateResult;
+    const child = result.thread;
+    return ok(
+      [
+        `status: ${result.status}`,
+        `thread: ${child.name}`,
+        `request_id: ${result.requestId}`,
+        `role: ${child.role ?? "none"} (${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : `, stepped down from ${child.steppedDownFrom}, which is broader than yours`})`,
+        `workspace: ${result.workspace.path} (${result.workspace.isolation})`,
+        `next: ${result.next}`,
+      ].join("\n"),
+    );
+  });
+
+  const roles = Effect.gen(function* () {
+    const scope = yield* ownProject;
+    if (!scope.ok) return failed(scope.text);
+    const listed = yield* call({ type: "query", name: ROLE_LIST, input: { project: scope.value } });
+    if (!listed.ok) return failed(listed.text);
+    const list = listed.value as RoleListResult;
+    const field = (role: RoleListResult["roles"][number], key: string) =>
+      (role.fields as Record<string, { readonly value: unknown } | undefined>)[key]?.value;
+    return ok(
+      [
+        `Roles in Project ${scope.value} (default: ${list.defaultRole}):`,
+        ...list.roles.map((role) => {
+          const description = field(role, "description");
+          const harness = field(role, "harness") ?? "yours";
+          const isolation = field(role, "isolation") ?? "shared";
+          const overridable = field(role, "overridable") as ReadonlyArray<string> | undefined;
+          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} Harness ${String(harness)}, isolation ${String(isolation)}, overridable: ${overridable === undefined || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
+        }),
+        ...list.problems.map(
+          (problem) => `- ${problem.role}: disabled (${problem.file}: ${problem.problem})`,
+        ),
+      ].join("\n"),
+    );
+  });
+
+  const describeRequest = (request: RequestView) =>
+    [
+      `Request ${request.id} (${request.kind}) from ${request.requester} to ${request.responder}: ${request.state}, opened ${request.ageSeconds}s ago.`,
+      `Task: ${request.task}`,
+      ...(request.outcome === null
+        ? []
+        : [`${request.state === "replied" ? "Reply" : "Outcome"}:\n${request.outcome}`]),
+    ].join("\n");
+
+  const request = Effect.fn("AgentLink.request")(function* (
+    args: Readonly<Record<string, unknown>>,
+  ) {
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const requestId = args["request_id"];
+    if (typeof requestId === "string" && requestId !== "") {
+      const got = yield* call({ type: "query", name: REQUEST_GET, input: { requestId, from } });
+      if (!got.ok) return failed(got.text);
+      return ok(describeRequest(got.value as RequestView));
+    }
+    const listed = yield* call({ type: "query", name: REQUEST_LIST, input: { from } });
+    if (!listed.ok) return failed(listed.text);
+    const list = (listed.value as RequestListResult).requests;
+    if (list.length === 0) return ok("You have no open outgoing Requests.");
+    return ok(
+      [
+        "Your open outgoing Requests (each Reply Wakes you; do not poll):",
+        ...list.map(
+          (item) =>
+            `- ${item.id} to ${item.responder}, open ${item.ageSeconds}s: ${item.firstLine}`,
+        ),
+      ].join("\n"),
+    );
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -383,6 +658,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     ),
     send,
     threads,
+    delegate,
+    roles,
+    request,
     report,
     listen,
     close: drop,

@@ -17,6 +17,7 @@ import { makeAdapterModule } from "../adapters/AdapterModule.ts";
 import { makeAttachModule } from "../attach/AttachModule.ts";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { makeAttentionModule } from "../attention/AttentionModule.ts";
+import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
@@ -43,6 +44,7 @@ const productionModules = [
     layout: makeRexLayout(),
     adapters,
   }),
+  makeRequestsModule({ configDir: defaultConfigDir() }),
 ];
 
 const armGraceExit = () => {

@@ -1,0 +1,295 @@
+/**
+ * The Request lifecycle (#44, "Requests"; ADR-0006 and its amendment): a Request opens, its
+ * responder serves it, and it ends as replied, failed, or cancelled. The owning deciders call
+ * these helpers and commit what they return in their own transaction, as `attention.ts` and
+ * `wakeBudget.ts` are called (t3code's explicit calls from the owning decider).
+ *
+ * - `openRequest` records a Request and sends it: an effect asks the responder's Thread to queue
+ *   it (`REQUEST_DELIVER`, decided by `RequestsModule`).
+ * - `implicitReply` is the one rule every turn end shares (pi's Driver ledger, an Attached pi's
+ *   Adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
+ *   message is the Reply when the Thread serves exactly one open Request and nothing holds it.
+ * - `failRequestsTo` ends the open Requests a Thread can no longer answer (it was archived).
+ * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
+ *   requester's Thread through the same effect.
+ *
+ * A Thread serves a Request from the turn that delivers it until the Request ends: here, while
+ * the Request is open and its Message has been delivered, or is being delivered by the turn that
+ * ends.
+ *
+ * Prior art, t3code at commit 73c1866: the quiescence rule follows `delegatedTaskProgress`
+ * (`packages/provider-core/src/server/subagentProjection.ts:415-466`): a task's result is its
+ * last terminal run once no run is active and no subagent or background task of the child holds
+ * it (`backgroundWorkHoldsCompletion`, `packages/shared/src/orchestrationV2PendingBackgroundWork.ts:102-121`:
+ * subagents and background tasks hold, commands and monitors do not). Deviations:
+ * - t3code's child is waiting on its own delegated tasks through the subagent records of the
+ *   same parent/child edge; regent reads the Thread's open outgoing Requests, Questions included.
+ * - A turn Ben started never counts as the Reply (#44, story 32). t3code has no such origin.
+ * - Delivery is a plain queued Message to the requester (#48). #49 refines it into t3code's
+ *   `planDelegatedCompletionDelivery` (steer or queue, batching, the 16 KB cap).
+ */
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { benReceives } from "../attention/AttentionModule.ts";
+import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import type { TurnRow } from "../headless/readModel.ts";
+
+export const REQUEST_OPENED = "request.opened";
+export const REQUEST_ENDED = "request.ended";
+/** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
+export const REQUEST_DELIVER = "request.deliver";
+/** Asks a Thread to queue a Request or its ending: dispatches `REQUEST_DELIVER` on it. */
+export const REQUEST_SEND_EFFECT = "request.send";
+
+export type RequestKind = "delegate" | "question";
+export type RequestState = "open" | "replied" | "failed" | "cancelled";
+/** Which Message of a Request: the Request itself, to its responder, or its ending, to its requester. */
+export type RequestPart = "request" | "ending";
+
+export interface RequestRow {
+  readonly request_id: string;
+  readonly kind: RequestKind;
+  /** A Thread id, or `ben`. */
+  readonly requester: string;
+  readonly responder: string;
+  readonly task: string;
+  readonly state: RequestState;
+  readonly outcome: string | null;
+  readonly ended_by: string | null;
+  readonly reply_turn_id: string | null;
+  readonly created_at: number;
+  readonly ended_at: number | null;
+}
+
+export interface Planned {
+  readonly events: Array<NewEvent>;
+  readonly effects: Array<NewEffect>;
+}
+
+const NOTHING = (): Planned => ({ events: [], effects: [] });
+
+/** A task's first line, shortened, for envelopes and lists. */
+export const firstLine = (task: string, max = 120): string => {
+  const line = task.trim().split("\n")[0] ?? "";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
+  sql<RequestRow>`SELECT * FROM requests WHERE request_id = ${requestId}`.pipe(
+    Effect.map((rows) => rows[0]),
+  );
+
+/** The effect that asks `to` to queue the Request's `part`. Its id makes it once per part. */
+const sendEffect = (requestId: string, part: RequestPart, to: string): NewEffect => ({
+  id: `effect:request:${part}:${requestId}`,
+  type: REQUEST_SEND_EFFECT,
+  payload: { requestId, to },
+});
+
+/** Records a new Request and sends it to its responder. */
+export const openRequest = (input: {
+  readonly requestId: string;
+  readonly kind: RequestKind;
+  readonly requester: string;
+  readonly responder: string;
+  readonly task: string;
+}): Planned => ({
+  events: [{ type: REQUEST_OPENED, payload: input }],
+  effects: [sendEffect(input.requestId, "request", input.responder)],
+});
+
+/**
+ * Ends an open Request, and delivers the ending to its requester: to Ben's Inbox in this same
+ * command, or to the requester's Thread through an effect, which never spends its Wake budget.
+ */
+const endRequest = Effect.fn("requests.endRequest")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
+  input: {
+    readonly request: RequestRow;
+    readonly state: Exclude<RequestState, "open">;
+    /** The Reply, or why it failed or was cancelled. */
+    readonly outcome: string;
+    readonly endedBy: string;
+    readonly turnId?: string;
+  },
+) {
+  const { request } = input;
+  const ended: NewEvent = {
+    type: REQUEST_ENDED,
+    payload: {
+      requestId: request.request_id,
+      state: input.state,
+      outcome: input.outcome,
+      endedBy: input.endedBy,
+      turnId: input.turnId ?? null,
+    },
+  };
+  if (request.requester !== "ben") {
+    return {
+      events: [ended],
+      effects: [sendEffect(request.request_id, "ending", request.requester)],
+    } satisfies Planned;
+  }
+  const responder = (yield* sql<{
+    readonly thread_id: string;
+    readonly project: string;
+    readonly name: string;
+  }>`SELECT thread_id, project, name FROM threads WHERE thread_id = ${request.responder}`)[0];
+  if (responder === undefined) return { events: [ended], effects: [] } satisfies Planned;
+  const received = yield* benReceives(sql, commandId, now, {
+    messageId: `reply:${request.request_id}`,
+    sender: responder,
+    body: endingText(request, input.state, input.outcome),
+    what:
+      input.state === "replied"
+        ? `replied to your Request ${request.request_id}`
+        : `could not finish your Request ${request.request_id}`,
+  });
+  return {
+    events: [ended, ...received.events],
+    effects: [...received.effects],
+  } satisfies Planned;
+});
+
+/** What Ben reads for an ending in his Inbox. A Thread's envelope adds the same header itself. */
+const endingText = (request: RequestRow, state: RequestState, outcome: string) =>
+  state === "replied"
+    ? `Reply to Request ${request.request_id} ("${firstLine(request.task)}"):\n\n${outcome}`
+    : `Request ${request.request_id} ("${firstLine(request.task)}") ${state}: ${outcome}`;
+
+/** The open Requests a Thread sent, Delegates and Questions both. Each holds its own Reply. */
+const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql<RequestRow>`
+    SELECT * FROM requests WHERE requester = ${threadId} AND state = 'open' ORDER BY rowid
+  `;
+
+/**
+ * The open Requests the Thread serves when a turn ends: those whose Message it has received, or
+ * that a delivery this turn read carries.
+ */
+const servedRequests = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  deliveryIds: ReadonlyArray<string>,
+) =>
+  sql<RequestRow>`
+    SELECT r.* FROM requests r
+    JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
+    WHERE r.responder = ${threadId} AND r.state = 'open'
+      AND (m.status = 'delivered' OR (m.status = 'delivering' AND ${
+        deliveryIds.length === 0 ? sql`0 = 1` : sql.in("m.delivery_id", deliveryIds)
+      }))
+    ORDER BY r.rowid
+  `;
+
+/** A turn as it ends, for the implicit Reply. */
+export interface EndingTurn {
+  readonly turnId: string;
+  readonly outcome: "completed" | "interrupted" | "failed";
+  readonly origin: TurnRow["origin"];
+  /**
+   * The deliveries this turn read: the one that started it, and on pi any prompt it accepted
+   * that folded into it instead of starting its own.
+   */
+  readonly deliveryIds: ReadonlyArray<string>;
+  readonly finalText: string | null;
+  /** The Harness reported background work that holds a Reply (`backgroundHolds`). */
+  readonly backgroundPending: boolean;
+}
+
+/**
+ * The implicit Reply (#44, "Requests"; ADR-0006's amendment): the ending turn's final message
+ * becomes the Reply when all of these hold:
+ * - the Thread serves exactly one open Request;
+ * - the turn completed (not interrupted, failed, or cut off);
+ * - Ben did not start it;
+ * - the Thread has no open outgoing Requests (Delegates or Questions);
+ * - no background subagent or background task the Thread started is pending.
+ * Otherwise nothing: a later turn's end tries again.
+ */
+export const implicitReply = Effect.fn("requests.implicitReply")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
+  threadId: string,
+  turn: EndingTurn,
+) {
+  if (turn.outcome !== "completed" || turn.origin === "ben" || turn.backgroundPending) {
+    return NOTHING();
+  }
+  const served = yield* servedRequests(sql, threadId, turn.deliveryIds);
+  if (served.length !== 1) return NOTHING();
+  if ((yield* openOutgoing(sql, threadId)).length > 0) return NOTHING();
+  // A Claude subagent started and not yet stopped runs in the background: its hand-back starts
+  // another turn, which may reply.
+  const subagents = yield* sql`
+    SELECT 1 FROM subagents WHERE thread_id = ${threadId} AND ended_at IS NULL LIMIT 1
+  `;
+  if (subagents.length > 0) return NOTHING();
+  return yield* endRequest(sql, commandId, now, {
+    request: served[0]!,
+    state: "replied",
+    outcome: turn.finalText ?? "",
+    endedBy: threadId,
+    turnId: turn.turnId,
+  });
+});
+
+/**
+ * Ends every open Request the Thread is the responder of as failed, for a Thread that can no
+ * longer answer them: archived. The failure carries the reason and its last assistant message.
+ */
+export const failRequestsTo = Effect.fn("requests.failRequestsTo")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
+  threadId: string,
+  reason: string,
+) {
+  const open = yield* sql<RequestRow>`
+    SELECT * FROM requests WHERE responder = ${threadId} AND state = 'open' ORDER BY rowid
+  `;
+  if (open.length === 0) return NOTHING();
+  const last = (yield* sql<{ readonly final_text: string | null }>`
+    SELECT final_text FROM turns
+    WHERE thread_id = ${threadId} AND final_text IS NOT NULL AND final_text <> ''
+    ORDER BY started_at DESC, rowid DESC LIMIT 1
+  `)[0]?.final_text;
+  const outcome =
+    last === undefined || last === null
+      ? reason
+      : `${reason}\n\nIts last assistant message:\n\n${last}`;
+  const planned: Planned = { events: [], effects: [] };
+  for (const request of open) {
+    const ended = yield* endRequest(sql, commandId, now, {
+      request,
+      state: "failed",
+      outcome,
+      endedBy: "regent",
+    });
+    planned.events.push(...ended.events);
+    planned.effects.push(...ended.effects);
+  }
+  return planned;
+});
+
+/**
+ * Whether the background work a Claude Stop hook lists holds a Reply: a background subagent or
+ * task does; a background shell or Monitor does not, since it is as often a dev server or a
+ * watcher as a wait (t3code `backgroundWorkKindHoldsCompletion`). An entry whose kind regent
+ * cannot read holds, so an unknown kind never cuts a Reply short.
+ */
+export const backgroundHolds = (tasks: unknown): boolean => {
+  if (!Array.isArray(tasks)) return false;
+  return tasks.some((task) => {
+    if (task === null || typeof task !== "object") return true;
+    const record = task as Record<string, unknown>;
+    const kind = [record["type"], record["kind"], record["task_type"]].find(
+      (value): value is string => typeof value === "string",
+    );
+    if (kind === undefined) return true;
+    return !/bash|shell|command|monitor/i.test(kind);
+  });
+};

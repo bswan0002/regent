@@ -60,48 +60,49 @@ const textOf = (result: unknown) =>
   ((result as { content: Array<{ text: string }> }).content[0]?.text ?? "") as string;
 
 describe("the Claude channel server", () => {
-  it.effect(
-    "serves regent_send and regent_threads, always loaded, to a session regent launched",
-    () =>
-      Effect.gen(function* () {
-        const { fake, regent, wake, socketPath } = yield* setupMessaging;
-        const a = yield* regent.create("a");
-        const b = yield* regent.create("b");
-        const processA = yield* wake(a.id);
-        const { client } = yield* startServer(sessionEnv(socketPath, processA));
+  it.effect("serves every regent tool, always loaded, to a session regent launched", () =>
+    Effect.gen(function* () {
+      const { fake, regent, wake, socketPath } = yield* setupMessaging;
+      const a = yield* regent.create("a");
+      const b = yield* regent.create("b");
+      const processA = yield* wake(a.id);
+      const { client } = yield* startServer(sessionEnv(socketPath, processA));
 
-        expect(client.getServerCapabilities()).toMatchObject({
-          experimental: { "claude/channel": {} },
-        });
-        expect(client.getInstructions()).toContain(
-          'Message Ben, the human, with regent_send to "ben"',
-        );
-        const { tools } = yield* Effect.promise(() => client.listTools());
-        expect(tools.map((tool) => [tool.name, tool._meta])).toEqual([
-          ["regent_send", { "anthropic/alwaysLoad": true }],
-          ["regent_threads", { "anthropic/alwaysLoad": true }],
-        ]);
+      expect(client.getServerCapabilities()).toMatchObject({
+        experimental: { "claude/channel": {} },
+      });
+      expect(client.getInstructions()).toContain(
+        'Message Ben, the human, with regent_send to "ben"',
+      );
+      const { tools } = yield* Effect.promise(() => client.listTools());
+      expect(tools.map((tool) => [tool.name, tool._meta])).toEqual([
+        ["regent_send", { "anthropic/alwaysLoad": true }],
+        ["regent_threads", { "anthropic/alwaysLoad": true }],
+        ["regent_delegate", { "anthropic/alwaysLoad": true }],
+        ["regent_roles", { "anthropic/alwaysLoad": true }],
+        ["regent_request", { "anthropic/alwaysLoad": true }],
+      ]);
 
-        const listed = yield* Effect.promise(() =>
-          client.callTool({ name: "regent_threads", arguments: {} }),
-        );
-        expect(textOf(listed)).toContain("- b: pi, headless, idle");
+      const listed = yield* Effect.promise(() =>
+        client.callTool({ name: "regent_threads", arguments: {} }),
+      );
+      expect(textOf(listed)).toContain("- b: pi, headless, idle");
 
-        const sent = yield* Effect.promise(() =>
-          client.callTool({ name: "regent_send", arguments: { to: "b", body: "Hello from a." } }),
-        );
-        expect(sent.isError).toBeUndefined();
-        expect(textOf(sent)).toMatch(/^Delivered: b was idle and woke/);
-        yield* waitFor(() =>
-          fake.processes.some((p) => p.spec.threadId === b.id && p.prompts.length === 1),
-        );
+      const sent = yield* Effect.promise(() =>
+        client.callTool({ name: "regent_send", arguments: { to: "b", body: "Hello from a." } }),
+      );
+      expect(sent.isError).toBeUndefined();
+      expect(textOf(sent)).toMatch(/^Delivered: b was idle and woke/);
+      yield* waitFor(() =>
+        fake.processes.some((p) => p.spec.threadId === b.id && p.prompts.length === 1),
+      );
 
-        const toBen = yield* Effect.promise(() =>
-          client.callTool({ name: "regent_send", arguments: { to: "ben", body: "Done." } }),
-        );
-        expect(textOf(toBen)).toMatch(/^Delivered to Ben's Inbox/);
-        expect(yield* regent.inbox()).toEqual([expect.objectContaining({ body: "Done." })]);
-      }).pipe(Effect.scoped),
+      const toBen = yield* Effect.promise(() =>
+        client.callTool({ name: "regent_send", arguments: { to: "ben", body: "Done." } }),
+      );
+      expect(textOf(toBen)).toMatch(/^Delivered to Ben's Inbox/);
+      expect(yield* regent.inbox()).toEqual([expect.objectContaining({ body: "Done." })]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("serves no tools in a session regent did not launch", () =>
@@ -199,7 +200,13 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
         REGENT_NODE: process.execPath,
       });
       const { tools } = yield* Effect.promise(() => client.listTools());
-      expect(tools.map((tool) => tool.name)).toEqual(["regent_send", "regent_threads"]);
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "regent_send",
+        "regent_threads",
+        "regent_delegate",
+        "regent_roles",
+        "regent_request",
+      ]);
       const listed = yield* Effect.promise(() =>
         client.callTool({ name: "regent_threads", arguments: {} }),
       );
