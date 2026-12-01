@@ -13,7 +13,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import type { PayloadOf } from "../src/engine/Operation.ts";
-import type { ThreadCreate, ThreadDelegate } from "../src/threads/operations.ts";
+import type {
+  BatchDelegateResult,
+  DelegateResult,
+  SingleDelegateResult,
+  ThreadCreate,
+  ThreadDelegate,
+} from "../src/threads/operations.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
@@ -67,6 +73,19 @@ const initRepo = (dir: string) => {
   gitIn(dir, "commit", "-q", "-m", "init");
 };
 
+/** A Delegate's result, known to have one target. */
+export const single = (result: DelegateResult): SingleDelegateResult => {
+  if ("children" in result)
+    throw new Error(`Expected a single Child, got Batch ${result.batchId}.`);
+  return result;
+};
+
+/** A Delegate's result, known to be a Batch. */
+const batch = (result: DelegateResult): BatchDelegateResult => {
+  if (!("children" in result)) throw new Error("Expected a Batch, got a single Child.");
+  return result;
+};
+
 export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
   Effect.gen(function* () {
     const root = options.dirs?.root ?? (yield* tempStateDir);
@@ -95,9 +114,19 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
         dispatch("thread.create", { project: "alpha", name, born: "headless", ...payload }),
       /** A Message from Ben. */
       send: world.regent.send,
-      /** Ben's own Delegate, from the CLI. */
+      /** Ben's own Delegate of one target, from the CLI. */
       delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "project">, parentId?: string) =>
-        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId),
+        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
+          Effect.map(single),
+        ),
+      /** Ben's own Delegate of several targets, from the CLI. */
+      delegateBatch: (
+        payload: Omit<PayloadOf<typeof ThreadDelegate>, "project">,
+        parentId?: string,
+      ) =>
+        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
+          Effect.map(batch),
+        ),
       archive: world.regent.archive,
       show: (ref: string) => query("thread.show", { project: "alpha", ref }),
       list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),

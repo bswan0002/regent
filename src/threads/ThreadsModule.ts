@@ -90,6 +90,7 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { liveDescendants } from "./tree.ts";
 import {
   type CreateResult,
+  type DelegatedChild,
   type DelegateWorkspace,
   FLEET,
   Fleet as FleetStream,
@@ -137,6 +138,63 @@ const FLEET_BUFFER = 1_000;
 /** What a Delegate tells its caller to do next (#44, story 3). */
 const DELEGATE_NEXT =
   "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
+
+/** What a Delegate with several targets under `each` tells its caller (#144, story 53). */
+const DELEGATE_EACH_NEXT =
+  "Each of their Replies will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
+
+/** How a refusal names a target: its place in the list, and its name if the call gave one. */
+const targetLabel = (index: number, name: string | undefined) =>
+  `targets[${index}]${name === undefined ? "" : ` ("${name}")`}`;
+
+/**
+ * A Delegate's targets, each with the call's own fields as its defaults (#144, "Delegate with
+ * several targets"). Without `targets`, the call is one target, as before Batches.
+ */
+const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
+  const list = payload.targets ?? [payload.name === undefined ? {} : { name: payload.name }];
+  if (list.length === 0) return { refused: "targets is empty. Give at least one target." };
+  if (payload.targets !== undefined && list.length > 1 && payload.name !== undefined) {
+    return { refused: "name names one Child: give each target its own name instead." };
+  }
+  const seen = new Map<string, number>();
+  const targets = [];
+  for (const [index, target] of list.entries()) {
+    const task = (target.task ?? payload.task ?? "").trim();
+    if (task === "") {
+      return {
+        refused:
+          payload.targets === undefined || list.length === 1
+            ? "The task is empty."
+            : `${targetLabel(index, target.name)} has no task, and the call gives none for every target.`,
+      };
+    }
+    if (target.name !== undefined) {
+      const first = seen.get(target.name);
+      if (first !== undefined) {
+        return {
+          refused: `${targetLabel(first, target.name)} and ${targetLabel(index, target.name)} share a name. Give each Child its own.`,
+        };
+      }
+      seen.set(target.name, index);
+    }
+    const overrides = { ...payload.overrides, ...target.overrides };
+    targets.push({
+      task,
+      name: target.name ?? (list.length === 1 ? payload.name : undefined),
+      role: target.role ?? payload.role,
+      isolation: target.isolation ?? payload.isolation,
+      overrides: {
+        harness: overrides.harness,
+        model: overrides.model,
+        permissionMode: overrides.permissionMode,
+        born: overrides.born,
+        layout: overrides.layout,
+      },
+    });
+  }
+  return { list: targets };
+};
 
 const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
@@ -648,6 +706,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     readonly overrides: RoleOverrides;
     readonly overridesBy: "ben" | "agent";
     readonly parent: ThreadRow | undefined;
+    /** Names this command gives other new Threads, which a default name must skip. */
+    readonly reserved?: ReadonlySet<string>;
   }) {
     const { project, caller, parent } = input;
     const creator: RoleCreator =
@@ -669,12 +729,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const live = yield* liveInProject(project.name);
     const taken = new Set(live.map((row) => row.name));
     let name = input.name;
+    const reserved = input.reserved ?? new Set<string>();
     if (name === undefined) {
       // The Role's name plus the lowest free counter (#44, story 88). With no Role named,
       // the Harness's, as before Roles.
       const stem = input.nameStem ?? harness;
       let counter = 1;
-      while (taken.has(`${stem}-${counter}`)) counter++;
+      while (taken.has(`${stem}-${counter}`) || reserved.has(`${stem}-${counter}`)) counter++;
       name = `${stem}-${counter}`;
     } else {
       const problem = nameProblem(name);
@@ -809,6 +870,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     readonly project: Config.Project;
     readonly caller: ThreadRow | undefined;
     readonly planned: Planned;
+    /** Branches this command plans for other new Threads. */
+    readonly claimedBranches?: ReadonlyArray<string>;
   }) {
     const { project, caller, planned } = input;
     const resolved = resolveWorkspaceSettings(project);
@@ -848,7 +911,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       creatorCheckouts: project.repos.map(
         (repo) => creatorCheckouts.find((checkout) => checkout.repo === repo)?.path ?? repo,
       ),
-      claimedBranches: claimed.map((row) => row.workspace_branch),
+      claimedBranches: [
+        ...claimed.map((row) => row.workspace_branch),
+        ...(input.claimedBranches ?? []),
+      ],
     });
     if ("problem" in outcome) {
       return yield* reject(`Cannot create an isolated Workspace. ${outcome.problem}`);
@@ -941,86 +1007,138 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             parent === undefined
               ? yield* projectForNewThread(config, payload)
               : yield* projectForNewThread(config, { project: parent.project });
-          const task = payload.task.trim();
-          if (task === "") return yield* reject("The task is empty.");
-          const overrides = payload.overrides ?? {};
-          const planned = yield* planThread({
-            settings,
-            project,
-            now,
-            roleName: payload.role ?? project.defaultRole ?? GENERAL_ROLE,
-            nameStem: payload.role ?? project.defaultRole ?? GENERAL_ROLE,
-            name: payload.name,
-            caller,
-            overrides: {
-              harness: overrides.harness,
-              model: overrides.model,
-              permissionMode: overrides.permissionMode,
-              born: overrides.born,
-              layout: overrides.layout,
-              isolation: payload.isolation,
-            },
-            overridesBy: caller === undefined ? "ben" : "agent",
-            parent,
-          });
-          if (harnesses.get(planned.created.harness) === undefined) {
-            return yield* reject(`No Harness named ${planned.created.harness}.`);
+          const targets = delegateTargets(payload);
+          if ("refused" in targets) return yield* reject(targets.refused);
+          // A list of one is a single-target Delegate (#144, story 7): no Batch.
+          const batched = targets.list.length > 1;
+          const wake = payload.wake ?? "each";
+          if (batched && wake === "all") {
+            return yield* reject("wake: all is not available yet. Use wake: each.");
           }
+          const limits = { ...settings.limits, ...project.limits };
           if (caller !== undefined) {
-            const limits = { ...settings.limits, ...project.limits };
             const depth = (yield* ancestorsOf(caller.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
               return yield* reject(
                 `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. Do the work yourself, or ask the human.`,
               );
             }
+          }
+          // Every target is checked before anything is created: one refusal refuses the call.
+          const explicit = new Set(targets.list.flatMap((target) => target.name ?? []));
+          const reserved = new Set(explicit);
+          const claimedBranches: Array<string> = [];
+          const plans: Array<{
+            readonly task: string;
+            readonly planned: Planned;
+            readonly isolated: Effect.Success<ReturnType<typeof planIsolated>> | undefined;
+          }> = [];
+          for (const [index, target] of targets.list.entries()) {
+            const roleName = target.role ?? project.defaultRole ?? GENERAL_ROLE;
+            const plan = Effect.gen(function* () {
+              const planned = yield* planThread({
+                settings,
+                project,
+                now,
+                roleName,
+                nameStem: roleName,
+                name: target.name,
+                caller,
+                overrides: { ...target.overrides, isolation: target.isolation },
+                overridesBy: caller === undefined ? "ben" : "agent",
+                parent,
+                reserved,
+              });
+              if (harnesses.get(planned.created.harness) === undefined) {
+                return yield* reject(`No Harness named ${planned.created.harness}.`);
+              }
+              const isolated =
+                planned.isolation === "isolated"
+                  ? yield* planIsolated({ project, caller, planned, claimedBranches })
+                  : undefined;
+              return { task: target.task, planned, isolated };
+            });
+            const planned = batched
+              ? yield* plan.pipe(
+                  Effect.catchTags({
+                    CommandRejected: (error) =>
+                      reject(`${targetLabel(index, target.name)}: ${error.reason}`),
+                  }),
+                )
+              : yield* plan;
+            reserved.add(planned.planned.created.name);
+            const branch = planned.isolated?.workspace.branch;
+            if (branch !== undefined && branch !== null) claimedBranches.push(branch);
+            plans.push(planned);
+          }
+          if (caller !== undefined) {
             const live = yield* sql<{ readonly name: string }>`
               SELECT name FROM threads WHERE parent = ${caller.thread_id} AND archived_at IS NULL
             `;
-            if (live.length >= limits.maxLiveChildren) {
+            if (live.length + plans.length > limits.maxLiveChildren) {
+              const asked = batched
+                ? `, and its ${plans.length} targets would make ${live.length + plans.length}`
+                : "";
               return yield* reject(
-                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: you already have ${live.length} live Children (${live.map((row) => row.name).join(", ")}). Archive finished Children (\`regent archive <name>\`) to make room.`,
+                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: you already have ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
               );
             }
           }
-          const isolated =
-            planned.isolation === "isolated"
-              ? yield* planIsolated({ project, caller, planned })
-              : undefined;
-          const created = isolated?.created ?? planned.created;
-          const requestId = `request-${SecureRandom.uuidV4Unsafe()}`;
-          const opened = Requests.openRequest(
-            {
-              requestId,
-              kind: "delegate",
-              // The requester is always the Parent in this step: Ben without one.
-              requester: parent?.thread_id ?? "ben",
-              responder: created.threadId,
-              task,
-            },
-            // An isolated Child gets its Request once its Workspace is ready.
-            { deferSend: isolated?.effect !== undefined },
-          );
-          const workspace: DelegateWorkspace = isolated?.workspace ?? {
-            path: created.cwd,
-            isolation: "shared",
-            provider: "shared",
-            branch: null,
-            state: "ready",
-          };
-          return {
-            events: [{ type: THREAD_CREATED, payload: created }, ...opened.events],
-            effects: [
-              ...(isolated?.effect === undefined ? [] : [isolated.effect]),
-              ...opened.effects,
-            ],
-            result: {
-              status: "started",
+          // The requester is always the Parent in this step: Ben without one.
+          const requester = parent?.thread_id ?? "ben";
+          const batchId = batched ? `batch-${SecureRandom.uuidV4Unsafe()}` : undefined;
+          const events: Array<NewEvent> =
+            batchId === undefined ? [] : Requests.openBatch({ batchId, requester, wake }).events;
+          const effects: Array<NewEffect> = [];
+          const children = plans.map(({ task, planned, isolated }) => {
+            const created = isolated?.created ?? planned.created;
+            const requestId = `request-${SecureRandom.uuidV4Unsafe()}`;
+            const opened = Requests.openRequest(
+              {
+                requestId,
+                kind: "delegate",
+                requester,
+                responder: created.threadId,
+                task,
+                ...(batchId === undefined ? {} : { batchId }),
+              },
+              // An isolated Child gets its Request once its Workspace is ready.
+              { deferSend: isolated?.effect !== undefined },
+            );
+            events.push({ type: THREAD_CREATED, payload: created }, ...opened.events);
+            effects.push(...(isolated?.effect === undefined ? [] : [isolated.effect]));
+            effects.push(...opened.effects);
+            return {
               thread: isolated?.result ?? planned.result,
               requestId,
-              workspace,
-              next: DELEGATE_NEXT,
-            } satisfies DelegateResult,
+              workspace:
+                isolated?.workspace ??
+                ({
+                  path: created.cwd,
+                  isolation: "shared",
+                  provider: "shared",
+                  branch: null,
+                  state: "ready",
+                } satisfies DelegateWorkspace),
+            } satisfies DelegatedChild;
+          });
+          return {
+            events,
+            effects,
+            result:
+              batchId === undefined
+                ? ({
+                    status: "started",
+                    ...children[0]!,
+                    next: DELEGATE_NEXT,
+                  } satisfies DelegateResult)
+                : ({
+                    status: "started",
+                    batchId,
+                    wake,
+                    children,
+                    next: DELEGATE_EACH_NEXT,
+                  } satisfies DelegateResult),
           };
         }),
       ),

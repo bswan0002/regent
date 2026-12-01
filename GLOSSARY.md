@@ -130,8 +130,12 @@ _Avoid_: Task, job, ask
 The answer to one **Request**, delivered to the **Thread** that sent it.
 _Avoid_: Result, response
 
+**Batch**:
+The **Requests** one sender sends in one call, sharing one **Wake policy**. A Batch is fixed when it is sent: no Request joins it later.
+_Avoid_: Cohort, group, fan-out
+
 **Wake policy**:
-How the replies to a batch of **Requests** **Wake** the sender: on each, on the first, or once when all have ended.
+How the endings of a **Batch** **Wake** its sender: on each, or once when all have ended.
 _Avoid_: Join, barrier
 
 **Question**:

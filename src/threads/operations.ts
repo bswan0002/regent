@@ -221,16 +221,43 @@ const DelegateWorkspace = Schema.Struct({
 });
 export type DelegateWorkspace = typeof DelegateWorkspace.Type;
 
-/** What `thread.delegate` returns at once (#44, story 2). */
-export const DelegateResult = Schema.Struct({
-  status: Schema.Literal("started"),
-  /** The Child. */
+/** One Child a Delegate started: the Child, its Request, and its Workspace. */
+const DelegatedChild = Schema.Struct({
   thread: CreateResult,
   requestId: Schema.String,
   workspace: DelegateWorkspace,
+});
+export type DelegatedChild = typeof DelegatedChild.Type;
+
+/** What a single-target `thread.delegate` returns at once (#44, story 2). */
+const SingleDelegateResult = Schema.Struct({
+  status: Schema.Literal("started"),
+  ...DelegatedChild.fields,
   next: Schema.String,
 });
+
+/** How a Batch's endings Wake its sender: on each, or once when all have ended. */
+export const WakePolicy = Schema.Literals(["each", "all"]);
+export type WakePolicy = typeof WakePolicy.Type;
+
+/** What a Delegate with several targets returns at once: its Batch, one Child per target. */
+const BatchDelegateResult = Schema.Struct({
+  status: Schema.Literal("started"),
+  batchId: Schema.String,
+  wake: WakePolicy,
+  /** In target order. */
+  children: Schema.Array(DelegatedChild),
+  next: Schema.String,
+});
+
+export const DelegateResult = Schema.Union([SingleDelegateResult, BatchDelegateResult]);
 export type DelegateResult = typeof DelegateResult.Type;
+export type SingleDelegateResult = typeof SingleDelegateResult.Type;
+export type BatchDelegateResult = typeof BatchDelegateResult.Type;
+
+/** The result's Children, in target order: one for a single-target Delegate. */
+export const delegatedChildren = (result: DelegateResult): ReadonlyArray<DelegatedChild> =>
+  "children" in result ? result.children : [result];
 
 const DelegateOverrides = Schema.Struct({
   harness: Schema.optionalKey(Schema.String),
@@ -240,15 +267,33 @@ const DelegateOverrides = Schema.Struct({
   layout: Schema.optionalKey(Schema.String),
 });
 
+/** The fields a target sets for its own Child; the call's own fields are every target's defaults. */
+const targetFields = {
+  task: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(Schema.String),
+  isolation: Schema.optionalKey(Isolation),
+  /** Role fields to override: an agent only those its Role's `overridable` lists. */
+  overrides: Schema.optionalKey(DelegateOverrides),
+};
+
+const DelegateTarget = Schema.Struct({
+  ...targetFields,
+  name: Schema.optionalKey(Schema.String),
+});
+
 export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
   payload: Schema.Struct({
     ...Where,
-    task: Schema.String,
-    role: Schema.optionalKey(Schema.String),
+    ...targetFields,
+    /** The Child's name, for a single target. */
     name: Schema.optionalKey(Schema.String),
-    isolation: Schema.optionalKey(Isolation),
-    /** Role fields to override: an agent only those its Role's `overridable` lists. */
-    overrides: Schema.optionalKey(DelegateOverrides),
+    /**
+     * Several targets make one Batch, one Child each. Absent: one target from the fields above,
+     * as before Batches.
+     */
+    targets: Schema.optionalKey(Schema.Array(DelegateTarget)),
+    /** The Batch's Wake policy. A single target makes no Batch, so it changes nothing there. */
+    wake: Schema.optionalKey(WakePolicy),
     /** The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited. */
     from: Schema.optionalKey(AgentCredentials),
   }),
@@ -257,37 +302,136 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
 
 type DelegatePayload = (typeof ThreadDelegate.payload)["Encoded"];
 
-/**
- * A Delegate's payload, as the CLI and the agent tools build it. Fields left undefined are left
- * out; the Daemon checks the values, so a bad isolation or Permission mode reads as its error.
- */
-export const delegatePayload = (input: {
-  readonly task: string;
-  readonly where?: { readonly cwd?: string; readonly project?: string };
+/** A target as the CLI and the agent tools take it, before the Daemon checks its values. */
+export interface DelegateTargetInput {
+  readonly task?: string | undefined;
   readonly role?: string | undefined;
   readonly name?: string | undefined;
   readonly isolation?: string | undefined;
   readonly overrides?: {
     readonly [K in keyof typeof DelegateOverrides.Encoded]?: string | undefined;
   };
-  readonly from?: AgentCredentials | undefined;
-}): DelegatePayload => {
+}
+
+const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "born", "layout"] as const;
+
+/**
+ * A target in the agent tool's shape (`regent_delegate`'s arguments, `regent delegate
+ * --targets`), or why it is not one. Values are checked by the Daemon.
+ */
+const parseTarget = (
+  raw: unknown,
+  where: string,
+): { readonly target: DelegateTargetInput } | { readonly problem: string } => {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { problem: `${where} must be an object.` };
+  }
+  const fields = raw as Record<string, unknown>;
+  for (const key of ["task", "role", "name", "isolation"]) {
+    if (fields[key] !== undefined && typeof fields[key] !== "string") {
+      return { problem: `${where}.${key} must be a string.` };
+    }
+  }
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const rawOverrides = fields["overrides"];
+  if (
+    rawOverrides !== undefined &&
+    (rawOverrides === null || typeof rawOverrides !== "object" || Array.isArray(rawOverrides))
+  ) {
+    return { problem: `${where}.overrides must be an object.` };
+  }
+  const given = (rawOverrides ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(given).filter(
+    (key) => !(OVERRIDE_KEYS as ReadonlyArray<string>).includes(key),
+  );
+  if (unknown.length > 0) {
+    return {
+      problem: `${where} cannot override ${unknown.join(", ")}. Overridable fields: ${OVERRIDE_KEYS.join(", ")} (if the Role allows them).`,
+    };
+  }
+  return {
+    target: {
+      task: text(fields["task"]),
+      role: text(fields["role"]),
+      name: text(fields["name"]),
+      isolation: text(fields["isolation"]),
+      overrides: {
+        harness: text(given["harness"]),
+        model: text(given["model"]),
+        permissionMode: text(given["permission_mode"]),
+        born: text(given["born"]),
+        layout: text(given["layout"]),
+      },
+    },
+  };
+};
+
+/**
+ * A Delegate's arguments in the agent tool's shape: the call's own fields, which are every
+ * target's defaults, and its `targets` list if it has one. The CLI's `--targets` file takes the
+ * same shape.
+ */
+export const parseDelegateArgs = (
+  args: Readonly<Record<string, unknown>>,
+  what: string,
+):
+  | {
+      readonly defaults: DelegateTargetInput;
+      readonly targets: ReadonlyArray<DelegateTargetInput> | undefined;
+    }
+  | { readonly problem: string } => {
+  const own = parseTarget(args, what);
+  if ("problem" in own) return own;
+  const raw = args["targets"];
+  if (raw === undefined) return { defaults: own.target, targets: undefined };
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { problem: `${what}'s targets must be a non-empty list.` };
+  }
+  const targets: Array<DelegateTargetInput> = [];
+  for (const [index, entry] of raw.entries()) {
+    const parsed = parseTarget(entry, `targets[${index}]`);
+    if ("problem" in parsed) return parsed;
+    targets.push(parsed.target);
+  }
+  return { defaults: own.target, targets };
+};
+
+/** A target's fields with undefined ones left out, as the payload carries them. */
+const targetPayload = (input: DelegateTargetInput) => {
   const optional = <K extends string>(key: K, value: string | undefined) =>
     value === undefined ? {} : ({ [key]: value } as { [P in K]: string });
   const overrides = Object.fromEntries(
     Object.entries(input.overrides ?? {}).filter(([, value]) => value !== undefined),
   );
-  // The Daemon decodes these, so a value outside a field's literals fails as `invalid_payload`.
   return {
-    ...input.where,
-    task: input.task,
+    ...optional("task", input.task),
     ...optional("role", input.role),
     ...optional("name", input.name),
     ...optional("isolation", input.isolation),
     ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
-    ...(input.from === undefined ? {} : { from: input.from }),
-  } as DelegatePayload;
+  };
 };
+
+/**
+ * A Delegate's payload, as the CLI and the agent tools build it. Fields left undefined are left
+ * out; the Daemon checks the values, so a bad isolation or Permission mode reads as its error.
+ */
+export const delegatePayload = (
+  input: DelegateTargetInput & {
+    readonly where?: { readonly cwd?: string; readonly project?: string };
+    readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
+    readonly wake?: string | undefined;
+    readonly from?: AgentCredentials | undefined;
+  },
+): DelegatePayload =>
+  // The Daemon decodes these, so a value outside a field's literals fails as `invalid_payload`.
+  ({
+    ...input.where,
+    ...targetPayload(input),
+    ...(input.targets === undefined ? {} : { targets: input.targets.map(targetPayload) }),
+    ...(input.wake === undefined ? {} : { wake: input.wake }),
+    ...(input.from === undefined ? {} : { from: input.from }),
+  }) as DelegatePayload;
 
 export const ThreadRename = commandOperation(THREAD_RENAME, {
   payload: Schema.Struct({ name: Schema.String }),

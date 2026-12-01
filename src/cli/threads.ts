@@ -14,6 +14,9 @@ import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
+import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
@@ -28,7 +31,9 @@ import {
   WakeBudgetReset,
 } from "../headless/operations.ts";
 import {
+  type DelegatedChild,
   delegatePayload,
+  parseDelegateArgs,
   RoleList,
   ThreadArchive,
   ThreadCreate,
@@ -39,6 +44,7 @@ import {
   ThreadSet,
   ThreadShow,
   type ThreadView,
+  WakePolicy,
 } from "../threads/operations.ts";
 import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
@@ -808,11 +814,58 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
   ),
 );
 
+/** `regent delegate --targets` could not be read, or is not a list of targets. */
+class InvalidTargets extends Schema.TaggedError<InvalidTargets>()("InvalidTargets", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** The `--targets` file, or stdin for `-`, as JSON. */
+const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string) {
+  const text = yield* (
+    path === "-"
+      ? (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString)
+      : (yield* FileSystem.FileSystem).readFileString(path)
+  ).pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        Effect.fail(
+          new InvalidTargets({ reason: `Cannot read --targets ${path}: ${error.message}` }),
+        ),
+    }),
+  );
+  return yield* decodeJson(text).pipe(
+    Effect.mapError(
+      (error) => new InvalidTargets({ reason: `--targets ${path} is not JSON: ${error.message}` }),
+    ),
+  );
+});
+
 const delegateCommand = Command.make("delegate", {
-  task: Argument.String("task").pipe(
-    Argument.withDescription("The task. The Child starts with only this, as a Request."),
+  tasks: Argument.String("task").pipe(
+    Argument.withDescription(
+      "The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch.",
+    ),
+    Argument.variadic(),
   ),
   project: projectFlag,
+  targets: Flag.String("targets").pipe(
+    Flag.withDescription(
+      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target\'s defaults.',
+    ),
+    Flag.optional,
+  ),
+  wake: Flag.Literals("wake", WakePolicy.literals).pipe(
+    Flag.withDescription(
+      "How a Batch's Replies reach you or the Parent: each, one at a time as they come. Defaults to each. Only each is available yet.",
+    ),
+    Flag.optional,
+  ),
   role: Flag.String("role").pipe(
     Flag.withDescription(
       "The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general.",
@@ -826,7 +879,9 @@ const delegateCommand = Command.make("delegate", {
     Flag.optional,
   ),
   name: Flag.String("name").pipe(
-    Flag.withDescription("The Child's name. Defaults to the Role name plus a counter."),
+    Flag.withDescription(
+      "The Child's name, with one target only. Defaults to the Role name plus a counter.",
+    ),
     Flag.optional,
   ),
   isolation: Flag.Literals("isolation", Isolation.literals).pipe(
@@ -860,11 +915,35 @@ const delegateCommand = Command.make("delegate", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.",
+    "Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(sender, (identity) =>
-      withDaemon((daemon) =>
+    Effect.gen(function* () {
+      const listed = Option.isSome(flags.targets)
+        ? parseDelegateArgs({ targets: yield* readTargets(flags.targets.value) }, "--targets")
+        : undefined;
+      if (listed !== undefined && "problem" in listed) {
+        return yield* new InvalidTargets({ reason: listed.problem });
+      }
+      // With --targets, a single task is every target's default; several tasks are targets.
+      if (listed !== undefined && flags.tasks.length > 1) {
+        return yield* new InvalidTargets({
+          reason: "Give the targets either as tasks or in --targets, not both.",
+        });
+      }
+      if (listed === undefined && flags.tasks.length === 0) {
+        return yield* new InvalidTargets({ reason: "Give a task, or --targets." });
+      }
+      const targets =
+        listed?.targets ??
+        (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
+      if (Option.isSome(flags.name) && targets !== undefined && targets.length > 1) {
+        return yield* new InvalidTargets({
+          reason: "--name names one Child. Give each target its name in --targets instead.",
+        });
+      }
+      const identity = yield* sender;
+      return yield* withDaemon((daemon) =>
         Effect.gen(function* () {
           // An agent's shell delegates as that agent: its own Child, capped and limited.
           const parentId =
@@ -880,7 +959,9 @@ const delegateCommand = Command.make("delegate", {
             ThreadDelegate,
             delegatePayload({
               where: scopeOf(flags.project),
-              task: flags.task,
+              task: flags.tasks.length === 1 ? flags.tasks[0] : undefined,
+              targets,
+              wake: Option.getOrUndefined(flags.wake),
               role: Option.getOrUndefined(flags.role),
               name: Option.getOrUndefined(flags.name),
               isolation: Option.getOrUndefined(flags.isolation),
@@ -897,19 +978,31 @@ const delegateCommand = Command.make("delegate", {
           // An isolated Workspace is made after the Delegate commits: wait for it.
           const result = yield* finishDelegate(daemon.subscribe, started);
           if (flags.json) return yield* printJson(result);
-          const child = result.thread;
+          const describe = (child: DelegatedChild) => {
+            const thread = child.thread;
+            return [
+              `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+              `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
+            ];
+          };
+          const where =
+            parentId === undefined ? "comes to your Inbox (`regent inbox`)" : "goes to its Parent";
           yield* Console.log(
-            [
-              `Delegated Request ${result.requestId} to ${qualified(child)} (${child.id}), from Role ${child.role}: ${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : ` (stepped down from ${child.steppedDownFrom})`}.`,
-              `Workspace: ${result.workspace.path} (${result.workspace.isolation}${result.workspace.branch === null ? "" : `, branch ${result.workspace.branch}`}).${result.workspace.note === undefined ? "" : ` ${result.workspace.note}`}`,
-              parentId === undefined
-                ? "Its Reply comes to your Inbox (`regent inbox`). `regent requests` lists open Requests."
-                : "Its Reply goes to its Parent. `regent requests` lists open Requests.",
-            ].join("\n"),
+            (!("children" in result)
+              ? [
+                  ...describe(result),
+                  `Its Reply ${where}. \`regent requests\` lists open Requests.`,
+                ]
+              : [
+                  `Batch ${result.batchId} (wake ${result.wake}):`,
+                  ...result.children.flatMap(describe),
+                  `Each Reply ${where} as it comes. \`regent requests\` lists open Requests.`,
+                ]
+            ).join("\n"),
           );
         }),
-      ),
-    ),
+      );
+    }),
   ),
 );
 
