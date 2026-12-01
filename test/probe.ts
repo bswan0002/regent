@@ -179,7 +179,10 @@ export const waitFor = (
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** Reads until the value passes `check`, as `waitFor` does for a plain condition (and `advance`). */
+/**
+ * Reads until the value passes `check`, as `waitFor` does for a plain condition. With `advance`,
+ * also moves the TestClock forward that much on each poll.
+ */
 export const eventually = <A, E>(
   read: Effect.Effect<A, E>,
   check: (value: A) => boolean,

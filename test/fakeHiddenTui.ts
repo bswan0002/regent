@@ -110,6 +110,3 @@ export const makeFakeHiddenTui = (options: FakeHiddenTuiOptions = {}) => {
     },
   };
 };
-
-/** For Daemons whose tests never birth a Thread. */
-export const unusedHiddenTui: HiddenTui = makeFakeHiddenTui().hiddenTui;

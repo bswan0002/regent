@@ -13,8 +13,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import * as Effect from "effect/Effect";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
-import { eventually, setupMessaging } from "./messagingFixture.ts";
-import { waitFor } from "./probe.ts";
+import { setupMessaging } from "./messagingFixture.ts";
+import { eventually, waitFor } from "./probe.ts";
 
 const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/main.ts");
 

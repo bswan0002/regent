@@ -4,47 +4,31 @@
  * swapped for one that closes and boots them, and records what it did.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture writes a real Project config.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Connection from "../src/client/Connection.ts";
 import { connectOrStart, type DaemonLauncher, restartBlocker } from "../src/client/ensureDaemon.ts";
-import type { ModuleFactory } from "../src/engine/Module.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { bootDaemon, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const OLD: Versions = { protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" };
 const NEW_BUILD: Versions = { protocol: PROTOCOL_VERSION, build: "bbbbbbb@2000" };
 const NEW_PROTOCOL: Versions = { protocol: PROTOCOL_VERSION + 1, build: "aaaaaaa@1000" };
 
 /**
- * Boots the old Daemon in its own scope, and a launcher that stops it by closing that scope and
- * starts a Daemon on `next` versions in the test's scope.
+ * The scope the old Daemon runs in, and a launcher that stops it by closing that scope and
+ * starts a Daemon on `next` versions in the test's scope. Boot the old Daemon in `oldScope`.
  */
-const oldDaemon = (options: {
-  readonly next: Versions;
-  readonly modules?: ReadonlyArray<ModuleFactory>;
-}) =>
+const restartable = (next: Versions) =>
   Effect.gen(function* () {
     const stateDir = yield* tempStateDir;
     const testScope = yield* Effect.scope;
     const oldScope = yield* Scope.fork(testScope, "sequential");
-    const old = yield* bootDaemon({
-      stateDir,
-      versions: OLD,
-      ...(options.modules === undefined ? {} : { modules: options.modules }),
-    }).pipe(Scope.provide(oldScope));
     const log: Array<string> = [];
     const launcher: DaemonLauncher = {
       stop: () =>
@@ -52,51 +36,46 @@ const oldDaemon = (options: {
       spawn: () =>
         Effect.gen(function* () {
           log.push("spawn");
-          yield* bootDaemon({ stateDir, versions: options.next }).pipe(Scope.provide(testScope));
+          yield* bootDaemon({ stateDir, versions: next }).pipe(Scope.provide(testScope));
           // No pid: it runs in this process, which must never be signalled.
           return { pid: undefined, code: undefined };
         }).pipe(Effect.orDie),
     };
-    return { paths: statePaths(stateDir), socketPath: old.socketPath, launcher, log };
+    return { stateDir, oldScope, paths: statePaths(stateDir), launcher, log };
+  });
+
+/** An old Daemon with no modules, and a launcher that replaces it with one on `next`. */
+const oldDaemon = (options: { readonly next: Versions }) =>
+  Effect.gen(function* () {
+    const { stateDir, oldScope, ...rest } = yield* restartable(options.next);
+    const old = yield* bootDaemon({ stateDir, versions: OLD }).pipe(Scope.provide(oldScope));
+    return { ...rest, socketPath: old.socketPath };
   });
 
 /** An old Daemon with a pi Thread that has been sent a Message, so its process is live. */
 const busyOldDaemon = Effect.gen(function* () {
+  const { stateDir, oldScope, ...rest } = yield* restartable(NEW_BUILD);
+  // The root outlives the old Daemon's scope.
   const root = yield* tempStateDir;
-  const configDir = NodePath.join(root, "config");
-  const project = NodePath.join(root, "alpha");
-  NodeFS.mkdirSync(project, { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-  NodeFS.writeFileSync(
-    NodePath.join(configDir, "projects", "alpha.toml"),
-    `root = "${project}"\n[defaults]\nharness = "pi"\nmodel = "fake/model"\n`,
-  );
-  const fake = makeFakeDriver();
-  const old = yield* oldDaemon({
-    next: NEW_BUILD,
-    modules: [
-      makeThreadsModule({ configDir }),
-      makeHeadlessModule({
-        configDir,
-        harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
-        hiddenTui: unusedHiddenTui,
-      }),
-    ],
-  });
-  const client = yield* connect(old.socketPath, OLD);
-  const created = (yield* client.dispatch({
-    commandId: "create",
-    type: "thread.create",
-    payload: { cwd: project },
-  })) as { result: { id: string } };
-  yield* client.dispatch({
-    commandId: "send",
-    type: "message.send",
-    threadId: created.result.id,
-    payload: { body: "Work." },
-  });
-  yield* waitFor(() => fake.prompts.length === 1);
-  return { ...old, fake, client, threadId: created.result.id };
+  const old = yield* makeWorld({
+    root,
+    stateDir,
+    versions: OLD,
+    projects: { alpha: `[defaults]\nharness = "pi"\nmodel = "fake/model"\n` },
+    drivers: ({ pi }) => ({ pi: pi.driver }),
+  }).pipe(Scope.provide(oldScope));
+  const created = (yield* old.dispatch("thread.create", { cwd: old.dir("alpha") })) as {
+    id: string;
+  };
+  yield* old.regent.send(created.id, "Work.");
+  yield* waitFor(() => old.pi.prompts.length === 1);
+  return {
+    ...rest,
+    socketPath: old.socketPath,
+    fake: old.pi,
+    client: old.client,
+    threadId: created.id,
+  };
 });
 
 const statusOf = (connection: Connection.Connection) =>

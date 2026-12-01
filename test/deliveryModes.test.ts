@@ -3,89 +3,38 @@
  * Daemon socket as the CLI drives it, with a fake Driver playing the Harness.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config and Project files.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import * as TestClock from "effect/testing/TestClock";
+import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 
-let counter = 0;
-const nextId = () => `cmd-${++counter}`;
-
 const setup = (options: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
-    const root = yield* tempStateDir;
-    const configDir = NodePath.join(root, "config");
-    const alpha = NodePath.join(root, "alpha");
-    NodeFS.mkdirSync(alpha, { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`,
-    );
-    const fake = makeFakeDriver(options);
-    const daemon = yield* bootDaemon({
-      stateDir: yield* tempStateDir,
-      modules: [
-        makeThreadsModule({ configDir }),
-        makeHeadlessModule({
-          configDir,
-          harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
-          hiddenTui: unusedHiddenTui,
-        }),
-      ],
+    const world = yield* makeWorld({
+      projects: { alpha: `[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n` },
+      pi: options,
+      drivers: ({ pi }) => ({ pi: pi.driver }),
     });
-    const client = yield* connect(daemon.socketPath);
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(
-          Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
-        );
-    const show = (threadId: string) =>
-      client
-        .call({ type: "query", name: "thread.show", input: { ref: threadId } })
-        .pipe(Effect.map((detail) => detail as any));
+    const alpha = world.dir("alpha");
     const regent = {
       create: () =>
-        dispatch("thread.create", { cwd: alpha }).pipe(
-          Effect.map((view) => view as { id: string }),
-        ),
+        world
+          .dispatch("thread.create", { cwd: alpha })
+          .pipe(Effect.map((view) => view as { id: string })),
       send: (threadId: string, body: string, mode?: string) =>
-        dispatch(
-          "message.send",
-          { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
-          threadId,
-        ).pipe(Effect.map((sent) => sent as { messageId: string; outcome: string })),
-      show,
-      /** Each recent Message as [body, outcome, status], oldest first. */
-      messages: (threadId: string) =>
-        show(threadId).pipe(
-          Effect.map((detail) =>
-            [...detail.recentMessages]
-              .reverse()
-              .map((message: any) => [message.body, message.outcome, message.status]),
-          ),
-        ),
-      peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
+        world.regent
+          .send(threadId, body, mode)
+          .pipe(Effect.map((sent) => sent as { messageId: string; outcome: string })),
+      show: world.regent.show,
+      messages: world.regent.messages,
+      peek: world.regent.peek,
     };
-    return { fake, regent };
+    return { fake: world.pi, regent };
   });
 
 /** A Thread whose Headless process is in a turn started by a first Message. */

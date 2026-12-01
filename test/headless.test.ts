@@ -3,13 +3,9 @@
  * CLI drives it, with a fake pi Driver standing in for `pi --mode rpc`.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config, Project, and log files.
+// @effect-diagnostics nodeBuiltinImport:off -- Tests read real paths and write log files.
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-import type * as Duration from "effect/Duration";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
@@ -18,129 +14,67 @@ import {
   type EngineHandle,
   type ModuleFactory,
 } from "../src/engine/Module.ts";
-import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
-import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
-import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
-import { unusedHiddenTui } from "./fakeHiddenTui.ts";
-import { afterCommit, bootDaemon, connect, tempStateDir } from "./harness.ts";
-import { settle, waitFor } from "./probe.ts";
+import type { FakeDriverOptions } from "./fakeDriver.ts";
+import { afterCommit, tempStateDir } from "./harness.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 
-interface Fixture {
-  readonly root: string;
-  readonly configDir: string;
-  readonly alpha: string;
-}
-
-const makeFixture: Effect.Effect<Fixture, never, Scope.Scope> = Effect.gen(function* () {
-  const root = yield* tempStateDir;
-  const configDir = NodePath.join(root, "config");
-  const alpha = NodePath.join(root, "alpha");
-  NodeFS.mkdirSync(alpha, { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
-  NodeFS.writeFileSync(
-    NodePath.join(configDir, "projects", "alpha.toml"),
-    `root = "${alpha}"\n[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`,
-  );
-  return { root, configDir, alpha };
-});
-
-let counter = 0;
-const nextId = () => `cmd-${++counter}`;
+const PROJECT = `[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`;
 
 const boot = (
-  fixture: Fixture,
-  stateDir: string,
-  options: FakeDriverOptions = {},
-  extraModules: ReadonlyArray<ModuleFactory> = [],
-  /** Wraps the engine the Headless module reports to, to act at a report's commit. */
-  wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine,
+  options: {
+    /** Reuse a root and state directory, to boot again after a restart. */
+    readonly root?: string;
+    readonly stateDir?: string;
+    readonly driver?: FakeDriverOptions;
+    readonly probes?: ReadonlyArray<ModuleFactory>;
+    /** Wraps the engine the Headless module reports to, to act at a report's commit. */
+    readonly wrapEngine?: (engine: EngineHandle) => EngineHandle;
+  } = {},
 ) =>
   Effect.gen(function* () {
-    const fake = makeFakeDriver(options);
-    const daemon = yield* bootDaemon({
-      stateDir,
-      modules: [
-        makeThreadsModule({ configDir: fixture.configDir }),
-        makeHeadlessModule({
-          configDir: fixture.configDir,
-          harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
-          hiddenTui: unusedHiddenTui,
-        }).pipe(Effect.updateService(DaemonEngine, wrapEngine)),
-        ...extraModules,
-      ],
+    const { wrapEngine } = options;
+    const world = yield* makeWorld({
+      ...(options.root === undefined ? {} : { root: options.root }),
+      ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
+      projects: { alpha: PROJECT },
+      pi: options.driver ?? {},
+      drivers: ({ pi }) => ({ pi: pi.driver }),
+      ...(wrapEngine === undefined
+        ? {}
+        : {
+            instrument: (modules) => ({
+              ...modules,
+              headless: modules.headless.pipe(Effect.updateService(DaemonEngine, wrapEngine)),
+            }),
+          }),
+      probes: options.probes ?? [],
     });
-    const client = yield* connect(daemon.socketPath);
-    const dispatch = (type: string, payload: unknown, threadId?: string) =>
-      client
-        .dispatch({
-          commandId: nextId(),
-          type,
-          ...(threadId === undefined ? {} : { threadId }),
-          payload,
-        })
-        .pipe(
-          Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)),
-        );
+    const alpha = world.dir("alpha");
     const regent = {
       create: (payload: Record<string, unknown> = {}) =>
-        dispatch("thread.create", { cwd: fixture.alpha, ...payload }).pipe(
-          Effect.map((view) => view as { id: string; name: string }),
-        ),
-      send: (threadId: string, body: string, mode?: string) =>
-        dispatch(
-          "message.send",
-          { body, ...(mode === undefined ? {} : { deliveryMode: mode }) },
-          threadId,
-        ),
-      archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
-      show: (threadId: string) =>
-        client
-          .call({ type: "query", name: "thread.show", input: { ref: threadId } })
-          .pipe(Effect.map((detail) => detail as any)),
-      peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
+        world
+          .dispatch("thread.create", { cwd: alpha, ...payload })
+          .pipe(Effect.map((view) => view as { id: string; name: string })),
+      send: world.regent.send,
+      archive: world.regent.archive,
+      show: world.regent.show,
+      peek: world.regent.peek,
     };
-    return { fake, regent };
+    return {
+      fixture: { root: world.root, configDir: world.configDir, alpha },
+      fake: world.pi,
+      regent,
+    };
   });
 
 const setup = (
-  options: FakeDriverOptions = {},
-  extraModules: ReadonlyArray<ModuleFactory> = [],
+  driver: FakeDriverOptions = {},
+  probes: ReadonlyArray<ModuleFactory> = [],
   wrapEngine?: (engine: EngineHandle) => EngineHandle,
-) =>
-  Effect.gen(function* () {
-    const fixture = yield* makeFixture;
-    return {
-      fixture,
-      ...(yield* boot(fixture, yield* tempStateDir, options, extraModules, wrapEngine)),
-    };
-  });
-
-const realNow = TestClock.withLive(Clock.currentTimeMillis);
-const realPause = TestClock.withLive(Effect.sleep("5 millis"));
-
-/** Polls an effect until its value passes `check`, optionally moving the TestClock each time. */
-const eventually = <A, E>(
-  read: Effect.Effect<A, E>,
-  check: (value: A) => boolean,
-  options: { readonly advance?: Duration.Input } = {},
-) =>
-  Effect.gen(function* () {
-    const deadline = (yield* realNow) + 5_000;
-    while (true) {
-      const value = yield* read;
-      if (check(value)) return value;
-      if ((yield* realNow) > deadline) {
-        return yield* Effect.die(
-          new Error(`eventually timed out; last value ${JSON.stringify(value)}`),
-        );
-      }
-      yield* realPause;
-      if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
-    }
-  });
+) => boot({ driver, probes, ...(wrapEngine === undefined ? {} : { wrapEngine }) });
 
 describe("a Headless pi Thread", () => {
   it.effect("is created with a first Message and runs its first turn Headless", () =>
@@ -616,11 +550,11 @@ describe("a Daemon restart", () => {
     "interrupts a running turn on the way down, records it cut off, and continues it on the next start",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* makeFixture;
+        const root = yield* tempStateDir;
         const stateDir = yield* tempStateDir;
         const before = yield* Effect.scoped(
           Effect.gen(function* () {
-            const { fake, regent } = yield* boot(fixture, stateDir);
+            const { fake, regent } = yield* boot({ root, stateDir });
             const thread = yield* regent.create();
             yield* regent.send(thread.id, "Mid-turn when the Daemon stops.");
             yield* waitFor(() => fake.prompts.length === 1);
@@ -632,7 +566,7 @@ describe("a Daemon restart", () => {
         expect(before.process.interrupts).toBe(1);
         expect(before.process.exited).toBe(true);
 
-        const { fake, regent } = yield* boot(fixture, stateDir);
+        const { fake, regent } = yield* boot({ root, stateDir });
         yield* waitFor(() => fake.prompts.length === 1);
         expect(fake.latest.spec.sessionRef).toBe(before.process.sessionRef);
         expect(fake.latest.prompts[0]).toContain("regent was restarted");

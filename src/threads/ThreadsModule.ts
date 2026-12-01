@@ -50,7 +50,7 @@ import { listItems, resolveAttention } from "../attention/attention.ts";
 import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
-import { type HarnessRegistry, makeHarnessRegistry } from "../harness/HarnessRegistry.ts";
+import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import {
   command,
   CommandRejected,
@@ -522,8 +522,8 @@ const isLiveNameConflict = (error: SqlError) =>
 
 export interface ThreadsModuleOptions {
   readonly configDir: string;
-  /** The Harnesses Threads may use. Defaults to the built-in ones; this module runs no Driver. */
-  readonly harnesses?: HarnessRegistry;
+  /** The Harnesses Threads may use. This module runs no Driver. */
+  readonly harnesses: HarnessRegistry;
 }
 
 export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory = Effect.fn(
@@ -531,7 +531,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
-  const harnesses = options.harnesses ?? makeHarnessRegistry();
+  const { harnesses } = options;
 
   const loadConfig = Effect.sync(() => Config.load(options.configDir));
 

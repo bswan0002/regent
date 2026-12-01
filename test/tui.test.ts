@@ -12,7 +12,7 @@ import { createElement } from "react";
 import { App } from "../src/tui/App.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
 import { peekInRex } from "../src/tui/peek.ts";
-import { makeFakeLayout } from "./attachFixture.ts";
+import { makeFakeLayout } from "./fakeLayout.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import { waitFor } from "./probe.ts";
 

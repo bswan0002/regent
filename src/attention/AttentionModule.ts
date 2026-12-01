@@ -35,7 +35,7 @@ import {
   listItems,
   resolveAttention,
 } from "./attention.ts";
-import { configuredNotifier, type Notifier } from "./notify.ts";
+import type { Notifier } from "./notify.ts";
 
 export const BEN_RECEIVE = "ben.receive";
 export const BEN_INBOX_READ = "ben.inbox.read";
@@ -133,8 +133,7 @@ export const benReceives = Effect.fn("AttentionModule.benReceives")(function* (
 
 export interface AttentionModuleOptions {
   readonly configDir: string;
-  /** Defaults to running the configured notify command. */
-  readonly notify?: Notifier;
+  readonly notify: Notifier;
 }
 
 export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFactory = Effect.fn(
@@ -142,7 +141,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
-  const notify = options.notify ?? configuredNotifier(options.configDir);
+  const { notify } = options;
 
   return {
     name: "attention",
