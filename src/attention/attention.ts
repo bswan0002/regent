@@ -1,0 +1,190 @@
+/**
+ * Attention items: what only Ben can unblock, surfaced rather than left silent (GLOSSARY.md).
+ *
+ * The read model is opened and resolved only by engine events. A decider that finds a cause
+ * calls `openAttention` and commits its events and effects in its own transaction; a decider that
+ * sees the cause clear calls `resolveAttention`. This is t3code's shape for cross-concern work:
+ * the owning decider makes explicit calls, as `thread.archive` calls Headless's
+ * `archiveContribution`. t3code has no Attention model (prior-art comment on #1, section 17).
+ *
+ * Each item has a cause key, and at most one item per cause key is open, so a repeated cause
+ * (a second failed delivery, a second mismatched Adapter) never stacks items. Opening an item
+ * enqueues one notify effect, so the notify command runs once per new item (#1, story 92).
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { NewEffect, NewEvent } from "../engine/Module.ts";
+
+export const ATTENTION_OPENED = "attention.opened";
+export const ATTENTION_RESOLVED = "attention.resolved";
+export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
+
+/**
+ * The kinds this step raises. Later tickets add theirs (pending Approval, spent Wake budget,
+ * birth fallback, lost session).
+ */
+export type AttentionKind =
+  /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
+  | "message-to-ben"
+  /** An Adapter's versions do not match the Daemon's, so it went inert. */
+  | "adapter-mismatch"
+  /** A delivery failed after every retry. Resolved when a later delivery reaches the Harness. */
+  | "headless-failure"
+  /** An effect failed after every retry. Resolved when its Thread is archived. */
+  | "effect-failed"
+  /**
+   * A Headless Harness asked for a person (a pi extension dialog) and regent cancelled it.
+   * Resolved when Ben next messages the Thread.
+   */
+  | "dialog-cancelled";
+
+export interface AttentionItemView {
+  readonly id: string;
+  readonly kind: AttentionKind;
+  /** The Thread it concerns, or null. */
+  readonly threadId: string | null;
+  /** The Thread as `project/name`, when there is one. */
+  readonly thread: string | null;
+  readonly summary: string;
+  /** How Ben resolves it. */
+  readonly hint: string;
+  readonly createdAt: string;
+  readonly resolvedAt: string | null;
+  /** What resolved it, once resolved. */
+  readonly resolution: string | null;
+}
+
+export interface AttentionRow {
+  readonly item_id: string;
+  readonly kind: AttentionKind;
+  readonly thread_id: string | null;
+  readonly cause_key: string;
+  readonly summary: string;
+  readonly hint: string;
+  readonly created_at: number;
+  readonly resolved_at: number | null;
+  readonly resolution: string | null;
+}
+
+export const toItemView = (row: AttentionRow, thread: string | null): AttentionItemView => ({
+  id: row.item_id,
+  kind: row.kind,
+  threadId: row.thread_id,
+  thread,
+  summary: row.summary,
+  hint: row.hint,
+  createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
+  resolvedAt:
+    row.resolved_at === null ? null : DateTime.formatIso(DateTime.makeUnsafe(row.resolved_at)),
+  resolution: row.resolution,
+});
+
+export interface OpenAttention {
+  readonly kind: AttentionKind;
+  readonly threadId: string | null;
+  /** At most one open item per cause key. */
+  readonly causeKey: string;
+  readonly summary: string;
+  readonly hint: string;
+}
+
+export interface AttentionContribution {
+  readonly events: ReadonlyArray<NewEvent>;
+  readonly effects: ReadonlyArray<NewEffect>;
+}
+
+const NONE: AttentionContribution = { events: [], effects: [] };
+
+/** `project/name` for a Thread id, or null when there is none. */
+const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =>
+  threadId === null
+    ? Effect.succeed(null)
+    : sql<{ readonly project: string; readonly name: string }>`
+        SELECT project, name FROM threads WHERE thread_id = ${threadId}
+      `.pipe(
+        Effect.map((rows) => (rows[0] === undefined ? null : `${rows[0].project}/${rows[0].name}`)),
+      );
+
+/**
+ * Opens an item unless one with the same cause key is already open. `commandId` makes the item
+ * id, and so the notify effect's id, deterministic.
+ */
+export const openAttention = Effect.fn("attention.openAttention")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
+  spec: OpenAttention,
+) {
+  const open = yield* sql`
+    SELECT 1 FROM attention_items WHERE cause_key = ${spec.causeKey} AND resolved_at IS NULL
+  `;
+  if (open.length > 0) return NONE;
+  const itemId = `attention:${commandId}:${spec.causeKey}`;
+  const item: AttentionItemView = {
+    id: itemId,
+    kind: spec.kind,
+    threadId: spec.threadId,
+    thread: yield* threadLabel(sql, spec.threadId),
+    summary: spec.summary,
+    hint: spec.hint,
+    createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+    resolvedAt: null,
+    resolution: null,
+  };
+  return {
+    events: [
+      {
+        type: ATTENTION_OPENED,
+        payload: {
+          itemId,
+          kind: spec.kind,
+          threadId: spec.threadId,
+          causeKey: spec.causeKey,
+          summary: spec.summary,
+          hint: spec.hint,
+        },
+      },
+    ],
+    effects: [{ id: `effect:notify:${itemId}`, type: ATTENTION_NOTIFY_EFFECT, payload: item }],
+  } satisfies AttentionContribution;
+});
+
+export interface ResolveWhere {
+  readonly causeKeys?: ReadonlyArray<string>;
+  readonly threadId?: string;
+  readonly kinds?: ReadonlyArray<AttentionKind>;
+}
+
+/** Resolves every open item that matches all the given conditions. */
+export const resolveAttention = Effect.fn("attention.resolveAttention")(function* (
+  sql: SqlClient.SqlClient,
+  where: ResolveWhere,
+  resolution: string,
+) {
+  const rows = yield* sql<AttentionRow>`
+    SELECT * FROM attention_items WHERE resolved_at IS NULL
+      AND (${where.threadId ?? null} IS NULL OR thread_id = ${where.threadId ?? null})
+    ORDER BY rowid
+  `;
+  const matching = rows.filter(
+    (row) =>
+      (where.causeKeys === undefined || where.causeKeys.includes(row.cause_key)) &&
+      (where.kinds === undefined || where.kinds.includes(row.kind)),
+  );
+  return matching.map((row): NewEvent => ({
+    type: ATTENTION_RESOLVED,
+    payload: { itemId: row.item_id, resolution },
+  }));
+});
+
+/** Both helpers' results, for a decider that does several. */
+export const combine = (
+  ...parts: ReadonlyArray<{
+    readonly events?: ReadonlyArray<NewEvent>;
+    readonly effects?: ReadonlyArray<NewEffect>;
+  }>
+): { readonly events: Array<NewEvent>; readonly effects: Array<NewEffect> } => ({
+  events: parts.flatMap((part) => part.events ?? []),
+  effects: parts.flatMap((part) => part.effects ?? []),
+});

@@ -20,8 +20,8 @@
  * - The session file is re-read at settle (`:2221-2233`), so a session switch is followed.
  * - Interruption is read from the assistant `stopReason: "aborted"` as well as
  *   `agent_settled.aborted`, which pi sometimes omits (`:1547,3771`; amendment 6).
- * - Extension dialogs are answered `cancelled` so they never hang Headless pi (amendment 9).
- *   Raising an Attention item for them arrives with Attention items (#6).
+ * - Extension dialogs are answered `cancelled` so they never hang Headless pi (amendment 9),
+ *   and reported, so the Daemon raises an Attention item for each.
  * Deviations:
  * - t3code's adapter also owns runs, compaction commands, and usage. Those are the Daemon's or
  *   out of scope here, so this Driver is the small part that reads pi's stream.
@@ -30,6 +30,8 @@
  * - During compaction t3code terminates pi instead of aborting (`:3770-3800`). regent aborts;
  *   if pi does not acknowledge, the Supervisor's acknowledgement timeout kills it.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the Adapter extension's path once, at module load.
+import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -113,13 +115,25 @@ const isIdle = (state: unknown) =>
 export interface PiDriverOptions {
   /** The pi launcher. Defaults to `pi` on PATH, Ben's normal launcher. */
   readonly command?: string;
+  /** The Adapter extension. Defaults to the repo's. */
+  readonly extensionPath?: string;
 }
+
+/** regent's pi Adapter, loaded into every session the Driver starts. */
+export const PI_ADAPTER_EXTENSION = NodePath.resolve(
+  import.meta.dirname,
+  "../adapters/pi/extension.ts",
+);
 
 export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => ({
   start: Effect.fn("PiDriver.start")(function* (spec) {
     const connection = yield* makePiRpcConnection({
       command: options.command ?? "pi",
-      args: buildPiRpcLaunch({ sessionPath: spec.sessionRef, model: spec.model }),
+      args: buildPiRpcLaunch({
+        sessionPath: spec.sessionRef,
+        model: spec.model,
+        extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
+      }),
       cwd: spec.cwd,
       env: spec.env,
     }).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toDriverError("start")));
@@ -267,9 +281,14 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
               threadId: spec.threadId,
               method,
             });
-            return yield* connection
+            yield* connection
               .send({ type: "extension_ui_response", id, cancelled: true })
               .pipe(Effect.ignore);
+            return yield* emit({
+              type: "dialog-cancelled",
+              method,
+              title: piRecordString(record, "title") ?? "",
+            });
           }
         }
       },

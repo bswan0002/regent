@@ -71,6 +71,11 @@ export type DriverEvent =
   | { readonly type: "input-dropped"; readonly ref: string }
   /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
   | { readonly type: "session-changed"; readonly sessionRef: string }
+  /**
+   * The Harness asked for a person (a pi extension dialog), and the Driver answered it cancelled
+   * so a Headless run never hangs (amendment 9 of #1). Raises an Attention item.
+   */
+  | { readonly type: "dialog-cancelled"; readonly method: string; readonly title: string }
   /** Live activity for Peek only. Not recorded. */
   | {
       readonly type: "activity";

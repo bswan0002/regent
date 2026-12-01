@@ -44,6 +44,7 @@ import * as ReadModel from "./readModel.ts";
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
+export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
 export const TURN_STARTED = "turn.started";
 export const TURN_ENDED = "turn.ended";
 /** A Driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
@@ -80,6 +81,7 @@ interface Live {
   readonly exitReported: Deferred.Deferred<void>;
   turns: number;
   sessionChanges: number;
+  dialogs: number;
   openTurnId: string | undefined;
   /** The delivery whose prompt started the open turn. */
   turnDeliveryId: string | undefined;
@@ -357,6 +359,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           threadId,
           { generation, sessionRef: event.sessionRef },
         );
+      case "dialog-cancelled":
+        return yield* report(
+          `${generation}:dialog:${++entry.dialogs}`,
+          HEADLESS_DIALOG_CANCELLED,
+          threadId,
+          { method: event.method, title: event.title },
+        );
       case "activity":
         if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
         return yield* PubSub.publish(yield* hub(threadId), event.activity);
@@ -399,6 +408,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           REGENT_HEADLESS: "1",
           REGENT_SOCKET: options.socketPath,
           REGENT_TOKEN: token,
+          // The Adapter plugin's channel server runs on the Daemon's own Node, which strips
+          // types; a `node` on PATH may be too old (plugins/regent/.mcp.json).
+          REGENT_NODE: process.execPath,
         }),
       })
       .pipe(
@@ -438,6 +450,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       exitReported: yield* Deferred.make<void>(),
       turns: 0,
       sessionChanges: 0,
+      dialogs: 0,
       openTurnId: undefined,
       turnDeliveryId: undefined,
       promptDeliveries: new Map(),

@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  type AdapterIdentity,
   BUILD_VERSION,
   type ClientKind,
   DaemonActivity,
@@ -94,6 +95,8 @@ export interface ConnectOptions {
   /** Overrides for tests that play an out-of-date client. */
   readonly protocol?: number;
   readonly build?: string;
+  /** An Adapter's identity, sent in `hello`. */
+  readonly adapter?: AdapterIdentity;
 }
 
 const decodeHelloResult = Schema.decodeUnknownExit(Schema.fromJsonString(HelloResult));
@@ -232,6 +235,7 @@ export const connect: (
     protocol: options.protocol ?? PROTOCOL_VERSION,
     build: options.build ?? BUILD_VERSION,
     client: options.client,
+    ...(options.adapter === undefined ? {} : { adapter: options.adapter }),
   });
 
   return {

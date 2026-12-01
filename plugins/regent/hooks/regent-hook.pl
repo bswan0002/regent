@@ -17,7 +17,7 @@ use IO::Socket::UNIX;
 use IO::Select;
 
 # Must equal PROTOCOL_VERSION in src/protocol.ts (a test checks it).
-my $PROTOCOL = 2;
+my $PROTOCOL = 3;
 my $REPLY_TIMEOUT = 1;
 
 my $event = shift // '';

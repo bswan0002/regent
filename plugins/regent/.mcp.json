@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "regent": {
+      "command": "${REGENT_NODE:-node}",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/../../src/adapters/claude/main.ts"]
+    }
+  }
+}

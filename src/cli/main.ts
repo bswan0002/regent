@@ -16,6 +16,7 @@ import { stopDaemon } from "../client/stopDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION, StatusResult } from "../protocol.ts";
 import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
+import { attentionCommands } from "./attention.ts";
 import { threadCommands } from "./threads.ts";
 
 const decodeStatus = Schema.decodeUnknownEffect(StatusResult);
@@ -64,7 +65,7 @@ const daemonCommand = Command.make("daemon").pipe(
 
 const cli = Command.make("regent").pipe(
   Command.withDescription("Orchestrate coding agents as durable Threads."),
-  Command.withSubcommands([...threadCommands, daemonCommand]),
+  Command.withSubcommands([...threadCommands, ...attentionCommands, daemonCommand]),
 );
 
 const json = jsonRequested(process.argv.slice(2));

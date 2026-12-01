@@ -24,7 +24,8 @@
  *   (story 76).
  * - t3code cancels undelivered Messages silently on archive (`Orchestrator.ts:5910-5931`);
  *   regent fails them and returns them in the archive result, which tells `ben`. Telling
- *   agent senders arrives with agent messaging (#6).
+ *   agent senders needs a Message from regent itself, which no ticket has built yet; an agent
+ *   sees the failure in `regent_threads` no longer listing the Thread.
  * - Turn origin is `regent` for a turn started by a delivery and `harness` for one pi started
  *   by itself. `ben` arrives with Attach, where Ben types (#9, #10).
  *
@@ -52,6 +53,12 @@
  *   worker runs a Thread's effects in order, so a steer or delivery ahead of the interrupt
  *   runs first, and the interrupt's `clear_queue` (pi) or the turn's end (Claude) settles it.
  *   Cancelling a running deliver effect could requeue Messages the Harness already accepted.
+ *
+ * Agent senders (ticket #6): a Message carries the sending Thread's credentials when an agent
+ * sent it through its Adapter (`agentIdentity.ts`), and is stored by the sender's id; without
+ * them the sender is `ben`. The prompt names each sender in an envelope (`envelope.ts`). Ben
+ * messaging a Thread clears the Attention items it raised for him, and a delivery that fails for
+ * good raises one, which the next delivery to reach the Thread clears.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -75,6 +82,9 @@ import {
   stream,
 } from "../engine/Module.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
+import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
+import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
 import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
 import type { Born, Harness } from "../threads/vocabulary.ts";
@@ -150,6 +160,8 @@ export interface FailedMessage {
 const SendPayload = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
   deliveryMode: Schema.optionalKey(DeliveryMode),
+  /** An agent sender's credentials. Absent, the sender is `ben`. */
+  from: Schema.optionalKey(AgentCredentials),
 });
 
 const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
@@ -197,6 +209,7 @@ const DeliveryFailedPayload = Schema.Struct({
   deliveryId: Schema.String,
   error: Schema.String,
 });
+const DialogCancelledPayload = Schema.Struct({ method: Schema.String, title: Schema.String });
 const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
 const HookPayload = Schema.Struct({
   event: Schema.String,
@@ -223,19 +236,6 @@ interface ThreadRow {
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-/**
- * The prompt for a batch. One Message from Ben reads as if he typed it. A batch numbers its
- * Messages and names each sender. The full sender envelope (Project, Delivery mode) arrives
- * with agent messaging (#6).
- */
-const formatPrompt = (messages: ReadonlyArray<ReadModel.MessageRow>): string => {
-  if (messages.length === 1 && messages[0]!.sender === "ben") return messages[0]!.body;
-  return [
-    `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
-    ...messages.map((message, index) => `[${index + 1}] From ${message.sender}:\n${message.body}`),
-  ].join("\n\n");
-};
-
 /** What Peek shows for a committed event, or undefined for events it does not show. */
 const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
   const payload = event.payload as Record<string, unknown>;
@@ -246,7 +246,7 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
         type: "message",
         at,
         messageId: payload["messageId"],
-        sender: payload["sender"],
+        sender: payload["senderName"] ?? payload["sender"],
         body: payload["body"],
         outcome: payload["outcome"],
       };
@@ -368,6 +368,25 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       `.pipe(Effect.map((rows) => rows[0]));
 
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
+
+  /** The prompt for a delivery's Messages, with each sender's envelope. */
+  const promptFor = Effect.fn("HeadlessModule.promptFor")(function* (
+    threadId: string,
+    messages: ReadonlyArray<ReadModel.MessageRow>,
+  ) {
+    const recipient = yield* threadById(threadId);
+    const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
+      (sender) => sender !== "ben",
+    );
+    const rows =
+      senderIds.length === 0
+        ? []
+        : yield* sql<{ readonly thread_id: string } & SenderLabel>`
+            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
+          `;
+    const senders = new Map(rows.map((row) => [row.thread_id, row] as const));
+    return formatPrompt(messages, senders, recipient?.project ?? "");
+  });
 
   /**
    * A delivery of every Message waiting in the Inbox, when there are any. `alsoWaiting` are
@@ -575,7 +594,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
       const messages = yield* deliveringOf(delivery.delivery_id);
       if (messages.length === 0) continue;
-      if (prompt.includes(formatPrompt(messages).trim())) return delivery.delivery_id;
+      if (prompt.includes((yield* promptFor(threadId, messages)).trim())) {
+        return delivery.delivery_id;
+      }
     }
     return undefined;
   });
@@ -846,7 +867,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         if (delivery === undefined || delivery.status !== "scheduled") return;
         const messages = yield* deliveringOf(payload.deliveryId);
         if (messages.length === 0) return;
-        const prompt = formatPrompt(messages);
+        const prompt = yield* promptFor(threadId, messages);
         const sent = yield* Effect.result(
           kind === "steer"
             ? supervisor.steer(threadId, payload.deliveryId, prompt)
@@ -880,6 +901,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [MESSAGE_SEND]: command(SendPayload, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
+          // An agent proves which Thread it speaks for; anything else is Ben.
+          const sender =
+            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
+          if (sender?.thread_id === threadId) {
+            return yield* reject("A Thread cannot send a Message to itself.");
+          }
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (thread.archived_at !== null) {
@@ -899,21 +926,39 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           const messageId = SecureRandom.uuidV4Unsafe();
-          const sender = "ben";
-          const routed = yield* routeSend({ commandId, threadId, messageId, sender, deliveryMode });
+          const senderId = sender?.thread_id ?? "ben";
+          const routed = yield* routeSend({
+            commandId,
+            threadId,
+            messageId,
+            sender: senderId,
+            deliveryMode,
+          });
+          // Ben speaking to the Thread answers its Messages to him and the dialogs it could not
+          // ask him, so their Attention items clear.
+          const answered =
+            sender === undefined
+              ? yield* resolveAttention(
+                  sql,
+                  { threadId, kinds: ["message-to-ben", "dialog-cancelled"] },
+                  "Ben sent the Thread a Message.",
+                )
+              : [];
           return {
             events: [
               {
                 type: MESSAGE_QUEUED,
                 payload: {
                   messageId,
-                  sender,
+                  sender: senderId,
+                  senderName: sender === undefined ? "ben" : `${sender.project}/${sender.name}`,
                   body: payload.body,
                   deliveryMode,
                   outcome: routed.outcome,
                 },
               },
               ...routed.events,
+              ...answered,
             ],
             effects: routed.effects,
             result: {
@@ -947,13 +992,22 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               },
             });
           }
-          if (payload.disposition !== "handled" || threadId === undefined) return { events };
+          if (threadId === undefined) return { events };
+          // A delivery reached the Harness, so an earlier failed one no longer blocks the Thread.
+          events.push(
+            ...(yield* resolveAttention(
+              sql,
+              { threadId, kinds: ["headless-failure"] },
+              "A later delivery reached the Thread.",
+            )),
+          );
+          if (payload.disposition !== "handled") return { events };
           if ((yield* readModel.openTurn(threadId)) !== undefined) return { events };
           const next = yield* deliverWaiting(commandId, threadId);
           return { events: [...events, ...next.events], effects: next.effects };
         }),
       ),
-      [DELIVERY_FAIL]: command(DeliveryFailedPayload, ({ commandId, threadId, payload }) =>
+      [DELIVERY_FAIL]: command(DeliveryFailedPayload, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           if (delivery === undefined || delivery.status !== "scheduled") return {};
@@ -964,12 +1018,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             type: DELIVERY_FAILED_EVENT,
             payload: { deliveryId: payload.deliveryId, messageIds, error: payload.error },
           };
+          if (threadId === undefined) return { events: [failed] };
+          const thread = yield* threadById(threadId);
+          const raised = yield* openAttention(sql, commandId, now, {
+            kind: "headless-failure",
+            threadId,
+            causeKey: `headless-failure:${threadId}`,
+            summary: `regent could not deliver ${messageIds.length} Message(s) to ${thread === undefined ? threadId : describe(thread)} after ${MAX_EFFECT_ATTEMPTS} attempts: ${payload.error}`,
+            hint: "The Messages failed and were not delivered. Check `regent show` and the Daemon log, fix the cause, then send again. This clears when a delivery reaches the Thread.",
+          });
           // Messages that queued behind the failed delivery get their own attempt.
-          if (threadId === undefined || (yield* readModel.openTurn(threadId)) !== undefined) {
-            return { events: [failed] };
+          if ((yield* readModel.openTurn(threadId)) !== undefined) {
+            return combine({ events: [failed] }, raised);
           }
-          const next = yield* deliverWaiting(commandId, threadId);
-          return { events: [failed, ...next.events], effects: next.effects };
+          return combine({ events: [failed] }, raised, yield* deliverWaiting(commandId, threadId));
         }),
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.
@@ -1099,6 +1161,22 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 },
               ],
             };
+          }),
+      ),
+      [Supervisor.HEADLESS_DIALOG_CANCELLED]: command(
+        DialogCancelledPayload,
+        ({ commandId, threadId, payload }, { now }) =>
+          Effect.gen(function* () {
+            if (threadId === undefined) return {};
+            const thread = yield* threadById(threadId);
+            if (thread === undefined || thread.archived_at !== null) return {};
+            return yield* openAttention(sql, commandId, now, {
+              kind: "dialog-cancelled",
+              threadId,
+              causeKey: `dialog-cancelled:${threadId}`,
+              summary: `${describe(thread)} asked for a person (a ${payload.method} dialog${payload.title === "" ? "" : `: ${payload.title}`}), and regent cancelled it because the Thread runs Headless.`,
+              hint: `Tell the agent what it needs with \`regent send ${describe(thread)} "..."\`, which clears this.`,
+            });
           }),
       ),
       // Accepted for archived Threads too: an exit must always release the Lease.

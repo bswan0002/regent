@@ -24,7 +24,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 /** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
 export const BUILD_VERSION: string = readBuild(
   NodePath.resolve(import.meta.dirname, ".."),
@@ -34,11 +34,26 @@ export const BUILD_VERSION: string = readBuild(
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;
 
+/**
+ * Who an Adapter speaks for: its Thread, its launch's token, and its Harness session (see
+ * `src/adapters/agentIdentity.ts`). An Adapter sends it in `hello`, so the Daemon can raise an
+ * Attention item for the right Thread even when it refuses the Adapter's versions.
+ */
+export const AdapterIdentity = Schema.Struct({
+  threadId: Schema.String,
+  token: Schema.String,
+  session: Schema.String,
+  harness: Schema.String,
+});
+export type AdapterIdentity = typeof AdapterIdentity.Type;
+
 export const Hello = Schema.Struct({
   type: Schema.Literal("hello"),
   protocol: Schema.Number,
   build: Schema.String,
   client: ClientKind,
+  /** Adapters only. Older Daemons ignore it. */
+  adapter: Schema.optionalKey(AdapterIdentity),
 });
 export type Hello = typeof Hello.Type;
 
@@ -154,6 +169,8 @@ export type CallFrame = typeof CallFrame.Type;
 
 export const ErrorCode = Schema.Literals([
   "protocol_mismatch",
+  /** An Adapter whose build differs from the Daemon's. CLI and hook builds are not compared. */
+  "build_mismatch",
   "bad_frame",
   "unknown_command",
   "unknown_query",
@@ -220,6 +237,10 @@ export interface Versions {
 export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BUILD_VERSION };
 
 /** Splits a byte stream into LF-terminated lines. Splits on LF only, as t3code's pi RPC framing does. */
+export const buildMismatchMessage = (daemon: string, adapter: string): string =>
+  `The Daemon runs regent build ${daemon} and this Adapter runs build ${adapter}, so the Adapter stays inert. ` +
+  "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and make sure Claude loads regent's plugin from that checkout.";
+
 export const makeLineSplitter = (onLine: (line: string) => void) => {
   let buffered = "";
   return (chunk: string) => {
