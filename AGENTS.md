@@ -9,6 +9,10 @@ Adapted from t3code's AGENTS.md.
 1. **Killing by pattern.** Kill only a pid you captured when you spawned it. Never `pkill -f`, `pgrep | kill`, or `kill` a pid found by matching a name or path: Ben runs his own Daemons, Claude sessions, and Codex app-servers beside yours, and your own process has the worktree path in its argv.
 2. **Writing to the live install.** `~/.local/state/regent` is Ben's real Daemon state; `~/.codex/config.toml` and `~/.codex/hooks.json` are his Codex setup; his Rex sessions are his. Reading them is fine. Tests and experiments use their own state directory and scratch Rex sessions. A change to the live install is Ben's to make: report what's needed.
 
+## Primitives, not workflows
+
+regent is composable primitives, in the Unix tradition. What a user wants to happen (where a pane opens, when a reviewer runs, what an advisor does) lives in their Roles, Layout commands, and skills whose scripts compose the `regent` and `rex` CLIs. regent's part is a CLI and Layout request that make that composition easy. Where Rex can do something, call Rex for it and leave its vocabulary in Rex. ADR-0013 has the reasoning.
+
 ## Agent skills
 
 ### Issue tracker

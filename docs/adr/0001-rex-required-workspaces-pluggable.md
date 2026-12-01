@@ -10,4 +10,4 @@ regent ships no chat UI. Ben talks to agents in each harness's native TUI (Claud
 
 ## Consequences
 
-Layouts are configuration. regent ships default layouts, and any layout can instead be a Rex script that receives the attach request. A multi-repo workspace is one directory containing a checkout of each repo. That simplification can be revisited if a harness needs a primary repo plus extra directories.
+Layouts are configuration. regent ships one default Layout, and any Layout can instead be a user command that places the TUI with Rex itself (ADR-0013). A multi-repo workspace is one directory containing a checkout of each repo. That simplification can be revisited if a harness needs a primary repo plus extra directories.
