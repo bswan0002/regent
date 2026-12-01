@@ -206,7 +206,7 @@ export interface EngineHandle {
 }
 
 export class DaemonEngine extends Context.Service<DaemonEngine, EngineHandle>()(
-  "regent/engine/DaemonEngine",
+  "regent/engine/Module/DaemonEngine",
 ) {}
 
 /** Built in the Daemon's scope, which lasts until the Daemon stops. */
@@ -218,5 +218,5 @@ export type ModuleFactory = Effect.Effect<
 
 /** The modules a Daemon runs. Production and tests provide different lists. */
 export class DaemonModules extends Context.Service<DaemonModules, ReadonlyArray<ModuleFactory>>()(
-  "regent/engine/DaemonModules",
+  "regent/engine/Module/DaemonModules",
 ) {}

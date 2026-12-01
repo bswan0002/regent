@@ -2,8 +2,8 @@
  * Tests for the SQLite client. Copied from t3code
  * `packages/shared/src/nodeSqliteClient.test.ts` (commit 73c1866), MIT, see
  * THIRD_PARTY_NOTICES.md.
- * Changes: imports the client from its regent path, and drops the disable comment for
- * t3code/no-real-time-wait-in-tests above `eventLoopTurn`, a rule regent does not have (yet).
+ * Changes: imports the client from its regent path, and the disable comment above
+ * `eventLoopTurn` names the rule `regent/no-real-time-wait-in-tests`.
  */
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
@@ -939,6 +939,7 @@ it.effect("finishes masked database cleanup after its caller is interrupted", ()
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );
 
+// oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that lets the worker's queued messages land, not a wait for time
 const eventLoopTurn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 it.effect.each([

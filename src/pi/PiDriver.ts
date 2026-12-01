@@ -23,6 +23,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
   DriverError,
@@ -40,6 +41,8 @@ import {
   piRecordString,
   type PiRpcRecord,
 } from "./rpc.ts";
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const SETTLE_PROBE_ATTEMPTS = 3;
 const SETTLE_PROBE_TIMEOUT_MS = 2_000;
@@ -72,175 +75,176 @@ export interface PiDriverOptions {
 }
 
 export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => ({
-  start: (spec) =>
-    Effect.gen(function* () {
-      const connection = yield* makePiRpcConnection({
-        command: options.command ?? "pi",
-        args: buildPiRpcLaunch({ sessionPath: spec.sessionRef, model: spec.model }),
-        cwd: spec.cwd,
-        env: spec.env,
-      }).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toDriverError("start")));
+  start: Effect.fn("PiDriver.start")(function* (spec) {
+    const connection = yield* makePiRpcConnection({
+      command: options.command ?? "pi",
+      args: buildPiRpcLaunch({ sessionPath: spec.sessionRef, model: spec.model }),
+      cwd: spec.cwd,
+      env: spec.env,
+    }).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toDriverError("start")));
 
-      const initial = yield* connection
-        .request({ type: "get_state" }, START_STATE_TIMEOUT_MS)
-        .pipe(Effect.mapError(toDriverError("start")));
-      let sessionRef = piRecordString(initial, "sessionFile");
-      if (sessionRef === undefined) {
-        yield* connection.terminate;
-        return yield* new DriverError({
-          operation: "start",
-          detail: "pi reported no session file. regent cannot run pi with --no-session.",
-        });
-      }
-
-      const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
-      const emit = (event: DriverEvent) => Queue.offer(out, event);
-
-      let inRun = false;
-      let aborted = false;
-      let failed = false;
-      let finalText: string | undefined;
-
-      const settle = Effect.gen(function* () {
-        for (let attempt = 1; attempt <= SETTLE_PROBE_ATTEMPTS; attempt++) {
-          const probed = yield* Effect.result(
-            connection.request({ type: "get_state" }, SETTLE_PROBE_TIMEOUT_MS),
-          );
-          if (probed._tag === "Failure") continue;
-          if (!isIdle(probed.success)) return;
-          const file = piRecordString(probed.success, "sessionFile");
-          if (file !== undefined && file !== sessionRef) {
-            sessionRef = file;
-            yield* emit({ type: "session-changed", sessionRef: file });
-          }
-          break;
-        }
-        // Idle, or pi stopped answering probes: either way the turn is over.
-        inRun = false;
-        yield* emit({
-          type: "turn-ended",
-          outcome: aborted ? "interrupted" : failed ? "failed" : "completed",
-          finalText,
-        });
+    const initial = yield* connection
+      .request({ type: "get_state" }, START_STATE_TIMEOUT_MS)
+      .pipe(Effect.mapError(toDriverError("start")));
+    let sessionRef = piRecordString(initial, "sessionFile");
+    if (sessionRef === undefined) {
+      yield* connection.terminate;
+      return yield* new DriverError({
+        operation: "start",
+        detail: "pi reported no session file. regent cannot run pi with --no-session.",
       });
+    }
 
-      const noteStopReason = (message: unknown) => {
-        const stopReason = piRecordString(message, "stopReason");
-        if (stopReason === "aborted") aborted = true;
-        if (stopReason === "error") failed = true;
-      };
+    const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
+    const emit = (event: DriverEvent) => Queue.offer(out, event);
 
-      const handle = (record: PiRpcRecord): Effect.Effect<void> =>
-        Effect.gen(function* () {
-          switch (record["type"]) {
-            case "agent_start":
-              if (inRun) return;
-              inRun = true;
-              aborted = false;
-              failed = false;
-              finalText = undefined;
-              return yield* emit({ type: "turn-started" });
-            case "message_end": {
-              const message = record["message"];
-              if (piRecordString(message, "role") !== "assistant") return;
-              noteStopReason(message);
-              const text = assistantText(message);
-              if (text === undefined) return;
-              finalText = text;
-              return yield* emit({ type: "activity", activity: { kind: "text", text } });
-            }
-            case "turn_end":
-              noteStopReason(record["message"]);
-              return;
-            case "tool_execution_start":
-              return yield* emit({
-                type: "activity",
-                activity: {
-                  kind: "tool-started",
-                  tool: piRecordString(record, "toolName") ?? "tool",
-                  summary: (JSON.stringify(record["args"] ?? {}) ?? "").slice(
-                    0,
-                    TOOL_SUMMARY_MAX_CHARS,
-                  ),
-                },
-              });
-            case "tool_execution_end":
-              return yield* emit({
-                type: "activity",
-                activity: {
-                  kind: "tool-ended",
-                  tool: piRecordString(record, "toolName") ?? "tool",
-                  isError: record["isError"] === true,
-                },
-              });
-            case "agent_settled":
-              if (record["aborted"] === true) aborted = true;
-              if (inRun) yield* settle;
-              return;
-            case "compaction_end":
-              // Compaction after a settle keeps pi busy with no later agent_settled.
-              if (inRun) yield* settle;
-              return;
-            case "extension_ui_request": {
-              const id = piRecordString(record, "id");
-              const method = piRecordString(record, "method");
-              if (id === undefined || method === undefined || !DIALOG_METHODS.has(method)) return;
-              yield* Effect.logWarning("Cancelled a pi extension dialog in a Headless Thread", {
-                threadId: spec.threadId,
-                method,
-              });
-              return yield* connection
-                .send({ type: "extension_ui_response", id, cancelled: true })
-                .pipe(Effect.ignore);
-            }
-          }
-        });
+    let inRun = false;
+    let aborted = false;
+    let failed = false;
+    let finalText: string | undefined;
 
-      // Runs until the transport goes down, then ends the event stream.
-      yield* Effect.gen(function* () {
-        while (true) yield* handle(yield* Queue.take(connection.events));
-      }).pipe(Effect.ignore, Effect.ensuring(Queue.end(out)), Effect.forkScoped);
-
-      const exited: Effect.Effect<ProcessExit> = connection.exited.pipe(
-        Effect.map((code) => ({ code, detail: `pi exited with code ${code}` })),
-        Effect.catch((error) => Effect.succeed({ code: undefined, detail: error.message })),
-      );
-
-      // The watchdog shell exec'd pi, so the pid and its start time are pi's. Without a start
-      // time the Lease could not tell this pi from a later process that reuses its pid.
-      const started = processStart(connection.pid);
-      if (started === undefined) {
-        yield* connection.terminate;
-        return yield* new DriverError({
-          operation: "start",
-          detail: `could not read the start time of pi (pid ${connection.pid})`,
-        });
+    const settle = Effect.gen(function* () {
+      for (let attempt = 1; attempt <= SETTLE_PROBE_ATTEMPTS; attempt++) {
+        const probed = yield* Effect.result(
+          connection.request({ type: "get_state" }, SETTLE_PROBE_TIMEOUT_MS),
+        );
+        if (probed._tag === "Failure") continue;
+        if (!isIdle(probed.success)) return;
+        const file = piRecordString(probed.success, "sessionFile");
+        if (file !== undefined && file !== sessionRef) {
+          sessionRef = file;
+          yield* emit({ type: "session-changed", sessionRef: file });
+        }
+        break;
       }
+      // Idle, or pi stopped answering probes: either way the turn is over.
+      inRun = false;
+      yield* emit({
+        type: "turn-ended",
+        outcome: aborted ? "interrupted" : failed ? "failed" : "completed",
+        finalText,
+      });
+    });
 
-      return {
-        pid: connection.pid,
-        processStart: started,
-        get sessionRef() {
-          return sessionRef!;
-        },
-        prompt: (text) =>
-          connection.request({ type: "prompt", message: text, streamingBehavior: "followUp" }).pipe(
-            Effect.map((data) => {
-              const disposition = piRecordString(data, "disposition");
-              return {
-                disposition:
-                  disposition === "handled"
-                    ? "handled"
-                    : disposition === "queued"
-                      ? "queued"
-                      : "started",
-              } as const;
-            }),
-            Effect.mapError(toDriverError("deliver a prompt")),
-          ),
-        events: Stream.fromQueue(out),
-        exited,
-        stop: connection.terminate.pipe(Effect.andThen(exited)),
-      } satisfies HeadlessProcess;
-    }),
+    const noteStopReason = (message: unknown) => {
+      const stopReason = piRecordString(message, "stopReason");
+      if (stopReason === "aborted") aborted = true;
+      if (stopReason === "error") failed = true;
+    };
+
+    const handle: (record: PiRpcRecord) => Effect.Effect<void> = Effect.fn("PiDriver.handle")(
+      function* (record) {
+        switch (record["type"]) {
+          case "agent_start":
+            if (inRun) return;
+            inRun = true;
+            aborted = false;
+            failed = false;
+            finalText = undefined;
+            return yield* emit({ type: "turn-started" });
+          case "message_end": {
+            const message = record["message"];
+            if (piRecordString(message, "role") !== "assistant") return;
+            noteStopReason(message);
+            const text = assistantText(message);
+            if (text === undefined) return;
+            finalText = text;
+            return yield* emit({ type: "activity", activity: { kind: "text", text } });
+          }
+          case "turn_end":
+            noteStopReason(record["message"]);
+            return;
+          case "tool_execution_start": {
+            const args = yield* encodeJson(record["args"] ?? {}).pipe(
+              Effect.orElseSucceed(() => ""),
+            );
+            return yield* emit({
+              type: "activity",
+              activity: {
+                kind: "tool-started",
+                tool: piRecordString(record, "toolName") ?? "tool",
+                summary: args.slice(0, TOOL_SUMMARY_MAX_CHARS),
+              },
+            });
+          }
+          case "tool_execution_end":
+            return yield* emit({
+              type: "activity",
+              activity: {
+                kind: "tool-ended",
+                tool: piRecordString(record, "toolName") ?? "tool",
+                isError: record["isError"] === true,
+              },
+            });
+          case "agent_settled":
+            if (record["aborted"] === true) aborted = true;
+            if (inRun) yield* settle;
+            return;
+          case "compaction_end":
+            // Compaction after a settle keeps pi busy with no later agent_settled.
+            if (inRun) yield* settle;
+            return;
+          case "extension_ui_request": {
+            const id = piRecordString(record, "id");
+            const method = piRecordString(record, "method");
+            if (id === undefined || method === undefined || !DIALOG_METHODS.has(method)) return;
+            yield* Effect.logWarning("Cancelled a pi extension dialog in a Headless Thread", {
+              threadId: spec.threadId,
+              method,
+            });
+            return yield* connection
+              .send({ type: "extension_ui_response", id, cancelled: true })
+              .pipe(Effect.ignore);
+          }
+        }
+      },
+    );
+
+    // Runs until the transport goes down, then ends the event stream.
+    yield* Effect.gen(function* () {
+      while (true) yield* handle(yield* Queue.take(connection.events));
+    }).pipe(Effect.ignore, Effect.ensuring(Queue.end(out)), Effect.forkScoped);
+
+    const exited: Effect.Effect<ProcessExit> = connection.exited.pipe(
+      Effect.map((code) => ({ code, detail: `pi exited with code ${code}` })),
+      Effect.catch((error) => Effect.succeed({ code: undefined, detail: error.message })),
+    );
+
+    // The watchdog shell exec'd pi, so the pid and its start time are pi's. Without a start
+    // time the Lease could not tell this pi from a later process that reuses its pid.
+    const started = processStart(connection.pid);
+    if (started === undefined) {
+      yield* connection.terminate;
+      return yield* new DriverError({
+        operation: "start",
+        detail: `could not read the start time of pi (pid ${connection.pid})`,
+      });
+    }
+
+    return {
+      pid: connection.pid,
+      processStart: started,
+      get sessionRef() {
+        return sessionRef!;
+      },
+      prompt: (text) =>
+        connection.request({ type: "prompt", message: text, streamingBehavior: "followUp" }).pipe(
+          Effect.map((data) => {
+            const disposition = piRecordString(data, "disposition");
+            return {
+              disposition:
+                disposition === "handled"
+                  ? "handled"
+                  : disposition === "queued"
+                    ? "queued"
+                    : "started",
+            } as const;
+          }),
+          Effect.mapError(toDriverError("deliver a prompt")),
+        ),
+      events: Stream.fromQueue(out),
+      exited,
+      stop: connection.terminate.pipe(Effect.andThen(exited)),
+    } satisfies HeadlessProcess;
+  }),
 });

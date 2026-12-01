@@ -24,6 +24,7 @@ describe("bounded feed", () => {
   it.live("puts the marker where the gap is and carries on after it", () =>
     Effect.gen(function* () {
       const source = Stream.range(1, 6).pipe(
+        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the source's real pause is the gap under test: the reader drains during it.
         Stream.tap((n) => (n === 5 ? Effect.sleep("10 millis") : Effect.void)),
       );
       // 1-3 fit and 4 is dropped before the reader starts; the pause lets it drain.

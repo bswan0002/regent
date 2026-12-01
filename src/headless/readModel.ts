@@ -92,13 +92,12 @@ export const make = (sql: SqlClient.SqlClient) => {
    * Working while a turn is open or a delivery has not reached the Harness yet; cut off when the
    * last turn was interrupted. Approvals arrive with #12.
    */
-  const turnState = (threadId: string) =>
-    Effect.gen(function* () {
-      if ((yield* openTurn(threadId)) !== undefined) return "working" as const;
-      if ((yield* unfinishedDeliveries(threadId)).length > 0) return "working" as const;
-      const last = (yield* recentTurns(threadId, 1))[0];
-      return last?.status === "interrupted" ? ("cut-off" as const) : ("idle" as const);
-    });
+  const turnState = Effect.fn("readModel.turnState")(function* (threadId: string) {
+    if ((yield* openTurn(threadId)) !== undefined) return "working" as const;
+    if ((yield* unfinishedDeliveries(threadId)).length > 0) return "working" as const;
+    const last = (yield* recentTurns(threadId, 1))[0];
+    return last?.status === "interrupted" ? ("cut-off" as const) : ("idle" as const);
+  });
 
   return {
     inbox,

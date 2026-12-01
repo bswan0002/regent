@@ -2,11 +2,13 @@
  * The `regent` CLI. Built on `effect/cli`, as t3code's `apps/server/src/binCli.ts` is.
  * Every command supports `--json`.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- isRegentDaemon is a synchronous check that runs `ps` once, before any signal is sent.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -63,37 +65,37 @@ const isRegentDaemon = (pid: number) => {
 };
 
 /** Waits for `pid` to exit, killing it if it outlasts the Daemon's own grace period. */
-const awaitExit = (pid: number) =>
-  Effect.gen(function* () {
-    const deadline = Date.now() + Duration.toMillis(STOP_GRACE) + 2_000;
-    while (isAlive(pid) && Date.now() < deadline) yield* Effect.sleep("25 millis");
-    if (isAlive(pid)) {
-      yield* Effect.sync(() => process.kill(pid, "SIGKILL"));
-      while (isAlive(pid)) yield* Effect.sleep("25 millis");
-    }
-  });
+const awaitExit = Effect.fn("cli/main.awaitExit")(function* (pid: number) {
+  const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(STOP_GRACE) + 2_000;
+  while (isAlive(pid) && (yield* Clock.currentTimeMillis) < deadline) {
+    yield* Effect.sleep("25 millis");
+  }
+  if (isAlive(pid)) {
+    yield* Effect.sync(() => process.kill(pid, "SIGKILL"));
+    while (isAlive(pid)) yield* Effect.sleep("25 millis");
+  }
+});
 
 /**
  * Asks the Daemon to stop over the socket. A Daemon on another protocol version refuses the
  * handshake, so the CLI falls back to SIGTERM on the pid in `daemon.json`.
  */
-const requestStop = (paths: StatePaths) =>
-  Effect.gen(function* () {
-    const connected = yield* Effect.result(Connection.connect(paths.socket, { client: "cli" }));
-    if (connected._tag === "Success") {
-      const { pid } = yield* decodeStop(yield* connected.success.call({ type: "stop" }));
-      return pid;
-    }
-    const failure = connected.failure;
-    if (failure._tag === "DaemonUnreachable") return undefined;
-    if (failure._tag !== "HandshakeRejected" || failure.error.code !== "protocol_mismatch") {
-      return yield* Effect.fail(failure);
-    }
-    const record = RuntimeRecord.read(paths.runtime);
-    if (record === undefined || !isRegentDaemon(record.pid)) return yield* Effect.fail(failure);
-    yield* Effect.sync(() => process.kill(record.pid, "SIGTERM"));
-    return record.pid;
-  }).pipe(Effect.scoped);
+const requestStop = Effect.fn("cli/main.requestStop")(function* (paths: StatePaths) {
+  const connected = yield* Effect.result(Connection.connect(paths.socket, { client: "cli" }));
+  if (connected._tag === "Success") {
+    const { pid } = yield* decodeStop(yield* connected.success.call({ type: "stop" }));
+    return pid;
+  }
+  const failure = connected.failure;
+  if (failure._tag === "DaemonUnreachable") return undefined;
+  if (failure._tag !== "HandshakeRejected" || failure.error.code !== "protocol_mismatch") {
+    return yield* failure;
+  }
+  const record = RuntimeRecord.read(paths.runtime);
+  if (record === undefined || !isRegentDaemon(record.pid)) return yield* failure;
+  yield* Effect.sync(() => process.kill(record.pid, "SIGTERM"));
+  return record.pid;
+}, Effect.scoped);
 
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   Command.withDescription(

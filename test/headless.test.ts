@@ -3,9 +3,11 @@
  * CLI drives it, with a fake pi Driver standing in for `pi --mode rpc`.
  */
 import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config, Project, and log files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -89,6 +91,9 @@ const setup = (options: FakeDriverOptions = {}) =>
     return { fixture, ...(yield* boot(fixture, yield* tempStateDir, options)) };
   });
 
+const realNow = TestClock.withLive(Clock.currentTimeMillis);
+const realPause = TestClock.withLive(Effect.sleep("5 millis"));
+
 /** Polls an effect until its value passes `check`, optionally moving the TestClock each time. */
 const eventually = <A, E>(
   read: Effect.Effect<A, E>,
@@ -96,16 +101,16 @@ const eventually = <A, E>(
   options: { readonly advance?: Duration.Input } = {},
 ) =>
   Effect.gen(function* () {
-    const deadline = Date.now() + 5_000;
+    const deadline = (yield* realNow) + 5_000;
     while (true) {
       const value = yield* read;
       if (check(value)) return value;
-      if (Date.now() > deadline) {
+      if ((yield* realNow) > deadline) {
         return yield* Effect.die(
           new Error(`eventually timed out; last value ${JSON.stringify(value)}`),
         );
       }
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+      yield* realPause;
       if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
     }
   });

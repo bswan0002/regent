@@ -24,6 +24,7 @@
  *   (Thread names, ticket #3) is a refusal, not an internal error. t3code's projectors cannot
  *   refuse a command.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- payloadHash is a synchronous SHA-256; Effect's Digest is an async service.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -60,10 +61,10 @@ export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("Unknow
 
 /** @public Part of the query error union, so callers can name it. */
 export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
-  name: Schema.String,
+  queryName: Schema.String,
 }) {
   override get message(): string {
-    return `This Daemon has no query named ${this.name}.`;
+    return `This Daemon has no query named ${this.queryName}.`;
   }
 }
 
@@ -140,6 +141,8 @@ interface ReceiptRow {
 }
 
 /** JSON with object keys sorted, so equal payloads hash equally whatever their key order. */
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const canonicalJson = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
     inner !== null && typeof inner === "object" && !Array.isArray(inner)
@@ -175,57 +178,56 @@ const collect = <H>(
   return merged;
 };
 
-export const make = (
+export const make: (
   sql: SqlClient.SqlClient,
   modules: ReadonlyArray<Module>,
-): Effect.Effect<Engine> =>
-  Effect.gen(function* () {
-    const commands = collect<CommandHandler>(modules, (module) => module.commands);
-    const effects = collect<EffectHandler>(modules, (module) => module.effects);
-    const queries = collect<QueryHandler>(modules, (module) => module.queries);
-    const streams = collect<StreamHandler>(modules, (module) => module.streams);
-    const amenders = new Map<string, Array<Amender>>();
-    for (const module of modules) {
-      for (const [commandType, amend] of Object.entries(module.amends ?? {})) {
-        amenders.set(commandType, [...(amenders.get(commandType) ?? []), amend]);
-      }
+) => Effect.Effect<Engine> = Effect.fn("Engine.make")(function* (sql, modules) {
+  const commands = collect<CommandHandler>(modules, (module) => module.commands);
+  const effects = collect<EffectHandler>(modules, (module) => module.effects);
+  const queries = collect<QueryHandler>(modules, (module) => module.queries);
+  const streams = collect<StreamHandler>(modules, (module) => module.streams);
+  const amenders = new Map<string, Array<Amender>>();
+  for (const module of modules) {
+    for (const [commandType, amend] of Object.entries(module.amends ?? {})) {
+      amenders.set(commandType, [...(amenders.get(commandType) ?? []), amend]);
     }
-    const committed = yield* PubSub.unbounded<StoredEvent>();
-    const projectors = new Map<
-      string,
-      Array<(event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
-    >();
-    for (const module of modules) {
-      for (const [eventType, projector] of Object.entries(module.projectors ?? {})) {
-        projectors.set(eventType, [...(projectors.get(eventType) ?? []), projector]);
-      }
+  }
+  const committed = yield* PubSub.unbounded<StoredEvent>();
+  const projectors = new Map<
+    string,
+    Array<(event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
+  >();
+  for (const module of modules) {
+    for (const [eventType, projector] of Object.entries(module.projectors ?? {})) {
+      projectors.set(eventType, [...(projectors.get(eventType) ?? []), projector]);
     }
-    const lock = yield* KeyedLock.make<string>();
-    const outbox = yield* Outbox.make(sql);
+  }
+  const lock = yield* KeyedLock.make<string>();
+  const outbox = yield* Outbox.make(sql);
 
-    const readReceipt = (commandId: string) =>
-      sql<ReceiptRow>`
+  const readReceipt = (commandId: string) =>
+    sql<ReceiptRow>`
         SELECT command_type, thread_id, payload_hash, status, result_json, error_message
         FROM command_receipts WHERE command_id = ${commandId}
       `.pipe(Effect.map((rows) => rows[0]));
 
-    const replay = (command: CommandEnvelope, hash: string, receipt: ReceiptRow) =>
-      receipt.payload_hash !== hash
-        ? Effect.fail(new CommandIdConflict({ commandId: command.commandId }))
-        : receipt.status === "rejected"
-          ? Effect.fail(new CommandRejected({ reason: receipt.error_message ?? "Rejected." }))
-          : Effect.succeed({
-              result: receipt.result_json === null ? null : JSON.parse(receipt.result_json),
-              replayed: true,
-            });
+  const replay = (command: CommandEnvelope, hash: string, receipt: ReceiptRow) =>
+    receipt.payload_hash !== hash
+      ? Effect.fail(new CommandIdConflict({ commandId: command.commandId }))
+      : receipt.status === "rejected"
+        ? Effect.fail(new CommandRejected({ reason: receipt.error_message ?? "Rejected." }))
+        : Effect.succeed({
+            result: receipt.result_json === null ? null : JSON.parse(receipt.result_json),
+            replayed: true,
+          });
 
-    const recordRejection = (
-      command: CommandEnvelope,
-      hash: string,
-      rejection: CommandRejected,
-      now: number,
-    ) =>
-      sql`
+  const recordRejection = (
+    command: CommandEnvelope,
+    hash: string,
+    rejection: CommandRejected,
+    now: number,
+  ) =>
+    sql`
         INSERT INTO command_receipts (
           command_id, thread_id, command_type, payload_hash, status, error_code, error_message, accepted_at
         ) VALUES (
@@ -235,182 +237,178 @@ export const make = (
         ON CONFLICT (command_id) DO NOTHING
       `;
 
-    const dispatchLocked = (envelope: CommandEnvelope, handler: CommandHandler) =>
+  const dispatchLocked = Effect.fn("Engine.dispatchLocked")(function* (
+    envelope: CommandEnvelope,
+    handler: CommandHandler,
+  ) {
+    const hash = payloadHash(envelope);
+    const existing = yield* readReceipt(envelope.commandId);
+    if (existing !== undefined) return yield* replay(envelope, hash, existing);
+
+    const payload = yield* handler
+      .decodePayload(envelope.payload)
+      .pipe(
+        Effect.mapError(
+          (error) => new InvalidPayload({ target: envelope.type, issue: error.message }),
+        ),
+      );
+    const command: Command = {
+      commandId: envelope.commandId,
+      type: envelope.type,
+      threadId: envelope.threadId,
+      payload,
+    };
+    const now = yield* Clock.currentTimeMillis;
+    const reject = Effect.fn("Engine.reject")(function* (error: CommandRejected) {
+      yield* recordRejection(envelope, hash, error, now);
+      // A concurrent dispatch of the same id on another lock key may have won the insert.
+      const stored = yield* readReceipt(envelope.commandId);
+      if (stored === undefined) return yield* error;
+      return yield* replay(envelope, hash, stored);
+    });
+    const decided = yield* Effect.result(
       Effect.gen(function* () {
-        const hash = payloadHash(envelope);
-        const existing = yield* readReceipt(envelope.commandId);
-        if (existing !== undefined) return yield* replay(envelope, hash, existing);
-
-        const payload = yield* handler
-          .decodePayload(envelope.payload)
-          .pipe(
-            Effect.mapError(
-              (error) => new InvalidPayload({ target: envelope.type, issue: error.message }),
-            ),
-          );
-        const command: Command = {
-          commandId: envelope.commandId,
-          type: envelope.type,
-          threadId: envelope.threadId,
-          payload,
-        };
-        const now = yield* Clock.currentTimeMillis;
-        const reject = (error: CommandRejected) =>
-          Effect.gen(function* () {
-            yield* recordRejection(envelope, hash, error, now);
-            // A concurrent dispatch of the same id on another lock key may have won the insert.
-            const stored = yield* readReceipt(envelope.commandId);
-            if (stored === undefined) return yield* Effect.fail(error);
-            return yield* replay(envelope, hash, stored);
-          });
-        const decided = yield* Effect.result(
-          Effect.gen(function* () {
-            let decision = yield* handler.decide(command, { now });
-            for (const amend of amenders.get(envelope.type) ?? []) {
-              decision = yield* amend(command, { now }, decision);
-            }
-            return decision;
-          }),
-        );
-        if (decided._tag === "Failure") {
-          const error = decided.failure;
-          if (error._tag !== "CommandRejected") return yield* Effect.fail(error);
-          return yield* reject(error);
+        let decision = yield* handler.decide(command, { now });
+        for (const amend of amenders.get(envelope.type) ?? []) {
+          decision = yield* amend(command, { now }, decision);
         }
-        const decision = decided.success;
+        return decision;
+      }),
+    );
+    if (decided._tag === "Failure") {
+      const error = decided.failure;
+      if (error._tag !== "CommandRejected") return yield* error;
+      return yield* reject(error);
+    }
+    const decision = decided.success;
 
-        const transaction = yield* Effect.result(
-          sql.withTransaction(
-            Effect.gen(function* () {
-              const reserved = yield* sql`
+    const transaction = yield* Effect.result(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const resultJson = yield* encodeJson(decision.result ?? null).pipe(Effect.orDie);
+          const reserved = yield* sql`
               INSERT INTO command_receipts (
                 command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
               ) VALUES (
                 ${envelope.commandId}, ${envelope.threadId ?? null}, ${envelope.type}, ${hash},
-                'accepted', ${JSON.stringify(decision.result ?? null)}, ${now}
+                'accepted', ${resultJson}, ${now}
               )
               ON CONFLICT (command_id) DO NOTHING
               RETURNING command_id
             `;
-              if (reserved.length === 0)
-                return {
-                  reserved: false as const,
-                  cancelled: [] as ReadonlyArray<string>,
-                  events: [] as ReadonlyArray<StoredEvent>,
-                };
-              const storedEvents: Array<StoredEvent> = [];
+          if (reserved.length === 0)
+            return {
+              reserved: false as const,
+              cancelled: [] as ReadonlyArray<string>,
+              events: [] as ReadonlyArray<StoredEvent>,
+            };
+          const storedEvents: Array<StoredEvent> = [];
 
-              let lastSequence: number | undefined;
-              for (const event of decision.events ?? []) {
-                const rows = yield* sql<{ readonly sequence: number }>`
+          let lastSequence: number | undefined;
+          for (const event of decision.events ?? []) {
+            const payloadJson = yield* encodeJson(event.payload ?? null).pipe(Effect.orDie);
+            const rows = yield* sql<{ readonly sequence: number }>`
                 INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
                 VALUES (${envelope.commandId}, ${envelope.threadId ?? null}, ${event.type},
-                        ${JSON.stringify(event.payload ?? null)}, ${now})
+                        ${payloadJson}, ${now})
                 RETURNING sequence
               `;
-                const sequence = rows[0]!.sequence;
-                lastSequence = sequence;
-                const stored: StoredEvent = {
-                  ...event,
-                  sequence,
+            const sequence = rows[0]!.sequence;
+            lastSequence = sequence;
+            const stored: StoredEvent = {
+              ...event,
+              sequence,
+              commandId: envelope.commandId,
+              threadId: envelope.threadId,
+              occurredAt: now,
+            };
+            storedEvents.push(stored);
+            for (const project of projectors.get(event.type) ?? []) yield* project(stored);
+          }
+          yield* outbox.enqueue({
+            commandId: envelope.commandId,
+            threadId: envelope.threadId,
+            effects: decision.effects ?? [],
+            now,
+          });
+          if (lastSequence !== undefined) {
+            yield* sql`UPDATE command_receipts SET sequence = ${lastSequence} WHERE command_id = ${envelope.commandId}`;
+          }
+          const cancelled =
+            decision.cancelUnsettledEffects === undefined
+              ? []
+              : yield* outbox.cancelUnsettled({
                   commandId: envelope.commandId,
                   threadId: envelope.threadId,
-                  occurredAt: now,
-                };
-                storedEvents.push(stored);
-                for (const project of projectors.get(event.type) ?? []) yield* project(stored);
-              }
-              yield* outbox.enqueue({
-                commandId: envelope.commandId,
-                threadId: envelope.threadId,
-                effects: decision.effects ?? [],
-                now,
-              });
-              if (lastSequence !== undefined) {
-                yield* sql`UPDATE command_receipts SET sequence = ${lastSequence} WHERE command_id = ${envelope.commandId}`;
-              }
-              const cancelled =
-                decision.cancelUnsettledEffects === undefined
-                  ? []
-                  : yield* outbox.cancelUnsettled({
-                      commandId: envelope.commandId,
-                      threadId: envelope.threadId,
-                      effectTypes: decision.cancelUnsettledEffects.effectTypes,
-                      reason: decision.cancelUnsettledEffects.reason,
-                      now,
-                    });
-              return { reserved: true as const, cancelled, events: storedEvents };
-            }),
-          ),
-        );
-        if (transaction._tag === "Failure") {
-          const error = transaction.failure;
-          if (error._tag !== "CommandRejected") return yield* Effect.fail(error);
-          return yield* reject(error);
-        }
-        const transacted = transaction.success;
-
-        if (!transacted.reserved) {
-          const stored = yield* readReceipt(envelope.commandId);
-          return yield* replay(envelope, hash, stored!);
-        }
-        yield* outbox.signalCancellations(transacted.cancelled);
-        // Still under the Thread's lock, so subscribers see each Thread's events in commit order.
-        yield* PubSub.publishAll(committed, transacted.events);
-        if ((decision.effects ?? []).length > 0) yield* outbox.notifyAvailable;
-        return { result: decision.result ?? null, replayed: false };
-      });
-
-    return {
-      dispatch: (envelope) =>
-        Effect.suspend((): Effect.Effect<DispatchResult, DispatchError> => {
-          const handler = commands.get(envelope.type);
-          if (handler === undefined)
-            return Effect.fail(new UnknownCommand({ commandType: envelope.type }));
-          return lock.withLock(
-            envelope.threadId ?? DAEMON_LOCK_KEY,
-            dispatchLocked(envelope, handler),
-          );
+                  effectTypes: decision.cancelUnsettledEffects.effectTypes,
+                  reason: decision.cancelUnsettledEffects.reason,
+                  now,
+                });
+          return { reserved: true as const, cancelled, events: storedEvents };
         }),
-      query: (name, input) =>
-        Effect.suspend(
-          (): Effect.Effect<
-            unknown,
-            UnknownQuery | InvalidPayload | CommandRejected | SqlError
-          > => {
-            const handler = queries.get(name);
-            if (handler === undefined) return Effect.fail(new UnknownQuery({ name }));
-            return handler.decodeInput(input).pipe(
-              Effect.mapError(
-                (error) => new InvalidPayload({ target: name, issue: error.message }),
-              ),
-              // Queries only read, so they run on the reader worker.
-              Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
-            );
-          },
-        ),
-      stream: (name, input) =>
-        Effect.suspend(
-          (): Effect.Effect<
-            Stream.Stream<unknown>,
-            UnknownQuery | InvalidPayload | CommandRejected | SqlError,
-            Scope.Scope
-          > => {
-            const handler = streams.get(name);
-            if (handler === undefined) return Effect.fail(new UnknownQuery({ name }));
-            return handler.decodeInput(input).pipe(
-              Effect.mapError(
-                (error) => new InvalidPayload({ target: name, issue: error.message }),
-              ),
-              Effect.flatMap(handler.run),
-            );
-          },
-        ),
-      subscribe: PubSub.subscribe(committed).pipe(Effect.map(Stream.fromSubscription)),
-      effectHandler: (effectType) => effects.get(effectType),
-      processBoundEffectTypes: [...effects]
-        .filter(([, handler]) => handler.processBound)
-        .map(([type]) => type),
-      outbox,
-    } satisfies Engine;
+      ),
+    );
+    if (transaction._tag === "Failure") {
+      const error = transaction.failure;
+      if (error._tag !== "CommandRejected") return yield* error;
+      return yield* reject(error);
+    }
+    const transacted = transaction.success;
+
+    if (!transacted.reserved) {
+      const stored = yield* readReceipt(envelope.commandId);
+      return yield* replay(envelope, hash, stored!);
+    }
+    yield* outbox.signalCancellations(transacted.cancelled);
+    // Still under the Thread's lock, so subscribers see each Thread's events in commit order.
+    yield* PubSub.publishAll(committed, transacted.events);
+    if ((decision.effects ?? []).length > 0) yield* outbox.notifyAvailable;
+    return { result: decision.result ?? null, replayed: false };
   });
+
+  return {
+    dispatch: (envelope) =>
+      Effect.suspend((): Effect.Effect<DispatchResult, DispatchError> => {
+        const handler = commands.get(envelope.type);
+        if (handler === undefined)
+          return Effect.fail(new UnknownCommand({ commandType: envelope.type }));
+        return lock.withLock(
+          envelope.threadId ?? DAEMON_LOCK_KEY,
+          dispatchLocked(envelope, handler),
+        );
+      }),
+    query: (name, input) =>
+      Effect.suspend(
+        (): Effect.Effect<unknown, UnknownQuery | InvalidPayload | CommandRejected | SqlError> => {
+          const handler = queries.get(name);
+          if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
+          return handler.decodeInput(input).pipe(
+            Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
+            // Queries only read, so they run on the reader worker.
+            Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
+          );
+        },
+      ),
+    stream: (name, input) =>
+      Effect.suspend(
+        (): Effect.Effect<
+          Stream.Stream<unknown>,
+          UnknownQuery | InvalidPayload | CommandRejected | SqlError,
+          Scope.Scope
+        > => {
+          const handler = streams.get(name);
+          if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
+          return handler.decodeInput(input).pipe(
+            Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
+            Effect.flatMap(handler.run),
+          );
+        },
+      ),
+    subscribe: PubSub.subscribe(committed).pipe(Effect.map(Stream.fromSubscription)),
+    effectHandler: (effectType) => effects.get(effectType),
+    processBoundEffectTypes: [...effects]
+      .filter(([, handler]) => handler.processBound)
+      .map(([type]) => type),
+    outbox,
+  } satisfies Engine;
+});

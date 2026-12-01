@@ -10,6 +10,8 @@
  * - anything else: one bash tool call, then a reply `echo: <prompt>`.
  * argv and every command received are appended to `$FAKE_PI_LOG` as JSON lines.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- A plain Node script that stands in for pi; it has no Effect runtime.
+// @effect-diagnostics globalTimers:off -- A plain Node script that stands in for pi; it has no Effect runtime.
 import * as NodeFS from "node:fs";
 
 const argv = process.argv.slice(2);

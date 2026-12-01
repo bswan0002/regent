@@ -44,6 +44,15 @@ const EffectPayload = Schema.Struct({
   hang: Schema.optionalKey(Schema.Boolean),
 });
 
+class ProbeFailed extends Schema.TaggedError<ProbeFailed>()("ProbeFailed", {
+  key: Schema.String,
+  attempt: Schema.Number,
+}) {
+  override get message(): string {
+    return `probe ${this.key} failed attempt ${this.attempt}`;
+  }
+}
+
 export const makeProbe = () => {
   const calls: Array<ProbeCall> = [];
 
@@ -72,9 +81,7 @@ export const makeProbe = () => {
         });
         if (claimed.payload.hang === true && claimed.attempt === 1) return yield* Effect.never;
         if (claimed.attempt <= claimed.payload.failTimes) {
-          return yield* Effect.fail(
-            new Error(`probe ${claimed.payload.key} failed attempt ${claimed.attempt}`),
-          );
+          return yield* new ProbeFailed({ key: claimed.payload.key, attempt: claimed.attempt });
         }
         return {
           type: "probe.done",
@@ -147,7 +154,8 @@ export const makeProbe = () => {
   return { module, calls };
 };
 
-const realPause = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+const realPause = TestClock.withLive(Effect.sleep("5 millis"));
+const realNow = TestClock.withLive(Clock.currentTimeMillis);
 
 /**
  * Waits for a condition the Daemon reaches asynchronously. With `advance`, also moves the
@@ -158,9 +166,9 @@ export const waitFor = (
   options: { readonly advance?: Duration.Input; readonly timeoutMs?: number } = {},
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const deadline = Date.now() + (options.timeoutMs ?? 5_000);
+    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
     while (!check()) {
-      if (Date.now() > deadline) return yield* Effect.die(new Error("waitFor timed out"));
+      if ((yield* realNow) > deadline) return yield* Effect.die(new Error("waitFor timed out"));
       yield* realPause;
       if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
     }

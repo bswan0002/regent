@@ -6,6 +6,7 @@
  * that is never unlinked. The kernel releases it when the process exits, even on SIGKILL,
  * so a crashed Daemon never blocks the next start and there is no stale-pid logic.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- The ownership lock is a native SQLite handle held for the Daemon's lifetime, as in t3code's serverOwnership.ts.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";

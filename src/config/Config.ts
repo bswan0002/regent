@@ -12,6 +12,7 @@
  * - Unknown keys are errors, so a typo never silently does nothing.
  * - Files are read on every use, not watched, so an edit takes effect on the next command.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Config is read synchronously on every use by plain functions, outside Effect.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

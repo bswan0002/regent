@@ -10,7 +10,7 @@
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "effect-tsgo tsrs --noEmit",
     "lint": "vp lint --report-unused-disable-directives",
     "knip": "knip",
     "knip:check": "knip --no-config-hints",
@@ -24,10 +24,11 @@
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
+    "@effect/tsgo": "0.67.1",
     "@effect/vitest": "catalog:",
+    "@oxlint/plugins": "1.94.0",
     "@types/node": "^24.19.4",
     "knip": "6.34.0",
-    "typescript": "7.0.2",
     "vite-plus": "catalog:"
   },
   "engines": {

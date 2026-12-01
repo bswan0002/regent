@@ -1,4 +1,5 @@
 {
+  "extends": "./tsconfig.effect.json",
   "compilerOptions": {
     "target": "ESNext",
     "module": "NodeNext",
@@ -19,5 +20,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "bin", "test", "vite.config.ts"]
+  "include": ["src", "bin", "test", "oxlint-plugin-regent", "vite.config.ts"]
 }

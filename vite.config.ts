@@ -23,10 +23,10 @@
  *   the other overrides and patches, and `minimumReleaseAgeExclude` (pnpm installs today's
  *   Vite+ pins here without it).
  * - Tests import `vite-plus/test`, as t3code's do, and lint bans a bare `vitest` import.
- * - `typecheck` stays `tsc` (TypeScript 7). t3code's packages run `effect-tsgo`; adopting it is
- *   a separate change.
+ * - `typecheck` runs `effect-tsgo tsrs --noEmit`, t3code's per-package script, from the root.
+ *   As in t3code's packages, no `typescript` devDependency: effect-tsgo brings its own compiler.
  * - No `resolve.alias`. The `~` alias points into t3code's web app; regent has none.
- * - `test` keeps regent's own settings (`include`, a 30 s `testTimeout` where t3code has 60 s)
+ * - `test` keeps regent's own settings (`include`, which adds the lint plugin's tests, a 30 s `testTimeout` where t3code has 60 s)
  *   and takes only `environment`, `allowOnly`, and `retry` from t3code. Dropped: `hookTimeout`
  *   (60 s; the default suits regent's hooks), `env`, `exclude`, `setupFiles`, `fakeTimers`, and
  *   `projects`. t3code's root test config exists to
@@ -35,11 +35,15 @@
  * - `fmt.ignorePatterns` and `lint.ignorePatterns` list only paths regent has, plus the vendored
  *   skills (`.agents/`, `.claude/`, and for fmt `skills-lock.json`), which upstream tools rewrite.
  * - No `fmt.overrides`: t3code's one override formats a devcontainer file regent does not have.
- * - `lint.plugins` drops `react`, and `lint.jsPlugins` drops `oxlint-plugin-t3code` and
- *   `@shadcn/lint`, with every rule and override that names them. Follow-up: the t3code plugin's
- *   Effect rules (`prefer-effect-fn`, `prefer-catch-tags`, `no-manual-effect-runtime-in-tests`,
- *   `no-real-time-wait-in-tests`, `no-wall-clock-in-tests`, `namespace-node-imports`,
- *   `no-global-process-runtime`, `require-suppression-reason`) are worth porting later.
+ * - `lint.plugins` drops `react`, and `lint.jsPlugins` drops `@shadcn/lint`, with every rule and
+ *   override that names it.
+ * - `lint.jsPlugins` loads `oxlint-plugin-regent` in place of `oxlint-plugin-t3code`. It has
+ *   t3code's Effect and test rules (its `index.ts` lists what it leaves out, and why), with
+ *   t3code's `error` severities. Overrides keep only those rules' entries: `prefer-effect-fn` off
+ *   in test code (minus t3code's `packages/provider-testing`), `no-em-dash-copy` on `src/**`
+ *   (in t3code, every app's and package's `src`), and `no-global-process-runtime` off in
+ *   `src/HostProcess.ts` (t3code's `packages/shared/src/HostProcess.ts`). t3code's other
+ *   entries for these rules (`scripts/npm-launcher/**`) name paths regent does not have.
  * - `eslint/no-restricted-imports` replaces t3code's React, mobile, and UI paths with one
  *   regent path: `vitest`, which is not a direct dependency here (see below).
  */
@@ -57,7 +61,7 @@ const RESTRICTED_IMPORT_PATHS = [
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["test/**/*.test.ts"],
+    include: ["test/**/*.test.ts", "oxlint-plugin-regent/**/*.test.ts"],
     testTimeout: 30_000,
     allowOnly: !process.env.CI,
     // Flaky tests are fixed, not retried.
@@ -85,6 +89,7 @@ export default defineConfig({
   lint: {
     ignorePatterns: [".agents/**", ".claude/**", "node_modules", "pnpm-lock.yaml", "*.tsbuildinfo"],
     plugins: ["eslint", "oxc", "unicorn", "typescript"],
+    jsPlugins: ["./oxlint-plugin-regent/index.ts"],
     categories: {
       correctness: "warn",
       suspicious: "warn",
@@ -136,7 +141,38 @@ export default defineConfig({
       "typescript/restrict-template-expressions": "off",
       "typescript/unbound-method": "off",
       "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }],
+      "regent/no-global-process-runtime": "error",
+      "regent/no-inline-schema-compile": "error",
+      "regent/no-manual-effect-runtime-in-tests": "error",
+      // Test files only (the rule checks the filename).
+      "regent/no-polling-loop-in-tests": "error",
+      "regent/no-real-time-wait-in-tests": "error",
+      "regent/no-test-in-loop": "error",
+      "regent/no-test-timeout-or-unreasoned-skip": "error",
+      "regent/no-wall-clock-in-tests": "error",
+      "regent/namespace-node-imports": "error",
+      "regent/prefer-catch-tags": "error",
+      "regent/prefer-effect-fn": "error",
+      "regent/require-suppression-reason": "error",
     },
+    overrides: [
+      {
+        files: [
+          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "**/{test,tests,testkit,testing,fixtures,integration}/**",
+        ],
+        rules: { "regent/prefer-effect-fn": "off" },
+      },
+      {
+        files: ["src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}", "**/testkit/**"],
+        rules: { "regent/no-em-dash-copy": "error" },
+      },
+      {
+        files: ["src/HostProcess.ts"],
+        rules: { "regent/no-global-process-runtime": "off" },
+      },
+    ],
     options: {
       reportUnusedDisableDirectives: "error",
       typeAware: false,

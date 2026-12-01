@@ -15,10 +15,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { Engine } from "./Engine.ts";
 import type { ClaimedEffect, FollowUp } from "./Module.ts";
 import type { OutboxRow } from "./Outbox.ts";
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const EFFECT_FAILED_COMMAND = "effect.failed";
 /** How many times an effect runs before it is failed for good. */
@@ -76,28 +79,28 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           })
           .pipe(
             // A refusal is the domain's answer, not a failed effect.
-            Effect.catchTag("CommandRejected", (rejection) =>
-              Effect.logInfo("An effect's report was rejected", {
-                effectId: row.effect_id,
-                reason: rejection.reason,
-              }),
-            ),
-            // The report's id derives from this effect's id, so a conflict means an earlier run of
-            // this same effect already reported, and the Daemon died before settling it. The first
-            // outcome stands, so settle this run as succeeded. Logged as a warning, because a
-            // module whose re-runs report differently should know.
-            Effect.catchTag("CommandIdConflict", () =>
-              Effect.logWarning(
-                "A re-run effect's outcome was already reported; keeping the first report",
-                {
+            Effect.catchTags({
+              CommandRejected: (rejection) =>
+                Effect.logInfo("An effect's report was rejected", {
                   effectId: row.effect_id,
-                },
-              ),
-            ),
+                  reason: rejection.reason,
+                }),
+              // The report's id derives from this effect's id, so a conflict means an earlier run of
+              // this same effect already reported, and the Daemon died before settling it. The first
+              // outcome stands, so settle this run as succeeded. Logged as a warning, because a
+              // module whose re-runs report differently should know.
+              CommandIdConflict: () =>
+                Effect.logWarning(
+                  "A re-run effect's outcome was already reported; keeping the first report",
+                  {
+                    effectId: row.effect_id,
+                  },
+                ),
+            }),
             Effect.asVoid,
           );
 
-  const runOnce: Effect.Effect<boolean, unknown> = Effect.gen(function* () {
+  const runOnce = Effect.gen(function* () {
     const row = yield* outbox.claimNext(workerId, yield* Clock.currentTimeMillis);
     if (row === undefined) return false;
 
@@ -119,7 +122,9 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     }
 
     const execution = Effect.gen(function* () {
-      const payload = yield* handler.decodePayload(JSON.parse(row.payload_json));
+      const payload = yield* handler.decodePayload(
+        yield* decodeJson(row.payload_json).pipe(Effect.orDie),
+      );
       const claimed: ClaimedEffect = {
         id: row.effect_id,
         commandId: row.command_id,
@@ -128,10 +133,12 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         payload,
         attempt: row.attempt_count,
       };
+      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A Module's executor may fail with anything; the worker retries or fails the effect on any failure.
       const followUp = yield* handler.execute(claimed);
       yield* reportFollowUp(row, followUp);
       return "executed" as const;
     });
+    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The executor's failure is unknown (see above); only its Cause is used.
     const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
       Effect.ensuring(outbox.clearCancellation(row.effect_id)),
     );
