@@ -10,17 +10,14 @@
  * - Events are normalized to regent's Turn ledger vocabulary, so the Daemon's turn and Inbox
  *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
  *   classification) stay inside the Driver.
- * - `attachCommand` gives the native TUI's command line for Attach (#9, #10). `birthCommand`,
- *   its counterpart for a Claude session's birth in a hidden TUI (#11), says how to run the TUI;
- *   the Supervisor runs it. t3code has no TUI handoff (ADR-0003).
+ * - The Driver only runs a process. What regent knows about the Harness without running it
+ *   (its birth and Attach commands, where its Turn ledger comes from, its transcript readers)
+ *   is on its registry entry (`../harness/HarnessDefinition.ts`), as t3code keeps a driver's
+ *   static metadata beside its `create`.
  * - t3code's `steerTurn` and `interruptTurn` name the turn they act on; regent's act on the
  *   running turn, because one process runs one Thread and the Supervisor checks the turn.
  *   A steer's later fate comes back as events (`steer-read`, `input-dropped`), as t3code's
  *   `steer.updated {pending|completed|cancelled}` does (`O2/Orchestrator.ts:3653-3790`).
- * - A Driver says where its Thread's Turn ledger comes from. pi's comes from the Driver's own
- *   events. Claude's comes from the Adapter plugin's hooks (ADR-0007), so the same ledger serves
- *   Headless and Attached sessions; the Claude Driver's turn events then only keep the process
- *   warm and cross-check the hooks (#1, "Turn ledger").
  */
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -260,108 +257,20 @@ export interface HeadlessProcess {
   readonly pendingWork?: Effect.Effect<boolean>;
   /**
    * Where a TUI joins this process as a second client (Codex's `unix://` app-server socket),
-   * for a Driver whose TUI shares the process (`attachSharesProcess`).
+   * for a Harness whose Attach style is `shared`.
    */
   readonly attachEndpoint?: string;
   /**
-   * A TUI joined the process (`true`) or left it (`false`), for a Driver whose TUI shares the
-   * process. While one is attached, the Driver leaves Approvals and dialogs to Ben in the TUI and
+   * A TUI joined the process (`true`) or left it (`false`), for a Harness whose Attach style is
+   * `shared`. While one is attached, the Driver leaves Approvals and dialogs to Ben in the TUI and
    * reports none; when it leaves, the ones still pending are handled as Headless.
    */
   readonly setTuiAttached?: (attached: boolean) => Effect.Effect<void>;
 }
 
-/** A session's birth in a hidden TUI (#11): what the TUI runs its first turn on. */
-export interface BirthSpec {
-  /** The new session's id. */
-  readonly sessionId: string;
-  readonly cwd: string;
-  readonly model: string;
-  readonly permissionMode: PermissionMode;
-  /** The first turn's prompt. */
-  readonly prompt: string;
-  /** Already scrubbed, with the Role's `[launch] env` and regent's variables set. */
-  readonly env: Readonly<Record<string, string>>;
-  /**
-   * The Role's `[launch] args` (#64), checked against the Harness's `roleLaunch` when the Role
-   * was validated. The Driver maps them onto its launch.
-   */
-  readonly launchArgs: ReadonlyArray<string>;
-}
-
-export interface BirthCommand {
-  /** The TUI's command line, its executable first. */
-  readonly argv: ReadonlyArray<string>;
-  /** Where the TUI writes the session's transcript. */
-  readonly transcriptPath: string;
-}
-
-/** What the native TUI needs to continue a Thread's Harness session (#1, story 45). */
-export interface AttachSpec {
-  readonly cwd: string;
-  readonly model: string;
-  readonly permissionMode: PermissionMode;
-  readonly sessionRef: string;
-  /**
-   * The session does not exist yet: the TUI creates it under `sessionRef` (a Claude Thread
-   * Attached before its first turn, #10).
-   */
-  readonly newSession?: boolean;
-  /** The Role's `[launch] args` (#64). The wrapper sets its `[launch] env`. */
-  readonly launchArgs: ReadonlyArray<string>;
-  /**
-   * The running Headless process's `attachEndpoint`, which the TUI joins, for a Driver whose
-   * TUI shares the process (`attachSharesProcess`).
-   */
-  readonly endpoint?: string;
-}
-
-/** A command line, run as is: no shell. */
-export interface CommandLine {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-}
-
 export interface HeadlessDriver {
-  /** Where the Turn ledger comes from. Defaults to `driver`. */
-  readonly turnLedger?: "driver" | "hooks";
-  /** How to run a birth in a hidden TUI, for a Harness whose Threads can be born `tui`. */
-  readonly birthCommand?: (spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>;
-  /** The TUI command line for Attach, with regent's Adapter loaded. Absent: no Attach yet. */
-  readonly attachCommand?: (spec: AttachSpec) => CommandLine;
-  /**
-   * The TUI can create a session under an id regent picks (Claude `--session-id`), so a Thread
-   * with no session yet can be Attached, and is born in the TUI (#10, `regent new --attach`).
-   */
-  readonly attachCreatesSession?: boolean;
-  /**
-   * The TUI joins the running Headless process as a second client, instead of taking its
-   * session over (Codex, ADR-0012). Attach then starts the process if none runs, hands the TUI
-   * its `attachEndpoint`, and never stops it: no Lease handoff, and Detach is the TUI exiting.
-   */
-  readonly attachSharesProcess?: boolean;
   /** The process lives until `stop`, its own exit, or the scope closing. */
   readonly start: (
     spec: StartSpec,
   ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
-  /**
-   * When the session's transcript last had a conversation entry, in epoch milliseconds, or
-   * undefined when it cannot tell. Read before a resume, for the divergence check (amendment 5
-   * of #1). Never fails: a check that cannot read the file proves nothing.
-   */
-  readonly transcriptTip?: (spec: TranscriptSpec) => Effect.Effect<number | undefined>;
-  /**
-   * Whether the session's transcript ends in Ben's stop (Esc in the TUI), for a TUI that closed
-   * while the Daemon was down, whose own report was lost (#13). Never fails: false when it
-   * cannot tell.
-   */
-  readonly endedByBen?: (spec: TranscriptSpec) => Effect.Effect<boolean>;
-}
-
-/** Where a session's transcript is. */
-export interface TranscriptSpec {
-  readonly cwd: string;
-  readonly sessionRef: string;
-  /** The launch env, for where the Harness keeps its files (`CLAUDE_CONFIG_DIR`). */
-  readonly env: Readonly<Record<string, string>>;
 }

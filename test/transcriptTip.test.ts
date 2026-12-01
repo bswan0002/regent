@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import { isClaudePrompt } from "../src/claude/ClaudeDriver.ts";
+import { isClaudePrompt } from "../src/claude/transcript.ts";
 import { transcriptTip } from "../src/headless/transcriptTip.ts";
 import { tempStateDir } from "./harness.ts";
 

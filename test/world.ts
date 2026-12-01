@@ -17,8 +17,11 @@ import {
   moduleList,
 } from "../src/daemon/composition.ts";
 import type { ModuleFactory } from "../src/engine/Module.ts";
+import { makeClaudeHarness } from "../src/claude/harness.ts";
+import { CODEX_HARNESS } from "../src/codex/harness.ts";
 import type { HarnessDefinition, HarnessName } from "../src/harness/HarnessDefinition.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
+import { makePiHarness } from "../src/pi/harness.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { type DeliveryMode, messagePayload } from "../src/headless/operations.ts";
 import type {
@@ -55,14 +58,26 @@ export interface WorldOptions {
   readonly config?: string;
   /** Role files, by name. */
   readonly roles?: Readonly<Record<string, string>>;
-  /** Options for each fake Driver. Claude's Turn ledger comes from hooks unless these say not. */
+  /** Options for each fake Driver. Claude's process starts a turn on a prompt unless these say not. */
   readonly pi?: FakeDriverOptions;
   readonly claude?: FakeDriverOptions;
   readonly codex?: FakeDriverOptions;
   /** The Drivers the registry runs, picked from the fakes. Defaults to each Harness's own fake. */
   readonly drivers?: (fakes: WorldFakes) => Readonly<Record<HarnessName, HeadlessDriver>>;
-  /** Harness definitions for the registry. Defaults to the built-in ones. */
-  readonly definitions?: ReadonlyArray<HarnessDefinition>;
+  /**
+   * Harness definitions for the registry, from the test machine's built-in ones. Defaults to
+   * those.
+   */
+  readonly definitions?: (
+    builtIn: ReadonlyArray<HarnessDefinition>,
+  ) => ReadonlyArray<HarnessDefinition>;
+  /**
+   * Where each Claude session's transcript is, for a test that writes it as Claude Code does.
+   * Defaults to a path under `/fake/transcripts`, which holds nothing.
+   */
+  readonly transcriptOf?: (sessionRef: string) => string;
+  /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
+  readonly transcriptTips?: Readonly<Record<string, number>>;
   readonly hiddenTui?: FakeHiddenTuiOptions;
   readonly workspaces?: DaemonPorts["workspaces"];
   /** Reuse a root (config and Projects) and state directory, to boot a second Daemon on them. */
@@ -75,6 +90,26 @@ export interface WorldOptions {
   /** Plays an older or newer Daemon, and connects as a client of the same versions. */
   readonly versions?: Versions;
 }
+
+/** The `claude` on a test machine's PATH: a hidden TUI's command line names it; nothing runs it. */
+export const FAKE_CLAUDE = "/fake/bin/claude";
+
+/**
+ * The built-in registry entries on the test machine: the real facts, with Claude at a fake path
+ * and its transcripts where the test puts them, and a `pi` that loads no Adapter, since its TUI
+ * never runs (tests load regent's extension into a fake pi instead).
+ */
+const testMachineHarnesses = (
+  transcriptOf: ((sessionRef: string) => string) | undefined,
+): ReadonlyArray<HarnessDefinition> => [
+  makeClaudeHarness({
+    findClaude: () => FAKE_CLAUDE,
+    transcriptPath: (_env, _cwd, sessionRef) =>
+      transcriptOf?.(sessionRef) ?? `/fake/transcripts/${sessionRef}.jsonl`,
+  }),
+  makePiHarness({ extensionPath: null }),
+  CODEX_HARNESS,
+];
 
 let counter = 0;
 /** A command id no other command in the test run has. */
@@ -130,7 +165,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
 
     const fakes: WorldFakes = {
       pi: makeFakeDriver(options.pi),
-      claude: makeFakeDriver({ turnLedger: "hooks", ...options.claude }),
+      claude: makeFakeDriver({ startsTurnOnPrompt: true, ...options.claude }),
       codex: makeFakeDriver(options.codex),
     };
     const drivers = options.drivers?.(fakes) ?? {
@@ -138,15 +173,30 @@ export const makeWorld = (options: WorldOptions = {}) =>
       claude: fakes.claude.driver,
       codex: fakes.codex.driver,
     };
+    /**
+     * When each session's transcript last had an entry, as the test sets it: the fake processes
+     * write no transcripts, so every Harness that reads its tip reads it here.
+     */
+    const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
+    const builtIn = testMachineHarnesses(options.transcriptOf);
+    const definitions = (options.definitions?.(builtIn) ?? builtIn).map(
+      (definition): HarnessDefinition =>
+        definition.transcript === undefined
+          ? definition
+          : {
+              ...definition,
+              transcript: {
+                ...definition.transcript,
+                tip: (spec) => Effect.sync(() => tips.get(spec.sessionRef)),
+              },
+            },
+    );
     const layout = makeFakeLayout();
     const tui = makeFakeHiddenTui(options.hiddenTui);
     const notifier = makeFakeNotifier();
     const composed = composeDaemon({
       configDir,
-      harnesses: makeHarnessRegistry({
-        ...(options.definitions === undefined ? {} : { definitions: options.definitions }),
-        drivers,
-      }),
+      harnesses: makeHarnessRegistry({ definitions, drivers }),
       layout: layout.layout,
       hiddenTui: tui.hiddenTui,
       notify: notifier.notify,
@@ -294,5 +344,9 @@ export const makeWorld = (options: WorldOptions = {}) =>
       processOf,
       wake,
       linkOf,
+      /** Something wrote to the session's transcript at `at`. */
+      setTranscriptTip: (sessionRef: string, at: number) => {
+        tips.set(sessionRef, at);
+      },
     };
   });

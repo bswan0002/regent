@@ -78,7 +78,7 @@ _Avoid_: Retry limit
 When a **Harness session**'s transcript last had a prompt. Before every resume, regent compares it with when it last knew the session; a newer tip means something regent did not run wrote to the session, and raises an **Attention item**.
 
 **Turn ledger**:
-The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted.
+The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted. A source of turns, such as a **Driver**'s events or an **Adapter**'s reports, translates what its **Harness** reports into the ledger's small vocabulary, and the ledger decides what follows. What one Harness does differently enters as a named fact about its source.
 
 **Turn origin**:
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
@@ -99,7 +99,7 @@ The regent component loaded inside an **Attached** harness that delivers message
 _Avoid_: Plugin, bridge, relay
 
 **Driver**:
-The per-**Harness** part of regent that runs that harness **Headless** and launches it **Attached**.
+The per-**Harness** part of regent that starts a **Headless** process of that harness and talks to it. What regent knows about a harness without running it, such as how it is launched **Attached** or born in a hidden TUI, is on its registry entry, not its Driver.
 _Avoid_: Adapter (the Adapter lives inside the harness; the Driver lives in the Daemon), provider
 
 ## Orchestration

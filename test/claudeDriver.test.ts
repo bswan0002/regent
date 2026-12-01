@@ -19,15 +19,15 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import {
-  ADAPTER_PLUGIN_DIR,
-  birthArgv,
   ASK_DENIED,
-  claudeTranscriptPath,
   makeClaudeDriver,
   PLAN_DENIED,
   permissionResult,
   readResult,
 } from "../src/claude/ClaudeDriver.ts";
+import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
+import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/launch.ts";
+import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import {
   CONTINUATION_TEXT,
   claudeTurnOrigin,
@@ -251,8 +251,7 @@ describe("the Claude Driver", () => {
   );
 
   it("adds a Role's [launch] args to the Attach and birth command lines", () => {
-    const driver = makeClaudeDriver({ claudePath: "claude" });
-    const attach = driver.attachCommand!({
+    const attach = CLAUDE_HARNESS.attach!.command({
       cwd: "/w",
       model: "opus",
       permissionMode: "auto",

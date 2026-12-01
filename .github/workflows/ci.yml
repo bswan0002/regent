@@ -1,0 +1,65 @@
+# Based on t3code's .github/workflows/ci.yml and .github/actions/setup-ci-deps
+# (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
+# Deviations from t3code, each with its reason:
+# - One job. regent is one package, so there is nothing for t3code's change
+#   detection, sharding, or per-platform jobs to split. The job is named `Check`,
+#   like t3code's required aggregate job, so branch protection can require `Check`.
+# - Setup is setup-vp with its own dependency cache, in place of setup-ci-deps.
+#   setup-ci-deps caches ~/.vite-plus to survive npm outages and keys pnpm stores
+#   per filtered install; regent has no filtered installs, and a rerun covers an
+#   npm outage.
+# - Steps run in sequence, not side by side: one package has little to overlap.
+# - GitHub's `ubuntu-24.04` runner in place of t3code's Blacksmith runners.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # Vite+ from the pnpm-workspace.yaml catalog, Node.js from package.json
+      # `engines`, and pnpm from `packageManager`. VP_DOWNLOAD_TIMEOUT: vp gives
+      # each Node.js download 10 minutes by default; it retries and resumes,
+      # so a stalled stream should cost a retry, not the job.
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+
+      # Format and lint. `vp check` skips the typecheck here
+      # (`lint.options.typeCheck` is false), so it has its own step.
+      - name: Format and lint
+        run: vp check
+
+      - name: Typecheck
+        run: vp run typecheck
+
+      # Whole-repo, like the typecheck: two PRs can each pass and together leave
+      # an export unused.
+      - name: Check unused code
+        run: vp run knip:check
+
+      # Live tests (`.live.test`) skip unless REGENT_LIVE=1.
+      - name: Test
+        run: vp run test

@@ -35,8 +35,6 @@
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous check that a session file is there to resume.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the Adapter extension's path once, at module load.
-import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -52,9 +50,8 @@ import {
   type ProcessExit,
   SessionLost,
 } from "../headless/Driver.ts";
-import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import { buildPiAttachLaunch, buildPiRpcLaunch } from "./launch.ts";
+import { buildPiRpcLaunch, PI_ADAPTER_EXTENSION } from "./launch.ts";
 import {
   makePiRpcConnection,
   piRecordField,
@@ -126,41 +123,7 @@ export interface PiDriverOptions {
   readonly extensionPath?: string;
 }
 
-/** regent's pi Adapter, loaded into every session the Driver starts. */
-export const PI_ADAPTER_EXTENSION = NodePath.resolve(
-  import.meta.dirname,
-  "../adapters/pi/extension.ts",
-);
-
 export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => ({
-  attachCommand: (spec) => ({
-    command: options.command ?? "pi",
-    args: buildPiAttachLaunch({
-      sessionPath: spec.sessionRef,
-      model: spec.model,
-      launchArgs: spec.launchArgs,
-      extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
-    }),
-  }),
-  // pi's session file is its transcript; a prompt is a `message` entry from the user.
-  transcriptTip: (spec) =>
-    Effect.sync(() =>
-      transcriptTip(
-        spec.sessionRef,
-        (entry) =>
-          entry["type"] === "message" &&
-          (entry["message"] as { readonly role?: unknown } | undefined)?.role === "user",
-      ),
-    ),
-  // Esc ends the turn with an assistant message pi records as `aborted`.
-  endedByBen: (spec) =>
-    Effect.sync(() => {
-      const last = lastEntry(spec.sessionRef, (entry) => entry["type"] === "message");
-      const message = last?.["message"] as
-        | { readonly role?: unknown; readonly stopReason?: unknown }
-        | undefined;
-      return message?.role === "assistant" && message.stopReason === "aborted";
-    }),
   start: Effect.fn("PiDriver.start")(function* (spec) {
     if (spec.sessionRef !== undefined && spec.mustResume) {
       const file = spec.sessionRef;

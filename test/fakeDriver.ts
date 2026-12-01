@@ -1,6 +1,8 @@
 /**
  * A fake Headless Driver for socket-seam tests. It records every start, prompt, and stop, and
- * the test plays the Harness: it starts and ends turns, reports activity, and exits.
+ * the test plays the Harness: it starts and ends turns, reports activity, and exits. It replaces
+ * only the process: what regent knows about a Harness without running it is on the registry
+ * entry (`test/world.ts` builds the test machine's).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- `realProcesses` spawns a real child per start.
 import * as NodeChildProcess from "node:child_process";
@@ -9,13 +11,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/ClaudeDriver.ts";
-import { transcriptFacts } from "../src/claude/transcript.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
-  type BirthSpec,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -99,8 +98,11 @@ export interface FakeProcess {
 }
 
 export interface FakeDriverOptions {
-  /** As Claude's Driver: the Turn ledger comes from hooks. */
-  readonly turnLedger?: "driver" | "hooks";
+  /**
+   * As Claude's process: a prompt starts the Harness working (`turn-started`) by itself. Claude's
+   * Turn ledger comes from its hooks, so the test plays those.
+   */
+  readonly startsTurnOnPrompt?: boolean;
   /** When set, `stop` waits for the test to call `exit`, so it can watch the gap. */
   readonly holdStops?: boolean;
   /** When set, `interrupt` waits for `ackInterrupt`, as a Harness that is slow to answer. */
@@ -111,7 +113,7 @@ export interface FakeDriverOptions {
    */
   readonly echoSteersEarly?: boolean;
   /**
-   * With `turnLedger: "hooks"`: a prompt does not emit `turn-started`, so the test emits it with
+   * With `startsTurnOnPrompt`: a prompt does not emit `turn-started`, so the test emits it with
    * `startTurn` later, as a Driver event the Supervisor has not handled yet when the hook arrives.
    */
   readonly lateTurnStarts?: boolean;
@@ -125,14 +127,7 @@ export interface FakeDriverOptions {
    * `killSurvivors` ends the ones still running.
    */
   readonly realProcesses?: boolean;
-  /**
-   * Where each session's Claude transcript is, for `endedByBen`, which then reads it as the
-   * Claude Driver does. Absent, the Driver has no `endedByBen`.
-   */
-  readonly transcriptOf?: (sessionRef: string) => string;
-  /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
-  readonly transcriptTips?: Readonly<Record<string, number>>;
-  /** As Codex's Driver: a TUI joins the running process at its `attachEndpoint` (#60). */
+  /** As Codex's process: a TUI joins it at its `attachEndpoint` (#60). */
   readonly sharesProcess?: boolean;
 }
 
@@ -142,12 +137,8 @@ interface Emitted {
   readonly handled: Deferred.Deferred<void>;
 }
 
-export const FAKE_CLAUDE = "/fake/bin/claude";
-
 export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   const processes: Array<FakeProcess> = [];
-  /** Every birth command asked for, in order. */
-  const births: Array<BirthSpec> = [];
   let nextPid = 900_001;
   let sessions = 0;
   /** Fails this many starts before succeeding. */
@@ -156,8 +147,6 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let startsWaiting = 0;
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
-  /** When each session's transcript last had an entry, as `transcriptTip` reports it. */
-  const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
   const startGate = Deferred.makeUnsafe<void>();
   const survivors: Array<number> = [];
   const realPid = () => {
@@ -168,26 +157,6 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   };
 
   const driver: HeadlessDriver = {
-    ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
-    ...(options.sharesProcess === true ? { attachSharesProcess: true } : {}),
-    // As the Claude Driver's, with a fake executable.
-    birthCommand: (spec) =>
-      Effect.sync(() => {
-        births.push(spec);
-        return {
-          argv: birthArgv({ claude: FAKE_CLAUDE, pluginDir: ADAPTER_PLUGIN_DIR, spec }),
-          transcriptPath: `/fake/transcripts/${spec.sessionId}.jsonl`,
-        };
-      }),
-    transcriptTip: (spec) => Effect.sync(() => tips.get(spec.sessionRef)),
-    ...(options.transcriptOf === undefined
-      ? {}
-      : {
-          endedByBen: (spec: { readonly sessionRef: string }) =>
-            Effect.sync(
-              () => transcriptFacts(options.transcriptOf!(spec.sessionRef)).userInterrupted,
-            ),
-        }),
     start: (spec) =>
       Effect.gen(function* () {
         if (options.holdStarts === true) {
@@ -315,7 +284,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   const ref = `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
                   // As the Claude Driver does: a prompt starts the Harness working.
-                  if (options.turnLedger === "hooks" && options.lateTurnStarts !== true) {
+                  if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
                     yield* fake.startTurn;
                   }
                   return { disposition: "started" as const, ref };
@@ -387,7 +356,6 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   return {
     driver,
     processes,
-    births,
     /** The newest process. */
     get latest(): FakeProcess {
       const last = processes.at(-1);
@@ -418,10 +386,6 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     },
     /** Lets every start waiting under `holdStarts` go on. */
     releaseStarts: Deferred.succeed(startGate, undefined).pipe(Effect.asVoid),
-    /** Something wrote to the session's transcript at `at`. */
-    setTranscriptTip: (sessionRef: string, at: number) => {
-      tips.set(sessionRef, at);
-    },
     /** The session's transcript is gone; `modifiedAt` says its file is still there. */
     loseSession: (sessionRef: string, modifiedAt?: number) => {
       lostSessions.set(sessionRef, modifiedAt);

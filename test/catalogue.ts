@@ -3,6 +3,7 @@
  * operation up by name here and check it against what the Daemon registers. Commands only the
  * Daemon's own effects and hooks send are declared beside their handlers and are not listed.
  */
+import * as AdapterEvents from "../src/adapters/adapterEvent.ts";
 import * as Approvals from "../src/approvals/operations.ts";
 import * as Attach from "../src/attach/operations.ts";
 import * as Attention from "../src/attention/operations.ts";
@@ -26,7 +27,7 @@ const operations = [
   Attention.BenInbox,
   Headless.MessageSend,
   Headless.WakeBudgetReset,
-  Headless.AdapterEventReport,
+  AdapterEvents.AdapterEventReport,
   Headless.ThreadPeek,
   Requests.ThreadStop,
   Requests.RequestCancel,

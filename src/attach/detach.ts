@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Decision, NewEvent } from "../engine/Module.ts";
 import * as Decisions from "../headless/decisions.ts";
+import { cutOpenTurn } from "../headless/TurnLedger.ts";
 
 // Attach's events that more than the Attach module emits. Their projectors are the Attach
 // module's.
@@ -89,7 +90,7 @@ export const detach = Effect.fn("detach")(function* (
     return {
       events: [
         ...events,
-        ...(yield* decisions.cutOpenTurn(threadId, "Ben stopped it")),
+        ...(yield* cutOpenTurn(readModel, threadId, "Ben stopped it")),
         ...(held ? [] : [{ type: Decisions.INBOX_HELD, payload: {} }]),
       ],
       result: { outcome: "held" satisfies DetachOutcome },
@@ -113,7 +114,7 @@ export const detach = Effect.fn("detach")(function* (
               : "regent stopped your turn to open this session in Ben's TUI, but the TUI never started, so regent resumed you Headless.",
           )
         : undefined;
-  events.push(...(yield* decisions.cutOpenTurn(threadId, detail)));
+  events.push(...(yield* cutOpenTurn(readModel, threadId, detail)));
   if (continued !== undefined) {
     return {
       events: [...events, ...continued.events],

@@ -1,4 +1,12 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the Adapter extension's path once, at module load.
+import * as NodePath from "node:path";
 import { makeRoleLaunch } from "../harness/roleLaunch.ts";
+
+/** regent's pi Adapter, loaded into every session regent starts or Attaches. */
+export const PI_ADAPTER_EXTENSION = NodePath.resolve(
+  import.meta.dirname,
+  "../adapters/pi/extension.ts",
+);
 
 /**
  * The `pi --mode rpc` command line.
@@ -40,15 +48,15 @@ export const buildPiAttachLaunch = (input: {
   readonly model: string;
   /** The Role's `[launch] args`. */
   readonly launchArgs: ReadonlyArray<string>;
-  readonly extensionPath: string;
+  /** regent's Adapter. Absent: none. */
+  readonly extensionPath?: string;
 }): ReadonlyArray<string> => [
   "--session",
   input.sessionPath,
   "--model",
   input.model,
   ...input.launchArgs,
-  "-e",
-  input.extensionPath,
+  ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];
 
 /**

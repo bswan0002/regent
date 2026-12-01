@@ -32,9 +32,8 @@ import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
 import type { Dropped } from "../engine/boundedFeed.ts";
+import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
 import {
-  type AdapterEvent,
-  AdapterEventReport,
   DeliveryMode,
   MessageSend,
   messagePayload,
