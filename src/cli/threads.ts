@@ -105,7 +105,7 @@ const newCommand = Command.make("new", {
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
-    Flag.withDescription("Permission mode. Defaults to the Project's, else manual."),
+    Flag.withDescription("Permission mode. Defaults to the Project's, else auto."),
     Flag.optional,
   ),
   json: jsonFlag,

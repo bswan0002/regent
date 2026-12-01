@@ -105,7 +105,7 @@ describe("regent new", () => {
         name: "claude-1",
         harness: "claude",
         model: "opus",
-        permissionMode: "manual",
+        permissionMode: "auto",
         cwd: NodeFS.realpathSync(fixture.alpha),
         mode: "headless",
         turnState: "idle",

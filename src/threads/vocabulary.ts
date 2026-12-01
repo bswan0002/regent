@@ -29,7 +29,11 @@ export const PermissionMode = Schema.Literals([
 ]);
 export type PermissionMode = typeof PermissionMode.Type;
 
-export const DEFAULT_PERMISSION_MODE: PermissionMode = "manual";
+/**
+ * `auto`, so Headless Threads can work while Ben is away. A Project or Thread can choose a
+ * stricter mode. Ben chose this default (review log #20).
+ */
+export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 
 /** Thread and Project names. No "/", which separates them in `project/name`. */
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
