@@ -854,9 +854,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             yield* report(ADAPTER_LIVE);
             return frames;
           }),
-        // The hub's queue waits for the reader instead of dropping: a delivery dropped here
-        // would stay `sent` with nothing to finish it (#107). It holds at most the Thread's
-        // unfinished deliveries, which the database holds anyway, and interrupts.
+        // The hub's unbounded queue waits for the reader instead of dropping: a delivery dropped
+        // here would stay `sent` with nothing to finish it (#107). It grows only by the frames
+        // pushed while the reader stalls, as t3code's live buffers do (`ws.ts:3812`, 73c1866).
         { boundsItself: true },
       ),
     },

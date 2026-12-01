@@ -14,6 +14,7 @@ import { setupAttach } from "./attachFixture.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { rejected } from "./harness.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
+import { ADAPTER_DELIVERIES } from "../src/attach/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, makeLineSplitter, PROTOCOL_VERSION } from "../src/protocol.ts";
 
@@ -259,7 +260,6 @@ describe("Messages to an Attached pi Thread", () => {
       for (let i = 1; i <= count; i++) {
         yield* regent.send(thread.id, `Steer ${i}. ${padding}`, "steer");
       }
-      // Every steer is pushed before the Adapter reads again.
       // Every steer is pushed before the Adapter reads again.
       yield* waitFor(() => deliveries(dirs.stateDir, thread.id).scheduled === 0);
       const pushed = deliveries(dirs.stateDir, thread.id).sent;
@@ -537,7 +537,7 @@ const rawAdapter = (
     });
     send({
       id: "deliveries",
-      call: { type: "subscribe", name: "adapter.deliveries", input: { from } },
+      call: { type: "subscribe", name: ADAPTER_DELIVERIES, input: { from } },
     });
     return { socket, events };
   });
