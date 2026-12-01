@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as KeyedLock from "./KeyedLock.ts";
 import {
   type Command,
@@ -271,7 +272,8 @@ export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): 
           if (handler === undefined) return Effect.fail(new UnknownQuery({ name }));
           return handler.decodeInput(input).pipe(
             Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
-            Effect.flatMap(handler.run),
+            // Queries only read, so they run on the reader worker.
+            Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
           );
         }),
       effectHandler: (effectType) => effects.get(effectType),

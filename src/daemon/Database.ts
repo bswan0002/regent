@@ -7,15 +7,15 @@
  */
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
-import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
-import * as SqliteMigrator from "@effect/sql-sqlite-node/SqliteMigrator";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import { migrations } from "./migrations.ts";
 
 const MIGRATIONS_TABLE = "regent_migrations";
@@ -59,14 +59,24 @@ const recordedHead = (databasePath: string): number => {
   }
 };
 
+const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+
+const runMigrations = Migrator.make({});
+
+// The pragma block from t3code `Sqlite.ts` `makeLayerSetup`.
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 5000;`;
   yield* sql`PRAGMA foreign_keys = ON;`;
+  const tables = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+  if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
   yield* sql`PRAGMA synchronous = NORMAL;`;
+  // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
+  yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
   yield* sql`PRAGMA temp_store = MEMORY;`;
-  yield* SqliteMigrator.run({ loader: SqliteMigrator.fromRecord(migrations), table: MIGRATIONS_TABLE });
+  yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+  yield* runMigrations({ loader: Migrator.fromRecord(migrations), table: MIGRATIONS_TABLE });
 });
 
 /**
@@ -84,7 +94,10 @@ export const open = (
     if (databaseHead > BUILD_MIGRATION_HEAD) {
       return yield* new DatabaseTooNew({ databasePath, databaseHead, buildHead: BUILD_MIGRATION_HEAD });
     }
-    const context = yield* Layer.build(SqliteClient.layer({ filename: databasePath })).pipe(
+    // Reads and writes run on worker threads, so a slow disk delays them instead of freezing the socket.
+    const context = yield* Layer.build(
+      NodeSqliteClient.layer({ filename: databasePath, readerWorker: true, writerWorker: true }),
+    ).pipe(
       Effect.mapError((cause: SqlError) => new DatabaseOpenError({ databasePath, cause })),
     );
     const sql = Context.get(context, SqlClient.SqlClient);

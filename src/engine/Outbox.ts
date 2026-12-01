@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import type { NewEffect } from "./Module.ts";
 
 export type EffectStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -188,7 +189,7 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
         SELECT MIN(candidate.available_at) AS available_at
         FROM effect_outbox AS candidate
         WHERE ${claimable(undefined)}
-      `.pipe(Effect.map((rows) => rows[0]?.available_at ?? undefined)),
+      `.pipe(NodeSqliteClient.readOnly, Effect.map((rows) => rows[0]?.available_at ?? undefined)),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) => Effect.sync(() => cancellationSignals.delete(effectId)),
       status: (effectId) =>

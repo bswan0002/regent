@@ -19,6 +19,7 @@ import * as Worker from "../engine/Worker.ts";
 import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION, type StatusResult } from "../protocol.ts";
 import * as Database from "./Database.ts";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
 import * as RuntimeRecord from "./RuntimeRecord.ts";
 import * as SocketServer from "./SocketServer.ts";
@@ -76,6 +77,7 @@ export const start = (
     const status: Effect.Effect<StatusResult, never> = sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM threads WHERE archived_at IS NULL
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.orDie,
       Effect.map((rows) => ({
         type: "status" as const,
