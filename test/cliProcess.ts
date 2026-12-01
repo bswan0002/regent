@@ -6,7 +6,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
-const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
+/** This checkout's `regent` CLI. */
+export const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
 
 export interface CliRun {
   readonly code: number | null;
