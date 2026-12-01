@@ -1,0 +1,153 @@
+/**
+ * What a domain module plugs into the engine: command deciders, event projectors,
+ * effect executors, and read-only queries.
+ *
+ * The engine owns ordering, idempotency, transactions, and retries. A module owns
+ * meaning. Each later ticket (Threads, Messages, Lease, ...) adds a module; tests add
+ * probe modules. Modules are built with the Daemon's `SqlClient`, so their handlers
+ * close over it and over any ports they need.
+ */
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+
+export interface Command<P = unknown> {
+  readonly commandId: string;
+  readonly type: string;
+  readonly threadId: string | undefined;
+  readonly payload: P;
+}
+
+export interface NewEvent {
+  readonly type: string;
+  readonly payload: unknown;
+}
+
+export interface StoredEvent extends NewEvent {
+  readonly sequence: number;
+  readonly commandId: string;
+  readonly threadId: string | undefined;
+  readonly occurredAt: number;
+}
+
+export interface NewEffect {
+  /** Deterministic from the command, so a replayed command never enqueues twice. */
+  readonly id: string;
+  readonly type: string;
+  readonly payload: unknown;
+  readonly delayMs?: number;
+}
+
+export interface Decision {
+  readonly events?: ReadonlyArray<NewEvent>;
+  readonly effects?: ReadonlyArray<NewEffect>;
+  /**
+   * Cancels the target Thread's pending and running effects in the same transaction
+   * (t3code `cancelUnsettledEffects`). Omit `effectTypes` to cancel every type.
+   */
+  readonly cancelUnsettledEffects?: {
+    readonly effectTypes?: ReadonlyArray<string>;
+    readonly reason: string;
+  };
+  /** What the client gets back. Stored with the receipt so a replay returns the same value. */
+  readonly result?: unknown;
+}
+
+export interface DecideContext {
+  /** Epoch milliseconds from the Daemon clock. */
+  readonly now: number;
+}
+
+/** A command the decider refused. Recorded, so a replay is refused the same way. */
+export class CommandRejected extends Schema.TaggedError<CommandRejected>()("CommandRejected", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export interface CommandHandler {
+  readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+  /** Reads read models and the clock only. No side effects: those go in `effects`. */
+  readonly decide: (command: Command, context: DecideContext) => Effect.Effect<Decision, CommandRejected | SqlError>;
+}
+
+/** A command an effect reports back with. Its id is derived from the effect id by the worker. */
+export interface FollowUp {
+  readonly type: string;
+  readonly threadId?: string;
+  readonly payload: unknown;
+}
+
+export interface ClaimedEffect<P = unknown> {
+  readonly id: string;
+  readonly commandId: string;
+  readonly threadId: string | undefined;
+  readonly type: string;
+  readonly payload: P;
+  readonly attempt: number;
+}
+
+export interface EffectHandler {
+  readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+  /**
+   * Process-bound effects act on a live Harness process (deliver, steer, interrupt, answer an
+   * Approval). After a Daemon crash they are cancelled, not re-run. Others are replay-safe and
+   * are requeued (t3code `EffectOutbox.ts:150-172`).
+   */
+  readonly processBound: boolean;
+  /** Runs after commit. Must be idempotent or check state first. Its result is dispatched as a command. */
+  readonly execute: (effect: ClaimedEffect) => Effect.Effect<FollowUp | void, unknown>;
+}
+
+export interface QueryHandler {
+  readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+  readonly run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>;
+}
+
+export interface Module {
+  readonly name: string;
+  readonly commands?: Readonly<Record<string, CommandHandler>>;
+  /** Applied in the command's transaction, in event order, keyed by event type. */
+  readonly projectors?: Readonly<Record<string, (event: StoredEvent) => Effect.Effect<void, SqlError>>>;
+  readonly effects?: Readonly<Record<string, EffectHandler>>;
+  readonly queries?: Readonly<Record<string, QueryHandler>>;
+}
+
+export const command = <A>(
+  payload: Schema.Codec<A, any, never, never>,
+  decide: (command: Command<A>, context: DecideContext) => Effect.Effect<Decision, CommandRejected | SqlError>,
+): CommandHandler => ({
+  decodePayload: Schema.decodeUnknownEffect(payload),
+  decide: decide as CommandHandler["decide"],
+});
+
+export const effect = <A>(
+  payload: Schema.Codec<A, any, never, never>,
+  options: {
+    readonly processBound: boolean;
+    readonly execute: (effect: ClaimedEffect<A>) => Effect.Effect<FollowUp | void, unknown>;
+  },
+): EffectHandler => ({
+  decodePayload: Schema.decodeUnknownEffect(payload),
+  processBound: options.processBound,
+  execute: options.execute as EffectHandler["execute"],
+});
+
+export const query = <A>(
+  input: Schema.Codec<A, any, never, never>,
+  run: (input: A) => Effect.Effect<unknown, CommandRejected | SqlError>,
+): QueryHandler => ({
+  decodeInput: Schema.decodeUnknownEffect(input),
+  run: run as QueryHandler["run"],
+});
+
+export type ModuleFactory = Effect.Effect<Module, never, SqlClient.SqlClient>;
+
+/** The modules a Daemon runs. Production and tests provide different lists. */
+export class DaemonModules extends Context.Service<DaemonModules, ReadonlyArray<ModuleFactory>>()(
+  "regent/engine/DaemonModules",
+) {}

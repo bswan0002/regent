@@ -1,0 +1,239 @@
+/**
+ * The effect outbox: effects a committed command asked for, run by the worker after commit.
+ *
+ * Ported from t3code `apps/server/src/orchestration-v2/EffectOutbox.ts` (commit 73c1866),
+ * MIT, see THIRD_PARTY_NOTICES.md. Kept: in-order claims per Thread, settlement guarded by
+ * `claim_owner`, cancellation signals armed at claim, and the process-loss reconcile.
+ * Dropped: title-generation slots and restart-continuation exclusions, which regent lacks.
+ */
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
+import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
+import type { NewEffect } from "./Module.ts";
+
+export type EffectStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface OutboxRow {
+  readonly effect_id: string;
+  readonly command_id: string;
+  readonly thread_id: string | null;
+  readonly effect_type: string;
+  readonly payload_json: string;
+  readonly status: EffectStatus;
+  readonly attempt_count: number;
+  readonly available_at: number;
+  readonly claim_owner: string | null;
+  readonly last_error: string | null;
+}
+
+export interface Outbox {
+  /** Inside the command's transaction. */
+  readonly enqueue: (input: {
+    readonly commandId: string;
+    readonly threadId: string | undefined;
+    readonly effects: ReadonlyArray<NewEffect>;
+    readonly now: number;
+  }) => Effect.Effect<void, SqlError>;
+  /**
+   * Inside the command's transaction. Spares the effects `commandId` itself enqueued.
+   * Returns the ids it cancelled.
+   */
+  readonly cancelUnsettled: (input: {
+    readonly commandId: string;
+    readonly threadId: string | undefined;
+    readonly effectTypes: ReadonlyArray<string> | undefined;
+    readonly reason: string;
+    readonly now: number;
+  }) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+  /** After commit. */
+  readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly notifyAvailable: Effect.Effect<void>;
+  readonly awaitAvailable: Effect.Effect<void>;
+  readonly claimNext: (workerId: string, now: number) => Effect.Effect<OutboxRow | undefined, SqlError>;
+  readonly nextClaimableAt: Effect.Effect<number | undefined, SqlError>;
+  readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
+  readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
+  readonly status: (effectId: string) => Effect.Effect<EffectStatus | undefined, SqlError>;
+  readonly succeed: (effectId: string, workerId: string, now: number) => Effect.Effect<boolean, SqlError>;
+  readonly retry: (
+    effectId: string,
+    workerId: string,
+    input: { readonly error: string; readonly availableAt: number; readonly now: number },
+  ) => Effect.Effect<boolean, SqlError>;
+  readonly fail: (
+    effectId: string,
+    workerId: string,
+    input: { readonly error: string; readonly now: number },
+  ) => Effect.Effect<boolean, SqlError>;
+  /**
+   * After a Daemon crash, before the worker starts: cancel every unsettled process-bound
+   * effect (its process is gone) and requeue replay-safe effects that were running.
+   */
+  readonly reconcileAfterProcessLoss: (input: {
+    readonly processBoundTypes: ReadonlyArray<string>;
+    readonly now: number;
+  }) => Effect.Effect<{ readonly cancelled: number; readonly requeued: number }, SqlError>;
+}
+
+export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
+  Effect.gen(function* () {
+    const available = yield* Queue.dropping<void>(64);
+    const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
+    const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
+
+    // A row is claimable only when no earlier pending row and no running row exist for its
+    // Thread, so retry backoff holds back the Thread's later effects.
+    const claimable = (availableBefore: number | undefined) => sql`
+      ${availableBefore === undefined ? sql`1 = 1` : sql`candidate.available_at <= ${availableBefore}`}
+      AND candidate.status = 'pending'
+      AND NOT EXISTS (
+        SELECT 1 FROM effect_outbox AS active
+        WHERE active.thread_id IS candidate.thread_id
+          AND (
+            active.status = 'running'
+            OR (active.status = 'pending' AND active.rowid < candidate.rowid)
+          )
+      )
+    `;
+
+    const cancellationSignal = (effectId: string) => {
+      const existing = cancellationSignals.get(effectId);
+      if (existing !== undefined) return existing;
+      const created = Deferred.makeUnsafe<void>();
+      cancellationSignals.set(effectId, created);
+      return created;
+    };
+
+    const settle = (
+      effectId: string,
+      workerId: string,
+      set: Statement.Statement<unknown>,
+    ) =>
+      sql<{ readonly effect_id: string }>`
+        UPDATE effect_outbox SET ${set}
+        WHERE effect_id = ${effectId} AND status = 'running' AND claim_owner = ${workerId}
+        RETURNING effect_id
+      `.pipe(
+        Effect.tap((rows) =>
+          rows.length === 1
+            ? Effect.sync(() => cancellationSignals.delete(effectId)).pipe(Effect.andThen(notifyAvailable))
+            : Effect.void,
+        ),
+        Effect.map((rows) => rows.length === 1),
+      );
+
+    return {
+      enqueue: ({ commandId, threadId, effects, now }) =>
+        Effect.forEach(
+          effects,
+          (effect) => sql`
+            INSERT INTO effect_outbox (
+              effect_id, command_id, thread_id, effect_type, payload_json,
+              status, attempt_count, available_at, created_at, updated_at
+            ) VALUES (
+              ${effect.id}, ${commandId}, ${threadId ?? null}, ${effect.type},
+              ${JSON.stringify(effect.payload ?? null)}, 'pending', 0,
+              ${now + (effect.delayMs ?? 0)}, ${now}, ${now}
+            )
+            ON CONFLICT (effect_id) DO NOTHING
+          `,
+          { discard: true },
+        ),
+      cancelUnsettled: ({ commandId, threadId, effectTypes, reason, now }) =>
+        effectTypes !== undefined && effectTypes.length === 0
+          ? Effect.succeed([])
+          : sql<{ readonly effect_id: string }>`
+              UPDATE effect_outbox
+              SET status = 'cancelled', claim_owner = NULL, completed_at = ${now},
+                  updated_at = ${now}, last_error = ${reason}
+              WHERE thread_id IS ${threadId ?? null}
+                AND command_id != ${commandId}
+                AND status IN ('pending', 'running')
+                AND ${effectTypes === undefined ? sql`1 = 1` : sql.in("effect_type", effectTypes)}
+              RETURNING effect_id
+            `.pipe(Effect.map((rows) => rows.map((row) => row.effect_id))),
+      signalCancellations: (effectIds) =>
+        Effect.gen(function* () {
+          for (const effectId of effectIds) {
+            const signal = cancellationSignals.get(effectId);
+            if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
+          }
+          if (effectIds.length > 0) yield* notifyAvailable;
+        }),
+      notifyAvailable,
+      awaitAvailable: Queue.take(available),
+      claimNext: (workerId, now) =>
+        sql<OutboxRow>`
+          UPDATE effect_outbox
+          SET status = 'running', attempt_count = attempt_count + 1,
+              claim_owner = ${workerId}, updated_at = ${now}, last_error = NULL
+          WHERE effect_id = (
+            SELECT candidate.effect_id FROM effect_outbox AS candidate
+            WHERE ${claimable(now)}
+            ORDER BY candidate.available_at ASC, candidate.rowid ASC
+            LIMIT 1
+          )
+          RETURNING *
+        `.pipe(
+          Effect.map((rows) => {
+            const row = rows[0];
+            if (row !== undefined) cancellationSignals.set(row.effect_id, Deferred.makeUnsafe<void>());
+            return row;
+          }),
+        ),
+      nextClaimableAt: sql<{ readonly available_at: number | null }>`
+        SELECT MIN(candidate.available_at) AS available_at
+        FROM effect_outbox AS candidate
+        WHERE ${claimable(undefined)}
+      `.pipe(NodeSqliteClient.readOnly, Effect.map((rows) => rows[0]?.available_at ?? undefined)),
+      awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
+      clearCancellation: (effectId) => Effect.sync(() => cancellationSignals.delete(effectId)),
+      status: (effectId) =>
+        sql<{ readonly status: EffectStatus }>`
+          SELECT status FROM effect_outbox WHERE effect_id = ${effectId}
+        `.pipe(Effect.map((rows) => rows[0]?.status)),
+      succeed: (effectId, workerId, now) =>
+        settle(
+          effectId,
+          workerId,
+          sql`status = 'succeeded', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = NULL`,
+        ),
+      retry: (effectId, workerId, { error, availableAt, now }) =>
+        settle(
+          effectId,
+          workerId,
+          sql`status = 'pending', available_at = ${availableAt}, claim_owner = NULL, updated_at = ${now}, last_error = ${error}`,
+        ),
+      fail: (effectId, workerId, { error, now }) =>
+        settle(
+          effectId,
+          workerId,
+          sql`status = 'failed', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = ${error}`,
+        ),
+      reconcileAfterProcessLoss: ({ processBoundTypes, now }) =>
+        Effect.gen(function* () {
+          const cancelled =
+            processBoundTypes.length === 0
+              ? []
+              : yield* sql`
+                  UPDATE effect_outbox
+                  SET status = 'cancelled', claim_owner = NULL, completed_at = ${now}, updated_at = ${now},
+                      last_error = 'Cancelled because the Daemon ended before the effect completed.'
+                  WHERE status IN ('pending', 'running') AND ${sql.in("effect_type", processBoundTypes)}
+                  RETURNING effect_id
+                `;
+          const requeued = yield* sql`
+            UPDATE effect_outbox
+            SET status = 'pending', claim_owner = NULL, available_at = ${now}, updated_at = ${now},
+                last_error = 'Requeued after the previous Daemon ended.'
+            WHERE status = 'running'
+            RETURNING effect_id
+          `;
+          return { cancelled: cancelled.length, requeued: requeued.length };
+        }),
+    } satisfies Outbox;
+  });

@@ -1,0 +1,64 @@
+/**
+ * The test seam: an in-process Daemon on a temp state directory, driven only through the
+ * socket protocol, with Layer-swappable modules and ports. `it.effect` supplies the
+ * TestClock, so tests move time with `TestClock.adjust`.
+ */
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
+import * as Connection from "../src/client/Connection.ts";
+import * as Daemon from "../src/daemon/Daemon.ts";
+import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
+import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
+import type { SocketPathTooLong } from "../src/paths.ts";
+import type { Call } from "../src/protocol.ts";
+
+/** Short, because socket paths have a small limit (`MAX_SOCKET_PATH_BYTES`). */
+export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
+  Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"))),
+  (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+);
+
+export interface TestDaemon {
+  readonly socketPath: string;
+  readonly untilStop: Effect.Effect<void, DatabaseWriterExited>;
+}
+
+export interface BootOptions {
+  readonly stateDir: string;
+  readonly modules?: ReadonlyArray<ModuleFactory>;
+}
+
+/** Boots a Daemon for the scope. Restart tests boot again on the same directory in a new scope. */
+export const bootDaemon = (options: BootOptions): Effect.Effect<TestDaemon, Daemon.DaemonStartError, Scope.Scope> =>
+  Daemon.start({ stateDir: options.stateDir }).pipe(
+    Effect.provideService(DaemonModules, options.modules ?? []),
+    Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
+  );
+
+export interface TestClient {
+  readonly call: (call: Call) => Effect.Effect<unknown, Connection.CallFailed | Connection.ConnectionLost>;
+  /** A dispatch that returns the error frame instead of failing, for asserting rejections. */
+  readonly dispatch: (command: {
+    readonly commandId: string;
+    readonly type: string;
+    readonly threadId?: string;
+    readonly payload: unknown;
+  }) => Effect.Effect<unknown, Connection.ConnectionLost>;
+}
+
+export const connect = (
+  socketPath: string,
+  options: Partial<Connection.ConnectOptions> = {},
+): Effect.Effect<TestClient, SocketPathTooLong | Connection.DaemonUnreachable | Connection.HandshakeRejected | Connection.ConnectionLost, Scope.Scope> =>
+  Connection.connect(socketPath, { client: "cli", ...options }).pipe(
+    Effect.map((connection) => ({
+      call: connection.call,
+      dispatch: (command) =>
+        connection.call({ type: "dispatch", command }).pipe(
+          Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error })),
+        ),
+    })),
+  );
