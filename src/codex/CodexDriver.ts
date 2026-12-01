@@ -49,7 +49,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { AGENT_INSTRUCTIONS } from "../adapters/AgentLink.ts";
+import { agentInstructions } from "../adapters/AgentLink.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
@@ -71,6 +71,7 @@ import type {
 } from "./appServer/protocol.ts";
 import { type AppServer, startAppServer } from "./appServer/transport.ts";
 import { CODEX_ADAPTER } from "./doctor.ts";
+import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
 import { codexPolicy, parseCodexModel } from "./policy.ts";
 
@@ -468,7 +469,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       approvalPolicy: policy.approvalPolicy,
       approvalsReviewer: policy.approvalsReviewer,
       sandbox: policy.sandbox,
-      developerInstructions: AGENT_INSTRUCTIONS,
+      developerInstructions: agentInstructions(CODEX_HARNESS.subagentTool),
       config: threadConfig(spec, effort, adapter),
     };
     const startThread = server

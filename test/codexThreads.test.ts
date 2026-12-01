@@ -11,6 +11,7 @@ import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as Effect from "effect/Effect";
+import * as AgentLink from "../src/adapters/AgentLink.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { eventually, setupMessaging } from "./messagingFixture.ts";
 import { waitFor } from "./probe.ts";
@@ -188,7 +189,11 @@ describe("the Codex Adapter", () => {
 
         expect(client.getInstructions()).toContain("regent_send");
         const { tools } = yield* Effect.promise(() => client.listTools());
-        expect(tools.map((tool) => tool.name)).toEqual(["regent_send", "regent_threads"]);
+        // The tools every Adapter registers (#44, "Agent tools added").
+        expect(tools.map((tool) => tool.name)).toEqual(
+          AgentLink.agentTools(undefined).map((tool) => tool.name),
+        );
+        expect(tools.map((tool) => tool.name)).toContain("regent_delegate");
 
         const listed = yield* call(client, "regent_threads", {}, processCx.sessionRef);
         expect(listed.text).toContain("- cx (you): codex");
