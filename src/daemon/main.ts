@@ -13,7 +13,10 @@ import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
 import { makeRexHiddenTui } from "../birth/HiddenTui.ts";
 import { makeClaudeDriver } from "../claude/ClaudeDriver.ts";
 import { makePiDriver } from "../pi/PiDriver.ts";
+import * as AdapterHub from "../adapters/AdapterHub.ts";
 import { makeAdapterModule } from "../adapters/AdapterModule.ts";
+import { makeAttachModule } from "../attach/AttachModule.ts";
+import { makeRexLayout } from "../attach/Layout.ts";
 import { makeAttentionModule } from "../attention/AttentionModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import * as Daemon from "./Daemon.ts";
@@ -21,14 +24,25 @@ import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
 
 /** Domain modules the production Daemon runs, with the real Drivers. */
+const drivers = { claude: makeClaudeDriver(), pi: makePiDriver() };
+/** Shared by Headless, which delivers through it, and Attach, where Adapters register. */
+const adapters = AdapterHub.make();
+
 const productionModules = [
   makeThreadsModule({ configDir: defaultConfigDir() }),
   makeAttentionModule({ configDir: defaultConfigDir() }),
   makeAdapterModule,
   makeHeadlessModule({
     configDir: defaultConfigDir(),
-    drivers: { claude: makeClaudeDriver(), pi: makePiDriver() },
+    drivers,
     hiddenTui: makeRexHiddenTui(),
+    adapters,
+  }),
+  makeAttachModule({
+    configDir: defaultConfigDir(),
+    drivers,
+    layout: makeRexLayout(),
+    adapters,
   }),
 ];
 

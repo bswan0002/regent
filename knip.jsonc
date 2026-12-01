@@ -5,8 +5,10 @@
   "rules": { "types": "off", "nsTypes": "off" },
   // ensureDaemon spawns the Daemon by path; the pi Driver tests spawn these fixtures by path.
   // Claude Code runs the channel server by path (plugins/regent/.mcp.json), and pi loads the
-  // extension's default export by path (src/pi/launch.ts).
+  // extension's default export by path (src/pi/launch.ts). A Layout runs the attached-run
+  // wrapper by path (src/attach/AttachModule.ts).
   "entry": [
+    "src/attach/wrapperMain.ts!",
     "src/daemon/main.ts!",
     "src/adapters/claude/main.ts!",
     "src/adapters/pi/extension.ts!",

@@ -58,6 +58,8 @@ export interface LeaseRow {
   readonly pid: number;
   readonly process_start: string;
   readonly acquired_at: number;
+  /** The SHA-256 of the holder's launch token, once the holder has one. */
+  readonly token_hash: string | null;
 }
 
 /** Whether a delivery's prompt goes after the running turn or into it. */

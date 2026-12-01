@@ -1,0 +1,408 @@
+/**
+ * Attach and Detach for pi (ticket #9), driven over the Daemon socket as the CLI, the
+ * attached-run wrapper, and the pi extension drive it, with a fake Driver, a fake Layout, and a
+ * fake pi that regent's real extension loads into.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { setupAttach } from "./attachFixture.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
+
+describe("Attach", () => {
+  it.effect("stops an idle Thread's process, waits for its exit, then opens the TUI", () =>
+    Effect.gen(function* () {
+      const { fake, layout, regent, idleThread, wrapperFor } = yield* setupAttach({
+        holdStops: true,
+      });
+      const { thread, process } = yield* idleThread;
+      let exitedAtOpen: boolean | undefined;
+      layout.onOpen = () => {
+        exitedAtOpen = process.exited;
+      };
+
+      expect(yield* regent.attach(thread.id)).toMatchObject({
+        outcome: "attaching",
+        midTurn: false,
+        rexSession: "alpha-rex",
+      });
+      yield* waitFor(() => process.stopRequested);
+      // The process has not exited yet, so the Layout must not open.
+      yield* settle;
+      expect(layout.opens).toHaveLength(0);
+      expect((yield* regent.show(thread.id)).mode).toBe("attached");
+
+      yield* process.exit(0);
+      yield* waitFor(() => layout.opens.length === 1);
+      expect(exitedAtOpen).toBe(true);
+      const { request, script } = layout.opens[0]!;
+      expect(script).toBeUndefined();
+      expect(request).toMatchObject({
+        thread: { id: thread.id },
+        project: { name: "alpha", rexSession: "alpha-rex" },
+        harness: "pi",
+      });
+
+      const wrapper = wrapperFor(request);
+      expect(yield* wrapper.ready()).toMatchObject({
+        command: "pi",
+        args: ["--session", process.sessionRef, "--model", process.spec.model],
+      });
+      yield* wrapper.started;
+      const detail = yield* regent.show(thread.id);
+      expect(detail.lease).toMatchObject({ holder: "attached", pid: globalThis.process.pid });
+      expect(detail.attach).toMatchObject({ status: "running", block: "block:test" });
+      // No Headless process starts while the TUI holds the Lease.
+      expect(fake.processes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts a mid-turn Thread at its next tool boundary and continues in the TUI", () =>
+    Effect.gen(function* () {
+      // As pi's abort does, the interrupt resolves once the turn has ended.
+      const { fake, layout, regent, attachRunning } = yield* setupAttach({ holdInterrupts: true });
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Long task.");
+      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      const process = fake.latest;
+      yield* process.startTurn;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+
+      const seen: Array<any> = [];
+      yield* regent.peek(thread.id).pipe(
+        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        Effect.forkScoped,
+      );
+      yield* waitFor(() => seen.length > 0);
+      const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
+      // The Attach waits for the turn's next tool boundary.
+      yield* waitFor(() => seen.some((event) => event.kind === "awaiting-tool-boundary"));
+      expect(process.interrupts).toBe(0);
+      expect(layout.opens).toHaveLength(0);
+
+      yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+      yield* waitFor(() => process.interrupts === 1);
+      yield* process.endTurn("interrupted", "Halfway through.");
+      yield* process.ackInterrupt;
+      const { pi } = yield* Fiber.join(fiber);
+
+      // The extension delivers a Continuation saying where the turn stopped.
+      yield* waitFor(() => pi.sent.length === 1);
+      expect(pi.sent[0]!.content).toMatch(/Ben attached to this session/);
+      expect(pi.sent[0]!.content).toMatch(/Halfway through\./);
+      expect(pi.sent[0]!.content).toMatch(/Continue where you left off/);
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns.length === 2,
+      );
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "continuation", status: "open" });
+      expect(detail.recentTurns[1]).toMatchObject({ status: "interrupted" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("focuses the TUI of an already Attached Thread", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* attachRunning(thread.id);
+      expect(yield* regent.attach(thread.id)).toMatchObject({ outcome: "focused" });
+      yield* waitFor(() => layout.focuses.length === 1);
+      expect(layout.focuses).toEqual(["block:test"]);
+      expect(layout.opens).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to archive an Attached Thread", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* attachRunning(thread.id);
+      expect(yield* regent.archive(thread.id)).toMatchObject({
+        error: { code: "rejected", message: expect.stringMatching(/is Attached/) },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives up an Attach whose TUI never starts, and the Thread stays Headless", () =>
+    Effect.gen(function* () {
+      const { fake, layout, regent, idleThread } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      yield* regent.send(thread.id, "While it opens.");
+      // Detach delivers what waited, Headless, once the open times out.
+      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1, {
+        advance: "10 seconds",
+      });
+      const detail = yield* regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
+      expect(detail.attach).toBeNull();
+      expect(fake.latest.prompts).toEqual(["While it opens."]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Messages to an Attached pi Thread", () => {
+  it.effect("go through the extension, and a turn Ben typed counts as his", () =>
+    Effect.gen(function* () {
+      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+
+      expect((yield* regent.send(thread.id, "Hello TUI.")).outcome).toBe("woke");
+      yield* waitFor(() => pi.sent.length === 1);
+      expect(pi.sent[0]).toMatchObject({ content: "Hello TUI.", deliverAs: "followUp" });
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      yield* eventually(regent.messages(thread.id), (messages) =>
+        messages.some((m: any) => m[0] === "Hello TUI." && m[2] === "delivered"),
+      );
+      yield* pi.settles();
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+
+      yield* pi.benTypes;
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns[0]?.origin === "ben",
+      );
+      expect(detail.recentTurns[1]).toMatchObject({ origin: "regent", status: "completed" });
+      expect(fake.processes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("steer into the running turn, and count as steered once pi reads them", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+
+      expect((yield* regent.send(thread.id, "Also this.", "steer")).outcome).toBe(
+        "steer-requested",
+      );
+      yield* waitFor(() => pi.sent.length === 1);
+      expect(pi.sent[0]).toMatchObject({ deliverAs: "steer" });
+      yield* pi.reads(pi.sent[0]!.deliveryId);
+      yield* eventually(regent.messages(thread.id), (messages) =>
+        messages.some(
+          (m: any) => m[0] === "Also this." && m[1] === "steered" && m[2] === "delivered",
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupt the running turn through the extension, then deliver", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+
+      expect((yield* regent.send(thread.id, "Stop now.", "interrupt")).outcome).toBe(
+        "interrupt-requested",
+      );
+      yield* waitFor(() => pi.aborts === 1);
+      yield* pi.settles(true);
+      yield* waitFor(() => pi.sent.length === 1);
+      expect(pi.sent[0]).toMatchObject({ content: "Stop now.", deliverAs: "followUp" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("go back to the Inbox when pi drops a steer it never read", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      yield* regent.send(thread.id, "Steer me.", "steer");
+      yield* waitFor(() => pi.sent.length === 1);
+      // Ben's Esc drops the unread steer, and holds the Inbox until he speaks again.
+      yield* pi.settles(true);
+      yield* eventually(regent.messages(thread.id), (messages) =>
+        messages.some((m: any) => m[0] === "Steer me." && m[1] === "queued" && m[2] === "pending"),
+      );
+      yield* settle;
+      expect(pi.sent).toHaveLength(1);
+      yield* pi.benTypes;
+      yield* pi.settles();
+      yield* waitFor(() => pi.sent.length === 2);
+      expect(pi.sent[1]!.content).toBe("Steer me.");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the pi extension", () => {
+  it.effect("counts a turn whose answer finished before an abort landed as completed", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* regent.send(thread.id, "Later.");
+      // `/quit` during pi's settle: the answer is whole, but pi reports the run aborted.
+      yield* pi.emit("message_end", {
+        message: { role: "assistant", content: "All done.", stopReason: "stop" },
+      });
+      yield* pi.emit("agent_settled", { aborted: true });
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns[0]?.status !== "open",
+      );
+      expect(detail.recentTurns[0]).toMatchObject({ status: "completed", finalText: "All done." });
+      // Not Ben's stop, so the Inbox is not held.
+      yield* waitFor(() => pi.sent.length === 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds the Inbox after Ben's Esc even when pi leaves out agent_settled.aborted", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* regent.send(thread.id, "Wait for Ben.");
+      yield* pi.emit("message_end", {
+        message: { role: "assistant", content: "", stopReason: "aborted" },
+      });
+      yield* pi.emit("turn_end", { outcome: "aborted" });
+      yield* pi.emit("agent_settled", {});
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns[0]?.status !== "open",
+      );
+      expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
+      yield* settle;
+      expect(pi.sent).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("follows a session switch in the Attached TUI", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning, loadExtension } = yield* setupAttach();
+      const { thread, process } = yield* idleThread;
+      const { pi, wrapper } = yield* attachRunning(thread.id);
+      // `/new`: pi shuts the old extension down and loads it again for the new session.
+      yield* pi.emit("session_shutdown", { reason: "new" });
+      const next = loadExtension(wrapper.env, "/fake/sessions/new.jsonl");
+      yield* next.emit("session_start", {
+        reason: "new",
+        previousSessionFile: process.sessionRef,
+      });
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.session.current === "/fake/sessions/new.jsonl" && detail.attach?.adapter,
+      );
+      expect(detail.session.superseded).toContain(process.sessionRef);
+      expect((yield* regent.send(thread.id, "In the new session.")).outcome).toBe("woke");
+      yield* waitFor(() => next.sent.length === 1);
+      expect(pi.sent).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Detach", () => {
+  it.effect("resumes a Thread whose TUI closed mid-turn Headless, with a Continuation", () =>
+    Effect.gen(function* () {
+      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi, wrapper } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+
+      // The block closed: pi went down with no agent_settled, and the wrapper reports the exit.
+      yield* wrapper.exited(129);
+      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      expect(fake.latest.prompts[0]).toMatch(/TUI Ben had open on this session closed/);
+      expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
+      const detail = yield* regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
+      expect(detail.recentTurns.find((turn: any) => turn.origin === "ben")).toMatchObject({
+        status: "interrupted",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "leaves a Thread idle after Ben stopped its turn, and holds its Inbox until he speaks",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+        const { thread } = yield* idleThread;
+        const { pi, wrapper } = yield* attachRunning(thread.id);
+        yield* pi.benTypes;
+        yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+        expect((yield* regent.send(thread.id, "Queued for later.")).outcome).toBe("queued");
+
+        yield* pi.settles(true);
+        yield* eventually(
+          regent.show(thread.id),
+          (detail) => detail.recentTurns[0]?.status === "interrupted",
+        );
+        yield* wrapper.exited(0);
+        yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+        yield* settle;
+        expect(fake.processes).toHaveLength(1);
+        expect(pi.sent).toHaveLength(0);
+
+        // Ben speaking releases them.
+        expect((yield* regent.send(thread.id, "Now go.")).outcome).toBe("woke");
+        yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+        expect(fake.latest.prompts[0]).toMatch(/Queued for later\.[\s\S]*Now go\./);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves an idle Thread idle, and delivers what queued while it was Attached", () =>
+    Effect.gen(function* () {
+      const { fake, layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      // The TUI's Adapter never connected, so the Message waited.
+      expect((yield* regent.send(thread.id, "Waited for you.")).outcome).toBe("queued");
+      yield* wrapper.exited(0);
+      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      expect(fake.latest.prompts).toEqual(["Waited for you."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a second wrapper for the same Attach", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      expect(yield* wrapper.ready("block:other")).toMatchObject({
+        error: { code: "rejected" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("Detaches a Thread whose TUI is gone when its wrapper never reports the exit", () =>
+    Effect.gen(function* () {
+      const { fake, layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      // A pid no process has: the TUI and its wrapper were killed with the Rex block.
+      yield* wrapper.startedAs(2_147_483_000, "never");
+      yield* regent.send(thread.id, "After the TUI.");
+      // The Daemon's pid watch sees it gone, and Detach delivers what waited, Headless.
+      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1, {
+        advance: "1 second",
+      });
+      expect(fake.latest.prompts).toEqual(["After the TUI."]);
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+    }).pipe(Effect.scoped),
+  );
+});

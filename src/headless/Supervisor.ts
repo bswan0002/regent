@@ -80,7 +80,10 @@ export interface HandOff {
 const PENDING_WORK_CAP = Duration.hours(4);
 
 /** Live activity for Peek, not recorded. */
-export type Activity = Extract<DriverEvent, { readonly type: "activity" }>["activity"];
+export type Activity =
+  | Extract<DriverEvent, { readonly type: "activity" }>["activity"]
+  /** An interrupt (an Attach's) waits for the running turn's next tool boundary. */
+  | { readonly kind: "awaiting-tool-boundary" };
 
 interface Live {
   readonly threadId: string;
@@ -295,6 +298,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     entry.openTurnId = undefined;
     entry.lastActiveAt = yield* Clock.currentTimeMillis;
     entry.lastTurn = { turnId, outcome: event.outcome };
+    yield* entry.interrupter.turnEnded;
     yield* settleSteersAtTurnEnd(entry, turnId, event.promptRefs ?? []);
     const deliveryIds = new Set<string>();
     if (entry.turnDeliveryId !== undefined) deliveryIds.add(entry.turnDeliveryId);
@@ -370,6 +374,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         if (turnId === undefined) return;
         entry.openTurnId = undefined;
         entry.lastTurn = { turnId, outcome: event.outcome };
+        yield* entry.interrupter.turnEnded;
         yield* settleSteersAtTurnEnd(entry, turnId, event.promptRefs ?? []);
         // pi is idle, so a prompt it already accepted was read in this turn.
         if (entry.pendingAccepted) {
@@ -524,6 +529,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       lastTurn: undefined,
       interrupter: makeInterrupter({
         interrupt: spawned.interrupt,
+        onArmed: Effect.suspend(() =>
+          hub(threadId).pipe(
+            Effect.flatMap((activity) =>
+              PubSub.publish(activity, { kind: "awaiting-tool-boundary" }),
+            ),
+            Effect.asVoid,
+          ),
+        ),
         // Waits until the exit is recorded: the exit cuts the turn and requeues unread prompts.
         kill: Effect.suspend(() => stopEntry(entry)),
       }),

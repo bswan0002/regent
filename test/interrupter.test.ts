@@ -97,4 +97,15 @@ describe("the interrupter", () => {
       expect(yield* Fiber.join(running)).toBe("interrupted");
     }),
   );
+
+  it.effect("does not interrupt a turn that ended before its tool boundary", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      const waiting = yield* interrupter.interrupt({ atToolBoundary: true }).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* interrupter.turnEnded;
+      expect(yield* Fiber.join(waiting)).toBe("idle");
+      expect(calls).toEqual({ interrupts: 0, kills: 0 });
+    }),
+  );
 });

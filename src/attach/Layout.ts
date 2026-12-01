@@ -1,0 +1,150 @@
+/**
+ * The Layout executor port: how an Attach opens the native TUI in Rex, and how a second Attach
+ * focuses it (#1, "Attach / Detach and the attached-run wrapper"). Tests swap in a fake that
+ * records the calls and plays the wrapper.
+ *
+ * The default Layout opens a new Rex tab named after the Thread in the Project's Rex session,
+ * creating the session if it does not exist. A Project may name a script as its Layout instead:
+ * it gets the attach request as JSON on stdin and must run `argv` in some Rex block, in `cwd`.
+ *
+ * t3code has no TUI handoff and no terminal multiplexer (ADR-0003). Deviation from #1: the
+ * request carries no `env`. The attached-run wrapper in `argv` reads its credentials from a
+ * private launch file and sets the Harness's env itself, so the launch token never appears in a
+ * command line, a script's input, or a Rex block's env.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Runs short-lived `rex` and Layout script children with stdin input, as the notify port does.
+import * as NodeChildProcess from "node:child_process";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { Harness } from "../threads/vocabulary.ts";
+
+/** What a Layout gets: the Thread, its Project, and the command to run in a block. */
+export interface LayoutRequest {
+  readonly version: 1;
+  readonly thread: { readonly id: string; readonly name: string };
+  readonly project: { readonly name: string; readonly root: string; readonly rexSession: string };
+  readonly harness: Harness;
+  /** The attached-run wrapper, which runs the Harness's TUI. Run it as is, with no shell. */
+  readonly argv: ReadonlyArray<string>;
+  readonly cwd: string;
+}
+
+/** @public Part of the `LayoutExecutor` port, so fakes can name it. */
+export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFailed", {
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `The Layout failed: ${this.detail}`;
+  }
+}
+
+export interface LayoutExecutor {
+  /** Opens the TUI. `script`: the Project's Layout script, or undefined for the default. */
+  readonly open: (
+    request: LayoutRequest,
+    script: string | undefined,
+  ) => Effect.Effect<void, LayoutFailed>;
+  /** Focuses the Rex block an Attached Thread's TUI runs in. */
+  readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
+}
+
+const COMMAND_TIMEOUT_MS = 30_000;
+const OUTPUT_TAIL_CHARS = 2_000;
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeSessions = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      sessions: Schema.Array(Schema.Struct({ session_id: Schema.String, label: Schema.String })),
+    }),
+  ),
+);
+
+/** Runs a command to its exit, with optional stdin, and returns its stdout. */
+const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
+  Effect.callback<string, LayoutFailed>((resume) => {
+    let stdout = "";
+    let stderr = "";
+    const child = NodeChildProcess.spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: COMMAND_TIMEOUT_MS,
+    });
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      stdout = (stdout + text).slice(-OUTPUT_TAIL_CHARS);
+    });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr = (stderr + text).slice(-OUTPUT_TAIL_CHARS);
+    });
+    child.stdin.on("error", () => {});
+    child.once("error", (error) =>
+      resume(Effect.fail(new LayoutFailed({ detail: `${command}: ${error.message}` }))),
+    );
+    child.once("exit", (code, signal) => {
+      if (code === 0) return resume(Effect.succeed(stdout));
+      const how = signal !== null ? `was killed by ${signal}` : `exited with code ${code}`;
+      const tail = stderr.trim();
+      resume(
+        Effect.fail(
+          new LayoutFailed({
+            detail: `${[command, ...args.slice(0, 3)].join(" ")} ${how}${tail === "" ? "" : `: ${tail}`}`,
+          }),
+        ),
+      );
+    });
+    child.stdin.end(input ?? "");
+    return Effect.sync(() => child.kill("SIGKILL"));
+  });
+
+export interface RexLayoutOptions {
+  /** The `rex` command. Defaults to `rex` on PATH. */
+  readonly rex?: string;
+}
+
+/** The production executor: the `rex` CLI, or the Project's Layout script. */
+export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
+  const rex = options.rex ?? "rex";
+  return {
+    open: Effect.fn("RexLayout.open")(function* (request, script) {
+      if (script !== undefined) {
+        const json = yield* encodeJson(request).pipe(Effect.orDie);
+        yield* run(script, [], `${json}\n`);
+        return;
+      }
+      const listed = yield* run(rex, ["ls", "--json"]);
+      const sessions = yield* decodeSessions(listed).pipe(
+        Effect.mapError(
+          (error) =>
+            new LayoutFailed({ detail: `rex ls printed unexpected JSON: ${error.message}` }),
+        ),
+      );
+      const exists = sessions.sessions.some(
+        (session) => session.label === request.project.rexSession,
+      );
+      const label = request.thread.name;
+      yield* exists
+        ? run(rex, [
+            "window",
+            "new",
+            "-s",
+            request.project.rexSession,
+            label,
+            "-c",
+            request.cwd,
+            "--",
+            ...request.argv,
+          ])
+        : run(rex, [
+            "new",
+            request.project.rexSession,
+            "--window",
+            label,
+            "-c",
+            request.cwd,
+            "--",
+            ...request.argv,
+          ]);
+    }),
+    // Scoped by the block itself: rex otherwise looks in the caller's own session.
+    focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),
+  };
+};

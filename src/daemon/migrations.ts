@@ -375,6 +375,35 @@ const approvals = Effect.gen(function* () {
   yield* sql`CREATE INDEX approvals_by_thread ON approvals (thread_id, status)`;
 });
 
+/**
+ * Attach and Detach (ticket #9). Read models only: every row is written by a projector from an
+ * event.
+ */
+const attach = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // One row per Thread while it is being Attached or is Attached. Detach deletes it.
+  yield* sql`
+    CREATE TABLE attachments (
+      thread_id TEXT PRIMARY KEY,
+      attach_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('handoff', 'opening', 'running')),
+      cut_turn_id TEXT,
+      continued INTEGER NOT NULL DEFAULT 0,
+      block TEXT,
+      -- The live Adapter's connection, while one is registered.
+      adapter TEXT,
+      created_at INTEGER NOT NULL
+    )
+  `;
+  // Threads whose Inbox waits until Ben next speaks to them, because he stopped a turn.
+  yield* sql`
+    CREATE TABLE inbox_holds (
+      thread_id TEXT PRIMARY KEY,
+      held_at INTEGER NOT NULL
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -385,4 +414,5 @@ export const migrations = {
   "7_wake_budget": wakeBudget,
   "8_session_changes": sessionChanges,
   "9_approvals": approvals,
+  "10_attach": attach,
 };

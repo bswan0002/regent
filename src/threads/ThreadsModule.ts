@@ -7,10 +7,10 @@
  * (`apps/server/src/orchestration-v2/Orchestrator.ts:4704-4747`, commit 73c1866): refuse an already archived Thread, cancel
  * its unsettled effects in the same transaction, and refuse later commands on it. The archive
  * decider also calls Headless's `archiveContribution` to cancel deliveries, fail the Inbox, and
- * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). Refusing
- * while Attached arrives with Attach, and cascading to Children with Parents: each adds a call
- * here, and the result already lists every Thread archived, so neither changes the command's
- * interface.
+ * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). It refuses
+ * an Attached Thread, or one being Attached (#9). Cascading to Children arrives with Parents: it
+ * adds a call here, and the result already lists every Thread archived, so it does not change
+ * the command's interface.
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -127,7 +127,7 @@ export interface ThreadView {
   readonly model: string;
   readonly permissionMode: PermissionMode;
   readonly cwd: string;
-  /** Headless until Attach exists (ticket #9, #10). */
+  /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
   readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
   /** Messages the Thread has not received yet, held ones included. */
@@ -191,6 +191,15 @@ export interface ThreadDetail extends ThreadView {
     readonly processStart: string;
     readonly since: string;
   } | null;
+  /** The Attach in progress or in place (#9), or null while Headless. */
+  readonly attach: {
+    /** `handoff`: stopping the Headless process. `opening`: the Layout is opening the TUI. */
+    readonly status: "handoff" | "opening" | "running";
+    /** The Rex block the TUI runs in, once known. */
+    readonly block: string | null;
+    /** Whether the TUI's Adapter is connected, so Messages reach it. */
+    readonly adapter: boolean;
+  } | null;
   /** Newest first. */
   readonly recentTurns: ReadonlyArray<TurnView>;
   /** Newest first. */
@@ -245,6 +254,7 @@ const iso = (millis: number | null) =>
   millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));
 
 interface Runtime {
+  readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
   readonly inboxCount: number;
   readonly heldCount: number;
@@ -253,6 +263,7 @@ interface Runtime {
 
 /** A Thread with nothing recorded yet. */
 const fresh = (settings: Config.DaemonSettings): Runtime => ({
+  mode: "headless",
   turnState: "idle",
   inboxCount: 0,
   heldCount: 0,
@@ -271,7 +282,7 @@ const toView = (
   model: row.model,
   permissionMode: row.permission_mode,
   cwd: row.cwd,
-  mode: "headless",
+  mode: runtime.mode,
   turnState: runtime.turnState,
   inboxCount: runtime.inboxCount,
   heldCount: runtime.heldCount,
@@ -320,7 +331,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const inbox = yield* readModel.inbox(threadId);
+    const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`;
     return {
+      mode: attached.length > 0 ? ("attached" as const) : ("headless" as const),
       turnState: yield* readModel.turnState(threadId),
       inboxCount: inbox.length,
       heldCount: inbox.filter((message) => message.status === "held").length,
@@ -338,6 +351,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const lease = yield* readModel.lease(row.thread_id);
+    const attachment = (yield* sql<{
+      readonly status: "handoff" | "opening" | "running";
+      readonly block: string | null;
+      readonly adapter: string | null;
+    }>`SELECT status, block, adapter FROM attachments WHERE thread_id = ${row.thread_id}`)[0];
     const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
         `;
@@ -375,6 +393,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               pid: lease.pid,
               processStart: lease.process_start,
               since: iso(lease.acquired_at)!,
+            },
+      attach:
+        attachment === undefined
+          ? null
+          : {
+              status: attachment.status,
+              block: attachment.block,
+              adapter: attachment.adapter !== null,
             },
       recentTurns: turns.map((turn) => ({
         id: turn.turn_id,
@@ -702,6 +728,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (row.archived_at !== null) {
             return yield* reject(
               `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
+            );
+          }
+          if ((yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`).length > 0) {
+            return yield* reject(
+              `Thread ${row.project}/${row.name} is Attached. Close its TUI, then archive it.`,
             );
           }
           const headless = yield* archiveContribution(sql, readModel, threadId, commandId);

@@ -10,8 +10,9 @@
  * - Events are normalized to regent's Turn ledger vocabulary, so the Daemon's turn and Inbox
  *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
  *   classification) stay inside the Driver.
- * - `attachCommand` arrives with Attach (#9, #10). `birthCommand`, its counterpart for a Claude
- *   session's birth in a hidden TUI (#11), says how to run the TUI; the Supervisor runs it.
+ * - `attachCommand` gives the native TUI's command line for Attach (#9, #10). `birthCommand`,
+ *   its counterpart for a Claude session's birth in a hidden TUI (#11), says how to run the TUI;
+ *   the Supervisor runs it. t3code has no TUI handoff (ADR-0003).
  * - t3code's `steerTurn` and `interruptTurn` name the turn they act on; regent's act on the
  *   running turn, because one process runs one Thread and the Supervisor checks the turn.
  *   A steer's later fate comes back as events (`steer-read`, `input-dropped`), as t3code's
@@ -248,11 +249,27 @@ export interface BirthCommand {
   readonly transcriptPath: string;
 }
 
+/** What the native TUI needs to continue a Thread's Harness session (#1, story 45). */
+export interface AttachSpec {
+  readonly cwd: string;
+  readonly model: string;
+  readonly permissionMode: PermissionMode;
+  readonly sessionRef: string;
+}
+
+/** A command line, run as is: no shell. */
+export interface CommandLine {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}
+
 export interface HeadlessDriver {
   /** Where the Turn ledger comes from. Defaults to `driver`. */
   readonly turnLedger?: "driver" | "hooks";
   /** How to run a birth in a hidden TUI, for a Harness whose Threads can be born `tui`. */
   readonly birthCommand?: (spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>;
+  /** The TUI command line for Attach, with regent's Adapter loaded. Absent: no Attach yet. */
+  readonly attachCommand?: (spec: AttachSpec) => CommandLine;
   /** The process lives until `stop`, its own exit, or the scope closing. */
   readonly start: (
     spec: StartSpec,
