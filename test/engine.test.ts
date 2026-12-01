@@ -9,7 +9,8 @@ import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { makeProbe, settle, waitFor } from "./probe.ts";
+import { makeProbe, ProbeHistory, settle, waitFor } from "./probe.ts";
+import { AttentionList } from "../src/attention/operations.ts";
 
 const bootWithProbe = Effect.gen(function* () {
   const probe = makeProbe();
@@ -36,8 +37,8 @@ describe("engine idempotency", () => {
         payload: { key: "a" },
       };
 
-      const first = yield* client.dispatch(command);
-      const second = yield* client.dispatch(command);
+      const first = yield* client.send(command);
+      const second = yield* client.send(command);
 
       expect(first).toEqual({ result: { started: "a" }, replayed: false });
       expect(second).toEqual({ result: { started: "a" }, replayed: true });
@@ -50,20 +51,20 @@ describe("engine idempotency", () => {
   it.effect("rejects a reused command id with a different payload", () =>
     Effect.gen(function* () {
       const { client } = yield* bootWithProbe;
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: "a" },
       });
 
-      const reused = yield* client.dispatch({
+      const reused = yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: "b" },
       });
-      const otherThread = yield* client.dispatch({
+      const otherThread = yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-2",
@@ -78,13 +79,13 @@ describe("engine idempotency", () => {
   it.effect("treats payloads that differ only in key order as the same command", () =>
     Effect.gen(function* () {
       const { client } = yield* bootWithProbe;
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: "a", failTimes: 0 },
       });
-      const retried = yield* client.dispatch({
+      const retried = yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
@@ -104,8 +105,8 @@ describe("engine idempotency", () => {
         payload: { key: "reject-me" },
       };
 
-      const first = yield* client.dispatch(command);
-      const second = yield* client.dispatch(command);
+      const first = yield* client.send(command);
+      const second = yield* client.send(command);
 
       expect(first).toEqual({
         error: { code: "rejected", message: "Probe reject-me is refused." },
@@ -117,14 +118,14 @@ describe("engine idempotency", () => {
   it.effect("reports unknown commands and invalid payloads without recording them", () =>
     Effect.gen(function* () {
       const { client } = yield* bootWithProbe;
-      const unknown = yield* client.dispatch({ commandId: "c-1", type: "probe.nope", payload: {} });
-      const invalid = yield* client.dispatch({
+      const unknown = yield* client.send({ commandId: "c-1", type: "probe.nope", payload: {} });
+      const invalid = yield* client.send({
         commandId: "c-2",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: 7 },
       });
-      const fixed = yield* client.dispatch({
+      const fixed = yield* client.send({
         commandId: "c-2",
         type: "probe.start",
         threadId: "t-1",
@@ -144,7 +145,7 @@ describe("engine effects", () => {
     () =>
       Effect.gen(function* () {
         const { probe, client } = yield* bootWithProbe;
-        yield* client.dispatch({
+        yield* client.send({
           commandId: "c-1",
           type: "probe.start",
           threadId: "t-1",
@@ -163,7 +164,7 @@ describe("engine effects", () => {
   it.effect("never runs the effects of a command whose transaction rolled back", () =>
     Effect.gen(function* () {
       const { probe, client } = yield* bootWithProbe;
-      const failed = yield* client.dispatch({
+      const failed = yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
@@ -184,7 +185,7 @@ describe("engine retries and cancellation", () => {
     () =>
       Effect.gen(function* () {
         const { probe, client, notifier } = yield* bootWithProbe;
-        yield* client.dispatch({
+        yield* client.send({
           commandId: "c-1",
           type: "probe.start",
           threadId: "t-1",
@@ -202,17 +203,10 @@ describe("engine retries and cancellation", () => {
         expect(history).toEqual(["probe.started", "effect.failed", "attention.opened"]);
         const notified = yield* notifier.next;
         expect(notified).toMatchObject({ kind: "effect-failed", threadId: "t-1" });
-        expect(
-          yield* client.call({ type: "query", name: "attention.list", input: {} }),
-        ).toMatchObject({ items: [{ id: notified.id, kind: "effect-failed", resolvedAt: null }] });
-        const events = (yield* client.call({
-          type: "query",
-          name: "probe.history",
-          input: { threadId: "t-1" },
-        })) as ReadonlyArray<{
-          readonly type: string;
-          readonly payload: unknown;
-        }>;
+        expect(yield* client.query(AttentionList, {})).toMatchObject({
+          items: [{ id: notified.id, kind: "effect-failed", resolvedAt: null }],
+        });
+        const events = yield* client.query(ProbeHistory, { threadId: "t-1" });
         expect(events[1]?.payload).toMatchObject({
           effectId: "probe:c-1",
           effectType: "probe.effect",
@@ -228,20 +222,20 @@ describe("engine retries and cancellation", () => {
   it.effect("holds a Thread's later effects behind one waiting to retry", () =>
     Effect.gen(function* () {
       const { probe, client } = yield* bootWithProbe;
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: "a", failTimes: 1 },
       });
       yield* waitFor(() => probe.calls.length === 1);
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-2",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: "b" },
       });
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-3",
         type: "probe.start",
         threadId: "t-2",
@@ -259,13 +253,13 @@ describe("engine retries and cancellation", () => {
   it.effect("runs a timer when it is due, without holding back the Thread's later effects", () =>
     Effect.gen(function* () {
       const { probe, client } = yield* bootWithProbe;
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
         payload: { key: "timer", delayMs: 600_000 },
       });
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-2",
         type: "probe.start",
         threadId: "t-1",
@@ -286,13 +280,13 @@ describe("engine retries and cancellation", () => {
     () =>
       Effect.gen(function* () {
         const { probe, client } = yield* bootWithProbe;
-        yield* client.dispatch({
+        yield* client.send({
           commandId: "c-1",
           type: "probe.start",
           threadId: "t-1",
           payload: { key: "a", failTimes: 99 },
         });
-        yield* client.dispatch({
+        yield* client.send({
           commandId: "c-2",
           type: "probe.start",
           threadId: "t-2",
@@ -300,7 +294,7 @@ describe("engine retries and cancellation", () => {
         });
         yield* waitFor(() => probe.calls.length === 2);
 
-        yield* client.dispatch({
+        yield* client.send({
           commandId: "c-3",
           type: "probe.cancel",
           threadId: "t-1",
@@ -330,7 +324,7 @@ describe("engine storage", () => {
       outside.exec("BEGIN IMMEDIATE");
 
       const write = yield* Effect.forkChild(
-        client.dispatch({
+        client.send({
           commandId: "c-1",
           type: "probe.start",
           threadId: "t-1",
@@ -340,7 +334,7 @@ describe("engine storage", () => {
       // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the dispatch blocks on SQLite's lock in the writer thread, which signals nothing to wait on.
       yield* Effect.sleep("100 millis");
       const started = yield* Clock.currentTimeMillis;
-      const status = yield* client.call({ type: "status" });
+      const status = yield* client.status;
       const statusMs = (yield* Clock.currentTimeMillis) - started;
       const writePending = write.pollUnsafe() === undefined;
       outside.exec("ROLLBACK");
@@ -358,7 +352,7 @@ describe("engine cancellation within one command", () => {
   it.effect("a command that cancels the Thread's effects keeps the ones it enqueues itself", () =>
     Effect.gen(function* () {
       const { probe, client } = yield* bootWithProbe;
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-1",
         type: "probe.start",
         threadId: "t-1",
@@ -366,7 +360,7 @@ describe("engine cancellation within one command", () => {
       });
       yield* waitFor(() => probe.calls.length === 1);
 
-      yield* client.dispatch({
+      yield* client.send({
         commandId: "c-2",
         type: "probe.start",
         threadId: "t-1",
@@ -394,7 +388,7 @@ describe("engine recovery", () => {
           Effect.gen(function* () {
             const daemon = yield* bootDaemon({ stateDir, modules: [before.module] });
             const client = yield* connect(daemon.socketPath);
-            yield* client.dispatch({
+            yield* client.send({
               commandId: "c-1",
               type: "probe.start",
               threadId: "t-1",
@@ -434,7 +428,7 @@ describe("engine recovery", () => {
           Effect.gen(function* () {
             const daemon = yield* bootDaemon({ stateDir, modules: [before.module] });
             const client = yield* connect(daemon.socketPath);
-            yield* client.dispatch({
+            yield* client.send({
               commandId: "c-1",
               type: "probe.start",
               threadId: "t-1",
@@ -460,13 +454,13 @@ describe("engine recovery", () => {
         Effect.gen(function* () {
           const daemon = yield* bootDaemon({ stateDir, modules: [before.module] });
           const client = yield* connect(daemon.socketPath);
-          yield* client.dispatch({
+          yield* client.send({
             commandId: "c-1",
             type: "probe.start",
             threadId: "t-1",
             payload: { key: "safe", failTimes: 1 },
           });
-          yield* client.dispatch({
+          yield* client.send({
             commandId: "c-2",
             type: "probe.start",
             threadId: "t-2",
@@ -495,12 +489,8 @@ type Client = Effect.Success<typeof bootWithProbe>["client"];
 
 const historyTypes = (client: Client, threadId: string) =>
   client
-    .call({ type: "query", name: "probe.history", input: { threadId } })
-    .pipe(
-      Effect.map((events) =>
-        (events as ReadonlyArray<{ readonly type: string }>).map((event) => event.type),
-      ),
-    );
+    .query(ProbeHistory, { threadId })
+    .pipe(Effect.map((events) => events.map((event) => event.type)));
 
 const realNow = TestClock.withLive(Clock.currentTimeMillis);
 

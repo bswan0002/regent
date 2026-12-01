@@ -19,20 +19,19 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
-import type * as Connection from "../client/Connection.ts";
+import type * as DaemonClient from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
-import type { DispatchResult } from "../engine/Engine.ts";
 import { ownPaneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { statePaths } from "../paths.ts";
+import { LaunchFile } from "./AttachModule.ts";
 import {
-  ATTACH_EXITED,
-  ATTACH_STARTED,
-  ATTACH_WRAPPER_READY,
-  LaunchFile,
+  AttachExited,
+  AttachStarted,
+  AttachWrapperReady,
   type WrapperLaunch,
-} from "./AttachModule.ts";
+} from "./operations.ts";
 
 const decodeLaunchFile = Schema.decodeUnknownEffect(Schema.fromJsonString(LaunchFile));
 
@@ -91,50 +90,56 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
   const paths = statePaths(NodePath.dirname(launch.socketPath));
 
   let held:
-    | { readonly connection: Connection.Connection; readonly scope: Scope.Closeable }
+    | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
-  const dispatch = Effect.fn("wrapper.dispatch")(function* (type: string, payload: object) {
+  /** Reports to the Daemon as this Attach: `send` adds the launch file's id and token. */
+  const report = Effect.fn("wrapper.report")(function* <A>(
+    type: string,
+    send: (
+      daemon: DaemonClient.DaemonClient,
+      proof: { readonly attachId: string; readonly token: string },
+      options: DaemonClient.DispatchOptions,
+    ) => Effect.Effect<A, DaemonClient.CallError>,
+  ) {
     if (held === undefined) {
       const scope = yield* Scope.make();
-      const connection = yield* connectOrStart(paths, { client: "wrapper" }).pipe(
+      const daemon = yield* connectOrStart(paths, { client: "wrapper" }).pipe(
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-      held = { connection, scope };
+      held = { daemon, scope };
     }
-    const reply = yield* held.connection
-      .call({
-        type: "dispatch",
-        command: {
-          commandId: `wrapper:${launch.attachId}:${type}`,
-          type,
-          threadId: launch.threadId,
-          payload: { attachId: launch.attachId, token: launch.token, ...payload },
-        },
-      })
-      .pipe(
-        Effect.tapError((error) =>
-          error._tag === "ConnectionLost"
-            ? Effect.suspend(() => {
-                const lost = held;
-                held = undefined;
-                return lost === undefined ? Effect.void : Scope.close(lost.scope, Exit.void);
-              })
-            : Effect.void,
-        ),
-      );
-    return (reply as DispatchResult).result;
+    const proof = { attachId: launch.attachId, token: launch.token };
+    const options = { commandId: `wrapper:${launch.attachId}:${type}`, threadId: launch.threadId };
+    return yield* send(held.daemon, proof, options).pipe(
+      Effect.tapError((error) =>
+        error._tag === "ConnectionLost"
+          ? Effect.suspend(() => {
+              const lost = held;
+              held = undefined;
+              return lost === undefined ? Effect.void : Scope.close(lost.scope, Exit.void);
+            })
+          : Effect.void,
+      ),
+    );
   });
 
-  const tui = (yield* dispatch(ATTACH_WRAPPER_READY, {
-    pid: process.pid,
-    processStart: processStart(process.pid) ?? "",
-    ...(block === undefined ? {} : { block }),
-  }).pipe(
+  const tui: WrapperLaunch = yield* report(AttachWrapperReady.name, (daemon, proof, options) =>
+    daemon.dispatch(
+      AttachWrapperReady,
+      {
+        ...proof,
+        pid: process.pid,
+        processStart: processStart(process.pid) ?? "",
+        ...(block === undefined ? {} : { block }),
+      },
+      options,
+    ),
+  ).pipe(
     Effect.mapError(
       (error) => new WrapperFailed({ detail: `regent refused the Attach: ${error.message}` }),
     ),
-  )) as WrapperLaunch;
+  );
 
   const env = launchEnv({
     threadId: launch.threadId,
@@ -146,10 +151,13 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
     ownPane: ownPaneEnv(process.env),
   });
   const child = yield* runChild(tui, env);
-  yield* dispatch(ATTACH_STARTED, {
-    pid: child.pid,
-    processStart: processStart(child.pid) ?? "",
-  }).pipe(
+  yield* report(AttachStarted.name, (daemon, proof, options) =>
+    daemon.dispatch(
+      AttachStarted,
+      { ...proof, pid: child.pid, processStart: processStart(child.pid) ?? "" },
+      options,
+    ),
+  ).pipe(
     Effect.catch((error) =>
       Effect.logWarning("regent: the TUI's start was not recorded", { error: error.message }),
     ),
@@ -161,7 +169,9 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
   while (true) {
     attempt++;
     const reported = yield* Effect.result(
-      dispatch(ATTACH_EXITED, { code: exit.code, signal: exit.signal }),
+      report(AttachExited.name, (daemon, proof, options) =>
+        daemon.dispatch(AttachExited, { ...proof, code: exit.code, signal: exit.signal }, options),
+      ),
     );
     if (reported._tag === "Success") break;
     const error = reported.failure;

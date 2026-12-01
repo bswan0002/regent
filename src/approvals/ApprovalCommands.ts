@@ -7,7 +7,7 @@
  * delivers it as an effect after checking the session is live; regent's process-bound
  * `approval.deliver` does the same through the Supervisor. Deviations:
  * - t3code answers from its own UI. regent's answer is a CLI command only Ben may send
- *   (`protocol.ts` `BEN_ONLY_COMMANDS`), addressed to the Approval's Thread so it is decided in
+ *   (`operations.ts` `ApprovalAnswer` is Ben-only), addressed to the Approval's Thread so it is decided in
  *   order with the turn end or exit that would expire it.
  * - An answer that finds the process no longer waiting expires the Approval with an Attention
  *   item, where t3code marks the request `not_resumable` (`PSM:971-1030`) and shows it in place.
@@ -34,7 +34,6 @@ import {
   APPROVAL_OPENED,
   approvalById,
   approvalByRequest,
-  type ApprovalView,
   describeCall,
   describeRow,
   expireRows,
@@ -42,15 +41,9 @@ import {
   pendingCause,
   toApprovalView,
 } from "./approvals.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
+import { APPROVAL_ANSWER, APPROVAL_GET, ApprovalAnswer, ApprovalGet } from "./operations.ts";
 
-/**
- * Ben answers an Approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
- * addressed to the Approval's Thread, so it is decided under that Thread's lock, in order with
- * the turn end or exit that would expire it.
- */
-export const APPROVAL_ANSWER = "approval.answer";
-/** One Approval by id, for the CLI to find its Thread. */
-export const APPROVAL_GET = "approval.get";
 /** The deliver effect reports whether the answer reached the process that asked. */
 const APPROVAL_SETTLE = "approval.settle";
 const APPROVAL_DELIVER_EFFECT = "approval.deliver";
@@ -66,28 +59,21 @@ const RequestPayload = Schema.Struct({
   blockedPath: Schema.optionalKey(Schema.String),
 });
 const WithdrawnPayload = Schema.Struct({ generation: Schema.String, requestId: Schema.String });
-const AnswerPayload = Schema.Struct({
-  approvalId: Schema.String,
-  decision: Schema.Literals(["allow", "deny"]),
-  /** For `allow`: `session` allows the same call for the rest of the session. */
-  scope: Schema.optionalKey(Schema.Literals(["once", "session"])),
-  /** For `deny`: told to the agent. */
-  reason: Schema.optionalKey(Schema.String),
-});
-const SettlePayload = Schema.Struct({ approvalId: Schema.String, delivered: Schema.Boolean });
 const DeliverPayload = Schema.Struct({ approvalId: Schema.String });
 
-export interface ApprovalRequestResult {
-  readonly approvalId: string;
-}
-
-export interface ApprovalAnswerResult {
-  readonly approvalId: string;
-  /** The Thread as `project/name`. */
-  readonly thread: string;
-  readonly call: string;
-  readonly decision: "allow" | "deny";
-}
+/** The Supervisor records a held tool call. */
+const ApprovalRequest = commandOperation(Supervisor.APPROVAL_REQUEST, {
+  payload: RequestPayload,
+  result: Schema.Struct({ approvalId: Schema.String }),
+});
+const ApprovalWithdrawn = commandOperation(Supervisor.APPROVAL_WITHDRAWN, {
+  payload: WithdrawnPayload,
+  result: NoResult,
+});
+const ApprovalSettle = commandOperation(APPROVAL_SETTLE, {
+  payload: Schema.Struct({ approvalId: Schema.String, delivered: Schema.Boolean }),
+  result: NoResult,
+});
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -118,7 +104,7 @@ export const makeApprovalCommands = (deps: {
     commands: {
       // The Supervisor records a held tool call. Only the Lease holder's process may ask.
       [Supervisor.APPROVAL_REQUEST]: command(
-        RequestPayload,
+        ApprovalRequest,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return yield* reject("An Approval needs a Thread.");
@@ -165,13 +151,13 @@ export const makeApprovalCommands = (deps: {
                 },
                 raised,
               ),
-              result: { approvalId } satisfies ApprovalRequestResult,
+              result: { approvalId },
             };
           }),
       ),
       // Claude withdrew the call, as an interrupt does: it did not run.
       [Supervisor.APPROVAL_WITHDRAWN]: command(
-        WithdrawnPayload,
+        ApprovalWithdrawn,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return {};
@@ -187,7 +173,7 @@ export const makeApprovalCommands = (deps: {
           }),
       ),
       // Persisted first, then handed to the process (t3code `RuntimeRequestService.ts:66-142`).
-      [APPROVAL_ANSWER]: command(AnswerPayload, ({ commandId, threadId, payload }) =>
+      [APPROVAL_ANSWER]: command(ApprovalAnswer, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const approvalId = normalize(payload.approvalId);
           const row = yield* approvalById(sql, approvalId);
@@ -230,11 +216,11 @@ export const makeApprovalCommands = (deps: {
               thread: label,
               call: describeRow(row),
               decision: payload.decision,
-            } satisfies ApprovalAnswerResult,
+            },
           };
         }),
       ),
-      [APPROVAL_SETTLE]: command(SettlePayload, ({ commandId, payload }, { now }) =>
+      [APPROVAL_SETTLE]: command(ApprovalSettle, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
           const row = yield* approvalById(sql, payload.approvalId);
           if (row === undefined || row.delivered_at !== null) return {};
@@ -255,12 +241,12 @@ export const makeApprovalCommands = (deps: {
       ),
     },
     queries: {
-      [APPROVAL_GET]: query(Schema.Struct({ approvalId: Schema.String }), ({ approvalId }) =>
+      [APPROVAL_GET]: query(ApprovalGet, ({ approvalId }) =>
         approvalById(sql, normalize(approvalId)).pipe(
           Effect.flatMap((row) =>
             row === undefined
               ? reject(noSuchApproval(approvalId))
-              : Effect.succeed(toApprovalView(row) satisfies ApprovalView),
+              : Effect.succeed(toApprovalView(row)),
           ),
         ),
       ),

@@ -8,6 +8,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { ThreadCreate } from "../src/threads/operations.ts";
+import { rejected } from "./harness.ts";
 import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
@@ -26,11 +29,11 @@ const setup = Effect.gen(function* () {
   const roleFile = (name: string) => NodePath.join(world.configDir, "roles", `${name}.toml`);
   const writeRole = world.writeRole;
   const roles = () => query("role.list", { project: "alpha" });
-  const create = (payload: Record<string, unknown>) =>
+  const create = (payload: PayloadOf<typeof ThreadCreate>) =>
     dispatch("thread.create", { project: "alpha", ...payload });
 
   /** A running Thread, and the credentials its shell would carry. */
-  const agent = (payload: Record<string, unknown>) =>
+  const agent = (payload: PayloadOf<typeof ThreadCreate>) =>
     Effect.gen(function* () {
       const thread = yield* create(payload);
       yield* dispatch("message.send", { body: "Start." }, thread.id);
@@ -97,7 +100,7 @@ describe("regent roles", () => {
       const list = yield* roles();
       expect(list.defaultRole).toBe("implementor");
       expect(list.problems).toEqual([]);
-      const byName = Object.fromEntries(list.roles.map((role: any) => [role.name, role]));
+      const byName = Object.fromEntries(list.roles.map((role) => [role.name, role]));
       expect(Object.keys(byName)).toEqual(["general", "implementor", "reviewer"]);
       expect(byName.implementor).toMatchObject({
         default: true,
@@ -108,8 +111,8 @@ describe("regent roles", () => {
           permission_mode: { value: "acceptEdits", source: "global" },
         },
       });
-      expect(byName.general.default).toBe(false);
-      expect(byName.reviewer.fields).toEqual({
+      expect(byName["general"]!.default).toBe(false);
+      expect(byName["reviewer"]!.fields).toEqual({
         model: { value: "haiku", source: "project", file: projectFile },
       });
     }),
@@ -120,7 +123,7 @@ describe("regent roles", () => {
       const { roles, writeRole } = yield* setup;
       writeRole("general", `model = "m2"\n`);
       const list = yield* roles();
-      expect(list.roles[0].fields).toEqual({
+      expect(list.roles[0]!.fields).toEqual({
         model: expect.objectContaining({ value: "m2", source: "global" }),
       });
     }),
@@ -137,10 +140,8 @@ describe("regent roles", () => {
       writeRole("broken", `model = \n`);
       writeProject(`[roles.bad]\nisolation = "sideways"\n`);
       const list = yield* roles();
-      expect(list.roles.map((role: any) => role.name)).toEqual(["general", "good"]);
-      const problems = Object.fromEntries(
-        list.problems.map((problem: any) => [problem.role, problem]),
-      );
+      expect(list.roles.map((role) => role.name)).toEqual(["general", "good"]);
+      const problems = Object.fromEntries(list.problems.map((problem) => [problem.role, problem]));
       expect(problems.typo).toMatchObject({ file: roleFile("typo"), key: "modle" });
       expect(problems["tui-pi"]).toMatchObject({
         file: roleFile("tui-pi"),
@@ -175,7 +176,7 @@ describe("regent roles", () => {
       writeRole("codex-cd", `harness = "codex"\n[launch]\nargs = ["-c", "a=1", "-C", "/tmp"]\n`);
       writeRole("codex-ok", `harness = "codex"\n[launch]\nargs = ["-c", "a=1", "-c", "b=2"]\n`);
       const problems = Object.fromEntries(
-        (yield* roles()).problems.map((problem: any) => [problem.role, problem]),
+        (yield* roles()).problems.map((problem) => [problem.role, problem]),
       );
       for (const [role, flag, harness] of [
         ["pi-session", "--session", "pi"],
@@ -213,14 +214,14 @@ describe("regent roles", () => {
       );
       const list = yield* roles();
       const problems = Object.fromEntries(
-        list.problems.map((problem: any) => [problem.role, problem.problem]),
+        list.problems.map((problem) => [problem.role, problem.problem]),
       );
       expect(problems.positional).toContain(`"do it" is not a flag or a flag's value`);
       expect(problems.short).toContain(`"-d" has no Agent SDK option`);
       expect(problems.twice).toContain(`"--effort" is set twice. claude launches take it once.`);
       expect(problems["regent-env"]).toContain(`"REGENT_SOCKET" is one of regent's own variables`);
       expect(problems.fine).toBeUndefined();
-      expect(list.roles.map((role: any) => role.name)).toContain("fine");
+      expect(list.roles.map((role) => role.name)).toContain("fine");
     }),
   );
 
@@ -230,7 +231,7 @@ describe("regent roles", () => {
       writeRole("short", `[launch]\nargs = ["-d"]\n`);
       // pi passes short flags through; the Agent SDK cannot.
       expect(yield* create({ role: "short" })).toMatchObject({ harness: "pi", role: "short" });
-      const refused = yield* create({ role: "short", harness: "claude" });
+      const refused = yield* rejected(create({ role: "short", harness: "claude" }));
       expect(refused.error.message).toContain(`"-d" has no Agent SDK option`);
     }),
   );
@@ -328,7 +329,7 @@ describe("regent new --role", () => {
     Effect.gen(function* () {
       const { create, writeRole } = yield* setup;
       writeRole("tui", `born = "tui"\n`);
-      const refused = yield* create({ role: "tui" });
+      const refused = yield* rejected(create({ role: "tui" }));
       expect(refused.error.message).toContain("pi Threads cannot be born");
       const claude = yield* create({ role: "tui", harness: "claude" });
       expect(claude).toMatchObject({ harness: "claude", role: "tui" });
@@ -339,9 +340,9 @@ describe("regent new --role", () => {
     Effect.gen(function* () {
       const { create, writeRole, roleFile } = yield* setup;
       writeRole("typo", `modle = "m"\n`);
-      const unknown = yield* create({ role: "ghost" });
+      const unknown = yield* rejected(create({ role: "ghost" }));
       expect(unknown.error.message).toContain('No Role named "ghost"');
-      const disabled = yield* create({ role: "typo" });
+      const disabled = yield* rejected(create({ role: "typo" }));
       expect(disabled.error.message).toContain(roleFile("typo"));
       expect(disabled.error.message).toContain("modle");
     }),
@@ -379,7 +380,7 @@ describe("the Permission cap from an agent's shell", () => {
         steppedDownFrom: "bypassPermissions",
       });
 
-      const refused = yield* create({ role: "wide", from, permissionMode: "auto" });
+      const refused = yield* rejected(create({ role: "wide", from, permissionMode: "auto" }));
       expect(refused.error.message).toContain("broader than acceptEdits");
 
       const narrower = yield* create({ role: "wide", from, permissionMode: "manual" });
@@ -405,7 +406,7 @@ describe("the Permission cap from an agent's shell", () => {
       const { create, writeRole, agent } = yield* setup;
       writeRole("fixed", `model = "m"\noverridable = ["isolation"]\n`);
       const { from } = yield* agent({ name: "parent" });
-      const refused = yield* create({ role: "fixed", from, model: "other" });
+      const refused = yield* rejected(create({ role: "fixed", from, model: "other" }));
       expect(refused.error.message).toContain('Role "fixed" does not let an agent override model');
     }),
   );

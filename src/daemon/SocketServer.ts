@@ -22,7 +22,6 @@ import { CommandRejected } from "../engine/Module.ts";
 import { handshakeCommand } from "../adapters/AdapterModule.ts";
 import { hookCommand } from "../claude/hooks.ts";
 import {
-  BEN_ONLY_COMMANDS,
   type ClientKind,
   type DaemonActivity,
   type ErrorCode,
@@ -109,7 +108,7 @@ export const listen: (
         case "stop":
           return Effect.succeed<StopResult>({ type: "stopping", pid: process.pid });
         case "dispatch":
-          if (client !== "cli" && BEN_ONLY_COMMANDS.has(call.command.type)) {
+          if (client !== "cli" && handlers.engine.benOnly(call.command.type)) {
             return Effect.fail(
               new CommandRejected({
                 reason: `Only Ben can send ${call.command.type}, from the regent CLI.`,

@@ -14,6 +14,7 @@ import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, hooksOf, setupDelegate } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
+import { accepted } from "./harness.ts";
 
 const REVIEWER_ROLE = [
   'description = "Reviews diffs."',
@@ -309,8 +310,8 @@ describe("Detach of a Thread that still serves a Request", () => {
       yield* waitFor(() => first.prompts.length === 1);
       yield* piTurn(first, "Halfway.", "interrupted");
       const { wrapper } = yield* fixture.attachRunning(result.thread.id);
-      const detached = (yield* wrapper.exited()) as any;
-      expect(detached.result.outcome).toBe("idle");
+      const detached = accepted(yield* wrapper.exited());
+      expect(detached.result).toMatchObject({ outcome: "idle" });
       expect(fake.processes.filter((p) => p.spec.threadId === result.thread.id)).toHaveLength(1);
     }).pipe(Effect.scoped),
   );

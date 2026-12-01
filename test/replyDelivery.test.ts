@@ -61,8 +61,8 @@ const endingsIn = (fixture: DelegateFixture, threadId: string) =>
   fixture.regent
     .show(threadId)
     .pipe(
-      Effect.map((detail: any) =>
-        (detail.recentMessages as Array<any>).filter((message) => message.senderThreadId !== null),
+      Effect.map((detail) =>
+        detail.recentMessages.filter((message) => message.senderThreadId !== null),
       ),
     );
 
@@ -170,10 +170,7 @@ describe("the Wake budget", () => {
       yield* waitFor(() => parent.process.prompts.length === 2);
       yield* piTurn(parent.process, "Read it.");
       yield* otherLink.send({ to: "lead", body: "Second." });
-      yield* eventually(
-        fixture.regent.show(parent.thread.id),
-        (detail: any) => detail.heldCount === 1,
-      );
+      yield* eventually(fixture.regent.show(parent.thread.id), (detail) => detail.heldCount === 1);
 
       yield* piTurn(a!.process, "Result A.");
       yield* waitFor(() => parent.process.prompts.length === 3);
@@ -249,7 +246,7 @@ describe("request-stalled", () => {
           resolvedAt: null,
           summary: expect.stringContaining(stalled.requestId),
         });
-        expect(items[0].summary).toContain("Stall here.");
+        expect(items[0]!.summary).toContain("Stall here.");
 
         // The fake clock ran past the idle timeout, so Ben's Message may start a new process.
         yield* fixture.regent.send(stalled.thread.id, "Go on.");
@@ -260,7 +257,7 @@ describe("request-stalled", () => {
         const resolved = yield* eventually(stalledItems(fixture), (items) =>
           items.every((item) => item.resolvedAt !== null),
         );
-        expect(resolved[0].resolution).toContain("started a turn");
+        expect(resolved[0]!.resolution).toContain("started a turn");
       }).pipe(Effect.scoped),
   );
 
@@ -318,7 +315,7 @@ describe("request-stalled", () => {
       const items = yield* eventually(stalledItems(fixture), (items) =>
         items.every((item) => item.resolvedAt !== null),
       );
-      expect(items[0].resolution).toContain("ended");
+      expect(items[0]!.resolution).toContain("ended");
     }).pipe(Effect.scoped),
   );
 });

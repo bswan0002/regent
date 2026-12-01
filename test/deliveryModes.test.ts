@@ -4,12 +4,14 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type { DeliveryMode } from "../src/headless/operations.ts";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 
@@ -22,14 +24,9 @@ const setup = (options: FakeDriverOptions = {}) =>
     });
     const alpha = world.dir("alpha");
     const regent = {
-      create: () =>
-        world
-          .dispatch("thread.create", { cwd: alpha })
-          .pipe(Effect.map((view) => view as { id: string })),
-      send: (threadId: string, body: string, mode?: string) =>
-        world.regent
-          .send(threadId, body, mode)
-          .pipe(Effect.map((sent) => sent as { messageId: string; outcome: string })),
+      create: () => world.dispatch("thread.create", { cwd: alpha }),
+      send: (threadId: string, body: string, mode?: DeliveryMode) =>
+        world.regent.send(threadId, body, mode),
       show: world.regent.show,
       messages: world.regent.messages,
       peek: world.regent.peek,
@@ -61,7 +58,7 @@ describe("steer", () => {
       expect(fake.prompts).toHaveLength(1);
       yield* eventually(regent.messages(thread.id), (messages) =>
         messages.some(
-          (m: any) =>
+          (m) =>
             m[0] === "Use the other API." && m[1] === "steer-requested" && m[2] === "delivering",
         ),
       );
@@ -69,7 +66,7 @@ describe("steer", () => {
       yield* process.readSteer(process.steers[0]!.ref);
       yield* eventually(regent.messages(thread.id), (messages) =>
         messages.some(
-          (m: any) => m[0] === "Use the other API." && m[1] === "steered" && m[2] === "delivered",
+          (m) => m[0] === "Use the other API." && m[1] === "steered" && m[2] === "delivered",
         ),
       );
 
@@ -90,7 +87,7 @@ describe("steer", () => {
 
       yield* process.dropInput(process.steers[0]!.ref);
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "Steer me." && m[1] === "queued" && m[2] === "pending"),
+        messages.some((m) => m[0] === "Steer me." && m[1] === "queued" && m[2] === "pending"),
       );
 
       yield* process.endTurn();
@@ -107,7 +104,7 @@ describe("steer", () => {
 
       yield* process.endTurn();
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "Too late." && m[1] === "queued"),
+        messages.some((m) => m[0] === "Too late." && m[1] === "queued"),
       );
     }).pipe(Effect.scoped),
   );
@@ -121,9 +118,7 @@ describe("steer", () => {
       yield* settle;
       yield* process.releaseSteer;
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some(
-          (m: any) => m[0] === "Fast echo." && m[1] === "steered" && m[2] === "delivered",
-        ),
+        messages.some((m) => m[0] === "Fast echo." && m[1] === "steered" && m[2] === "delivered"),
       );
       yield* process.endTurn();
       yield* process.handled;
@@ -138,7 +133,7 @@ describe("steer", () => {
   it.effect("shows the change of outcome in Peek", () =>
     Effect.gen(function* () {
       const { regent, thread, process } = yield* busyThread();
-      const seen: Array<any> = [];
+      const seen: Array<PeekEvent> = [];
       const peeking = yield* regent.peek(thread.id).pipe(
         Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
         Effect.forkScoped,
@@ -194,8 +189,8 @@ describe("steer", () => {
       yield* process.readSteer(process.steers[0]!.ref);
       yield* eventually(regent.messages(thread.id), (messages) =>
         messages
-          .filter((m: any) => m[0] !== "First task.")
-          .every((m: any) => m[1] === "steered" && m[2] === "delivered"),
+          .filter((m) => m[0] !== "First task.")
+          .every((m) => m[1] === "steered" && m[2] === "delivered"),
       );
     }).pipe(Effect.scoped),
   );
@@ -221,7 +216,7 @@ describe("interrupt", () => {
       expect(fake.processes).toHaveLength(1);
       const detail = yield* eventually(regent.show(thread.id), (detail) =>
         detail.recentMessages.some(
-          (m: any) => m.body === "Stop and do this." && m.outcome === "interrupted",
+          (m) => m.body === "Stop and do this." && m.outcome === "interrupted",
         ),
       );
       expect(detail.recentTurns[detail.recentTurns.length - 1]).toMatchObject({
@@ -244,7 +239,7 @@ describe("interrupt", () => {
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
       expect(fake.latest.prompts).toEqual(["Urgent."]);
       const detail = yield* eventually(regent.show(thread.id), (detail) =>
-        detail.recentMessages.some((m: any) => m.body === "Urgent." && m.outcome === "interrupted"),
+        detail.recentMessages.some((m) => m.body === "Urgent." && m.outcome === "interrupted"),
       );
       expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
@@ -258,13 +253,13 @@ describe("interrupt", () => {
       yield* process.endTurn("completed", "Done anyway.");
       yield* eventually(
         regent.show(thread.id),
-        (detail) => detail.recentTurns[0].status === "completed",
+        (detail) => detail.recentTurns[0]!.status === "completed",
       );
       // The Thread's effects run in order: its next delivery waits for the interrupt to settle.
       yield* process.ackInterrupt;
       yield* waitFor(() => fake.prompts.length === 2);
       const messages = yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "Too slow." && m[1] === "queued"),
+        messages.some((m) => m[0] === "Too slow." && m[1] === "queued"),
       );
       expect(messages).toContainEqual(["Too slow.", "queued", "delivering"]);
     }).pipe(Effect.scoped),

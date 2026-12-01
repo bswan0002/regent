@@ -9,6 +9,8 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { setupAttach } from "./attachFixture.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
+import { rejected } from "./harness.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
 
 describe("Attach", () => {
   it.effect("stops an idle Thread's process, waits for its exit, then opens the TUI", () =>
@@ -102,7 +104,7 @@ describe("Attach", () => {
       yield* process.startTurn;
       yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
 
-      const seen: Array<any> = [];
+      const seen: Array<PeekEvent> = [];
       yield* regent.peek(thread.id).pipe(
         Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
         Effect.forkScoped,
@@ -110,7 +112,9 @@ describe("Attach", () => {
       yield* waitFor(() => seen.length > 0);
       const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
       // The Attach waits for the turn's next tool boundary.
-      yield* waitFor(() => seen.some((event) => event.kind === "awaiting-tool-boundary"));
+      yield* waitFor(() =>
+        seen.some((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
+      );
       expect(process.interrupts).toBe(0);
       expect(layout.opens).toHaveLength(0);
 
@@ -152,7 +156,7 @@ describe("Attach", () => {
       const { regent, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
-      expect(yield* regent.archive(thread.id)).toMatchObject({
+      expect(yield* rejected(regent.archive(thread.id))).toMatchObject({
         error: { code: "rejected", message: expect.stringMatching(/is Attached/) },
       });
     }).pipe(Effect.scoped),
@@ -189,7 +193,7 @@ describe("Messages to an Attached pi Thread", () => {
       expect(pi.sent[0]).toMatchObject({ content: "Hello TUI.", deliverAs: "followUp" });
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "Hello TUI." && m[2] === "delivered"),
+        messages.some((m) => m[0] === "Hello TUI." && m[2] === "delivered"),
       );
       yield* pi.settles();
       yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
@@ -219,9 +223,7 @@ describe("Messages to an Attached pi Thread", () => {
       expect(pi.sent[0]).toMatchObject({ deliverAs: "steer" });
       yield* pi.reads(pi.sent[0]!.deliveryId);
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some(
-          (m: any) => m[0] === "Also this." && m[1] === "steered" && m[2] === "delivered",
-        ),
+        messages.some((m) => m[0] === "Also this." && m[1] === "steered" && m[2] === "delivered"),
       );
     }).pipe(Effect.scoped),
   );
@@ -256,7 +258,7 @@ describe("Messages to an Attached pi Thread", () => {
       // Ben's Esc drops the unread steer, and holds the Inbox until he speaks again.
       yield* pi.settles(true);
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "Steer me." && m[1] === "queued" && m[2] === "pending"),
+        messages.some((m) => m[0] === "Steer me." && m[1] === "queued" && m[2] === "pending"),
       );
       yield* settle;
       expect(pi.sent).toHaveLength(1);
@@ -327,7 +329,8 @@ describe("the pi extension", () => {
       });
       const detail = yield* eventually(
         regent.show(thread.id),
-        (detail) => detail.session.current === "/fake/sessions/new.jsonl" && detail.attach?.adapter,
+        (detail) =>
+          detail.session.current === "/fake/sessions/new.jsonl" && detail.attach?.adapter === true,
       );
       expect(detail.session.superseded).toContain(process.sessionRef);
       expect((yield* regent.send(thread.id, "In the new session.")).outcome).toBe("woke");
@@ -353,7 +356,7 @@ describe("Detach", () => {
       expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("headless");
-      expect(detail.recentTurns.find((turn: any) => turn.origin === "ben")).toMatchObject({
+      expect(detail.recentTurns.find((turn) => turn.origin === "ben")).toMatchObject({
         status: "interrupted",
       });
     }).pipe(Effect.scoped),
@@ -413,7 +416,7 @@ describe("Detach", () => {
       yield* waitFor(() => layout.opens.length === 1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
-      expect(yield* wrapper.ready("block:other")).toMatchObject({
+      expect(yield* rejected(wrapper.ready("block:other"))).toMatchObject({
         error: { code: "rejected" },
       });
     }).pipe(Effect.scoped),

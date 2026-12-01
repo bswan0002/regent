@@ -10,7 +10,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
-import { crashImage, tempStateDir } from "./harness.ts";
+import { crashImage, rejected, tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 /** Field `key` of a tool reply's `key: value` lines. */
@@ -140,7 +140,7 @@ describe("Questions", () => {
         isError: true,
         text: `Question ${asked.id} was already answered by Ben.`,
       });
-      const again = yield* fixture.regent.answer(asked.id, "9090.");
+      const again = yield* rejected(fixture.regent.answer(asked.id, "9090."));
       expect(again.error.message).toBe(`Question ${asked.id} was already answered by Ben.`);
 
       yield* waitFor(() => f.workerProcess.prompts.length === 2);
@@ -217,10 +217,10 @@ describe("Questions", () => {
       yield* waitFor(() => f.workerProcess.prompts.length === 2);
       const second = yield* askAndEnd(f.workerProcess, f.workerLink, "Second?");
       const [item] = yield* eventually(unanswered(fixture), (items) => items.length === 1);
-      expect(item.summary).toContain(
+      expect(item!.summary).toContain(
         `(${second.id}) that is still unanswered, because its Parent's Wake budget is spent`,
       );
-      expect(item.summary).not.toContain(first.id);
+      expect(item!.summary).not.toContain(first.id);
     }).pipe(Effect.scoped),
   );
 
@@ -242,7 +242,7 @@ describe("Questions", () => {
 
       const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
       const [item] = yield* eventually(unanswered(fixture), (items) => items.length === 1);
-      expect(item.summary).toContain(
+      expect(item!.summary).toContain(
         `(${asked.id}) that is still unanswered, because its Parent is blocked on an Approval`,
       );
     }).pipe(Effect.scoped),
@@ -273,7 +273,7 @@ describe("Questions", () => {
       const asked = yield* askAndEnd(process, link, "Ship it?");
       expect(field(asked.text, "to")).toBe("ben (you have no Parent)");
       const [item] = yield* unanswered(fixture);
-      expect(item.summary).toBe(
+      expect(item!.summary).toBe(
         `alpha/solo asked you a Question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
       );
       yield* fixture.regent.answer(asked.id, "Yes.");
@@ -281,7 +281,7 @@ describe("Questions", () => {
       expect(process.prompts[1]).toBe(
         `[regent: Ben answered your Question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
       );
-      expect((yield* unanswered(fixture))[0].resolvedAt).not.toBeNull();
+      expect((yield* unanswered(fixture))[0]!.resolvedAt).not.toBeNull();
     }).pipe(Effect.scoped),
   );
 
@@ -293,8 +293,8 @@ describe("Questions", () => {
       const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
       yield* waitFor(() => f.leadProcess.prompts.length === 2);
       yield* piTurn(f.leadProcess, "Later.");
-      const result = (yield* fixture.regent.archive(f.lead.id)) as any;
-      expect(result.archived.map((thread: any) => thread.name)).toEqual(["worker", "lead"]);
+      const result = yield* fixture.regent.archive(f.lead.id);
+      expect(result.archived.map((thread) => thread.name)).toEqual(["worker", "lead"]);
       expect((yield* fixture.regent.request(asked.id)).state).toBe("cancelled");
       expect(yield* unanswered(fixture)).toEqual([]);
     }).pipe(Effect.scoped),
@@ -313,7 +313,7 @@ describe("Questions", () => {
       yield* fixture.regent.archive(f.worker.id);
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({ state: "cancelled" });
       const [item] = yield* unanswered(fixture);
-      expect(item.resolution).toBe("The Question was cancelled.");
+      expect(item!.resolution).toBe("The Question was cancelled.");
       const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "8080." });
       expect(late.text).toBe(
         `Question ${asked.id} was cancelled: The Thread that asked it was archived.`,
@@ -342,7 +342,7 @@ describe("Questions across a Daemon crash", () => {
       const [item] = yield* eventually(unanswered(next), (items) => items.length === 1, {
         advance: "1 second",
       });
-      expect(item.summary).toContain(`(${asked.id}) that is still unanswered`);
+      expect(item!.summary).toContain(`(${asked.id}) that is still unanswered`);
       yield* next.regent.answer(asked.id, "8080.");
       const worker = yield* eventually(
         Effect.sync(() => next.pi.processes.findLast((p) => p.spec.threadId === f.worker.id)),

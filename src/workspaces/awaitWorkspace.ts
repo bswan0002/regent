@@ -9,8 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type { DelegateResult } from "../threads/ThreadsModule.ts";
-import { WORKSPACE_SETTLED, type WorkspaceStatus } from "./workspaces.ts";
+import type { CallError, DaemonClient } from "../client/DaemonClient.ts";
+import type { DelegateResult } from "../threads/operations.ts";
+import { WorkspaceSettled } from "./operations.ts";
 
 /** The Workspace could not be made, so the Delegate failed and no live Thread was left. */
 export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()("WorkspaceFailed", {
@@ -30,24 +31,24 @@ export class WorkspaceKept extends Schema.TaggedError<WorkspaceKept>()("Workspac
   }
 }
 
-type Subscribe<E> = (name: string, input: unknown) => Stream.Stream<unknown, E>;
+type Subscribe = DaemonClient["subscribe"];
 
 /** The Thread's Workspace once it is no longer being created or removed. */
-export const settledWorkspace = <E>(subscribe: Subscribe<E>, threadId: string) =>
-  subscribe(WORKSPACE_SETTLED, { threadId }).pipe(
+export const settledWorkspace = (subscribe: Subscribe, threadId: string) =>
+  subscribe(WorkspaceSettled, { threadId }).pipe(
     Stream.runHead,
     Effect.flatMap((first) =>
       Option.isSome(first)
-        ? Effect.succeed(first.value as WorkspaceStatus)
+        ? Effect.succeed(first.value)
         : Effect.die(new Error("The Daemon ended workspace.settled without an answer.")),
     ),
   );
 
 /** The Delegate result with its Workspace made, or `WorkspaceFailed`. */
-export const finishDelegate = <E>(
-  subscribe: Subscribe<E>,
+export const finishDelegate = (
+  subscribe: Subscribe,
   result: DelegateResult,
-): Effect.Effect<DelegateResult, E | WorkspaceFailed> =>
+): Effect.Effect<DelegateResult, CallError | WorkspaceFailed> =>
   result.workspace.state !== "creating"
     ? Effect.succeed(result)
     : settledWorkspace(subscribe, result.thread.id).pipe(

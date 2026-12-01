@@ -28,11 +28,20 @@
  *   running Ben's command again, so work his command does after making the worktree is skipped.
  *   Re-running would fail on the existing branch instead.
  */
+import * as Schema from "effect/Schema";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Checkout, WorkspacePlan } from "./providers.ts";
 
 /** A Workspace's lifecycle. Shared Workspaces are always `ready` and never removed. */
-export type WorkspaceState = "creating" | "ready" | "failed" | "removing" | "removed" | "kept";
+export const WorkspaceState = Schema.Literals([
+  "creating",
+  "ready",
+  "failed",
+  "removing",
+  "removed",
+  "kept",
+]);
+export type WorkspaceState = typeof WorkspaceState.Type;
 
 export const WORKSPACE_READY = "workspace.ready";
 export const WORKSPACE_FAILED = "workspace.failed";
@@ -65,15 +74,16 @@ export const WORKSPACE_SETTLED = "workspace.settled";
 export const WORKSPACE_FIND = "workspace.find";
 
 /** How a Workspace stands, as the settled stream and Thread views report it. */
-export interface WorkspaceStatus {
-  readonly threadId: string;
-  readonly state: WorkspaceState;
-  readonly path: string;
-  readonly provider: string;
-  readonly branch: string | null;
+export const WorkspaceStatus = Schema.Struct({
+  threadId: Schema.String,
+  state: WorkspaceState,
+  path: Schema.String,
+  provider: Schema.String,
+  branch: Schema.NullOr(Schema.String),
   /** Why it failed, or why it was kept. */
-  readonly reason: string | null;
-}
+  reason: Schema.NullOr(Schema.String),
+});
+export type WorkspaceStatus = typeof WorkspaceStatus.Type;
 
 export const isSettled = (state: WorkspaceState) => state !== "creating" && state !== "removing";
 

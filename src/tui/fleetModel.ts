@@ -10,7 +10,7 @@
  */
 import type { AttentionItemView } from "../attention/attention.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
-import type { ThreadView } from "../threads/ThreadsModule.ts";
+import type { ThreadView } from "../threads/operations.ts";
 
 export type FleetThread = ThreadView;
 

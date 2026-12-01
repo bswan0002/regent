@@ -133,6 +133,8 @@ export interface Engine {
    * per Thread (t3code `EventSink.ts:328-355`, commit then publish).
    */
   readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
+  /** Whether only Ben may send this command (`Operation.ts` `benOnly`). */
+  readonly benOnly: (commandType: string) => boolean;
   readonly effectHandler: (effectType: string) => EffectHandler | undefined;
   readonly processBoundEffectTypes: ReadonlyArray<string>;
   readonly outbox: Outbox.Outbox;
@@ -171,7 +173,7 @@ const payloadHash = (command: CommandEnvelope) =>
 /** Global commands serialize on their own key. */
 const DAEMON_LOCK_KEY = "\u0000daemon";
 
-const collect = <H>(
+const collect = <H extends { readonly operation?: { readonly name: string } } | EffectHandler>(
   modules: ReadonlyArray<Module>,
   pick: (module: Module) => Readonly<Record<string, H>> | undefined,
 ) => {
@@ -179,6 +181,10 @@ const collect = <H>(
   for (const module of modules) {
     for (const [name, handler] of Object.entries(pick(module) ?? {})) {
       if (merged.has(name)) throw new Error(`Two engine modules register ${name}.`);
+      const operation = "operation" in handler ? handler.operation : undefined;
+      if (operation !== undefined && operation.name !== name) {
+        throw new Error(`${module.name} registers ${operation.name}'s handler as ${name}.`);
+      }
       merged.set(name, handler);
     }
   }
@@ -455,6 +461,7 @@ export const make: (
         },
       ),
     subscribe: PubSub.subscribe(committed).pipe(Effect.map(Stream.fromSubscription)),
+    benOnly: (commandType) => commands.get(commandType)?.operation?.benOnly ?? false,
     effectHandler: (effectType) => effects.get(effectType),
     processBoundEffectTypes: [...effects]
       .filter(([, handler]) => handler.processBound)
