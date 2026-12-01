@@ -11,12 +11,16 @@
  *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
  *   classification) stay inside the Driver.
  * - `attachCommand`, `interrupt`, and steer arrive with Attach (#9, #10) and Delivery modes (#8).
+ * - A Driver says where its Thread's Turn ledger comes from. pi's comes from the Driver's own
+ *   events. Claude's comes from the Adapter plugin's hooks (ADR-0007), so the same ledger serves
+ *   Headless and Attached sessions; the Claude Driver's turn events then only keep the process
+ *   warm and cross-check the hooks (#1, "Turn ledger").
  */
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-import type { Harness } from "../threads/vocabulary.ts";
+import type { Harness, PermissionMode } from "../threads/vocabulary.ts";
 
 export class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
   operation: Schema.String,
@@ -31,6 +35,7 @@ export interface StartSpec {
   readonly threadId: string;
   readonly cwd: string;
   readonly model: string;
+  readonly permissionMode: PermissionMode;
   /** The Harness session to resume, or undefined to create one. */
   readonly sessionRef: string | undefined;
   /** Already scrubbed, with regent's variables set. */
@@ -48,6 +53,10 @@ export type DriverEvent =
       readonly type: "turn-ended";
       readonly outcome: TurnOutcome;
       readonly finalText: string | undefined;
+      /** The `ref`s of the prompts this turn consumed, when the Harness reports them. */
+      readonly promptRefs?: ReadonlyArray<string>;
+      /** Why a turn failed, when it did. */
+      readonly detail?: string;
     }
   /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
   | { readonly type: "session-changed"; readonly sessionRef: string }
@@ -76,18 +85,30 @@ export interface HeadlessProcess {
    * current one to finish. Resolves once the Harness has accepted it; `handled` means no turn
    * will start for it (a command the Harness consumed).
    */
-  readonly prompt: (
-    text: string,
-  ) => Effect.Effect<{ readonly disposition: "started" | "queued" | "handled" }, DriverError>;
+  readonly prompt: (text: string) => Effect.Effect<
+    {
+      readonly disposition: "started" | "queued" | "handled";
+      /** An id the Harness echoes in `turn-ended.promptRefs`, when it has one. */
+      readonly ref?: string;
+    },
+    DriverError
+  >;
   /** Ends when the process exits. */
   readonly events: Stream.Stream<DriverEvent>;
   /** Resolves when the process has exited. */
   readonly exited: Effect.Effect<ProcessExit>;
   /** Asks the process to stop and resolves only once it has exited. */
   readonly stop: Effect.Effect<ProcessExit>;
+  /**
+   * Whether work the Harness runs by itself is pending: background tasks or a scheduled wakeup
+   * that would start a turn later. Idle teardown waits for it, up to a cap (amendment 12 of #1).
+   */
+  readonly pendingWork?: Effect.Effect<boolean>;
 }
 
 export interface HeadlessDriver {
+  /** Where the Turn ledger comes from. Defaults to `driver`. */
+  readonly turnLedger?: "driver" | "hooks";
   /** The process lives until `stop`, its own exit, or the scope closing. */
   readonly start: (spec: StartSpec) => Effect.Effect<HeadlessProcess, DriverError, Scope.Scope>;
 }

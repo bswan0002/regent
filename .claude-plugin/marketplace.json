@@ -1,0 +1,11 @@
+{
+  "name": "regent",
+  "owner": { "name": "regent" },
+  "plugins": [
+    {
+      "name": "regent",
+      "source": "./plugins/regent",
+      "description": "regent's Claude Code Adapter: hooks that report turn boundaries to the regent Daemon. Inert unless regent launched the session."
+    }
+  ]
+}

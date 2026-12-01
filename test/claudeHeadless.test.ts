@@ -1,0 +1,497 @@
+/**
+ * Headless Claude Threads (ticket #5), driven over the Daemon socket as the CLI drives them.
+ * A fake Claude Driver stands in for the Agent SDK, and the Adapter plugin's real hook script
+ * reports hook events, with the env the Daemon gave the launch.
+ */
+import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
+import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
+import { PROTOCOL_VERSION } from "../src/protocol.ts";
+import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
+import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
+import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { settle, waitFor } from "./probe.ts";
+
+const MODEL = "claude-opus-5-5";
+const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
+
+const TEST_PATH = process.env["PATH"] ?? "";
+const realNow = TestClock.withLive(Clock.currentTimeMillis);
+const realPause = TestClock.withLive(Effect.sleep("5 millis"));
+
+let counter = 0;
+const nextId = () => `claude-cmd-${++counter}`;
+
+const setup = Effect.gen(function* () {
+  const root = yield* tempStateDir;
+  const configDir = NodePath.join(root, "config");
+  const alpha = NodePath.join(root, "alpha");
+  NodeFS.mkdirSync(alpha, { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(configDir, "projects", "alpha.toml"),
+    `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n`,
+  );
+  const fake = makeFakeDriver({ turnLedger: "hooks" });
+  const daemon = yield* bootDaemon({
+    stateDir: yield* tempStateDir,
+    modules: [
+      makeThreadsModule({ configDir }),
+      makeHeadlessModule({ configDir, drivers: { claude: fake.driver } }),
+    ],
+  });
+  const client = yield* connect(daemon.socketPath);
+  const dispatch = (type: string, payload: unknown, threadId?: string) =>
+    client
+      .dispatch({
+        commandId: nextId(),
+        type,
+        ...(threadId === undefined ? {} : { threadId }),
+        payload,
+      })
+      .pipe(Effect.map((reply) => ("error" in (reply as object) ? reply : (reply as any).result)));
+  const regent = {
+    create: (payload: Record<string, unknown> = { born: "headless" }) =>
+      dispatch("thread.create", { cwd: alpha, ...payload }).pipe(
+        Effect.map((view) => view as { id: string; name: string }),
+      ),
+    send: (threadId: string, body: string) => dispatch("message.send", { body }, threadId),
+    show: (threadId: string) =>
+      client
+        .call({ type: "query", name: "thread.show", input: { ref: threadId } })
+        .pipe(Effect.map((detail) => detail as any)),
+    peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
+  };
+  return { alpha, fake, regent, socketPath: daemon.socketPath };
+});
+
+/** Runs the plugin's hook script as Claude Code would, with `env` as the session's env. */
+const runHook = (
+  event: string,
+  input: Record<string, unknown>,
+  env: Readonly<Record<string, string>>,
+): Effect.Effect<number> =>
+  Effect.callback<number>((resume) => {
+    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
+      env: { PATH: TEST_PATH, ...env },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+    child.once("exit", (code) => {
+      // The hook must never write to stdout: Claude adds UserPromptSubmit's to the prompt.
+      if (stdout !== "") throw new Error(`the hook wrote to stdout: ${stdout}`);
+      resume(Effect.succeed(code ?? -1));
+    });
+    child.stdin.end(JSON.stringify(input, null, 2));
+  });
+
+/** The hook events of one launch, with its env and session. */
+const hooksOf = (process: FakeProcess) => {
+  const fire = (event: string, input: Record<string, unknown> = {}) =>
+    runHook(
+      event,
+      { session_id: process.sessionRef, hook_event_name: event, ...input },
+      process.spec.env,
+    );
+  return {
+    fire,
+    prompt: (promptId: string, prompt: string) =>
+      fire("UserPromptSubmit", { prompt_id: promptId, prompt }),
+    stop: (promptId: string, text: string) =>
+      fire("Stop", {
+        prompt_id: promptId,
+        last_assistant_message: text,
+        stop_hook_active: false,
+        background_tasks: [],
+      }),
+  };
+};
+
+const eventually = <A, E>(read: Effect.Effect<A, E>, check: (value: A) => boolean) =>
+  Effect.gen(function* () {
+    const deadline = (yield* realNow) + 5_000;
+    while (true) {
+      const value = yield* read;
+      if (check(value)) return value;
+      if ((yield* realNow) > deadline) {
+        return yield* Effect.die(new Error(`eventually timed out; last ${JSON.stringify(value)}`));
+      }
+      yield* realPause;
+    }
+  });
+
+/** A Thread woken by a first Message, with its process. */
+const woken = (fixture: Effect.Success<typeof setup>, body = "Say hello.") =>
+  Effect.gen(function* () {
+    const thread = yield* fixture.regent.create();
+    yield* fixture.regent.send(thread.id, body);
+    yield* waitFor(() => fixture.fake.processes.length === 1 && fixture.fake.prompts.length === 1);
+    const process = fixture.fake.latest;
+    return { thread, process, hooks: hooksOf(process) };
+  });
+
+describe("a Headless Claude Thread", () => {
+  it.effect("starts with the fixed launch env and records its session id and cwd", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process } = yield* woken(fixture);
+
+      expect(process.spec).toMatchObject({
+        threadId: thread.id,
+        cwd: NodeFS.realpathSync(fixture.alpha),
+        model: MODEL,
+        permissionMode: "auto",
+        sessionRef: undefined,
+      });
+      expect(process.spec.env).toMatchObject({
+        REGENT_THREAD: thread.id,
+        REGENT_HEADLESS: "1",
+        REGENT_SOCKET: fixture.socketPath,
+      });
+      expect(process.spec.env["REGENT_TOKEN"]).toMatch(/^[0-9a-f]{64}$/);
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail).toMatchObject({
+        harness: "claude",
+        cwd: NodeFS.realpathSync(fixture.alpha),
+        session: { current: process.sessionRef },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to wake a Claude Thread waiting for a hidden-TUI birth", () =>
+    Effect.gen(function* () {
+      const { regent, fake } = yield* setup;
+      const thread = yield* regent.create({});
+      const refused = (yield* regent.send(thread.id, "Hi.")) as any;
+      expect(refused.error.message).toContain("--born headless");
+      expect(fake.processes).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("opens a turn on UserPromptSubmit and closes it on Stop with the final text", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+
+      expect(yield* hooks.prompt("p1", "Say hello.")).toBe(0);
+      const working = yield* fixture.regent.show(thread.id);
+      expect(working).toMatchObject({ turnState: "working" });
+      expect(working.recentTurns).toMatchObject([{ origin: "regent", status: "open" }]);
+      expect(working.recentMessages).toMatchObject([{ status: "delivered" }]);
+
+      yield* hooks.stop("p1", "Hello, Ben.");
+      yield* process.result({
+        outcome: "completed",
+        finalText: "Hello, Ben.",
+        promptRefs: process.promptRefs,
+      });
+      const detail = yield* eventually(
+        fixture.regent.show(thread.id),
+        (d) => d.turnState === "idle",
+      );
+      expect(detail.recentTurns).toMatchObject([
+        { origin: "regent", status: "completed", finalText: "Hello, Ben." },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records a turn still open at the next prompt or at SessionEnd as interrupted", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* hooks.prompt("p2", "<task-notification>done</task-notification>");
+      yield* hooks.fire("SessionEnd", { prompt_id: "p2", reason: "other" });
+
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.recentTurns.map((turn: any) => [turn.origin, turn.status])).toEqual([
+        ["harness", "interrupted"],
+        ["regent", "interrupted"],
+      ]);
+      expect(detail.turnState).toBe("cut-off");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ignores duplicate hook events and orphan SubagentStops", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, hooks } = yield* woken(fixture);
+      const peek = yield* fixture.regent.peek(thread.id).pipe(
+        Stream.filter(
+          (event: any) => event.type.startsWith("subagent") || event.type.startsWith("turn"),
+        ),
+        Stream.take(4),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* settle;
+
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* hooks.fire("SubagentStop", { agent_id: "internal-fork", agent_type: "" });
+      yield* hooks.fire("SubagentStart", { agent_id: "a1", agent_type: "general-purpose" });
+      yield* hooks.fire("SubagentStart", { agent_id: "a1", agent_type: "general-purpose" });
+      yield* hooks.fire("SubagentStop", { agent_id: "a1", agent_type: "general-purpose" });
+      yield* hooks.fire("SubagentStop", { agent_id: "a1", agent_type: "general-purpose" });
+      yield* hooks.stop("p1", "Hi.");
+      yield* hooks.stop("p1", "Hi.");
+
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.recentTurns).toMatchObject([{ status: "completed", finalText: "Hi." }]);
+      expect(detail.recentTurns).toHaveLength(1);
+      const seen = yield* Fiber.join(peek);
+      expect([...seen].map((event: any) => [event.type, event.agentId ?? event.outcome])).toEqual([
+        ["turn-started", undefined],
+        ["subagent-started", "a1"],
+        ["subagent-ended", "a1"],
+        ["turn-ended", "completed"],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "tells Messages, Continuations, subagent hand-backs, and self-started turns apart",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { thread, hooks } = yield* woken(fixture);
+        const turn = (id: string, prompt: string) =>
+          hooks.prompt(id, prompt).pipe(Effect.andThen(hooks.stop(id, "ok")));
+        yield* turn("p1", "Say hello.");
+        yield* turn("p2", `${CONTINUATION_TEXT} You were running the tests.`);
+        yield* turn("p3", '<agent-message from="a6363d">[Subagent hand-back] done</agent-message>');
+        yield* turn("p4", "<task-notification>background task finished</task-notification>");
+        // A turn Claude started with no UserPromptSubmit, such as a scheduled wakeup's.
+        yield* hooks.stop("p5", "Woke up.");
+
+        const detail = yield* fixture.regent.show(thread.id);
+        expect(detail.recentTurns.map((turn: any) => turn.origin).toReversed()).toEqual([
+          "regent",
+          "continuation",
+          "subagent",
+          "harness",
+          "harness",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("cross-checks turns with the SDK result", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      const show = () => fixture.regent.show(thread.id);
+
+      // The Stop hook was lost: the result closes the turn.
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* process.result({
+        outcome: "completed",
+        finalText: "Hello.",
+        promptRefs: process.promptRefs,
+      });
+      yield* eventually(show(), (d) => d.recentTurns[0]?.status === "completed");
+
+      // Claude reported an API error as success: the turn counts as failed.
+      yield* fixture.regent.send(thread.id, "Again.");
+      yield* waitFor(() => process.prompts.length === 2);
+      yield* hooks.prompt("p2", "Again.");
+      yield* hooks.stop("p2", "API Error: 429");
+      yield* process.result({ outcome: "failed", promptRefs: [process.promptRefs[1]!] });
+      yield* eventually(show(), (d) => d.recentTurns[0]?.status === "failed");
+
+      // No hook arrived at all: the result records the turn and delivers its Messages.
+      yield* fixture.regent.send(thread.id, "Third.");
+      yield* waitFor(() => process.prompts.length === 3);
+      yield* process.result({
+        outcome: "completed",
+        finalText: "Done.",
+        promptRefs: [process.promptRefs[2]!],
+      });
+      const detail = yield* eventually(
+        show(),
+        (d) => d.recentTurns.length === 3 && d.turnState === "idle",
+      );
+      expect(
+        detail.recentTurns.map((turn: any) => [turn.origin, turn.status, turn.finalText]),
+      ).toEqual([
+        ["regent", "completed", "Done."],
+        ["regent", "failed", "API Error: 429"],
+        ["regent", "completed", "Hello."],
+      ]);
+      expect(detail.recentMessages.every((message: any) => message.status === "delivered")).toBe(
+        true,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("delivers Messages that queued during a turn when its Stop arrives", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      expect(yield* fixture.regent.send(thread.id, "Next.")).toMatchObject({ outcome: "queued" });
+      yield* settle;
+      expect(process.prompts).toHaveLength(1);
+
+      yield* hooks.stop("p1", "Hello.");
+      yield* waitFor(() => process.prompts.length === 2);
+      expect(process.prompts[1]).toBe("Next.");
+      expect(fixture.fake.processes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays warm while background work is pending, for up to 4 hours", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Start the build in the background.");
+      yield* hooks.stop("p1", "Started.");
+      process.pendingWork = true;
+      yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (d) => d.recentTurns[0]?.status === "completed",
+      );
+      yield* settle;
+
+      for (let hour = 0; hour < 3; hour++) {
+        yield* TestClock.adjust("1 hour");
+        yield* settle;
+      }
+      yield* TestClock.adjust("59 minutes");
+      yield* settle;
+      expect(process.stopRequested).toBe(false);
+
+      yield* waitFor(() => process.stopRequested, { advance: "1 minute" });
+      yield* eventually(fixture.regent.show(thread.id), (d) => d.lease === null);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops after the idle timeout once background work is done", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* hooks.stop("p1", "Hello.");
+      yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
+      yield* eventually(
+        fixture.regent.show(thread.id),
+        (d) => d.recentTurns[0]?.status === "completed",
+      );
+      yield* settle;
+      yield* TestClock.adjust("120 seconds");
+      yield* waitFor(() => process.stopRequested);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("accepts hooks only from the Lease holder's launch and session", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      const forged = { ...process.spec.env, REGENT_TOKEN: "0".repeat(64) };
+      yield* runHook(
+        "UserPromptSubmit",
+        { session_id: process.sessionRef, prompt_id: "x1", prompt: "Hi" },
+        forged,
+      );
+      // A nested claude started from the agent's shell inherits the env but has its own session.
+      yield* runHook(
+        "UserPromptSubmit",
+        { session_id: "nested-session", prompt_id: "x2", prompt: "Hi" },
+        process.spec.env,
+      );
+      yield* runHook(
+        "SessionStart",
+        { session_id: "nested-session", source: "startup" },
+        process.spec.env,
+      );
+      let detail = yield* fixture.regent.show(thread.id);
+      expect(detail.recentTurns).toEqual([]);
+      expect(detail.session.current).toBe(process.sessionRef);
+
+      // Without REGENT_THREAD the hook does nothing at all.
+      const { REGENT_THREAD: _, ...outside } = process.spec.env;
+      expect(
+        yield* runHook(
+          "UserPromptSubmit",
+          { session_id: process.sessionRef, prompt_id: "x3", prompt: "Hi" },
+          outside,
+        ),
+      ).toBe(0);
+      detail = yield* fixture.regent.show(thread.id);
+      expect(detail.recentTurns).toEqual([]);
+
+      yield* hooks.prompt("p1", "Say hello.");
+      detail = yield* fixture.regent.show(thread.id);
+      expect(detail.recentTurns).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("follows the session across /clear", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.fire("SessionStart", { session_id: "after-clear", source: "clear" });
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.session).toEqual({ current: "after-clear", superseded: [process.sessionRef] });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows turns and tool activity in Peek", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      const peek = yield* fixture.regent.peek(thread.id).pipe(
+        Stream.filter((event: any) =>
+          ["turn-started", "activity", "turn-ended"].includes(event.type),
+        ),
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* settle;
+      yield* hooks.prompt("p1", "Say hello.");
+      yield* process.activity({ kind: "tool-started", tool: "Bash", summary: '{"command":"ls"}' });
+      yield* hooks.stop("p1", "Hello.");
+      const seen = [...(yield* Fiber.join(peek))] as Array<any>;
+      expect(seen.map((event) => event.type)).toEqual(["turn-started", "activity", "turn-ended"]);
+      expect(seen[1]).toMatchObject({ kind: "tool-started", tool: "Bash" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the Adapter plugin", () => {
+  it("speaks the Daemon's protocol version", () => {
+    const script = NodeFS.readFileSync(HOOK_SCRIPT, "utf8");
+    expect(script).toContain(`my $PROTOCOL = ${PROTOCOL_VERSION};`);
+  });
+
+  it("registers the hook script for every event the Daemon reads", () => {
+    const hooks = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(NodePath.dirname(HOOK_SCRIPT), "hooks.json"), "utf8"),
+    ).hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+    for (const [event, entries] of Object.entries(hooks)) {
+      expect(entries[0]!.hooks[0]!.command).toBe(
+        `perl "\${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl" ${event}`,
+      );
+    }
+    expect(Object.keys(hooks).toSorted()).toEqual([
+      "SessionEnd",
+      "SessionStart",
+      "Stop",
+      "StopFailure",
+      "SubagentStart",
+      "SubagentStop",
+      "UserPromptSubmit",
+    ]);
+  });
+});

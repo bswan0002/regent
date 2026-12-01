@@ -15,7 +15,7 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { coreModule } from "../engine/coreModule.ts";
 import * as Engine from "../engine/Engine.ts";
-import { DaemonEngine, DaemonModules } from "../engine/Module.ts";
+import { DaemonEngine, DaemonModules, DaemonSocketPath } from "../engine/Module.ts";
 import * as Worker from "../engine/Worker.ts";
 import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION, type StatusResult } from "../protocol.ts";
@@ -73,6 +73,7 @@ export const start: (
     factory.pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
       Effect.provideService(DaemonEngine, handle),
+      Effect.provideService(DaemonSocketPath, paths.socket),
     ),
   );
   const engine = yield* Engine.make(sql, modules);

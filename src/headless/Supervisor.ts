@@ -8,11 +8,13 @@
  * observed exit (prior-art comment on #1, section 6). Deviations:
  * - t3code releases its own session entry on idle; regent's Lease is a read model, so release
  *   is an engine command dispatched when the exit is observed, never on idleness.
- * - No pinning while background work is pending (amendment 12): pi has no background tasks, and
- *   Claude's arrive with #5.
+ * - Idle release is pinned while the process reports pending work (Claude background tasks and
+ *   scheduled wakeups), for up to 4 hours since the last turn, as t3code pins it
+ *   (`PSM:1785-1813`, `ClaudeAdapterV2.ts:15576-15609`; amendment 12).
  * - The idle timer re-checks the database for a delivery the worker has not run yet, because
  *   deliveries are outbox effects here, not calls into the manager.
  */
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -27,13 +29,14 @@ import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import type { EngineHandle } from "../engine/Module.ts";
 import { scrubbedEnv } from "../env.ts";
-import type { Harness } from "../threads/vocabulary.ts";
+import type { Harness, PermissionMode } from "../threads/vocabulary.ts";
 import {
   DriverError,
   type DriverEvent,
   type HeadlessDrivers,
   type HeadlessProcess,
 } from "./Driver.ts";
+import { hashToken, newToken } from "./launchToken.ts";
 import * as ReadModel from "./readModel.ts";
 
 export const HEADLESS_STARTED = "headless.started";
@@ -41,6 +44,11 @@ export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
 export const TURN_STARTED = "turn.started";
 export const TURN_ENDED = "turn.ended";
+/** A Driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
+export const TURN_RESULT = "turn.result";
+
+/** How long pending background work may keep an idle process warm (amendment 12 of #1). */
+const PENDING_WORK_CAP = Duration.hours(4);
 
 /** Live activity for Peek, not recorded. */
 export type Activity = Extract<DriverEvent, { readonly type: "activity" }>["activity"];
@@ -50,10 +58,18 @@ interface Live {
   readonly generation: string;
   readonly process: HeadlessProcess;
   readonly scope: Scope.Closeable;
+  /** The Turn ledger comes from hooks, not from this process's events. */
+  readonly hookLedger: boolean;
   readonly exitReported: Deferred.Deferred<void>;
   turns: number;
   sessionChanges: number;
   openTurnId: string | undefined;
+  /** The delivery whose prompt started the open turn. */
+  turnDeliveryId: string | undefined;
+  /** Prompt refs the Harness echoes, to the delivery each prompt carried. */
+  readonly promptDeliveries: Map<string, string>;
+  /** When the last turn ended or the last prompt went in, for the pending-work cap. */
+  lastActiveAt: number;
   /** A delivery being prompted, or accepted but whose turn has not started yet. */
   pendingDeliveryId: string | undefined;
   /** Whether pi has accepted the pending delivery's prompt. */
@@ -65,6 +81,7 @@ interface Live {
 interface ThreadRow {
   readonly harness: Harness;
   readonly model: string;
+  readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
@@ -75,6 +92,8 @@ export interface SupervisorOptions {
   readonly engine: EngineHandle;
   readonly drivers: HeadlessDrivers;
   readonly configDir: string;
+  /** Handed to each process, so its hooks and Adapter can reach the Daemon. */
+  readonly socketPath: string;
 }
 
 const STOP_ALL_TIMEOUT = Duration.seconds(10);
@@ -129,7 +148,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     yield* Deferred.await(entry.exitReported);
   });
 
-  const armIdle = Effect.fn("Supervisor.armIdle")(function* (entry: Live) {
+  const armIdle: (entry: Live) => Effect.Effect<void> = Effect.fn("Supervisor.armIdle")(function* (
+    entry: Live,
+  ) {
     yield* cancelIdle(entry);
     const timeout = yield* idleTimeout;
     entry.idleTimer = yield* Effect.sleep(timeout).pipe(
@@ -142,6 +163,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             // A delivery the worker has not run yet keeps the process warm for it.
             if ((yield* readModel.unfinishedDeliveries(entry.threadId)).length > 0) return;
             entry.idleTimer = undefined;
+            // Background work would die with the process: wait for it, up to the cap.
+            const pending =
+              entry.process.pendingWork === undefined ? false : yield* entry.process.pendingWork;
+            const idleFor = (yield* Clock.currentTimeMillis) - entry.lastActiveAt;
+            if (pending && idleFor < Duration.toMillis(PENDING_WORK_CAP)) {
+              return yield* armIdle(entry);
+            }
             yield* stopEntry(entry);
           }),
         ),
@@ -156,8 +184,53 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     );
   });
 
+  /**
+   * For a Driver whose ledger comes from hooks: its turn events keep the process state, and
+   * each turn end goes to the engine as the cross-check of what the hooks recorded.
+   */
+  const onHookLedgerEvent = Effect.fn("Supervisor.onHookLedgerEvent")(function* (
+    entry: Live,
+    event: Extract<DriverEvent, { readonly type: "turn-started" | "turn-ended" }>,
+  ) {
+    const { threadId, generation } = entry;
+    if (event.type === "turn-started") {
+      if (entry.openTurnId !== undefined) return;
+      yield* cancelIdle(entry);
+      entry.openTurnId = `${generation}:${++entry.turns}`;
+      entry.turnDeliveryId = entry.pendingDeliveryId;
+      entry.pendingDeliveryId = undefined;
+      entry.pendingAccepted = false;
+      return;
+    }
+    const turnId = entry.openTurnId;
+    if (turnId === undefined) return;
+    entry.openTurnId = undefined;
+    entry.lastActiveAt = yield* Clock.currentTimeMillis;
+    const deliveryIds = new Set<string>();
+    if (entry.turnDeliveryId !== undefined) deliveryIds.add(entry.turnDeliveryId);
+    entry.turnDeliveryId = undefined;
+    for (const ref of event.promptRefs ?? []) {
+      const deliveryId = entry.promptDeliveries.get(ref);
+      if (deliveryId === undefined) continue;
+      deliveryIds.add(deliveryId);
+      entry.promptDeliveries.delete(ref);
+    }
+    yield* report(`${turnId}:result`, TURN_RESULT, threadId, {
+      generation,
+      outcome: event.outcome,
+      deliveryIds: [...deliveryIds],
+      ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
+      ...(event.detail === undefined ? {} : { detail: event.detail }),
+    });
+    // A prompt queued during this turn starts its own turn next: stay warm for it.
+    if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
+  });
+
   const onEvent = Effect.fn("Supervisor.onEvent")(function* (entry: Live, event: DriverEvent) {
     const { threadId, generation } = entry;
+    if (entry.hookLedger && (event.type === "turn-started" || event.type === "turn-ended")) {
+      return yield* onHookLedgerEvent(entry, event);
+    }
     switch (event.type) {
       case "turn-started": {
         if (entry.openTurnId !== undefined) return;
@@ -207,7 +280,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
    */
   const start = Effect.fn("Supervisor.start")(function* (threadId: string) {
     const thread = (yield* sql<ThreadRow>`
-          SELECT harness, model, cwd, session_ref, archived_at FROM threads WHERE thread_id = ${threadId}
+          SELECT harness, model, permission_mode, cwd, session_ref, archived_at
+          FROM threads WHERE thread_id = ${threadId}
         `.pipe(Effect.orDie))[0];
     if (thread === undefined || thread.archived_at !== null) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
@@ -220,16 +294,22 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       });
     }
     const generation = SecureRandom.uuidV4Unsafe();
+    // The launch's credential: its hooks and Adapter prove with it that they belong to this
+    // Lease holder (amendment 4 of #1). Only its hash is recorded.
+    const token = newToken();
     const scope = yield* Scope.make();
     const spawned = yield* driver
       .start({
         threadId,
         cwd: thread.cwd,
         model: thread.model,
+        permissionMode: thread.permission_mode,
         sessionRef: thread.session_ref ?? undefined,
         env: scrubbedEnv(process.env, {
           REGENT_THREAD: threadId,
           REGENT_HEADLESS: "1",
+          REGENT_SOCKET: options.socketPath,
+          REGENT_TOKEN: token,
         }),
       })
       .pipe(
@@ -248,6 +328,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           pid: spawned.pid,
           processStart: spawned.processStart,
           sessionRef: spawned.sessionRef,
+          tokenHash: hashToken(token),
         },
       }),
     );
@@ -264,10 +345,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       generation,
       process: spawned,
       scope,
+      hookLedger: driver.turnLedger === "hooks",
       exitReported: yield* Deferred.make<void>(),
       turns: 0,
       sessionChanges: 0,
       openTurnId: undefined,
+      turnDeliveryId: undefined,
+      promptDeliveries: new Map(),
+      lastActiveAt: yield* Clock.currentTimeMillis,
       pendingDeliveryId: undefined,
       pendingAccepted: false,
       idleTimer: undefined,
@@ -330,6 +415,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             ),
           );
           if (entry.pendingDeliveryId === deliveryId) entry.pendingAccepted = true;
+          if (accepted.ref !== undefined) entry.promptDeliveries.set(accepted.ref, deliveryId);
+          entry.lastActiveAt = yield* Clock.currentTimeMillis;
           if (accepted.disposition === "handled") {
             entry.pendingDeliveryId = undefined;
             if (entry.openTurnId === undefined) yield* armIdle(entry);

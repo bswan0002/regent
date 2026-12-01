@@ -167,8 +167,59 @@ const headless = Effect.gen(function* () {
   yield* sql`CREATE INDEX turns_by_thread ON turns (thread_id, started_at)`;
 });
 
+/**
+ * Headless Claude Threads (ticket #5): the Lease's per-launch token, Claude's turn origins and
+ * hook keys in the Turn ledger, and subagents. SQLite cannot change a CHECK constraint, so
+ * `turns` is rebuilt.
+ */
+const headlessClaude = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // How the Thread's session is born: 'tui' or 'headless'. Earlier Threads were never born in
+  // a TUI.
+  yield* sql`ALTER TABLE threads ADD COLUMN born TEXT NOT NULL DEFAULT 'headless'`;
+  // A SHA-256 of the token the holder's launch got in its env. Adapters and hooks prove they
+  // belong to the holder with it (amendment 4 of #1). Null for holders without one.
+  yield* sql`ALTER TABLE leases ADD COLUMN token_hash TEXT`;
+  yield* sql`
+    CREATE TABLE turns_v2 (
+      turn_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      origin TEXT NOT NULL
+        CHECK (origin IN ('ben', 'regent', 'continuation', 'subagent', 'harness')),
+      delivery_id TEXT,
+      status TEXT NOT NULL CHECK (status IN ('open', 'completed', 'interrupted', 'failed')),
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      final_text TEXT,
+      -- Claude's prompt_id, from the hooks. Null for pi turns.
+      prompt_id TEXT,
+      -- Whether the Headless Claude result has cross-checked this turn.
+      result_checked INTEGER NOT NULL DEFAULT 0
+    )
+  `;
+  yield* sql`
+    INSERT INTO turns_v2 (turn_id, thread_id, origin, delivery_id, status, started_at, ended_at, final_text)
+    SELECT turn_id, thread_id, origin, delivery_id, status, started_at, ended_at, final_text FROM turns
+  `;
+  yield* sql`DROP TABLE turns`;
+  yield* sql`ALTER TABLE turns_v2 RENAME TO turns`;
+  yield* sql`CREATE INDEX turns_by_thread ON turns (thread_id, started_at)`;
+  // Claude subagents seen through SubagentStart, so a SubagentStop with no start is ignored.
+  yield* sql`
+    CREATE TABLE subagents (
+      thread_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      agent_type TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      PRIMARY KEY (thread_id, agent_id)
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
   "3_headless": headless,
+  "4_headless_claude": headlessClaude,
 };

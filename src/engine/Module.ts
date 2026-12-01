@@ -209,11 +209,19 @@ export class DaemonEngine extends Context.Service<DaemonEngine, EngineHandle>()(
   "regent/engine/Module/DaemonEngine",
 ) {}
 
+/**
+ * The Daemon socket's path, for modules that hand it to the processes they start (hooks and
+ * Adapters connect back on it).
+ */
+export class DaemonSocketPath extends Context.Service<DaemonSocketPath, string>()(
+  "regent/engine/Module/DaemonSocketPath",
+) {}
+
 /** Built in the Daemon's scope, which lasts until the Daemon stops. */
 export type ModuleFactory = Effect.Effect<
   Module,
   never,
-  SqlClient.SqlClient | DaemonEngine | Scope.Scope
+  SqlClient.SqlClient | DaemonEngine | DaemonSocketPath | Scope.Scope
 >;
 
 /** The modules a Daemon runs. Production and tests provide different lists. */

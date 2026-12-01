@@ -35,6 +35,7 @@ const start = (sessionRef?: string) =>
       threadId: "thread-1",
       cwd: dir,
       model: "openai-codex/gpt-6.2-sol",
+      permissionMode: "auto",
       sessionRef,
       env: {
         ...(process.env as Record<string, string>),

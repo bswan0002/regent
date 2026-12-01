@@ -8,5 +8,7 @@
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
   "ignoreDependencies": ["@effect/language-service"],
+  // The Adapter plugin's hook script runs under the system perl, as Claude Code runs it.
+  "ignoreBinaries": ["perl"],
   "ignoreIssues": { "src/sqlite/NodeSqliteClient.ts": ["exports"] },
 }

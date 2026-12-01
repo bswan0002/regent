@@ -30,12 +30,15 @@ export interface MessageRow {
 export interface TurnRow {
   readonly turn_id: string;
   readonly thread_id: string;
-  readonly origin: "regent" | "ben" | "harness";
+  readonly origin: "ben" | "regent" | "continuation" | "subagent" | "harness";
   readonly delivery_id: string | null;
   readonly status: "open" | "completed" | "interrupted" | "failed";
   readonly started_at: number;
   readonly ended_at: number | null;
   readonly final_text: string | null;
+  /** Claude's prompt_id; null for pi. */
+  readonly prompt_id: string | null;
+  readonly result_checked: number;
 }
 
 export interface LeaseRow {

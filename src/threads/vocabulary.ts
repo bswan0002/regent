@@ -30,6 +30,14 @@ export const PermissionMode = Schema.Literals([
 export type PermissionMode = typeof PermissionMode.Type;
 
 /**
+ * How a Thread's Harness session is born. `tui`, the default for Claude, runs the first turn in
+ * a hidden TUI so the session keeps Claude Code's interactive prompt and tools for life (#1,
+ * story 26; built in #11). `headless` starts it through the Agent SDK or pi RPC.
+ */
+export const Born = Schema.Literals(["tui", "headless"]);
+export type Born = typeof Born.Type;
+
+/**
  * `auto`, so Headless Threads can work while Ben is away. A Project or Thread can choose a
  * stricter mode. Ben chose this default (review log #20).
  */

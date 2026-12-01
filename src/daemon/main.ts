@@ -10,6 +10,7 @@ import { scrubProcessEnv } from "../env.ts";
 import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
 import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
+import { makeClaudeDriver } from "../claude/ClaudeDriver.ts";
 import { makePiDriver } from "../pi/PiDriver.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import * as Daemon from "./Daemon.ts";
@@ -19,7 +20,10 @@ import { STOP_GRACE } from "./stopGrace.ts";
 /** Domain modules the production Daemon runs, with the real Drivers. */
 const productionModules = [
   makeThreadsModule({ configDir: defaultConfigDir() }),
-  makeHeadlessModule({ configDir: defaultConfigDir(), drivers: { pi: makePiDriver() } }),
+  makeHeadlessModule({
+    configDir: defaultConfigDir(),
+    drivers: { claude: makeClaudeDriver(), pi: makePiDriver() },
+  }),
 ];
 
 const armGraceExit = () => {
