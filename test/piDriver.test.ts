@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import type { DriverEvent, HeadlessProcess } from "../src/headless/Driver.ts";
-import { makePiDriver } from "../src/pi/PiDriver.ts";
+import { makePiDriver, PI_ADAPTER_EXTENSION } from "../src/pi/PiDriver.ts";
 import { tempStateDir } from "./harness.ts";
 
 const FAKE_PI = NodePath.join(import.meta.dirname, "fixtures", "fake-pi.ts");
@@ -95,7 +95,15 @@ describe("the pi Driver", () => {
 
         expect(spawned.sessionRef).toBe(`/fake-pi/sessions/${spawned.pid}.jsonl`);
         expect(logged()[0]).toMatchObject({
-          argv: ["--mode", "rpc", "--model", "openai-codex/gpt-6.2-sol"],
+          // Every session loads regent's pi Adapter from the repo.
+          argv: [
+            "--mode",
+            "rpc",
+            "--model",
+            "openai-codex/gpt-6.2-sol",
+            "-e",
+            PI_ADAPTER_EXTENSION,
+          ],
           cwd: NodeFS.realpathSync(dir),
           thread: "thread-1",
         });
@@ -131,6 +139,8 @@ describe("the pi Driver", () => {
         "/fake-pi/sessions/existing.jsonl",
         "--model",
         "openai-codex/gpt-6.2-sol",
+        "-e",
+        PI_ADAPTER_EXTENSION,
       ]);
     }).pipe(Effect.scoped),
   );
@@ -214,15 +224,22 @@ describe("the pi Driver", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.live("answers an extension dialog as cancelled so Headless pi never hangs", () =>
-    Effect.gen(function* () {
-      const { spawned, events } = yield* start();
-      yield* spawned.prompt("dialog");
-      yield* untilTurnEnds(events);
-      expect(turnEvents(events).at(-1)).toMatchObject({
-        finalText: expect.stringContaining('"cancelled":true'),
-      });
-    }).pipe(Effect.scoped),
+  it.live(
+    "answers an extension dialog as cancelled so Headless pi never hangs, and reports it",
+    () =>
+      Effect.gen(function* () {
+        const { spawned, events } = yield* start();
+        yield* spawned.prompt("dialog");
+        yield* untilTurnEnds(events);
+        expect(turnEvents(events).at(-1)).toMatchObject({
+          finalText: expect.stringContaining('"cancelled":true'),
+        });
+        expect(events).toContainEqual({
+          type: "dialog-cancelled",
+          method: "confirm",
+          title: "Sure?",
+        });
+      }).pipe(Effect.scoped),
   );
 
   it.live("stops pi and resolves only once it has exited", () =>

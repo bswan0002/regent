@@ -4,7 +4,14 @@
   // Exported types are part of our contracts even before they have consumers.
   "rules": { "types": "off", "nsTypes": "off" },
   // ensureDaemon spawns the Daemon by path; the pi Driver tests spawn these fixtures by path.
-  "entry": ["src/daemon/main.ts!", "test/fixtures/*.ts"],
+  // Claude Code runs the channel server by path (plugins/regent/.mcp.json), and pi loads the
+  // extension's default export by path (src/pi/launch.ts).
+  "entry": [
+    "src/daemon/main.ts!",
+    "src/adapters/claude/main.ts!",
+    "src/adapters/pi/extension.ts!",
+    "test/fixtures/*.ts",
+  ],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
   "ignoreDependencies": ["@effect/language-service"],

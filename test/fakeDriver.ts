@@ -51,6 +51,8 @@ export interface FakeProcess {
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
   readonly changeSession: (sessionRef: string) => Effect.Effect<void>;
+  /** Reports a dialog the Driver cancelled, as the pi Driver does. */
+  readonly dialog: (method: string, title: string) => Effect.Effect<void>;
   /** The process exits by itself, as on a crash. */
   readonly exit: (code?: number) => Effect.Effect<void>;
 }
@@ -129,6 +131,8 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             Queue.offer(events, { type: "activity", activity }).pipe(Effect.asVoid),
           changeSession: (ref) =>
             Queue.offer(events, { type: "session-changed", sessionRef: ref }).pipe(Effect.asVoid),
+          dialog: (method, title) =>
+            Queue.offer(events, { type: "dialog-cancelled", method, title }).pipe(Effect.asVoid),
           exit: (code = 1) => exit(code),
         };
         processes.push(fake);

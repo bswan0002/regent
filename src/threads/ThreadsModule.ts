@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
+import { resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
 import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
@@ -127,7 +128,10 @@ export interface TurnView {
 
 export interface MessageView {
   readonly id: string;
+  /** `ben`, or the sending Thread as `project/name`. */
   readonly sender: string;
+  /** The sending Thread's id, or null for `ben`. */
+  readonly senderThreadId: string | null;
   readonly body: string;
   readonly deliveryMode: string;
   /** What the send reported at once: `woke` or `queued`. */
@@ -271,6 +275,22 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `;
     const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
     const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
+    // Stored by id, shown by name (#1, story 21).
+    const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
+      (sender) => sender !== "ben",
+    );
+    const senders = new Map(
+      (senderIds.length === 0
+        ? []
+        : yield* sql<{
+            readonly thread_id: string;
+            readonly project: string;
+            readonly name: string;
+          }>`
+            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
+          `
+      ).map((sender) => [sender.thread_id, `${sender.project}/${sender.name}`] as const),
+    );
     return {
       ...(yield* viewOf(row, settings)),
       session: {
@@ -296,7 +316,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       })),
       recentMessages: messages.map((message) => ({
         id: message.message_id,
-        sender: message.sender,
+        sender: senders.get(message.sender) ?? message.sender,
+        senderThreadId: message.sender === "ben" ? null : message.sender,
         body: message.body,
         deliveryMode: message.requested_mode,
         outcome: message.outcome,
@@ -560,8 +581,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             );
           }
           const headless = yield* archiveContribution(readModel, threadId, commandId);
+          // Its causes went with it. Messages it sent Ben stay until he reads them.
+          const resolved = yield* resolveAttention(
+            sql,
+            {
+              threadId,
+              kinds: ["adapter-mismatch", "headless-failure", "effect-failed", "dialog-cancelled"],
+            },
+            "The Thread was archived.",
+          );
           return {
-            events: [{ type: THREAD_ARCHIVED, payload: {} }, ...headless.events],
+            events: [{ type: THREAD_ARCHIVED, payload: {} }, ...headless.events, ...resolved],
             effects: headless.effects,
             cancelUnsettledEffects: { reason: "Thread archived." },
             result: {

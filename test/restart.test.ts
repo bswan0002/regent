@@ -134,7 +134,7 @@ describe("a CLI newer than the Daemon", () => {
         expect(log).toEqual([]);
         expect(refused._tag).toBe("DaemonRestartBlocked");
         expect(refused.message).toBe(
-          "The regent Daemon runs an older version (protocol 2, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol 2, build bbbbbbb (committed 1970-01-01T00:33:20Z)), and it cannot restart now: 1 Thread has a Headless turn in progress. Run `regent daemon stop` when no turn or background work is in progress and no Thread is Attached, then retry.",
+          `The regent Daemon runs an older version (protocol ${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build bbbbbbb (committed 1970-01-01T00:33:20Z)), and it cannot restart now: 1 Thread has a Headless turn in progress. Run \`regent daemon stop\` when no turn or background work is in progress and no Thread is Attached, then retry.`,
         );
         expect(refused.message).not.toContain("\n");
         // The old Daemon still serves a client of its own version.

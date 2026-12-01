@@ -47,7 +47,7 @@ describe("regent daemon", () => {
     const first = await statusOf(env);
     const second = await statusOf(env);
 
-    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 2, threads: 0 });
+    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 3, threads: 0 });
     expect(BUILD_VERSION).toMatch(/^[0-9a-f]+@\d+$/);
     expect(isAlive(first.pid)).toBe(true);
     expect(second.pid).toBe(first.pid);
@@ -58,7 +58,7 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(
-      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 2, 0 Threads\n$/,
+      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 3, 0 Threads\n$/,
     );
   });
 
@@ -257,5 +257,17 @@ describe("regent --json failures", () => {
       tag: "DaemonStartFailed",
       message: expect.stringContaining("did not start"),
     });
+  });
+});
+
+describe("regent attention and inbox", () => {
+  it("show nothing needs Ben on a new Daemon", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir(), REGENT_CONFIG_DIR: newStateDir() };
+    const attention = await runCli(["attention", "--json"], env);
+    expect(attention.stderr).toBe("");
+    expect(JSON.parse(attention.stdout)).toEqual({ items: [] });
+    expect((await runCli(["attention"], env)).stdout).toBe("Nothing needs your attention.\n");
+    expect(JSON.parse((await runCli(["inbox", "--json"], env)).stdout)).toEqual({ messages: [] });
+    expect((await runCli(["inbox"], env)).stdout).toBe("Your Inbox is empty.\n");
   });
 });

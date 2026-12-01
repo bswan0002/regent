@@ -7,13 +7,22 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeProbe, settle, waitFor } from "./probe.ts";
 
 const bootWithProbe = Effect.gen(function* () {
   const probe = makeProbe();
-  const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir, modules: [probe.module] });
+  const notifier = makeFakeNotifier();
+  const daemon = yield* bootDaemon({
+    stateDir: yield* tempStateDir,
+    modules: [
+      probe.module,
+      makeAttentionModule({ configDir: yield* tempStateDir, notify: notifier.notify }),
+    ],
+  });
   const client = yield* connect(daemon.socketPath);
-  return { probe, client };
+  return { probe, client, notifier };
 });
 
 describe("engine idempotency", () => {
@@ -171,10 +180,10 @@ describe("engine effects", () => {
 
 describe("engine retries and cancellation", () => {
   it.effect(
-    "retries a failing effect with backoff up to the limit, then dispatches a failure command",
+    "retries a failing effect with backoff up to the limit, then raises an Attention item",
     () =>
       Effect.gen(function* () {
-        const { probe, client } = yield* bootWithProbe;
+        const { probe, client, notifier } = yield* bootWithProbe;
         yield* client.dispatch({
           commandId: "c-1",
           type: "probe.start",
@@ -190,7 +199,12 @@ describe("engine retries and cancellation", () => {
         const history = yield* waitForHistory(client, "t-1", (types) =>
           types.includes("effect.failed"),
         );
-        expect(history).toEqual(["probe.started", "effect.failed"]);
+        expect(history).toEqual(["probe.started", "effect.failed", "attention.opened"]);
+        const notified = yield* notifier.next;
+        expect(notified).toMatchObject({ kind: "effect-failed", threadId: "t-1" });
+        expect(
+          yield* client.call({ type: "query", name: "attention.list", input: {} }),
+        ).toMatchObject({ items: [{ id: notified.id, kind: "effect-failed", resolvedAt: null }] });
         const events = (yield* client.call({
           type: "query",
           name: "probe.history",

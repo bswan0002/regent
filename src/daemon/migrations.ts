@@ -226,10 +226,48 @@ const deliveryModes = Effect.gen(function* () {
   `;
 });
 
+/**
+ * Attention items and Messages to `ben` (ticket #6). Read models only: every row is written by a
+ * projector from an event.
+ */
+const attention = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Open while resolved_at is null. At most one open item per cause key.
+  yield* sql`
+    CREATE TABLE attention_items (
+      item_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      thread_id TEXT,
+      cause_key TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      hint TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER,
+      resolution TEXT
+    )
+  `;
+  yield* sql`
+    CREATE UNIQUE INDEX attention_items_open_cause ON attention_items (cause_key)
+    WHERE resolved_at IS NULL
+  `;
+  yield* sql`CREATE INDEX attention_items_by_thread ON attention_items (thread_id, resolved_at)`;
+  // Ben's Inbox: Messages Threads sent to `ben`. Unread while read_at is null.
+  yield* sql`
+    CREATE TABLE ben_messages (
+      message_id TEXT PRIMARY KEY,
+      sender_thread_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read_at INTEGER
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
   "3_headless": headless,
   "4_headless_claude": headlessClaude,
   "5_delivery_modes": deliveryModes,
+  "6_attention": attention,
 };

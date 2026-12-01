@@ -9,6 +9,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as Cause from "effect/Cause";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Fiber from "effect/Fiber";
@@ -18,6 +19,7 @@ import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type { DispatchError, Engine, InvalidPayload, UnknownQuery } from "../engine/Engine.ts";
 import type { CommandRejected } from "../engine/Module.ts";
+import { handshakeCommand } from "../adapters/AdapterModule.ts";
 import { hookCommand } from "../claude/hooks.ts";
 import { bounded } from "./boundedFeed.ts";
 import {
@@ -91,6 +93,8 @@ export const listen: (
 ) => Effect.Effect<void, SocketListenError, Scope.Scope> = Effect.fn("SocketServer.listen")(
   function* (socketPath, handlers) {
     const fibers = yield* FiberSet.make<unknown, unknown>();
+    /** Adapter builds that differ from the Daemon's, each logged once. */
+    const loggedAdapterBuilds = new Set<string>();
     const runFork = yield* FiberSet.runtime(fibers)<never>();
     const sockets = new Set<NodeNet.Socket>();
 
@@ -146,11 +150,13 @@ export const listen: (
             return null;
           }),
         );
+      let greeted = false;
       let welcomed = false;
       socket.on(
         "data",
         makeLineSplitter((line) => {
-          if (!welcomed) {
+          if (!greeted) {
+            greeted = true;
             const hello = decodeHello(line);
             if (hello._tag === "Failure") {
               write({
@@ -161,37 +167,76 @@ export const listen: (
               return;
             }
             const { versions } = handlers;
-            const mismatch = hello.value.protocol !== versions.protocol;
-            // Set now, so a line after `hello` is never read as another `hello`.
-            welcomed = !mismatch;
-            runFork(
-              Effect.result(handlers.activity).pipe(
-                Effect.flatMap((activity) =>
-                  Effect.sync(() => {
-                    const report = {
-                      protocol: versions.protocol,
-                      build: versions.build,
-                      ...(activity._tag === "Success" ? { activity: activity.success } : {}),
-                    };
-                    if (!mismatch) {
-                      write({ type: "welcome", ...report, pid: process.pid });
-                      return;
-                    }
-                    write({
-                      type: "error",
-                      error: {
-                        code: "protocol_mismatch",
-                        message: protocolMismatchMessage(versions.protocol, hello.value.protocol),
-                      },
-                      ...report,
-                    });
-                    socket.end();
-                  }),
-                ),
+            const { protocol, build, client, adapter } = hello.value;
+            // Only the protocol must match. Ben's installed plugin runs code from his checkout,
+            // so after a pull an Adapter's build differs from a Daemon started earlier, and
+            // refusing it would break the tools until the Daemon restarted. A differing
+            // Adapter build is logged once per build instead.
+            const protocolMismatch = protocol !== versions.protocol;
+            welcomed = !protocolMismatch;
+            const firstOfBuild =
+              welcomed &&
+              client === "adapter" &&
+              build !== versions.build &&
+              !loggedAdapterBuilds.has(build);
+            if (firstOfBuild) loggedAdapterBuilds.add(build);
+            const logBuild = firstOfBuild
+              ? Effect.logWarning(
+                  "An Adapter runs a different regent build than the Daemon; it works, since the protocol matches",
+                  { adapterBuild: build, daemonBuild: versions.build, threadId: adapter?.threadId },
+                )
+              : Effect.void;
+            const answer = Effect.result(handlers.activity).pipe(
+              Effect.flatMap((activity) =>
+                Effect.sync(() => {
+                  const report = {
+                    protocol: versions.protocol,
+                    build: versions.build,
+                    ...(activity._tag === "Success" ? { activity: activity.success } : {}),
+                  };
+                  if (welcomed) {
+                    write({ type: "welcome", ...report, pid: process.pid });
+                    return;
+                  }
+                  write({
+                    type: "error",
+                    error: {
+                      code: "protocol_mismatch",
+                      message: protocolMismatchMessage(versions.protocol, protocol),
+                    },
+                    ...report,
+                  });
+                  socket.end();
+                }),
               ),
             );
+            // An Adapter's handshake is recorded before the answer, so an Attention item for a
+            // refused Adapter exists by the time it hears why.
+            const recordHandshake =
+              client !== "adapter" || adapter === undefined
+                ? Effect.void
+                : handlers.engine
+                    .dispatch(
+                      handshakeCommand(
+                        SecureRandom.uuidV4Unsafe(),
+                        { ...hello.value, adapter },
+                        versions,
+                      ),
+                    )
+                    .pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("An Adapter handshake was not recorded", {
+                          threadId: adapter.threadId,
+                          cause: Cause.pretty(cause),
+                        }),
+                      ),
+                    );
+            // Logged before the answer, so it is in the log by the time the Adapter is welcomed.
+            runFork(logBuild.pipe(Effect.andThen(recordHandshake), Effect.andThen(answer)));
             return;
           }
+          // A refused client's later lines are dropped while its refusal is on the way.
+          if (!welcomed) return;
           const frame = decodeCall(line);
           if (frame._tag === "Failure") {
             const id = (() => {

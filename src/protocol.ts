@@ -20,11 +20,12 @@
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the checkout root once, at module load.
 import * as NodePath from "node:path";
+import { Harness } from "./threads/vocabulary.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 /** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
 export const BUILD_VERSION: string = readBuild(
   NodePath.resolve(import.meta.dirname, ".."),
@@ -34,11 +35,26 @@ export const BUILD_VERSION: string = readBuild(
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;
 
+/**
+ * Who an Adapter speaks for: its Thread, its launch's token, and its Harness session (see
+ * `src/adapters/agentIdentity.ts`). An Adapter sends it in `hello`, so the Daemon can raise an
+ * Attention item for the right Thread even when it refuses the Adapter's versions.
+ */
+export const AdapterIdentity = Schema.Struct({
+  threadId: Schema.String,
+  token: Schema.String,
+  session: Schema.String,
+  harness: Harness,
+});
+export type AdapterIdentity = typeof AdapterIdentity.Type;
+
 export const Hello = Schema.Struct({
   type: Schema.Literal("hello"),
   protocol: Schema.Number,
   build: Schema.String,
   client: ClientKind,
+  /** Adapters only. Older Daemons ignore it. */
+  adapter: Schema.optionalKey(AdapterIdentity),
 });
 export type Hello = typeof Hello.Type;
 
