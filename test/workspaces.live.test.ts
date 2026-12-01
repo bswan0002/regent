@@ -1,7 +1,8 @@
 /**
  * The Real-Harness contract suite for isolated Workspaces (#16, #53): the real CLI, Daemon, git,
  * wt, Rex, and Claude Code on Haiku, in temp git repos under `~/Dev`. Opt-in: `pnpm test:live`
- * (see `liveFixture.ts`). wt needs git 2.43 or newer first on PATH.
+ * (see `liveFixture.ts`). wt needs git 2.43 or newer first on PATH; with an older one the wt
+ * preset case skips and says why.
  *
  * - The `wt` preset round trip: an isolated Delegate makes its Workspace with `wt switch`, the
  *   Child replies from it, and archiving the clean, merged Workspace removes it with `wt remove`.
@@ -14,6 +15,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { parseVersion } from "../src/version.ts";
+import { describeWtGitProblem, WT_GIT_FIX } from "../src/workspaces/wtGit.ts";
 import {
   CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
@@ -26,6 +29,24 @@ import {
 
 const git = (cwd: string, ...args: Array<string>) =>
   NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+
+/**
+ * Why the git first on PATH cannot run wt, or undefined when it can or cannot be read (#82). The
+ * Daemon the fixture starts inherits this PATH, so its wt preset runs the same git.
+ */
+const wtGitProblem = (): string | undefined => {
+  let output: string;
+  try {
+    output = NodeChildProcess.execFileSync("sh", ["-c", "command -v git && git --version"], {
+      encoding: "utf8",
+    });
+  } catch {
+    return undefined;
+  }
+  const [path = "git", ...rest] = output.trim().split("\n");
+  const version = parseVersion(rest.join("\n"));
+  return version === undefined ? undefined : describeWtGitProblem({ version, path });
+};
 
 /** A Claude Project whose root is a git repo with one commit. */
 const gitProject = (live: LiveFixture, name: string) => {
@@ -73,7 +94,9 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
 
   it(
     "the wt preset makes the Workspace with wt switch and removes it with wt remove",
-    async () => {
+    async ({ skip }) => {
+      const problem = wtGitProblem();
+      if (problem !== undefined) skip(`${problem} ${WT_GIT_FIX}`);
       const root = gitProject(live, "wtpreset");
       roots.push(root);
       live.appendProject("wtpreset", '[workspace]\npreset = "wt"\n');
