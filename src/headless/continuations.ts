@@ -1,0 +1,252 @@
+/**
+ * Continuations: when regent resumes a Thread by itself, and with what. A turn cut off by an
+ * Attach, a Detach, or a lost process gets a Continuation; a Thread Ben left idle mid-Request
+ * gets one to finish it; and the crash-loop cap stops a Thread that keeps losing its process.
+ * Delivering one is the Inbox's (`./inbox.ts`).
+ *
+ * Reads read models and returns events and effects. Never writes.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { continuationBlocked } from "../approvals/approvals.ts";
+import { openAttention } from "../attention/attention.ts";
+import type { NewEvent } from "../engine/Module.ts";
+import { failServedRequests, servedRequests } from "../requests/requests.ts";
+import * as Decisions from "./decisions.ts";
+import { CONTINUATION_COUNTED, type ResumeCause, type ThreadRow } from "./decisions.ts";
+import type { Inbox, Requeued } from "./inbox.ts";
+
+/**
+ * The crash-loop cap (amendment 10 of #1; t3code `MAX_CONTINUATION_CHAIN = 3` within 5 minutes,
+ * `O2/RestartContinuation.ts:42-43,292-315`): a Thread that loses its process this many times
+ * within the window stops, and Ben hears of it.
+ */
+const CONTINUATION_CAP = 3;
+const CONTINUATION_WINDOW_MS = 5 * 60_000;
+
+const NOTHING = () => ({ events: [] as Array<NewEvent>, effects: [] as Array<never> });
+
+/**
+ * The text of a Continuation, after t3code's `RestartContinuation.ts:39-40`, with where the turn
+ * stopped (#1, "Attach / Detach").
+ */
+const continuationText = (context: {
+  readonly why: string;
+  readonly startedAt: string;
+  readonly lastText: string | null;
+}) =>
+  [
+    `[regent: ${context.why} Your turn that started at ${context.startedAt} was cut off.${
+      context.lastText === null ? "" : ` The last thing you said in it was: "${context.lastText}"`
+    }]`,
+    "",
+    "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.",
+  ].join("\n");
+
+export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
+  const { readModel, threadById } = Decisions.make(sql);
+
+  /**
+   * A Continuation for the cut-off turn, delivered alone so it runs before anything else
+   * waiting. Undefined when the turn should not be continued: it is not the Thread's latest, or
+   * it was not cut off (t3code `RestartContinuation.ts:45-139`).
+   */
+  const continuation = Effect.fn("continuations.continuation")(function* (
+    commandId: string,
+    threadId: string,
+    turnId: string,
+    why: string,
+    /** A planned restart's Continuation spends no Wake (prior-art comment on #1, section 18). */
+    options: { readonly free?: boolean } = {},
+  ) {
+    const latest = (yield* readModel.recentTurns(threadId, 1))[0];
+    if (latest === undefined || latest.turn_id !== turnId) return undefined;
+    if (latest.status !== "interrupted" && latest.status !== "open") return undefined;
+    const body = continuationText({
+      why,
+      startedAt: DateTime.formatIso(DateTime.makeUnsafe(latest.started_at)),
+      lastText: latest.final_text,
+    });
+    return yield* inbox.continueWith(commandId, threadId, body, options.free === true);
+  });
+
+  /** Automatic Continuations the Thread had within the cap's window. */
+  const recentContinuations = (threadId: string, now: number) =>
+    sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM automatic_continuations
+      WHERE thread_id = ${threadId} AND created_at > ${now - CONTINUATION_WINDOW_MS}
+    `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
+
+  /**
+   * The crash-loop cap stops a Thread: its Inbox is held until Ben speaks to it, and Ben hears
+   * why. `what` says what happened too often.
+   */
+  const crashLoopStop = Effect.fn("continuations.crashLoopStop")(function* (
+    commandId: string,
+    now: number,
+    thread: ThreadRow,
+    what: string,
+  ) {
+    const threadId = thread.thread_id;
+    const label = `${thread.project}/${thread.name}`;
+    const held = yield* inbox.hold(threadId, { reason: "crash-loop" });
+    const raised = yield* openAttention(sql, commandId, now, {
+      kind: "crash-loop",
+      threadId,
+      causeKey: `crash-loop:${threadId}`,
+      summary: `${label} ${what}, so regent stopped continuing it. Its cut-off turn and waiting Messages stay where they are.`,
+      hint: `Check \`regent show ${label}\` and the Daemon log for why it keeps failing, then send it a Message (\`regent send ${label} "..."\`), which clears this and lets it run again.`,
+    });
+    // A dead responder ends the Requests it serves: their requesters hear why (#44, story 35).
+    const failed = yield* failServedRequests(
+      sql,
+      commandId,
+      now,
+      threadId,
+      `${label} ${what}, so regent stopped continuing it before it replied.`,
+    );
+    return {
+      events: [...held, ...raised.events, ...failed.events],
+      effects: [...raised.effects, ...failed.effects],
+    };
+  });
+
+  /**
+   * regent resumes a Thread by itself after its process was lost (crash recovery, #13): a
+   * Continuation for the turn that was cut off, or, with no turn to continue, the Messages that
+   * were on their way when the process went (`requeued`, put back by this same command). Neither
+   * runs while an expired Approval waits for Ben (amendment 9). A lost process (`daemon-crash`,
+   * `process-exit`) counts against the crash-loop cap; past it the Thread stops, its Inbox held
+   * until Ben speaks, and Ben hears of it. A planned stop (`daemon-stop`) is free: it neither
+   * counts nor spends a Wake (amendment 10; t3code `ProviderRuntimeRecoveryService.ts:1015-1016`).
+   *
+   * Deviation: t3code holds every queued run after a crash and resends only unattended prompts
+   * (`ProviderRuntimeRecoveryService.ts:446-457,580-603`). regent resends the Messages whose
+   * delivery the crash cut, under the same cap, because a send already told their senders the
+   * Thread woke; Messages still waiting behind a turn go out when the Continuation's turn ends.
+   */
+  const resumeAfterLoss = Effect.fn("continuations.resumeAfterLoss")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+    input: {
+      readonly cause: ResumeCause;
+      /** The cut turn to continue, if one was cut. */
+      readonly turnId: string | undefined;
+      readonly why: string;
+      readonly requeued?: Requeued;
+      /** This same command expired Approvals, which block Continuation as committed ones do. */
+      readonly approvalsExpired: boolean;
+    },
+  ) {
+    const planned = input.cause === "daemon-stop";
+    const requeued = input.requeued?.messageIds ?? new Set<string>();
+    const thread = yield* threadById(threadId);
+    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    if (input.approvalsExpired || (yield* continuationBlocked(sql, threadId))) return NOTHING();
+    if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
+    const waiting = (yield* readModel.inbox(threadId)).filter(
+      (row) => row.status === "pending" || requeued.has(row.message_id),
+    );
+    // A Continuation the last loss already queued goes out again rather than a second one.
+    const queuedContinuation = waiting.some((row) => row.sender === Decisions.REGENT_SENDER);
+    const turnToContinue = queuedContinuation ? undefined : input.turnId;
+    // After a loss, only what was on its way goes again: Messages the last process dropped
+    // unread stay put, so a Harness that dies on every prompt cannot loop. A planned stop put
+    // them back itself, so they go.
+    const resends = waiting.length > 0 && (planned || queuedContinuation || requeued.size > 0);
+    if (turnToContinue === undefined && !resends) return NOTHING();
+    const counted: Array<NewEvent> = [];
+    if (!planned) {
+      if ((yield* recentContinuations(threadId, now)) >= CONTINUATION_CAP) {
+        return yield* crashLoopStop(
+          commandId,
+          now,
+          thread,
+          `lost its process ${CONTINUATION_CAP + 1} times within ${CONTINUATION_WINDOW_MS / 60_000} minutes (${input.why})`,
+        );
+      }
+      counted.push({ type: CONTINUATION_COUNTED, payload: { cause: input.cause } });
+    }
+    if (turnToContinue !== undefined) {
+      const continued = yield* continuation(commandId, threadId, turnToContinue, input.why, {
+        free: planned,
+      });
+      if (continued !== undefined) {
+        return { events: [...counted, ...continued.events], effects: continued.effects };
+      }
+      if (!resends) return NOTHING();
+    }
+    const next = yield* inbox.deliver(commandId, threadId, {
+      ...(input.requeued === undefined ? {} : { requeued: input.requeued }),
+      attach: "headless",
+    });
+    if (next.effects.length === 0) return NOTHING();
+    return { events: [...counted, ...next.events], effects: next.effects };
+  });
+
+  /**
+   * The Continuation a Detach sends a Thread that Ben left idle while it still serves a Request
+   * (#44, story 33), or undefined when none is due: Ben's turn was its last, it serves exactly
+   * one Request, and nothing holds it (its Inbox or an expired Approval). It counts against the
+   * crash-loop cap, and past the cap stops the Thread as a lost process would. It never spends
+   * the Wake budget: Ben's visit cut the work short, so it is no unsolicited Wake.
+   *
+   * t3code has no counterpart: its user never shares a session with a delegated child.
+   */
+  const servingContinuation = Effect.fn("continuations.servingContinuation")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+  ) {
+    const latest = (yield* readModel.recentTurns(threadId, 1))[0];
+    if (latest === undefined || latest.origin !== "ben" || latest.status === "open") {
+      return undefined;
+    }
+    const served = yield* servedRequests(sql, threadId, []);
+    if (served.length !== 1) return undefined;
+    if (
+      (yield* inbox.holdOf(threadId)) !== undefined ||
+      (yield* continuationBlocked(sql, threadId))
+    ) {
+      return undefined;
+    }
+    const thread = yield* threadById(threadId);
+    if (thread === undefined) return undefined;
+    if ((yield* recentContinuations(threadId, now)) >= CONTINUATION_CAP) {
+      const stopped = yield* crashLoopStop(
+        commandId,
+        now,
+        thread,
+        `needed ${CONTINUATION_CAP + 1} automatic Continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after Ben Detached`,
+      );
+      return { ...stopped, continued: false };
+    }
+    const request = served[0]!;
+    const requester =
+      request.requester === "ben"
+        ? "Ben"
+        : yield* sql<{ readonly name: string }>`
+            SELECT name FROM threads WHERE thread_id = ${request.requester}
+          `.pipe(Effect.map((rows) => `"${rows[0]?.name ?? request.requester}"`));
+    const continued = yield* inbox.continueWith(
+      commandId,
+      threadId,
+      `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. Ben's turns in his TUI were not your Reply.]`,
+      true,
+    );
+    return {
+      events: [
+        { type: CONTINUATION_COUNTED, payload: { cause: "detach" } } satisfies NewEvent,
+        ...continued.events,
+      ],
+      effects: continued.effects,
+      continued: true,
+    };
+  });
+
+  return { continuation, resumeAfterLoss, servingContinuation };
+};
+
+export type Continuations = ReturnType<typeof make>;

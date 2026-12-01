@@ -11,7 +11,8 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected, command, type Decision } from "../../engine/Module.ts";
-import { type Decisions, DELIVERY_SENT_EVENT } from "../../headless/decisions.ts";
+import type { Decisions } from "../../headless/decisions.ts";
+import type { Inbox } from "../../headless/inbox.ts";
 import type { TurnLedger, TurnSource, TurnTranslator } from "../../headless/TurnLedger.ts";
 import { ADAPTER_EVENT, type AdapterEventPayload, AdapterEventReport } from "../adapterEvent.ts";
 import { authenticateAgent } from "../agentIdentity.ts";
@@ -28,6 +29,7 @@ const decideAdapterEvent: (
   input: {
     readonly sql: SqlClient.SqlClient;
     readonly decisions: Decisions;
+    readonly inbox: Inbox;
     readonly ledger: TurnLedger;
   },
   commandId: string,
@@ -35,7 +37,7 @@ const decideAdapterEvent: (
   payload: typeof AdapterEventPayload.Type,
   now: number,
 ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn("attachedTurns.decide")(
-  function* ({ sql, decisions, ledger }, commandId, threadId, payload, now) {
+  function* ({ sql, decisions, inbox, ledger }, commandId, threadId, payload, now) {
     const thread = yield* authenticateAgent(sql, payload.from);
     if (thread.thread_id !== threadId) {
       return yield* new CommandRejected({
@@ -67,24 +69,8 @@ const decideAdapterEvent: (
           benStopped: event.abortedBy === "ben",
           dropped: event.dropped,
         });
-      case "delivery-read": {
-        const delivery = yield* decisions.deliveryById(event.deliveryId);
-        if (delivery === undefined || !decisions.isUnfinished(delivery)) return {};
-        const delivering = yield* decisions.deliveringOf(event.deliveryId);
-        return {
-          events: [
-            ...(delivery.kind === "steer" ? decisions.outcomeChange(delivering, "steered") : []),
-            {
-              type: DELIVERY_SENT_EVENT,
-              payload: {
-                deliveryId: event.deliveryId,
-                messageIds: delivering.map((message) => message.message_id),
-                done: true,
-              },
-            },
-          ],
-        };
-      }
+      case "delivery-read":
+        return { events: yield* inbox.read(event.deliveryId) };
     }
   },
 );

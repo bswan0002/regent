@@ -22,15 +22,9 @@ import { combine } from "../attention/attention.ts";
 import type { CommandHandler, Decision, NewEffect, NewEvent } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
-import {
-  type Decisions,
-  DELIVERY_CANCELLED,
-  DELIVERY_SENT_EVENT,
-  INBOX_HELD,
-  INBOX_RELEASED,
-  REGENT_SENDER,
-  SESSION_CHANGED,
-} from "./decisions.ts";
+import { DELIVERY_SENT_EVENT, REGENT_SENDER, SESSION_CHANGED } from "./decisions.ts";
+import * as Decisions from "./decisions.ts";
+import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
 import {
   TURN_ENDED_EVENT,
@@ -186,8 +180,12 @@ const NO_BEN: BenConfirmed = {
 
 type EndingTurn = Pick<TurnRow, "turn_id" | "origin" | "prompt_id">;
 
-export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
-  const { readModel, deliveringOf, deliveryById, isUnfinished } = decisions;
+export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
+  const { readModel, threadById } = Decisions.make(sql);
+
+  /** A delivery's Messages still on their way, if it is unfinished. */
+  const deliveringOf = (deliveryId: string) =>
+    inbox.unfinished(deliveryId).pipe(Effect.map((found) => found?.messages ?? []));
 
   /** Who a turn a delivery started counts as: a Continuation, or regent delivering Messages. */
   const deliveryOrigin = (deliveryId: string) =>
@@ -216,18 +214,7 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
    * Ben spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
    * is released (#7, amendment 11 of #1).
    */
-  const benSpoke = Effect.fn("TurnLedger.benSpoke")(function* (threadId: string) {
-    const spoke = yield* WakeBudget.benSpokeTo(sql, threadId, "Ben spoke to the Thread.");
-    const released: Array<NewEvent> = (yield* decisions.inboxHeld(threadId))
-      ? [{ type: INBOX_RELEASED, payload: {} }]
-      : [];
-    return {
-      events: [...released, ...spoke.events],
-      effects: spoke.effects,
-      released: spoke.released,
-      releasedHold: released.length > 0,
-    };
-  });
+  const benSpoke = inbox.benSpoke;
 
   /**
    * Turns ending that the source read as Ben's (`confirmsBenAtEnd`): one its `typedBy` says
@@ -266,10 +253,12 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     } satisfies BenConfirmed;
   });
 
-  /** Ben's stop holds the Inbox until he next speaks (amendment 11 of #1). */
-  const holdForBen = (held: boolean, ben: BenConfirmed): Array<NewEvent> =>
-    // A turn of his that ended here may have released an earlier hold: this stop holds it again.
-    !held || ben.spoke ? [{ type: INBOX_HELD, payload: {} }] : [];
+  /**
+   * Ben's stop holds the Inbox until he next speaks (amendment 11 of #1). A turn of his that
+   * ended in this same command may have released an earlier hold: this stop holds it again.
+   */
+  const holdForBen = (threadId: string, ben: BenConfirmed) =>
+    inbox.hold(threadId, { again: ben.spoke });
 
   /** Deliveries the Harness read in the turn that are still unfinished, marked sent. */
   const readDeliveries = Effect.fn("TurnLedger.readDeliveries")(function* (
@@ -299,8 +288,8 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     deliveryId: string | undefined,
     byBen: boolean,
   ) {
-    const delivery = deliveryId === undefined ? undefined : yield* deliveryById(deliveryId);
-    const fromDelivery = delivery !== undefined && isUnfinished(delivery) ? delivery : undefined;
+    const fromDelivery =
+      deliveryId === undefined ? undefined : (yield* inbox.unfinished(deliveryId))?.delivery;
     const origin: TurnOrigin =
       fromDelivery !== undefined
         ? yield* deliveryOrigin(fromDelivery.delivery_id)
@@ -315,8 +304,7 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     deliveryId: string | undefined,
   ) {
     if (deliveryId === undefined) return undefined;
-    const delivery = yield* deliveryById(deliveryId);
-    return delivery !== undefined && isUnfinished(delivery) ? delivery.delivery_id : undefined;
+    return (yield* inbox.unfinished(deliveryId))?.delivery.delivery_id;
   });
 
   const startEvents = Effect.fn("TurnLedger.startEvents")(function* (
@@ -388,9 +376,8 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     input: Extract<TurnInput, { readonly type: "turn-ended" }>,
   ) {
     const open = yield* readModel.openTurn(threadId);
-    const held = yield* decisions.inboxHeld(threadId);
     const events: Array<NewEvent> = [];
-    /** Deliveries this command finishes, which `deliverWhenIdle` must not count as under way. */
+    /** Deliveries this command finishes, which delivery must not count as under way. */
     const closing = new Set<string>();
     let ending: EndingTurn | undefined;
     let endingDelivery: string | null = null;
@@ -465,21 +452,18 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
         ? {}
         : yield* expireApprovals(sql, commandId, now, { threadId, reason: "its turn ended" });
     // Dropped unread, and the Harness holds nothing: back to the Inbox.
-    const dropped = yield* decisions.requeue(input.dropped);
+    const dropped = yield* inbox.requeue(input.dropped);
     events.push(...dropped.events);
     if (input.benStopped) {
-      events.push(...holdForBen(held, ben));
+      events.push(...(yield* holdForBen(threadId, ben)));
       return combine({ events, effects: ben.effects }, expired, reply);
     }
     if (stillOpen) return combine({ events, effects: ben.effects }, expired, reply);
-    const cancelled = dropped.events.filter((e) => e.type === DELIVERY_CANCELLED).length;
-    const next = yield* decisions.deliverWhenIdle(
-      commandId,
-      threadId,
-      closing.size + cancelled,
-      dropped.requeued,
-      { fullBudget: ben.spoke, released: ben.released },
-    );
+    const next = yield* inbox.deliver(commandId, threadId, {
+      finishing: closing.size,
+      requeued: dropped,
+      ...(ben.spoke ? { ben: { released: ben.released } } : {}),
+    });
     return combine({ events, effects: ben.effects }, expired, reply, next);
   });
 
@@ -518,7 +502,7 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     if (input.read.length === 0 || (yield* readModel.openTurn(threadId)) !== undefined) {
       return combine({ events }, reply);
     }
-    const next = yield* decisions.deliverWhenIdle(commandId, threadId, read.deliveryIds.length);
+    const next = yield* inbox.deliver(commandId, threadId, { finishing: read.deliveryIds.length });
     return combine({ events }, reply, next);
   });
 
@@ -526,7 +510,7 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     threadId: string,
     sessionRef: string,
   ) {
-    const thread = yield* decisions.threadById(threadId);
+    const thread = yield* threadById(threadId);
     if (thread === undefined || thread.session_ref === sessionRef) return {};
     return {
       events: [{ type: SESSION_CHANGED, payload: { sessionRef, previous: thread.session_ref } }],
@@ -550,14 +534,13 @@ export const make = (sql: SqlClient.SqlClient, decisions: Decisions) => {
     const open = yield* readModel.openTurn(threadId);
     if (open !== undefined && input.keepsTurnOpen) return expired;
     const benStopped = open !== undefined && input.benStopped;
-    const held = yield* decisions.inboxHeld(threadId);
     const ben = yield* confirmBen(threadId, source, [open], input.typedBy);
     return combine(
       {
         events: [
           ...cutTurn(open, benStopped ? "Ben stopped it" : "the session ended before it finished"),
           ...ben.events,
-          ...(benStopped ? holdForBen(held, ben) : []),
+          ...(benStopped ? yield* holdForBen(threadId, ben) : []),
         ],
         effects: ben.effects,
       },
@@ -599,7 +582,8 @@ export type TurnLedger = ReturnType<typeof make>;
 /** What a translator reads and records with. */
 export interface TranslatorContext {
   readonly sql: SqlClient.SqlClient;
-  readonly decisions: Decisions;
+  readonly decisions: Decisions.Decisions;
+  readonly inbox: Inbox;
   readonly ledger: TurnLedger;
   readonly harnesses: HarnessRegistry;
 }

@@ -71,7 +71,9 @@ import {
   stream,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import * as Continuations from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
+import * as Inbox from "../headless/inbox.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { DetachResult } from "./detach.ts";
 import {
@@ -192,7 +194,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
   const socketPath = yield* DaemonSocketPath;
-  const decisions = Decisions.make(sql, options.configDir);
+  const decisions = Decisions.make(sql);
+  const inbox = Inbox.make(sql, options.configDir, options.harnesses);
+  const continuations = Continuations.make(sql, inbox);
+  const kit = { decisions, inbox, continuations };
   // `anyAttachment`, not `attachment`: this module runs shared Attaches (Codex) too.
   const { readModel, threadById, anyAttachment } = decisions;
   const launchDir = NodePath.join(NodePath.dirname(socketPath), "attach");
@@ -262,7 +267,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     row: Decisions.AttachmentRow,
   ) {
     if (row.cut_turn_id !== null && row.continued === 0) {
-      const continued = yield* decisions.continuation(
+      const continued = yield* continuations.continuation(
         commandId,
         row.thread_id,
         row.cut_turn_id,
@@ -272,12 +277,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       if (continued !== undefined) {
         return { events: [...continued.events, marked], effects: continued.effects };
       }
-      const next = yield* decisions.deliverWaiting(commandId, row.thread_id, new Set(), {
-        assume: "live",
-      });
+      const next = yield* inbox.deliver(commandId, row.thread_id, { attach: "live" });
       return { events: [marked, ...next.events], effects: next.effects };
     }
-    return yield* decisions.deliverWaiting(commandId, row.thread_id, new Set(), { assume: "live" });
+    return yield* inbox.deliver(commandId, row.thread_id, { attach: "live" });
   });
 
   /** Waits until the wrapper reports the TUI running, or the timeout passes. */
@@ -485,12 +488,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const midTurn = open !== undefined && lease !== undefined;
           const attachId = SecureRandom.uuidV4Unsafe();
           // Deliveries whose effects this cancels go back to the Inbox, for the TUI's Adapter.
-          const scheduled = (yield* readModel.unfinishedDeliveries(threadId)).filter(
-            (delivery) => delivery.status === "scheduled",
-          );
-          const requeue = (yield* decisions.requeue(
-            scheduled.map((delivery) => delivery.delivery_id),
-          )).events;
+          const requeue = (yield* inbox.requeue({ threadId, status: "scheduled" })).events;
           // The TUI asks Ben natively, so pending Approvals are superseded (#12). A call blocked
           // on one never reaches a tool boundary, so the yield interrupts at once instead.
           const superseded = yield* supersedeApprovals(sql, threadId);
@@ -530,7 +528,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (lease !== undefined) {
             // The Headless process did not exit, so the TUI must not open on its session.
             return yield* detach(
-              decisions,
+              kit,
               commandId,
               now,
               row,
@@ -663,7 +661,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             payload.signal != null
               ? `was killed by ${payload.signal}`
               : `exited with code ${payload.code ?? "unknown"}`;
-          return yield* detach(decisions, commandId, now, row, `the TUI ${how}`);
+          return yield* detach(kit, commandId, now, row, `the TUI ${how}`);
         }),
       ),
       [ATTACH_ABORT]: command(AttachAbort, ({ commandId, threadId, payload }, { now }) =>
@@ -671,7 +669,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
-          return yield* detach(decisions, commandId, now, row, payload.reason);
+          return yield* detach(kit, commandId, now, row, payload.reason);
         }),
       ),
       [ADAPTER_LIVE]: command(AdapterLive, ({ commandId, threadId, payload }) =>
