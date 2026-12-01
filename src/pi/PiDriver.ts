@@ -52,6 +52,7 @@ import {
   type ProcessExit,
   SessionLost,
 } from "../headless/Driver.ts";
+import { transcriptTip } from "../headless/transcriptTip.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { buildPiAttachLaunch, buildPiRpcLaunch } from "./launch.ts";
 import {
@@ -140,6 +141,9 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
     }),
   }),
+  // pi's session file is its transcript: each turn's messages are `message` entries.
+  transcriptTip: (spec) =>
+    Effect.sync(() => transcriptTip(spec.sessionRef, (entry) => entry["type"] === "message")),
   start: Effect.fn("PiDriver.start")(function* (spec) {
     if (spec.sessionRef !== undefined && spec.mustResume) {
       const file = spec.sessionRef;

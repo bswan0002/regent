@@ -1,0 +1,371 @@
+/**
+ * Crash recovery and restart (ticket #13), driven over the socket. A crash is taken as an image
+ * of the database at a chosen point (`crashImage`): the first Daemon closes, and the next one
+ * boots on the database as the crash left it, as t3code's restart tests run two runtimes on one
+ * database file. A planned stop is the first Daemon's scope closing, as `regent daemon stop`
+ * closes it.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
+import { crashImage, tempStateDir } from "./harness.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
+
+type Running = Effect.Success<ReturnType<typeof setupAttach>>;
+
+/**
+ * A first Daemon that can crash or stop, then hand over to the next on the same directories.
+ * Options apply to both unless the next one says otherwise.
+ */
+const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
+  Effect.gen(function* () {
+    const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+    const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const first = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(scope));
+    const boot = (next: Omit<AttachSetupOptions, "dirs">) =>
+      setupAttach({ ...options, ...next, dirs });
+    return {
+      first,
+      /**
+       * The first Daemon crashes here: nothing it does after this counts. `beforeClose` lets
+       * its fakes go so its scope can close.
+       */
+      crash: (
+        next: Omit<AttachSetupOptions, "dirs"> = {},
+        beforeClose: Effect.Effect<void> = Effect.void,
+      ) =>
+        Effect.gen(function* () {
+          const image = yield* crashImage(dirs.stateDir);
+          yield* beforeClose;
+          yield* Scope.close(scope, Exit.void);
+          yield* image.restore;
+          return yield* boot(next);
+        }),
+      /** `regent daemon stop`, then a start. */
+      stop: (next: Omit<AttachSetupOptions, "dirs"> = {}) =>
+        Effect.gen(function* () {
+          yield* Scope.close(scope, Exit.void);
+          return yield* boot(next);
+        }),
+    };
+  });
+
+/** A Thread whose Headless turn is running. */
+const midTurn = (daemon: Running, body = "Long job.") =>
+  Effect.gen(function* () {
+    const thread = yield* daemon.regent.create();
+    yield* daemon.regent.send(thread.id, body);
+    yield* waitFor(() => daemon.fake.prompts.length > 0);
+    const process = daemon.fake.latest;
+    yield* process.startTurn;
+    yield* eventually(
+      daemon.regent.show(thread.id),
+      (detail) => detail.recentTurns[0]?.status === "open",
+    );
+    return { thread, process };
+  });
+
+const openKinds = (items: ReadonlyArray<any>) => items.map((item) => item.kind).sort();
+
+describe("a Daemon that crashed", () => {
+  it.effect("continues a Headless turn it cut, in a new process on the same session", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread, process } = yield* midTurn(daemons.first);
+
+      const next = yield* daemons.crash();
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.latest.spec.sessionRef).toBe(process.sessionRef);
+      expect(next.fake.prompts[0]).toContain("the regent Daemon ended unexpectedly");
+      expect(next.fake.prompts[0]).toContain("Continue where you left off.");
+      yield* next.fake.latest.startTurn;
+      const detail = yield* eventually(
+        next.regent.show(thread.id),
+        (detail) => detail.recentTurns.length === 2,
+      );
+      expect(detail.recentTurns.map((turn: any) => [turn.origin, turn.status])).toEqual([
+        ["continuation", "open"],
+        ["regent", "interrupted"],
+      ]);
+      // A crash's Continuation spends a Wake (#1, story 7).
+      expect(detail.wakeBudgetLeft).toBe(detail.wakeBudget - 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("delivers a Message whose delivery it committed but never ran, exactly once", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable({ holdStarts: true });
+      const thread = yield* daemons.first.regent.create();
+      expect(yield* daemons.first.regent.send(thread.id, "Do the thing.")).toMatchObject({
+        outcome: "woke",
+      });
+      // The deliver effect is running: it waits for the Headless process to start.
+      yield* waitFor(() => daemons.first.fake.startsWaiting === 1);
+
+      const next = yield* daemons.crash({ holdStarts: false }, daemons.first.fake.releaseStarts);
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.prompts[0]).toContain("Do the thing.");
+      yield* next.fake.latest.startTurn;
+      yield* next.fake.latest.endTurn("completed", "Done.");
+      const detail = yield* eventually(
+        next.regent.show(thread.id),
+        (detail) => detail.turnState === "idle",
+      );
+      expect(detail.recentMessages).toMatchObject([{ body: "Do the thing.", status: "delivered" }]);
+      yield* settle;
+      expect(next.fake.prompts).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "mid-handoff, abandons the Attach, keeps the Thread Headless, and continues its turn",
+    () =>
+      Effect.gen(function* () {
+        const daemons = yield* restartable();
+        const { thread, process } = yield* midTurn(daemons.first);
+        expect(yield* daemons.first.regent.attach(thread.id)).toMatchObject({
+          outcome: "attaching",
+          midTurn: true,
+        });
+        // The handoff waits for the turn's next tool boundary.
+        yield* eventually(
+          daemons.first.regent.show(thread.id),
+          (detail) => detail.attach?.status === "handoff",
+        );
+
+        const next = yield* daemons.crash();
+
+        yield* waitFor(() => next.fake.prompts.length === 1);
+        expect(next.fake.latest.spec.sessionRef).toBe(process.sessionRef);
+        expect(next.fake.prompts[0]).toContain("Continue where you left off.");
+        expect(next.layout.opens).toEqual([]);
+        const detail = yield* next.regent.show(thread.id);
+        expect(detail.attach).toBeNull();
+        expect(detail.lease).toMatchObject({ holder: "headless", pid: next.fake.latest.pid });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps an Attached Thread whose TUI still runs Attached, and its Adapter reconnects",
+    () =>
+      Effect.gen(function* () {
+        const daemons = yield* restartable();
+        const { thread } = yield* daemons.first.idleThread;
+        const { pi } = yield* daemons.first.attachRunning(thread.id);
+
+        const next = yield* daemons.crash();
+
+        const detail = yield* next.regent.show(thread.id);
+        expect(detail.attach).toMatchObject({ status: "running" });
+        expect(detail.lease).toMatchObject({ holder: "attached", pid: process.pid });
+        // The TUI's pi extension reconnects to the new Daemon by itself, with backoff.
+        yield* eventually(next.regent.show(thread.id), (detail) => detail.attach?.adapter === true);
+        expect(yield* next.regent.send(thread.id, "Through the TUI.")).toMatchObject({
+          outcome: "woke",
+        });
+        yield* waitFor(() => pi.sent.length === 1);
+        expect(pi.sent[0]!.content).toContain("Through the TUI.");
+        expect(next.fake.processes).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("Detaches a Thread whose TUI pid now belongs to another process", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread, process: headless } = yield* daemons.first.idleThread;
+      const before = daemons.first.layout.opens.length;
+      yield* daemons.first.regent.attach(thread.id);
+      yield* waitFor(() => daemons.first.layout.opens.length > before);
+      const wrapper = daemons.first.wrapperFor(daemons.first.layout.opens.at(-1)!.request);
+      yield* wrapper.ready();
+      // A live pid with another start time: the TUI is gone and the pid was reused.
+      yield* wrapper.startedAs(process.pid, "Thu Jan  1 00:00:00 1970");
+
+      const next = yield* daemons.crash();
+
+      const detail = yield* next.regent.show(thread.id);
+      expect(detail.attach).toBeNull();
+      expect(detail.lease).toBeNull();
+      expect(yield* next.regent.send(thread.id, "Back to Headless.")).toMatchObject({
+        outcome: "woke",
+      });
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.latest.spec.sessionRef).toBe(headless.sessionRef);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not continue a turn whose Approval the crash orphaned", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread, process } = yield* midTurn(daemons.first);
+      yield* process.requestApproval({ requestId: "toolu_1" });
+      yield* eventually(
+        daemons.first.regent.show(thread.id),
+        (detail) => detail.turnState === "blocked-on-approval",
+      );
+
+      const next = yield* daemons.crash();
+
+      expect(openKinds(yield* next.regent.attention)).toEqual(["approval-expired"]);
+      yield* settle;
+      expect(next.fake.processes).toEqual([]);
+      expect((yield* next.regent.show(thread.id)).turnState).toBe("cut-off");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a planned restart", () => {
+  it.effect("resends a prompt the stopped process had accepted but not started", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const thread = yield* daemons.first.regent.create();
+      yield* daemons.first.regent.send(thread.id, "Not started yet.");
+      yield* waitFor(() => daemons.first.fake.prompts.length === 1);
+      yield* eventually(
+        daemons.first.regent.show(thread.id),
+        (detail) => detail.recentMessages[0]?.status === "delivering",
+      );
+
+      const next = yield* daemons.stop();
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.prompts[0]).toContain("Not started yet.");
+      expect(next.fake.prompts[0]).not.toContain("Continue where you left off.");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the crash-loop cap", () => {
+  /** The Thread's process dies mid-turn; regent continues it in a new one. */
+  const dies = (daemon: Running) =>
+    Effect.gen(function* () {
+      const count = daemon.fake.processes.length;
+      yield* daemon.fake.latest.exit(1);
+      yield* waitFor(
+        () => daemon.fake.processes.length === count + 1 && daemon.fake.latest.prompts.length > 0,
+      );
+      yield* daemon.fake.latest.startTurn;
+      const continued = daemon.fake.latest;
+      yield* eventually(
+        daemon.regent.show(continued.spec.threadId),
+        (detail) =>
+          detail.recentTurns[0]?.origin === "continuation" &&
+          detail.recentTurns[0]?.status === "open",
+      );
+    });
+
+  it.effect(
+    "continues 3 times within 5 minutes, then stops the Thread and tells Ben, and his Message restarts it",
+    () =>
+      Effect.gen(function* () {
+        const daemon = yield* setupAttach();
+        const { thread } = yield* midTurn(daemon);
+        for (let i = 0; i < 3; i++) yield* dies(daemon);
+        expect(daemon.fake.processes).toHaveLength(4);
+
+        yield* daemon.fake.latest.exit(1);
+        const items = yield* eventually(daemon.regent.attention, (items) => items.length === 1);
+        expect(items[0]).toMatchObject({
+          kind: "crash-loop",
+          summary: expect.stringContaining("lost its process 4 times within 5 minutes"),
+        });
+        yield* settle;
+        expect(daemon.fake.processes).toHaveLength(4);
+        expect((yield* daemon.regent.show(thread.id)).turnState).toBe("cut-off");
+
+        expect(yield* daemon.regent.send(thread.id, "Try again.")).toMatchObject({
+          outcome: "woke",
+        });
+        yield* waitFor(
+          () => daemon.fake.processes.length === 5 && daemon.fake.latest.prompts.length === 1,
+        );
+        expect(daemon.fake.latest.prompts[0]).toContain("Try again.");
+        expect(yield* daemon.regent.attention).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts only the last 5 minutes", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach();
+      yield* midTurn(daemon);
+      for (let i = 0; i < 3; i++) yield* dies(daemon);
+      yield* TestClock.adjust("5 minutes");
+
+      yield* dies(daemon);
+
+      expect(daemon.fake.processes).toHaveLength(5);
+      expect(yield* daemon.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not count a planned restart, which continues the turn for free", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread } = yield* midTurn(daemons.first);
+      for (let i = 0; i < 3; i++) yield* dies(daemons.first);
+      const before = yield* daemons.first.regent.show(thread.id);
+      expect(before.wakeBudgetLeft).toBe(before.wakeBudget - 3);
+
+      const next = yield* daemons.stop();
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.prompts[0]).toContain("regent was restarted");
+      yield* next.fake.latest.startTurn;
+      const after = yield* eventually(
+        next.regent.show(thread.id),
+        (detail) => detail.turnState === "working",
+      );
+      expect(after.wakeBudgetLeft).toBe(before.wakeBudgetLeft);
+      expect(yield* next.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the transcript-tip check on resume", () => {
+  /** A Thread whose idle process exited, so the next Message resumes its session. */
+  const leftIdle = (daemon: Running) =>
+    Effect.gen(function* () {
+      const { thread, process } = yield* daemon.idleThread;
+      yield* process.exit(0);
+      yield* eventually(daemon.regent.show(thread.id), (detail) => detail.lease === null);
+      return { thread, process };
+    });
+
+  it.effect("raises an Attention item when the session was written after regent let it go", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach();
+      const { thread, process } = yield* leftIdle(daemon);
+      daemon.fake.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) + 60_000);
+
+      yield* daemon.regent.send(thread.id, "Carry on.");
+
+      const items = yield* eventually(daemon.regent.attention, (items) => items.length === 1);
+      expect(items[0]).toMatchObject({
+        kind: "session-diverged",
+        summary: expect.stringContaining(process.sessionRef),
+      });
+      // It resumes anyway: the check is defence in depth.
+      yield* waitFor(() => daemon.fake.prompts.length === 2);
+      expect(daemon.fake.latest.spec.sessionRef).toBe(process.sessionRef);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays quiet when the transcript ends before regent let go", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach();
+      const { thread, process } = yield* leftIdle(daemon);
+      daemon.fake.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) - 1);
+
+      yield* daemon.regent.send(thread.id, "Carry on.");
+
+      yield* waitFor(() => daemon.fake.prompts.length === 2);
+      expect(yield* daemon.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});

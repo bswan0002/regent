@@ -504,7 +504,7 @@ describe("an Approval that can no longer be answered", () => {
       const thread = yield* fixture.regent.create();
       yield* fixture.requestApproval(thread.id);
       // What recovery dispatches for a Thread whose process the crash took.
-      yield* fixture.dispatch("headless.recover", {}, thread.id);
+      yield* fixture.dispatch("headless.recover", { attachedAlive: false }, thread.id);
       const items = yield* fixture.regent.attention();
       expect(openItems(items, "approval-expired")[0]).toMatchObject({
         summary: expect.stringContaining("the Daemon restarted"),

@@ -104,6 +104,7 @@ import {
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import { transcriptTip } from "../headless/transcriptTip.ts";
 
 /** The Adapter plugin, loaded into every session the Driver starts. */
 export const ADAPTER_PLUGIN_DIR = NodePath.resolve(import.meta.dirname, "../../plugins/regent");
@@ -478,6 +479,13 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         transcriptPath: claudeTranscriptPath(spec.env, spec.cwd, spec.sessionId),
       });
     }),
+  transcriptTip: (spec) =>
+    Effect.sync(() =>
+      transcriptTip(
+        claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef),
+        (entry) => entry["type"] === "user" || entry["type"] === "assistant",
+      ),
+    ),
   start: Effect.fn("ClaudeDriver.start")(function* (spec) {
     const query = options.query ?? sdkQuery;
     const claudePath = options.claudePath ?? findClaude(spec.env);

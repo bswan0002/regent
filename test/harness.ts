@@ -7,6 +7,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -14,7 +15,7 @@ import * as Connection from "../src/client/Connection.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
 import { DaemonModules, type EngineHandle, type ModuleFactory } from "../src/engine/Module.ts";
-import type { SocketPathTooLong } from "../src/paths.ts";
+import { type SocketPathTooLong, statePaths } from "../src/paths.ts";
 import type { Call, Versions } from "../src/protocol.ts";
 
 /** Short, because socket paths have a small limit (`maxSocketPathBytes` in src/paths.ts). */
@@ -99,4 +100,33 @@ export const afterCommit =
     ...engine,
     dispatch: (command) =>
       engine.dispatch(command).pipe(Effect.tap(() => (command.type === type ? run : Effect.void))),
+  });
+
+/**
+ * A Daemon crash at this moment, as the database sees it: every write committed so far and none
+ * after. Restart tests take the image while the first Daemon runs, close that Daemon (whose
+ * shutdown then writes nothing that counts), and put the image back before booting the next
+ * one on the same directory: t3code's two runtimes on one database file
+ * (`O2/testkit/OrchestratorReplayRecovery.integration.test.ts:182-273`, commit 73c1866), with
+ * the crash point chosen exactly.
+ */
+export const crashImage = (stateDir: string) =>
+  Effect.sync(() => {
+    const database = statePaths(stateDir).database;
+    const image = `${database}.crash`;
+    const reader = new NodeSqlite.DatabaseSync(database, { readOnly: true });
+    try {
+      reader.exec(`VACUUM INTO '${image.replaceAll("'", "''")}'`);
+    } finally {
+      reader.close();
+    }
+    return {
+      /** Puts the image back as the database. Run once the crashed Daemon has closed. */
+      restore: Effect.sync(() => {
+        for (const suffix of ["", "-wal", "-shm"]) {
+          NodeFS.rmSync(`${database}${suffix}`, { force: true });
+        }
+        NodeFS.renameSync(image, database);
+      }),
+    };
   });

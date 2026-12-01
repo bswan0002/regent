@@ -284,4 +284,18 @@ export interface HeadlessDriver {
   readonly start: (
     spec: StartSpec,
   ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
+  /**
+   * When the session's transcript last had a conversation entry, in epoch milliseconds, or
+   * undefined when it cannot tell. Read before a resume, for the divergence check (amendment 5
+   * of #1). Never fails: a check that cannot read the file proves nothing.
+   */
+  readonly transcriptTip?: (spec: TranscriptSpec) => Effect.Effect<number | undefined>;
+}
+
+/** Where a session's transcript is. */
+export interface TranscriptSpec {
+  readonly cwd: string;
+  readonly sessionRef: string;
+  /** The launch env, for where the Harness keeps its files (`CLAUDE_CONFIG_DIR`). */
+  readonly env: Readonly<Record<string, string>>;
 }

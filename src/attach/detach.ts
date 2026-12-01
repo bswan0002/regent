@@ -1,0 +1,91 @@
+/**
+ * Detach (ticket #9), as a helper the deciders that end an Attach call and commit in their own
+ * transaction: the Attach module's own commands, and crash recovery (#13), which ends an Attach
+ * whose TUI died or never started while the Daemon was down. This is t3code's shape for
+ * cross-concern work: the owning decider calls per-concern helpers (`Orchestrator.ts:5904-6075`,
+ * commit 73c1866).
+ *
+ * Reads read models and returns events and effects. Never writes.
+ */
+import * as Effect from "effect/Effect";
+import type { Decision, NewEvent } from "../engine/Module.ts";
+import * as Decisions from "../headless/decisions.ts";
+
+// Attach's events that more than the Attach module emits. Their projectors are the Attach
+// module's.
+/** The Attach is over: the Thread is Headless again. */
+export const ATTACH_ENDED = "attach.ended";
+/** The Thread's live Adapter changed: a connection id, or null when none is registered. */
+export const ATTACH_ADAPTER = "attach.adapter";
+
+/** How a Detach went, for the wrapper's last words and the tests. */
+export type DetachOutcome = "continued" | "idle" | "held";
+
+/**
+ * Detach: the TUI is gone (or never started). Releases the Lease and decides by the Turn
+ * ledger (#1, "Attach / Detach"): a turn still open died mid-turn and resumes Headless with a
+ * Continuation; otherwise the Thread is idle and its waiting Messages go out Headless, unless
+ * Ben stopped its last turn. `afterCrash`: the Daemon ended meanwhile, so deliveries scheduled
+ * for the TUI lost their effects and go back to the Inbox too.
+ */
+export const detach = Effect.fn("detach")(function* (
+  decisions: Decisions.Decisions,
+  commandId: string,
+  row: Decisions.AttachmentRow,
+  detail: string,
+  options: { readonly afterCrash?: boolean } = {},
+) {
+  const { readModel } = decisions;
+  const threadId = row.thread_id;
+  const events: Array<NewEvent> = [{ type: ATTACH_ENDED, payload: { detail } }];
+  const lease = yield* readModel.lease(threadId);
+  if (lease?.generation === row.attach_id) {
+    events.push({
+      type: Decisions.LEASE_RELEASED,
+      payload: { generation: row.attach_id, detail },
+    });
+  }
+  const requeued =
+    options.afterCrash === true
+      ? yield* decisions.requeue(
+          (yield* readModel.unfinishedDeliveries(threadId)).map((delivery) => delivery.delivery_id),
+        )
+      : yield* decisions.requeueAccepted(threadId);
+  events.push(...requeued.events);
+  const open = yield* readModel.openTurn(threadId);
+  const continued =
+    open !== undefined
+      ? yield* decisions.continuation(
+          commandId,
+          threadId,
+          open.turn_id,
+          "The TUI Ben had open on this session closed while you were working, so regent resumed you Headless.",
+        )
+      : row.cut_turn_id !== null && row.continued === 0
+        ? yield* decisions.continuation(
+            commandId,
+            threadId,
+            row.cut_turn_id,
+            row.status === "running"
+              ? "regent stopped your turn to hand this session to Ben's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
+              : "regent stopped your turn to open this session in Ben's TUI, but the TUI never started, so regent resumed you Headless.",
+          )
+        : undefined;
+  events.push(...(yield* decisions.cutOpenTurn(threadId, detail)));
+  if (continued !== undefined) {
+    return {
+      events: [...events, ...continued.events],
+      effects: continued.effects,
+      result: { outcome: "continued" satisfies DetachOutcome },
+    } satisfies Decision;
+  }
+  const held = yield* decisions.inboxHeld(threadId);
+  const next = yield* decisions.deliverWaiting(commandId, threadId, requeued.requeued, {
+    assume: "headless",
+  });
+  return {
+    events: [...events, ...next.events],
+    effects: next.effects,
+    result: { outcome: (held ? "held" : "idle") satisfies DetachOutcome },
+  } satisfies Decision;
+});

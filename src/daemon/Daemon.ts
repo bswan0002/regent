@@ -88,17 +88,23 @@ export const start: (
   const engine = yield* Engine.make(sql, modules);
   yield* Deferred.succeed(engineReady, engine);
 
-  // Recovery, before the worker claims anything (amendment 1 of #1).
-  const reconciled = yield* engine.outbox
-    .reconcileAfterProcessLoss({
+  // Recovery, before the worker claims anything (amendment 1 of #1; t3code
+  // `EffectOutbox.ts:556-588` after `ProviderRuntimeRecoveryService.ts:1130-1191`): cancel the
+  // process-bound effects of the processes the last Daemon lost, recover each Thread from its
+  // read models, and only then requeue the replay-safe effects.
+  const cancelled = yield* engine.outbox
+    .cancelProcessBound({
       processBoundTypes: engine.processBoundEffectTypes,
       now: yield* Clock.currentTimeMillis,
     })
     .pipe(Effect.orDie);
-  if (reconciled.cancelled + reconciled.requeued > 0) {
-    yield* Effect.logInfo("Recovered the effect outbox", reconciled);
-  }
   for (const module of modules) if (module.recover !== undefined) yield* module.recover;
+  const requeued = yield* engine.outbox
+    .requeueReplaySafe(yield* Clock.currentTimeMillis)
+    .pipe(Effect.orDie);
+  if (cancelled + requeued > 0) {
+    yield* Effect.logInfo("Recovered the effect outbox", { cancelled, requeued });
+  }
 
   const worker = Worker.make(engine, {
     workerId: `daemon:${process.pid}:${SecureRandom.uuidV4Unsafe()}`,

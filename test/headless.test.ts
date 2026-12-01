@@ -306,7 +306,7 @@ describe("a Headless pi Thread", () => {
   );
 
   it.effect(
-    "records a turn cut off when the process dies mid-turn, and the next Message resumes it",
+    "records a turn cut off when the process dies mid-turn, and continues it in a new process",
     () =>
       Effect.gen(function* () {
         const { fake, regent } = yield* setup();
@@ -318,13 +318,13 @@ describe("a Headless pi Thread", () => {
         yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
 
         yield* first.exit(1);
-        const detail = yield* eventually(regent.show(thread.id), (detail) => detail.lease === null);
-        expect(detail.turnState).toBe("cut-off");
-        expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
 
-        expect(yield* regent.send(thread.id, "Are you there?")).toMatchObject({ outcome: "woke" });
         yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
         expect(fake.latest.spec.sessionRef).toBe(first.sessionRef);
+        expect(fake.latest.prompts[0]).toContain("exited unexpectedly");
+        expect(fake.latest.prompts[0]).toContain("Continue where you left off.");
+        const detail = yield* regent.show(thread.id);
+        expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
       }).pipe(Effect.scoped),
   );
 
@@ -613,7 +613,7 @@ describe("regent peek", () => {
 
 describe("a Daemon restart", () => {
   it.effect(
-    "stops Headless processes on the way down, and the next Message resumes the session",
+    "interrupts a running turn on the way down, records it cut off, and continues it on the next start",
     () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture;
@@ -629,21 +629,15 @@ describe("a Daemon restart", () => {
             return { thread, process: fake.latest };
           }),
         );
+        expect(before.process.interrupts).toBe(1);
         expect(before.process.exited).toBe(true);
 
         const { fake, regent } = yield* boot(fixture, stateDir);
-        const detail = yield* regent.show(before.thread.id);
-        expect(detail).toMatchObject({
-          turnState: "cut-off",
-          lease: null,
-          session: { current: before.process.sessionRef },
-        });
-
-        expect(yield* regent.send(before.thread.id, "Carry on.")).toMatchObject({
-          outcome: "woke",
-        });
         yield* waitFor(() => fake.prompts.length === 1);
         expect(fake.latest.spec.sessionRef).toBe(before.process.sessionRef);
+        expect(fake.latest.prompts[0]).toContain("regent was restarted");
+        const detail = yield* regent.show(before.thread.id);
+        expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
       }).pipe(Effect.scoped),
   );
 });

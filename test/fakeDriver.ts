@@ -100,6 +100,8 @@ export interface FakeDriverOptions {
   readonly echoSteersEarly?: boolean;
   /** As pi's Driver: no live settings, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
+  /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
+  readonly holdStarts?: boolean;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -118,8 +120,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let sessions = 0;
   /** Fails this many starts before succeeding. */
   let failStarts = 0;
+  /** Starts waiting under `holdStarts`. */
+  let startsWaiting = 0;
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
+  /** When each session's transcript last had an entry, as `transcriptTip` reports it. */
+  const tips = new Map<string, number>();
+  const startGate = Deferred.makeUnsafe<void>();
 
   const driver: HeadlessDriver = {
     ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
@@ -132,8 +139,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           transcriptPath: `/fake/transcripts/${spec.sessionId}.jsonl`,
         };
       }),
+    transcriptTip: (spec) => Effect.sync(() => tips.get(spec.sessionRef)),
     start: (spec) =>
       Effect.gen(function* () {
+        if (options.holdStarts === true) {
+          startsWaiting++;
+          yield* Deferred.await(startGate);
+        }
         if (failStarts > 0) {
           failStarts--;
           return yield* new DriverError({ operation: "start", detail: "fake start failure" });
@@ -316,6 +328,16 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     },
     failNextStarts: (count: number) => {
       failStarts = count;
+    },
+    /** How many starts wait under `holdStarts`. */
+    get startsWaiting(): number {
+      return startsWaiting;
+    },
+    /** Lets every start waiting under `holdStarts` go on. */
+    releaseStarts: Deferred.succeed(startGate, undefined).pipe(Effect.asVoid),
+    /** Something wrote to the session's transcript at `at`. */
+    setTranscriptTip: (sessionRef: string, at: number) => {
+      tips.set(sessionRef, at);
     },
     /** The session's transcript is gone; `modifiedAt` says its file is still there. */
     loseSession: (sessionRef: string, modifiedAt?: number) => {

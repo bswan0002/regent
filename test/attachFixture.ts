@@ -154,6 +154,8 @@ let counter = 0;
 const nextId = () => `attach-cmd-${++counter}`;
 
 export interface AttachSetupOptions extends FakeDriverOptions {
+  /** Directories from an earlier Daemon, for restart tests. Fresh ones by default. */
+  readonly dirs?: { readonly root: string; readonly stateDir: string };
   /** The Project's Harness. Defaults to pi. Claude's Turn ledger comes from hooks. */
   readonly harness?: "pi" | "claude";
   /**
@@ -165,7 +167,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
 
 export const setupAttach = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
-    const root = yield* tempStateDir;
+    const root = options.dirs?.root ?? (yield* tempStateDir);
+    const stateDir = options.dirs?.stateDir ?? (yield* tempStateDir);
     const configDir = NodePath.join(root, "config");
     const alpha = NodePath.join(root, "alpha");
     NodeFS.mkdirSync(alpha, { recursive: true });
@@ -197,7 +200,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
     const notifier = makeFakeNotifier();
     const adapters = AdapterHub.make();
     const daemon = yield* bootDaemon({
-      stateDir: yield* tempStateDir,
+      stateDir,
       modules: [
         makeThreadsModule({ configDir }),
         makeHeadlessModule({
@@ -252,6 +255,10 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
       archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
       show,
+      /** Open Attention items. */
+      attention: client
+        .call({ type: "query", name: "attention.list", input: { all: false } })
+        .pipe(Effect.map((list) => (list as { items: Array<any> }).items)),
       /** Each recent Message as [body, outcome, status], oldest first. */
       messages: (threadId: string) =>
         show(threadId).pipe(
@@ -343,5 +350,6 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         return pi;
       },
       socketPath: daemon.socketPath,
+      dirs: { root, stateDir },
     };
   });
