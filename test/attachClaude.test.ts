@@ -441,6 +441,34 @@ describe("turns in an Attached Claude TUI", () => {
       expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
     }).pipe(Effect.scoped),
   );
+
+  // #114: a typed turn counts as Ben's only once its transcript row confirms it, at its end
+  // (`confirmBen`), so that is where what a Child held goes free.
+  it.effect("a turn Ben types releases what the Thread's Child held, and delivers it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupClaude({ config: "wake_budget = 1\n" });
+      const { fake, regent } = fixture;
+      const { thread, process } = yield* fixture.idleThread;
+      const link = yield* fixture.linkOf(process, { harness: "claude" });
+      yield* link.delegate({ task: "Work.", name: "kid", overrides: { born: "headless" } });
+      const kid = yield* regent.show("kid");
+      const kidProcess = yield* fixture.processOf(fake, kid.id);
+      yield* waitFor(() => kidProcess.prompts.length === 1);
+      // The Request spent kid's one Wake. It holds the Parent's next plain Message.
+      yield* kidProcess.startTurn;
+      yield* fixture.headlessSession(kidProcess).prompt("k1", kidProcess.prompts[0]!, undefined);
+      yield* kidProcess.result({ outcome: "interrupted" });
+      yield* kidProcess.handled;
+      expect((yield* link.send({ to: "kid", body: "Also this." })).text).toMatch(/^Held:/);
+      const { session } = yield* fixture.attachRunning(thread.id);
+
+      yield* session.prompt("p2", "Carry on.", "human");
+      yield* session.stop("p2", "Carried on.");
+      yield* waitFor(() => kidProcess.prompts.length === 2);
+      expect(kidProcess.prompts[1]).toContain("Also this.");
+      expect(yield* regent.show(kid.id)).toMatchObject({ wakeBudgetLeft: 1, heldCount: 0 });
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("Detach for Claude", () => {
