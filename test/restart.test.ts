@@ -126,7 +126,7 @@ describe("a CLI newer than the Daemon", () => {
         expect(log).toEqual([]);
         expect(refused._tag).toBe("DaemonRestartBlocked");
         expect(refused.message).toBe(
-          "The regent Daemon runs an older version (protocol 2, build 0.1.0) than this CLI (protocol 2, build 0.2.0), and it cannot restart now: 1 Thread has a Headless turn in progress. Run `regent daemon stop` when no turn or handoff is in progress, then retry.",
+          "The regent Daemon runs an older version (protocol 2, build 0.1.0) than this CLI (protocol 2, build 0.2.0), and it cannot restart now: 1 Thread has a Headless turn in progress. Run `regent daemon stop` when no turn is in progress and no Thread is Attached, then retry.",
         );
         expect(refused.message).not.toContain("\n");
         // The old Daemon still serves a client of its own version.
@@ -155,7 +155,7 @@ describe("a CLI newer than the Daemon", () => {
       expect(olderProtocol).toMatchObject({
         _tag: "HandshakeRejected",
         error: { code: "protocol_mismatch" },
-        daemon: { protocol: OLD.protocol, build: "0.1.0", activity: { turns: 0, handoffs: 0 } },
+        daemon: { protocol: OLD.protocol, build: "0.1.0", activity: { turns: 0, attached: 0 } },
       });
       expect(log).toEqual([]);
     }).pipe(Effect.scoped),
@@ -163,10 +163,10 @@ describe("a CLI newer than the Daemon", () => {
 });
 
 describe("restartBlocker", () => {
-  it("allows a restart only when the Daemon reports no turn and no handoff", () => {
-    expect(restartBlocker({ turns: 0, handoffs: 0 })).toBeUndefined();
-    expect(restartBlocker({ turns: 2, handoffs: 1 })).toBe(
-      "2 Threads have Headless turns in progress and 1 handoff is under way",
+  it("allows a restart only when the Daemon reports no turn and no Attached Thread", () => {
+    expect(restartBlocker({ turns: 0, attached: 0 })).toBeUndefined();
+    expect(restartBlocker({ turns: 2, attached: 1 })).toBe(
+      "2 Threads have Headless turns in progress and 1 Thread is Attached or being Attached",
     );
     expect(restartBlocker(undefined)).toBe("it does not report whether a turn is in progress");
   });

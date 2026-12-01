@@ -36,12 +36,12 @@ export type Hello = typeof Hello.Type;
 
 /**
  * What stopping the Daemon now would cut off: Threads with a Headless turn in progress (a turn
- * open, or a delivery not yet taken by the Harness), and Leases held by a handoff (`birth`, or a
- * TUI still `attached`).
+ * open, or a delivery not yet taken by the Harness), and Threads whose Lease is held by an
+ * Attached TUI or by one being Attached (`attached` and `birth` Leases).
  */
 export const DaemonActivity = Schema.Struct({
   turns: Schema.Number,
-  handoffs: Schema.Number,
+  attached: Schema.Number,
 });
 export type DaemonActivity = typeof DaemonActivity.Type;
 
@@ -182,7 +182,9 @@ export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BU
 
 /**
  * Orders two `major.minor.patch` builds: negative when `a` is older. Prerelease and build
- * suffixes are ignored. Builds that do not parse are unordered and compare as 0, so the CLI
+ * suffixes are ignored. Deviation from t3code's `compareExactServiceVersions`
+ * (`apps/server/src/cloud/serviceProtocol.ts:209`), which also orders prerelease tags: regent
+ * publishes no prereleases. Builds that do not parse are unordered and compare as 0, so the CLI
  * never restarts a Daemon it cannot prove older.
  */
 export const compareBuilds = (a: string, b: string): number => {

@@ -120,7 +120,7 @@ export const start: (
   );
   const activity: Effect.Effect<DaemonActivity, SqlError> = sql<{
     readonly turns: number;
-    readonly handoffs: number;
+    readonly attached: number;
   }>`
       SELECT
         (SELECT COUNT(*) FROM (
@@ -128,12 +128,12 @@ export const start: (
           UNION
           SELECT thread_id FROM deliveries WHERE status IN ('scheduled', 'sent')
         )) AS turns,
-        (SELECT COUNT(*) FROM leases WHERE holder_kind IN ('birth', 'attached')) AS handoffs
+        (SELECT COUNT(*) FROM leases WHERE holder_kind IN ('birth', 'attached')) AS attached
     `.pipe(
     NodeSqliteClient.readOnly,
     Effect.map((rows) => ({
       turns: Number(rows[0]?.turns ?? 0),
-      handoffs: Number(rows[0]?.handoffs ?? 0),
+      attached: Number(rows[0]?.attached ?? 0),
     })),
   );
   yield* SocketServer.listen(paths.socket, {

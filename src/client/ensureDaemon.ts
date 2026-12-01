@@ -21,7 +21,8 @@
  * records are durable in the database, and the Daemon runs recovery on start.
  * Deviation from t3code, whose `t3 up` restarts a stale service after asking and warns that
  * running agent turns will stop (`apps/server/src/cli/up.ts:297-330`): regent restarts without
- * asking, so it refuses instead while a turn or handoff is in progress.
+ * asking, so it refuses instead while a Headless turn is in progress or a Thread is Attached
+ * (the ticket's "handoff").
  * A small window remains between the handshake's report and the stop, in which a Message can
  * Wake the Thread; that turn is cut off, and its Messages stay in the database.
  */
@@ -72,7 +73,7 @@ export class DaemonRestartBlocked extends Schema.TaggedError<DaemonRestartBlocke
   },
 ) {
   override get message(): string {
-    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${this.daemonBuild}) than this CLI (protocol ${this.clientProtocol}, build ${this.clientBuild}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn or handoff is in progress, then retry.`;
+    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${this.daemonBuild}) than this CLI (protocol ${this.clientProtocol}, build ${this.clientBuild}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn is in progress and no Thread is Attached, then retry.`;
   }
 }
 
@@ -89,8 +90,8 @@ export const restartBlocker = (activity: DaemonActivity | undefined): string | u
           `${plural(activity.turns, "Thread has a Headless turn", "Threads have Headless turns")} in progress`,
         ]
       : []),
-    ...(activity.handoffs > 0
-      ? [`${plural(activity.handoffs, "handoff is", "handoffs are")} under way`]
+    ...(activity.attached > 0
+      ? [`${plural(activity.attached, "Thread is", "Threads are")} Attached or being Attached`]
       : []),
   ];
   return reasons.length === 0 ? undefined : reasons.join(" and ");
@@ -263,27 +264,18 @@ export const connectOrStart: (
       : Effect.fail(first.failure);
   }
   yield* Scope.close(scope, Exit.void);
-  const blocker = restartBlocker(stale.activity);
-  if (blocker !== undefined) {
-    return yield* new DaemonRestartBlocked({
+  const blocked = (reason: string) =>
+    new DaemonRestartBlocked({
       daemonProtocol: stale.daemon.protocol,
       daemonBuild: stale.daemon.build,
       clientProtocol: client.protocol,
       clientBuild: client.build,
-      reason: blocker,
+      reason,
     });
-  }
-  yield* launcher.stop(paths, options).pipe(
-    Effect.mapError(
-      (error) =>
-        new DaemonRestartBlocked({
-          daemonProtocol: stale.daemon.protocol,
-          daemonBuild: stale.daemon.build,
-          clientProtocol: client.protocol,
-          clientBuild: client.build,
-          reason: `stopping it failed: ${error.message}`,
-        }),
-    ),
-  );
+  const blocker = restartBlocker(stale.activity);
+  if (blocker !== undefined) return yield* blocked(blocker);
+  yield* launcher
+    .stop(paths, options)
+    .pipe(Effect.mapError((error) => blocked(`stopping it failed: ${error.message}`)));
   return yield* connectOrSpawn(paths, options, launcher);
 });

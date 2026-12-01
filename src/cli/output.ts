@@ -24,7 +24,8 @@ export const jsonRequested = (args: ReadonlyArray<string>): boolean => {
 /**
  * A failure as `--json` prints it: `{ "error": { "tag", "message", "code"? } }`. `tag` is the
  * error's `_tag`, or `Defect` for a bug. `code` is the Daemon's protocol error code, when the
- * Daemon refused the handshake or the call.
+ * Daemon refused the handshake or the call. t3code's CLI has no JSON error object to follow; it
+ * only keeps stdout clean in JSON mode (`apps/server/src/cli/workflow.ts:179`), as this does.
  */
 export const errorJson = (error: unknown, defect: boolean): { readonly error: object } => {
   // A parse error reaches here as `ShowHelp` wrapping what went wrong.
