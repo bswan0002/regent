@@ -619,6 +619,15 @@ const batches = Effect.gen(function* () {
   yield* sql`CREATE INDEX requests_by_batch ON requests (batch_id)`;
 });
 
+/**
+ * The `all` Wake policy (#147): an ending its requester is never told of (its own cancel, or a
+ * requester stopped in the same cascade) still completes an `all` Batch, so it is recorded.
+ */
+const quietEndings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE requests ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -638,4 +647,5 @@ export const migrations = {
   "16_workspaces": workspaces,
   "17_shared_attach": sharedAttach,
   "18_batches": batches,
+  "19_quiet_endings": quietEndings,
 };

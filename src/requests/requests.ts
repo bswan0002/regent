@@ -17,7 +17,10 @@
  *   crash-loop cap, or lost a session regent cannot re-seed by itself (on hold).
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
  * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
- *   requester's Thread through the same effect.
+ *   requester's Thread through the same effect. An ending of an `all` Batch always goes through
+ *   the effect, even one nobody is told of, since it may complete the Batch (#147).
+ * - `batchAwaits` is the rule that holds an `all` Batch's endings: until every Request in it has
+ *   ended and every ending its requester is told of has reached its Inbox.
  *
  * A Thread serves a Request from the turn that delivers it until the Request ends: here, while
  * the Request is open and its Message has been delivered, or is being delivered by the turn that
@@ -68,6 +71,8 @@ export interface RequestRow {
   readonly reply_turn_id: string | null;
   /** The Batch it was sent in, if any. */
   readonly batch_id: string | null;
+  /** 1 when its requester is never told of its ending (#147). */
+  readonly quiet: number;
   readonly created_at: number;
   readonly ended_at: number | null;
 }
@@ -89,6 +94,33 @@ export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
   sql<RequestRow>`SELECT * FROM requests WHERE request_id = ${requestId}`.pipe(
     Effect.map((rows) => rows[0]),
   );
+
+/** The Batch's Wake policy, or undefined for a Request sent in none. */
+export const batchPolicy = (sql: SqlClient.SqlClient, request: RequestRow) =>
+  request.batch_id === null
+    ? Effect.undefined
+    : sql<{ readonly wake_policy: "each" | "all" }>`
+        SELECT wake_policy FROM batches WHERE batch_id = ${request.batch_id}
+      `.pipe(Effect.map((rows) => rows[0]?.wake_policy));
+
+/**
+ * Whether the ending of the Request whose id is in `requestIdColumn` belongs to an `all` Batch that is not
+ * complete for its requester yet (#147): a Request in it is open, or an ending its requester is
+ * told of has not reached its Inbox. The second keeps a Batch whole when its last ending commits
+ * on the responder's lock and something else delivers the requester's Inbox before that ending
+ * arrives. SQL, so every read of the Inbox applies one rule.
+ */
+export const batchAwaits = (sql: SqlClient.SqlClient, requestIdColumn: string) => sql`
+  EXISTS (
+    SELECT 1 FROM requests r
+    JOIN batches b ON b.batch_id = r.batch_id AND b.wake_policy = 'all'
+    JOIN requests o ON o.batch_id = r.batch_id
+    WHERE r.request_id = ${sql.literal(requestIdColumn)}
+      AND (o.state = 'open' OR (o.quiet = 0 AND NOT EXISTS (
+        SELECT 1 FROM messages e WHERE e.message_id = 'ending:' || o.request_id
+      )))
+  )
+`;
 
 /** The effect that asks `to` to queue the Request's `part`. Its id makes it once per part. */
 const sendEffect = (requestId: string, part: RequestPart, to: string): NewEffect => ({
@@ -138,24 +170,33 @@ export const sendRequest = (request: RequestRow): Planned => ({
 /**
  * Ends a Thread's open Requests as failed without telling the requester, for a Delegate whose
  * Workspace could not be made: the caller already got the failure as the Delegate's own result,
- * and no Thread remains to have served them (#44, story 107).
+ * and no Thread remains to have served them (#44, story 107). In an `all` Batch the ending still
+ * counts toward completion (#147).
  */
 export const dropRequestsTo = Effect.fn("requests.dropRequestsTo")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
   reason: string,
 ) {
-  const open = yield* openIncoming(sql, threadId);
-  return open.map((request): NewEvent => ({
-    type: REQUEST_ENDED,
-    payload: {
-      requestId: request.request_id,
-      state: "failed",
-      outcome: reason,
-      endedBy: "regent",
-      turnId: null,
-    },
-  }));
+  const planned: Planned = { events: [], effects: [] };
+  for (const request of yield* openIncoming(sql, threadId)) {
+    planned.events.push({
+      type: REQUEST_ENDED,
+      payload: {
+        requestId: request.request_id,
+        state: "failed",
+        outcome: reason,
+        endedBy: "regent",
+        turnId: null,
+        quiet: true,
+      },
+    });
+    // It still counts toward an `all` Batch completing.
+    if ((yield* batchPolicy(sql, request)) === "all") {
+      planned.effects.push(sendEffect(request.request_id, "ending", request.requester));
+    }
+  }
+  return planned;
 });
 
 /**
@@ -198,6 +239,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
           )),
         ]
       : stalledResolved;
+  const quiet = input.quiet === true;
   const ended: NewEvent = {
     type: REQUEST_ENDED,
     payload: {
@@ -206,10 +248,14 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
       outcome: input.outcome,
       endedBy: input.endedBy,
       turnId: input.turnId ?? null,
+      ...(quiet ? { quiet: true } : {}),
     },
   };
-  if (input.quiet === true) return { events: [ended, ...resolved], effects: [] } satisfies Planned;
-  if (request.requester !== "ben") {
+  // Any ending of an `all` Batch may be its last, so the requester's side always hears of it,
+  // under its own lock, once this commits: Ben's Batch included (#147).
+  const all = (yield* batchPolicy(sql, request)) === "all";
+  if (quiet && !all) return { events: [ended, ...resolved], effects: [] } satisfies Planned;
+  if (request.requester !== "ben" || all) {
     return {
       events: [ended, ...resolved],
       effects: [sendEffect(request.request_id, "ending", request.requester)],
@@ -239,7 +285,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
 });
 
 /** What Ben reads for an ending in his Inbox. A Thread's envelope adds the same header itself. */
-const endingText = (request: RequestRow, state: RequestState, outcome: string) =>
+export const endingText = (request: RequestRow, state: RequestState, outcome: string) =>
   state === "replied"
     ? `Reply to Request ${request.request_id} ("${firstLine(request.task)}"):\n\n${outcome}`
     : `Request ${request.request_id} ("${firstLine(request.task)}") ${state}: ${outcome}`;

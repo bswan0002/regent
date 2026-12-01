@@ -23,6 +23,8 @@
  *   result that does not fit for a pointer to `task_status`; regent splits it fairly between
  *   the endings (#145), so one long Reply cannot crowd out the rest, and keeps the part of each
  *   that fits, with a pointer to `regent_request`.
+ * - The endings of a complete `all` Batch (#147) go out together, under one line that names the
+ *   Batch, says it is complete, and says how many of its endings follow. t3code has no Batch.
  */
 
 import { firstLine } from "../requests/requests.ts";
@@ -98,7 +100,35 @@ export interface EnvelopeRequest {
   readonly state: "open" | "replied" | "failed" | "cancelled";
   /** A Question's: the Request its asker serves, which the Question is about (#51). */
   readonly concerns?: { readonly request_id: string; readonly task: string };
+  /** The `all` Batch it was sent in, and how many Requests that Batch has (#147). */
+  readonly batch?: { readonly batch_id: string; readonly size: number };
 }
+
+/**
+ * One line per complete `all` Batch whose endings the prompt carries, in the order they first
+ * appear. Endings its requester was not told of (its own cancels) are not in the prompt.
+ */
+const batchNotes = (
+  messages: ReadonlyArray<EnvelopeMessage>,
+  requests: ReadonlyMap<string, EnvelopeRequest>,
+): ReadonlyArray<string> => {
+  const carried = new Map<string, { readonly size: number; count: number }>();
+  for (const message of messages) {
+    if (message.request_part !== "ending" || message.request_id == null) continue;
+    const batch = requests.get(message.request_id)?.batch;
+    if (batch === undefined) continue;
+    const seen = carried.get(batch.batch_id) ?? { size: batch.size, count: 0 };
+    seen.count += 1;
+    carried.set(batch.batch_id, seen);
+  }
+  return [...carried].map(([batchId, { size, count }]) => {
+    const follow =
+      count === size
+        ? "Their endings follow."
+        : `${count} ending${count === 1 ? " follows" : "s follow"}; you already know how the other ${size - count} ended.`;
+    return `[regent: Your Batch ${batchId} is complete: all ${size} of its Requests have ended. ${follow}]`;
+  });
+};
 
 /** The note for a Request or its ending, or undefined for a plain Message. */
 const requestNote = (
@@ -192,9 +222,11 @@ export const formatPrompt = (
   requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
 ): string => {
   const messages = capEndings(sent);
+  const batches = batchNotes(messages, requests);
   if (messages.length === 1) {
     const [message] = messages as [EnvelopeMessage];
-    const note = requestNote(message, senders, recipientProject, requests);
+    const request = requestNote(message, senders, recipientProject, requests);
+    const note = request === undefined ? undefined : [...batches, request].join("\n");
     if (note !== undefined) {
       // A leading slash command or skill stays first, so the Harness still parses it.
       return LEADING_COMMAND.test(message.body)
@@ -207,6 +239,7 @@ export const formatPrompt = (
   }
   return [
     `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
+    ...batches,
     ...messages.map((message, index) => {
       const note = requestNote(message, senders, recipientProject, requests);
       if (note !== undefined) return `[${index + 1}] ${note}\n${message.body}`;

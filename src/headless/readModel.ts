@@ -10,6 +10,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { batchAwaits } from "../requests/requests.ts";
 
 /** A turn started. Birth watches for it (#11). */
 export const TURN_STARTED_EVENT = "turn.started";
@@ -84,12 +85,20 @@ export interface DeliveryRow {
   readonly kind: DeliveryKind;
 }
 
+/** A Message in the Inbox, and whether an incomplete `all` Batch holds it (#147). */
+export interface InboxRow extends MessageRow {
+  /** 1 while it is an ending of an `all` Batch that is not complete yet (`batchAwaits`). */
+  readonly awaits_batch: number;
+}
+
 export const make = (sql: SqlClient.SqlClient) => {
   const inbox = (threadId: string) =>
-    sql<MessageRow>`
-      SELECT * FROM messages
-      WHERE thread_id = ${threadId} AND status IN ('pending', 'held', 'delivering')
-      ORDER BY rowid
+    sql<InboxRow>`
+      SELECT m.*, CASE WHEN m.request_part = 'ending' AND ${batchAwaits(sql, "m.request_id")}
+        THEN 1 ELSE 0 END AS awaits_batch
+      FROM messages m
+      WHERE m.thread_id = ${threadId} AND m.status IN ('pending', 'held', 'delivering')
+      ORDER BY m.rowid
     `;
 
   const turn = (turnId: string) =>

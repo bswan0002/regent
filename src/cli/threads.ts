@@ -862,7 +862,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   wake: Flag.Literals("wake", WakePolicy.literals).pipe(
     Flag.withDescription(
-      "How a Batch's Replies reach you or the Parent: each, one at a time as they come. Defaults to each. Only each is available yet.",
+      "How a Batch's Replies reach you or the Parent: all, together once every Child has ended, or each, one at a time as they come. Defaults to all.",
     ),
     Flag.optional,
   ),

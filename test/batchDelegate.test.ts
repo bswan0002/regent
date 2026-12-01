@@ -1,5 +1,5 @@
 /**
- * A Delegate with several targets, sent as one Batch under the `each` Wake policy (#146), driven
+ * A Delegate with several targets, sent as one Batch (#146), and the `each` Wake policy, driven
  * over the Daemon socket as the CLI and the Adapters drive it, with fake pi Drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -52,6 +52,7 @@ describe("a Delegate with several targets", () => {
           { task: "Map the repo.", role: "scout", name: "mapper" },
           { task: "Review the lexer.", overrides: { model: "openai-codex/gpt-6.2-nano" } },
         ],
+        wake: "each",
         client_request_id: "b-1",
       });
       expect(reply.text).not.toBe("");
@@ -233,16 +234,6 @@ describe("a Delegate with several targets", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses wake: all, which a later step adds", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
-      const parent = yield* piParent(fixture);
-      const refused = yield* parent.link.delegate({ task: "Go.", targets: [{}, {}], wake: "all" });
-      expect(refused.isError).toBe(true);
-      expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("a retried call with the same client request id creates nothing new", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
@@ -342,6 +333,7 @@ describe("the each Wake policy", () => {
           { task: "Task A.", name: "a" },
           { task: "Task B.", name: "b" },
         ],
+        wake: "each",
       });
       const a = yield* childProcess(fixture, "a");
       const b = yield* childProcess(fixture, "b");
@@ -369,6 +361,7 @@ describe("the each Wake policy", () => {
       const fixture = yield* setupDelegate();
       const result = yield* fixture.regent.delegateBatch({
         targets: [{ task: "Task A." }, { task: "Task B." }],
+        wake: "each",
       });
       expect(result).toMatchObject({ status: "started", wake: "each" });
       expect(result.batchId).toMatch(/^batch-/);
