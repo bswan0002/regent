@@ -6,7 +6,8 @@
  * answers, and the Daemon answers a `claude-hook` call after it commits the event. In
  * production the hook gives up after 1 s, so that a wedged Daemon never holds a turn; under a
  * loaded machine that budget can run out before the commit, and the test then asserts too
- * soon (#81). `REGENT_HOOK_TIMEOUT` therefore raises it here to just under the test timeout.
+ * soon (#81). `REGENT_HOOK_TIMEOUT` therefore raises it here to just under the test timeout
+ * (`testTimeout` in vite.config.ts, 30 s).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real hook script as a process.
 import * as NodeChildProcess from "node:child_process";

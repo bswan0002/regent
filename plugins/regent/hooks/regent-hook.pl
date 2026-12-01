@@ -66,10 +66,11 @@ while (($buffer =~ tr/\n//) < 2) {
 }
 close $client;
 
-# The result frame is the second line: print its hookOutput, if it has one.
+# Print the result frame's hookOutput, if it has one. The result can come before the welcome:
+# the Daemon welcomes after a query and answers after a commit, which can finish first (#81).
 if ($event eq 'SessionStart') {
-  my @lines = split /\n/, $buffer;
-  my $frame = eval { JSON::PP->new->decode($lines[1] // '') };
+  my ($frame) = grep { ref $_ eq 'HASH' && ($_->{id} // '') eq 'hook' }
+    map { eval { JSON::PP->new->decode($_) } } split /\n/, $buffer;
   my $output = ref $frame eq 'HASH' && ref $frame->{result} eq 'HASH'
     && ref $frame->{result}{result} eq 'HASH' ? $frame->{result}{result}{hookOutput} : undef;
   print JSON::PP->new->canonical->encode($output) if ref $output eq 'HASH';

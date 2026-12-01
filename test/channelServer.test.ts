@@ -12,9 +12,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import * as Effect from "effect/Effect";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
+import { HOOK_TEST_ENV } from "./hookScript.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { waitFor } from "./probe.ts";
-import { HOOK_TEST_ENV } from "./hookScript.ts";
 
 const SERVER = NodePath.resolve(import.meta.dirname, "../src/adapters/claude/main.ts");
 

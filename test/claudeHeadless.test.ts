@@ -708,6 +708,47 @@ describe("Delivery modes for a Headless Claude Thread", () => {
   );
 });
 
+const WELCOME_FRAME = `${JSON.stringify({ type: "welcome" })}\n`;
+const SESSION_START_RESULT = `${JSON.stringify({
+  id: "hook",
+  ok: true,
+  result: { result: { hookOutput: { answered: true } } },
+})}\n`;
+
+/**
+ * A socket that plays the Daemon to one hook run, so a test can choose when and in what order
+ * the frames come. `asked` resolves with the hook's socket once its hello and call are in.
+ */
+const fakeHookDaemon = Effect.gen(function* () {
+  const socketPath = NodePath.join(yield* tempStateDir, "daemon.sock");
+  const asked = yield* Deferred.make<NodeNet.Socket>();
+  const server = NodeNet.createServer((socket) => {
+    let lines = 0;
+    socket.on("data", (data) => {
+      lines += String(data).split("\n").length - 1;
+      if (lines >= 2) Deferred.doneUnsafe(asked, Effect.succeed(socket));
+    });
+  });
+  yield* Effect.acquireRelease(
+    Effect.callback<void>((resume) => {
+      server.listen(socketPath, () => resume(Effect.void));
+    }),
+    () => Effect.sync(() => server.close()),
+  );
+  return {
+    asked: Deferred.await(asked),
+    /** Runs the hook for SessionStart against this socket, with `timeout` as its budget. */
+    sessionStart: (timeout?: string) =>
+      runHookScript("SessionStart", "{}", {
+        PATH: TEST_PATH,
+        REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
+        REGENT_TOKEN: "a".repeat(64),
+        REGENT_SOCKET: socketPath,
+        ...(timeout === undefined ? {} : { REGENT_HOOK_TIMEOUT: timeout }),
+      }),
+  };
+});
+
 describe("the Adapter plugin", () => {
   it("speaks the Daemon's protocol version", () => {
     const script = NodeFS.readFileSync(HOOK_SCRIPT, "utf8");
@@ -720,23 +761,9 @@ describe("the Adapter plugin", () => {
   // timing has slack: the fixed hook has about 0.8 s to spare whatever the runner's load.
   it.live("waits its whole budget for the Daemon's answer, to the fraction of a second", () =>
     Effect.gen(function* () {
-      const socketPath = NodePath.join(yield* tempStateDir, "daemon.sock");
+      const daemon = yield* fakeHookDaemon;
       // The hook starts late in second s, with a 2 s budget, so its deadline is after s + 2.8.
       // The welcome comes just after s + 2 begins, the result right behind it.
-      const asked = yield* Deferred.make<NodeNet.Socket>();
-      const server = NodeNet.createServer((socket) => {
-        let lines = 0;
-        socket.on("data", (data) => {
-          lines += String(data).split("\n").length - 1;
-          if (lines >= 2) Deferred.doneUnsafe(asked, Effect.succeed(socket));
-        });
-      });
-      yield* Effect.acquireRelease(
-        Effect.callback<void>((resume) => {
-          server.listen(socketPath, () => resume(Effect.void));
-        }),
-        () => Effect.sync(() => server.close()),
-      );
       const now = yield* Clock.currentTimeMillis;
       const second = now - (now % 1000) + (now % 1000 < 800 ? 0 : 1000);
       const sleepUntil = (at: number) =>
@@ -745,22 +772,25 @@ describe("the Adapter plugin", () => {
           Effect.flatMap((current) => Effect.sleep(Math.max(0, at - current))),
         );
       yield* sleepUntil(second + 800);
-      const hook = yield* Effect.forkScoped(
-        runHookScript("SessionStart", "{}", {
-          PATH: TEST_PATH,
-          REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
-          REGENT_TOKEN: "a".repeat(64),
-          REGENT_SOCKET: socketPath,
-          REGENT_HOOK_TIMEOUT: "2",
-        }),
-      );
-      const socket = yield* Deferred.await(asked);
+      const hook = yield* Effect.forkScoped(daemon.sessionStart("2"));
+      const socket = yield* daemon.asked;
       yield* sleepUntil(second + 2010);
-      const result = { result: { hookOutput: { answered: true } } };
-      socket.write(`${JSON.stringify({ type: "welcome" })}\n`);
-      socket.end(`${JSON.stringify({ id: "hook", ok: true, result })}\n`);
-      const run = yield* Fiber.join(hook);
-      expect(run.stdout).toBe(`{"answered":true}`);
+      socket.write(WELCOME_FRAME);
+      socket.end(SESSION_START_RESULT);
+      expect((yield* Fiber.join(hook)).stdout).toBe(`{"answered":true}`);
+    }).pipe(Effect.scoped),
+  );
+
+  // #81: the Daemon welcomes the hook after a query, and answers its call after a commit, so
+  // under load the answer can come first.
+  it.live("finds the Daemon's answer even when it comes before the welcome", () =>
+    Effect.gen(function* () {
+      const daemon = yield* fakeHookDaemon;
+      const hook = yield* Effect.forkScoped(daemon.sessionStart());
+      const socket = yield* daemon.asked;
+      socket.write(SESSION_START_RESULT);
+      socket.end(WELCOME_FRAME);
+      expect((yield* Fiber.join(hook)).stdout).toBe(`{"answered":true}`);
     }).pipe(Effect.scoped),
   );
 
