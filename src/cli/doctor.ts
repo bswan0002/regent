@@ -1,0 +1,59 @@
+/** `regent doctor`: prints each setup check and its fix, and exits nonzero when one fails. */
+import * as NodeOS from "node:os";
+import { Command } from "effect/cli";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import { defaultConfigDir } from "../config/Config.ts";
+import { type Check, currentHost, type Report, runDoctor } from "../doctor/doctor.ts";
+import { defaultStateDir } from "../paths.ts";
+import { jsonFlag, printJson } from "./output.ts";
+
+const LABEL: Record<Check["status"], string> = { ok: "ok  ", warn: "warn", fail: "FAIL" };
+
+/** One line per check, with its fix indented below it. */
+const formatReport = (report: Report): string => {
+  const lines: Array<string> = [];
+  for (const check of report.checks) {
+    lines.push(`${LABEL[check.status]}  ${check.id}: ${check.summary}`);
+    if (check.fix !== undefined && check.status !== "ok") {
+      lines.push(
+        ...check.fix
+          .split("\n")
+          .map((line, index) => `      ${index === 0 ? "fix: " : "     "}${line}`),
+      );
+    }
+  }
+  const failed = report.checks.filter((check) => check.status === "fail").length;
+  const warned = report.checks.filter((check) => check.status === "warn").length;
+  lines.push(
+    "",
+    failed === 0 && warned === 0
+      ? "All checks passed."
+      : `${failed} failed, ${warned} warning${warned === 1 ? "" : "s"}.`,
+  );
+  return lines.join("\n");
+};
+
+export const doctorCommand = Command.make("doctor", { json: jsonFlag }).pipe(
+  Command.withDescription(
+    "Check regent's setup: Node, Claude Code, pi, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.",
+  ),
+  Command.withHandler(({ json }) =>
+    Effect.gen(function* () {
+      const host = yield* currentHost({
+        env: process.env,
+        home: NodeOS.homedir(),
+        nodeVersion: process.versions.node,
+        stateDir: defaultStateDir(),
+        configDir: defaultConfigDir(),
+      });
+      const report = yield* runDoctor(host);
+      yield* json ? printJson(report) : Console.log(formatReport(report));
+      if (!report.ok) {
+        yield* Effect.sync(() => {
+          process.exitCode = 1;
+        });
+      }
+    }),
+  ),
+);
