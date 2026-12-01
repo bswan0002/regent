@@ -7,6 +7,9 @@
  * (`PortScanner.AGENT_THREAD_ENV`). regent adds the socket, the launch token, and its checkout,
  * so the in-harness Adapter can reach the Daemon (amendment 4 of #1); t3code serves its tools over
  * HTTP MCP instead. `REGENT_HEADLESS` marks a Headless launch; a TUI leaves it unset.
+ *
+ * A Role's `[launch] env` (#64) goes over the host env and under regent's variables, which a
+ * Role cannot name (`../harness/roleLaunch.ts`).
  */
 import { scrubbedEnv } from "../env.ts";
 import { REGENT_ROOT } from "../paths.ts";
@@ -18,8 +21,11 @@ export const launchEnv = (input: {
   readonly token: string;
   /** Set for a Headless process; unset for a TUI. */
   readonly headless: boolean;
+  /** The Role's `[launch] env`. */
+  readonly roleEnv: Readonly<Record<string, string>>;
 }): Record<string, string> =>
   scrubbedEnv(process.env, {
+    ...input.roleEnv,
     REGENT_THREAD: input.threadId,
     ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),
     REGENT_SOCKET: input.socketPath,

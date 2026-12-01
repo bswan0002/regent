@@ -19,6 +19,7 @@ await Effect.runPromise(
         permissionMode: "auto",
         sessionRef: undefined,
         mustResume: false,
+        launchArgs: [],
         env: process.env as Record<string, string>,
       });
       process.stdout.write(`${process_.pid}\n`);

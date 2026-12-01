@@ -163,6 +163,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
    * the real Claude Driver's.
    */
   readonly tui?: HeadlessDriver["attachCommand"];
+  /** Appended to the Project file. */
+  readonly projectToml?: string;
 }
 
 export const setupAttach = (options: AttachSetupOptions = {}) =>
@@ -177,7 +179,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
     const model = harness === "claude" ? CLAUDE_MODEL : MODEL;
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\nrex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n`,
+      `root = "${alpha}"\nrex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
     );
     const fake = makeFakeDriver({
       ...(harness === "claude" ? { turnLedger: "hooks" as const } : {}),
@@ -193,7 +195,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           ? claude.attachCommand!
           : (spec) => ({
               command: "pi",
-              args: ["--session", spec.sessionRef, "--model", spec.model],
+              args: ["--session", spec.sessionRef, "--model", spec.model, ...spec.launchArgs],
             })),
     };
     const layout = makeFakeLayout();
@@ -237,10 +239,11 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         .pipe(Effect.map((detail) => detail as any));
     const regent = {
       /** A Claude Thread is born Headless unless `born` says otherwise: no hidden TUI here. */
-      create: (name?: string, born?: "tui" | "headless") =>
+      create: (name?: string, born?: "tui" | "headless", role?: string) =>
         dispatch("thread.create", {
           cwd: alpha,
           ...(name === undefined ? {} : { name }),
+          ...(role === undefined ? {} : { role }),
           ...(harness === "claude" ? { born: born ?? "headless" } : {}),
         }).pipe(Effect.map((view) => view as { id: string })),
       send: (threadId: string, body: string, mode?: string) =>

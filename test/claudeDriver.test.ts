@@ -20,6 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import {
   ADAPTER_PLUGIN_DIR,
+  birthArgv,
   ASK_DENIED,
   claudeTranscriptPath,
   makeClaudeDriver,
@@ -155,6 +156,7 @@ const start = (
     sessionRef?: string;
     configDir?: string;
     mustResume?: boolean;
+    launchArgs?: ReadonlyArray<string>;
     /** The session's transcript, written before the start. */
     transcript?: string;
   } = {},
@@ -181,6 +183,7 @@ const start = (
       permissionMode: "manual",
       sessionRef: options.sessionRef,
       mustResume: options.mustResume ?? false,
+      launchArgs: options.launchArgs ?? [],
       env,
     });
     const events: Array<DriverEvent> = [];
@@ -217,6 +220,60 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("maps a Role's [launch] args onto the Agent SDK's options", () =>
+    Effect.gen(function* () {
+      const { fake } = yield* start({
+        launchArgs: [
+          "--add-dir",
+          "/a",
+          "--add-dir=/b",
+          "--plugin-dir",
+          "/plugins/p",
+          "--append-system-prompt",
+          "Be terse.",
+          "--effort",
+          "high",
+          "--debug",
+        ],
+      });
+      expect(fake.options).toMatchObject({
+        systemPrompt: { type: "preset", preset: "claude_code", append: "Be terse." },
+        additionalDirectories: ["/a", "/b"],
+        plugins: [
+          { type: "local", path: ADAPTER_PLUGIN_DIR },
+          { type: "local", path: "/plugins/p" },
+        ],
+        extraArgs: { effort: "high", debug: null },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it("adds a Role's [launch] args to the Attach and birth command lines", () => {
+    const driver = makeClaudeDriver({ claudePath: "claude" });
+    const attach = driver.attachCommand!({
+      cwd: "/w",
+      model: "opus",
+      permissionMode: "auto",
+      sessionRef: "s",
+      launchArgs: ["--effort", "high"],
+    });
+    expect(attach.args.slice(-2)).toEqual(["--effort", "high"]);
+    const argv = birthArgv({
+      claude: "claude",
+      pluginDir: "/p",
+      spec: {
+        sessionId: "s",
+        cwd: "/w",
+        model: "opus",
+        permissionMode: "auto",
+        prompt: "-starts with a dash",
+        env: {},
+        launchArgs: ["--effort", "high"],
+      },
+    });
+    expect(argv.slice(-4)).toEqual(["--effort", "high", "--", "-starts with a dash"]);
+  });
+
   it.effect("resumes a session that has a transcript, and starts one that has none by id", () =>
     Effect.gen(function* () {
       const configDir = NodePath.join(yield* tempStateDir, "config");
@@ -239,6 +296,7 @@ describe("the Claude Driver", () => {
         permissionMode: "auto",
         sessionRef: sessionId,
         mustResume: true,
+        launchArgs: [],
         env: { PATH: TEST_PATH, CLAUDE_CONFIG_DIR: configDir },
       });
       expect(fake.options).toMatchObject({ resume: sessionId });

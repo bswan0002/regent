@@ -138,6 +138,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     args: buildPiAttachLaunch({
       sessionPath: spec.sessionRef,
       model: spec.model,
+      launchArgs: spec.launchArgs,
       extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
     }),
   }),
@@ -183,6 +184,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       args: buildPiRpcLaunch({
         sessionPath: spec.sessionRef,
         model: spec.model,
+        launchArgs: spec.launchArgs,
         extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
       }),
       cwd: spec.cwd,

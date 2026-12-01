@@ -206,6 +206,100 @@ describe("regent roles", () => {
     }),
   );
 
+  it.effect("refuses [launch] args regent sets itself, naming the flag", () =>
+    Effect.gen(function* () {
+      const { roles, writeRole, roleFile } = yield* setup;
+      writeRole("pi-session", `harness = "pi"\n[launch]\nargs = ["--session=/tmp/x"]\n`);
+      writeRole(
+        "pi-model",
+        `harness = "pi"\n[launch]\nargs = ["--thinking", "high", "--model", "m"]\n`,
+      );
+      writeRole("claude-resume", `harness = "claude"\n[launch]\nargs = ["--resume", "abc"]\n`);
+      writeRole("claude-mode", `harness = "claude"\n[launch]\nargs = ["--permission-mode=plan"]\n`);
+      writeRole("claude-remote", `harness = "claude"\n[launch]\nargs = ["--remote"]\n`);
+      const problems = Object.fromEntries(
+        (yield* roles()).problems.map((problem: any) => [problem.role, problem]),
+      );
+      for (const [role, flag, harness] of [
+        ["pi-session", "--session", "pi"],
+        ["pi-model", "--model", "pi"],
+        ["claude-resume", "--resume", "claude"],
+        ["claude-mode", "--permission-mode", "claude"],
+        ["claude-remote", "--remote", "claude"],
+      ] as const) {
+        expect(problems[role]).toMatchObject({
+          file: roleFile(role),
+          key: "launch.args",
+          problem: expect.stringContaining(`"${flag}" is set by regent on ${harness} launches`),
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses [launch] settings a launch cannot carry", () =>
+    Effect.gen(function* () {
+      const { roles, writeRole } = yield* setup;
+      writeRole("positional", `harness = "pi"\n[launch]\nargs = ["--thinking", "high", "do it"]\n`);
+      writeRole("short", `harness = "claude"\n[launch]\nargs = ["-d"]\n`);
+      writeRole(
+        "twice",
+        `harness = "claude"\n[launch]\nargs = ["--effort", "high", "--effort=low"]\n`,
+      );
+      writeRole("regent-env", `harness = "pi"\n[launch.env]\nREGENT_SOCKET = "/tmp/s"\n`);
+      writeRole(
+        "fine",
+        `harness = "claude"\n[launch]\nargs = ["--add-dir", "/a", "--add-dir=/b", "--effort", "high", "--debug"]\nenv = { FOO = "1" }\n`,
+      );
+      const list = yield* roles();
+      const problems = Object.fromEntries(
+        list.problems.map((problem: any) => [problem.role, problem.problem]),
+      );
+      expect(problems.positional).toContain(`"do it" is not a flag or a flag's value`);
+      expect(problems.short).toContain(`"-d" has no Agent SDK option`);
+      expect(problems.twice).toContain(`"--effort" is set twice`);
+      expect(problems["regent-env"]).toContain(`"REGENT_SOCKET" is one of regent's own variables`);
+      expect(problems.fine).toBeUndefined();
+      expect(list.roles.map((role: any) => role.name)).toContain("fine");
+    }),
+  );
+
+  it.effect("a Role's [launch] is checked against an inherited Harness at creation", () =>
+    Effect.gen(function* () {
+      const { create, writeRole } = yield* setup;
+      writeRole("short", `[launch]\nargs = ["-d"]\n`);
+      // pi passes short flags through; the Agent SDK cannot.
+      expect(yield* create({ role: "short" })).toMatchObject({ harness: "pi", role: "short" });
+      const refused = yield* create({ role: "short", harness: "claude" });
+      expect(refused.error.message).toContain(`"-d" has no Agent SDK option`);
+    }),
+  );
+
+  it.effect("passes the Role's [launch] args and env to the Thread's Headless process", () =>
+    Effect.gen(function* () {
+      const { agent, writeRole, fake } = yield* setup;
+      writeRole(
+        "launcher",
+        `harness = "pi"\nmodel = "m"\n[launch]\nargs = ["--thinking", "high"]\nenv = { ROLE_VAR = "yes", PATH = "/role/bin" }\n`,
+      );
+      const processOf = (threadId: string) =>
+        fake.processes.find((candidate) => candidate.spec.threadId === threadId)!;
+      const plain = yield* agent({});
+      expect(processOf(plain.thread.id).spec.launchArgs).toEqual([]);
+      expect(processOf(plain.thread.id).spec.env).not.toHaveProperty("ROLE_VAR");
+
+      const { thread } = yield* agent({ role: "launcher" });
+      const { spec } = processOf(thread.id);
+      expect(spec.launchArgs).toEqual(["--thinking", "high"]);
+      // Over the host env, under regent's own variables.
+      expect(spec.env).toMatchObject({
+        ROLE_VAR: "yes",
+        PATH: "/role/bin",
+        REGENT_THREAD: thread.id,
+        REGENT_HEADLESS: "1",
+      });
+    }),
+  );
+
   it.effect("says when the Project itself is disabled", () =>
     Effect.gen(function* () {
       const { roles, writeProject, projectFile } = yield* setup;

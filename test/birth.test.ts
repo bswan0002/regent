@@ -37,7 +37,12 @@ const TRUST_SCREEN = [
 let counter = 0;
 const nextId = () => `birth-cmd-${++counter}`;
 
-const setup = (tuiOptions: FakeHiddenTuiOptions = {}, stateDir?: string) =>
+const setup = (
+  tuiOptions: FakeHiddenTuiOptions = {},
+  stateDir?: string,
+  /** Appended to the Project file. */
+  projectToml = "",
+) =>
   Effect.gen(function* () {
     const root = yield* tempStateDir;
     const configDir = NodePath.join(root, "config");
@@ -46,7 +51,7 @@ const setup = (tuiOptions: FakeHiddenTuiOptions = {}, stateDir?: string) =>
     NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n`,
+      `root = "${alpha}"\n[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n${projectToml}`,
     );
     const fake = makeFakeDriver({ turnLedger: "hooks" });
     const tui = makeFakeHiddenTui(tuiOptions);
@@ -132,9 +137,9 @@ const hooksOf = (tui: FakeTui) => {
 };
 
 /** A Thread whose first Message has opened its hidden TUI, past the gate. */
-const birthing = (fixture: Fixture, body = "Say hello.") =>
+const birthing = (fixture: Fixture, body = "Say hello.", create: Record<string, unknown> = {}) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create();
+    const thread = yield* fixture.regent.create(create);
     const sent = yield* fixture.regent.send(thread.id, body);
     yield* waitFor(() => fixture.tui.launches.length === 1 && fixture.tui.latest.begun);
     const tui = fixture.tui.latest;
@@ -194,6 +199,26 @@ describe("a Claude Thread born in a hidden TUI", () => {
       ]);
       expect(born.recentMessages).toMatchObject([{ status: "delivered" }]);
       expect(fixture.fake.processes).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("launches the hidden TUI with the Role's [launch] args and env", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup(
+        {},
+        undefined,
+        `[roles.launcher.launch]\nargs = ["--effort", "high"]\nenv = { ROLE_VAR = "yes" }\n`,
+      );
+      const { thread, tui } = yield* birthing(fixture, "Say hello.", { role: "launcher" });
+      const argv = tui.spec.argv;
+      // Before `--`, so the first Message stays the prompt.
+      expect(argv.slice(argv.indexOf("--plugin-dir") + 2)).toEqual([
+        "--effort",
+        "high",
+        "--",
+        "Say hello.",
+      ]);
+      expect(tui.spec.env).toMatchObject({ ROLE_VAR: "yes", REGENT_THREAD: thread.id });
     }).pipe(Effect.scoped),
   );
 

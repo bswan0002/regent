@@ -72,8 +72,13 @@ export interface StartSpec {
    * then a lost session (`SessionLost`), never a cue to start it anew under the same ref.
    */
   readonly mustResume: boolean;
-  /** Already scrubbed, with regent's variables set. */
+  /** Already scrubbed, with the Role's `[launch] env` and regent's variables set. */
   readonly env: Readonly<Record<string, string>>;
+  /**
+   * The Role's `[launch] args` (#64), checked against the Harness's `roleLaunch` when the Role
+   * was validated. The Driver maps them onto its launch.
+   */
+  readonly launchArgs: ReadonlyArray<string>;
 }
 
 /** How a turn ended. A turn regent or Ben cut short is `interrupted`, never `failed`. */
@@ -238,8 +243,13 @@ export interface BirthSpec {
   readonly permissionMode: PermissionMode;
   /** The first turn's prompt. */
   readonly prompt: string;
-  /** Already scrubbed, with regent's variables set. */
+  /** Already scrubbed, with the Role's `[launch] env` and regent's variables set. */
   readonly env: Readonly<Record<string, string>>;
+  /**
+   * The Role's `[launch] args` (#64), checked against the Harness's `roleLaunch` when the Role
+   * was validated. The Driver maps them onto its launch.
+   */
+  readonly launchArgs: ReadonlyArray<string>;
 }
 
 export interface BirthCommand {
@@ -260,6 +270,8 @@ export interface AttachSpec {
    * Attached before its first turn, #10).
    */
   readonly newSession?: boolean;
+  /** The Role's `[launch] args` (#64). The wrapper sets its `[launch] env`. */
+  readonly launchArgs: ReadonlyArray<string>;
 }
 
 /** A command line, run as is: no shell. */

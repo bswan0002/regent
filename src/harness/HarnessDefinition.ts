@@ -17,7 +17,7 @@
  *   and doctor checks, never loads a Harness SDK.
  */
 import type * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import type * as Schema from "effect/Schema";
 import type { Check, DoctorHost } from "../doctor/probe.ts";
 import type { HeadlessDriver } from "../headless/Driver.ts";
 import type { Born } from "../threads/vocabulary.ts";
@@ -35,16 +35,6 @@ export type HarnessName = string;
  * - `driver`: the Driver sends it with the next turn (Codex's `additionalContext`).
  */
 export type ContextReinjection = "hook" | "adapter" | "driver";
-
-/**
- * The Role `[launch]` table every Harness accepts so far (#44, "Roles"): extra command-line
- * arguments and environment for the Harness's process. A Harness with more settings (Codex's
- * `-c` overrides) gives its own Schema.
- */
-export const RoleLaunch = Schema.Struct({
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-});
 
 /** A Project as doctor's per-Project checks see it. */
 export interface DoctorProject {
@@ -86,7 +76,10 @@ export interface HarnessDefinition {
    */
   readonly subagentTool: string | undefined;
   readonly contextReinjection: ContextReinjection;
-  /** The Schema of a Role's `[launch]` table for this Harness. */
+  /**
+   * The Schema of a Role's `[launch]` table for this Harness (`./roleLaunch.ts`): it refuses
+   * args that collide with regent's own flags, or that a launch of this Harness cannot carry.
+   */
   readonly roleLaunch: Schema.Codec<unknown, unknown>;
   readonly doctor: HarnessDoctor;
 }

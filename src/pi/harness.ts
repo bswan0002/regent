@@ -1,6 +1,7 @@
 /** pi's entry in the Harness registry (ADR-0010). */
-import { type HarnessDefinition, RoleLaunch } from "../harness/HarnessDefinition.ts";
+import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { piChecks } from "./doctor.ts";
+import { PI_ROLE_LAUNCH } from "./launch.ts";
 
 export const PI_HARNESS: HarnessDefinition = {
   name: "pi",
@@ -13,6 +14,6 @@ export const PI_HARNESS: HarnessDefinition = {
   steersWhileAttached: true,
   subagentTool: undefined,
   contextReinjection: "adapter",
-  roleLaunch: RoleLaunch,
+  roleLaunch: PI_ROLE_LAUNCH,
   doctor: { checks: piChecks },
 };

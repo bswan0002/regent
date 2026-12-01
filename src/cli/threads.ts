@@ -771,10 +771,7 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
             if (field === "description" || entry === undefined) continue;
             rows.push([
               `  ${field}`,
-              // Checked against the Harness, but not passed to its launches yet.
-              field === "launch"
-                ? `${showValue(entry.value)} (not applied yet)`
-                : showValue(entry.value),
+              showValue(entry.value),
               entry.file === undefined ? entry.source : `${entry.source} (${entry.file})`,
             ]);
           }
