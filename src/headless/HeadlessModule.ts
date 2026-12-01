@@ -121,6 +121,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import {
   command,
+  type CommandHandler,
   CommandRejected,
   DaemonEngine,
   DaemonSocketPath,
@@ -134,8 +135,6 @@ import {
 } from "../engine/Module.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
-import * as AttachedTurns from "../adapters/pi/attachedTurns.ts";
-import { ADAPTER_EVENT, AdapterEventPayload } from "../adapters/adapterEvent.ts";
 import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
@@ -149,8 +148,6 @@ import {
   pendingApprovals,
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
-import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
-import { claudeTurnOrigin, type TurnOrigin, unstartedTurnOrigin } from "../claude/turnOrigin.ts";
 import { scrubbedEnv } from "../env.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -161,10 +158,9 @@ import { roleBlock } from "../roles/Roles.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
 import { lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
-import { hashToken } from "./launchToken.ts";
 import * as Decisions from "./decisions.ts";
 import * as Requests from "../requests/requests.ts";
-import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
+import { contextReminder } from "../requests/reminder.ts";
 import {
   CONTINUATION_COUNTED,
   DELIVERY_CANCELLED,
@@ -184,6 +180,7 @@ import {
   RESUME_TAKEN,
   type SendOutcome,
   SESSION_CHANGED,
+  SESSION_ENDING,
   SUBAGENT_ENDED,
   SUBAGENT_STARTED,
   type ThreadRow,
@@ -192,8 +189,8 @@ import {
 import * as ReadModel from "./readModel.ts";
 import {
   type DeliveryKind,
-  SESSION_STARTED_EVENT,
   TURN_ENDED_EVENT,
+  TURN_ORIGIN_CORRECTED,
   TURN_STARTED_EVENT,
 } from "./readModel.ts";
 
@@ -238,31 +235,10 @@ const SESSION_LOST = "session.lost";
  * then stops the process and waits for its exit, and reports `attach.handed-off` (#9).
  */
 export const HEADLESS_YIELD_EFFECT = "headless.yield";
-/**
- * A turn an Attached Claude TUI started reads as Ben's, but its transcript row says otherwise: a
- * scheduled wakeup or Monitor event (#10).
- */
-const TURN_ORIGIN_CORRECTED = "turn.origin-corrected";
-
-/** What a turn's end did about Ben, for a turn an Attached Claude TUI started (#10). */
-interface BenTurnEnd {
-  readonly events: Array<NewEvent>;
-  /** Held Messages the reset released. */
-  readonly released: ReadonlyArray<string>;
-  /** Deliveries of what it released in the Thread's descendants. */
-  readonly effects: ReadonlyArray<NewEffect>;
-  /** Ben spoke, so the Wake budget is full. */
-  readonly spoke: boolean;
-}
-
-const NOT_BEN: BenTurnEnd = { events: [], released: [], effects: [], spoke: false };
-
 /** A birth ended before Claude started the session: the Thread has no session yet. */
 const SESSION_UNBORN = "session.unborn";
 /** Claude's trust dialog blocked a hidden-TUI birth, so the Thread is born Headless. */
 const THREAD_BORN_HEADLESS = "thread.born-headless";
-/** The Thread's Claude session ended for `/clear`: the next `SessionStart` is its new one. */
-const SESSION_ENDING = "session.ending";
 /** The Thread's session is lost but may be live, so the Thread waits for Ben. */
 const SESSION_HELD = "session.held";
 /** Ben told regent to replace the held session. */
@@ -279,7 +255,12 @@ const CONTEXT_OWED = "context.owed";
  * A Headless process's Driver events (pi, Codex). An idle pi holds no prompt it accepted, and
  * Codex withdraws its own pending Approvals at a turn's end while pi raises none.
  */
-const DRIVER_EVENTS: TurnSource = { idleHoldsNothing: true, settlesApprovals: true };
+const DRIVER_EVENTS: TurnSource = {
+  idleHoldsNothing: true,
+  settlesApprovals: true,
+  confirmsBenAtEnd: false,
+  endCheckedLater: false,
+};
 
 export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
 export type DeliveryMode = typeof DeliveryMode.Type;
@@ -421,26 +402,6 @@ const dialogText = (payload: typeof DialogCancelledPayload.Type): string => {
   }
 };
 const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
-const HookPayload = Schema.Struct({
-  event: Schema.String,
-  token: Schema.String,
-  input: Schema.Unknown,
-  /** What the session's transcript said when the hook came (`claude/transcript.ts`). */
-  transcript: Schema.optionalKey(
-    Schema.Struct({
-      origins: Schema.Record(Schema.String, Schema.String),
-      userInterrupted: Schema.Boolean,
-    }),
-  ),
-});
-const TurnResultPayload = Schema.Struct({
-  generation: Schema.String,
-  outcome: TurnOutcome,
-  deliveryIds: Schema.Array(Schema.String),
-  finalText: Schema.optionalKey(Schema.String),
-  detail: Schema.optionalKey(Schema.String),
-});
-
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /** What Peek shows for a committed event, or undefined for events it does not show. */
@@ -714,6 +675,11 @@ export interface HeadlessModuleOptions {
   readonly adapters: AdapterHub.AdapterHub;
   /** Where Claude Threads born `tui` run their first turn (#11). */
   readonly hiddenTui: HiddenTui;
+  /**
+   * The sources of turns other than a Headless process's Driver events: each Harness's reports
+   * that are not Driver events, translated for the Turn ledger (`TurnLedger.ts`).
+   */
+  readonly turnTranslators: ReadonlyArray<TurnLedger.TurnTranslator>;
 }
 
 export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFactory = Effect.fn(
@@ -747,12 +713,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
 
   const approvals = makeApprovalCommands({ sql, supervisor });
   const ledger = TurnLedger.make(sql, decisions);
+  const translated = Object.assign(
+    {},
+    ...options.turnTranslators.map((translate) =>
+      translate({ sql, decisions, ledger, harnesses: options.harnesses }),
+    ),
+  ) as Record<string, CommandHandler>;
 
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
-
-  /** The delivery that started a turn, as the list of deliveries the turn read. */
-  const delivered = (deliveryId: string | null | undefined): Array<string> =>
-    deliveryId == null ? [] : [deliveryId];
 
   const budgetSize = () => WakeBudget.budgetSize(options.configDir);
 
@@ -911,35 +879,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       messageIds: messages.filter(WakeBudget.paysForWake).map((message) => message.message_id),
     });
 
-  const leaseToken = (threadId: string) =>
-    sql<{
-      readonly token_hash: string | null;
-      readonly holder_kind: string;
-      readonly generation: string;
-    }>`
-      SELECT token_hash, holder_kind, generation FROM leases WHERE thread_id = ${threadId}
-    `.pipe(Effect.map((rows) => rows[0]));
-
-  const turnByPrompt = (threadId: string, promptId: string) =>
-    sql<ReadModel.TurnRow>`
-      SELECT * FROM turns WHERE thread_id = ${threadId} AND prompt_id = ${promptId}
-    `.pipe(Effect.map((rows) => rows[0]));
-
-  /** The delivery a Claude prompt carries: one regent sent whose prompt text it holds. */
-  const deliveryForPrompt = Effect.fn("HeadlessModule.deliveryForPrompt")(function* (
-    threadId: string,
-    prompt: string,
-  ) {
-    for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
-      const messages = yield* deliveringOf(delivery.delivery_id);
-      if (messages.length === 0) continue;
-      if (prompt.includes((yield* promptFor(threadId, messages)).trim())) {
-        return delivery.delivery_id;
-      }
-    }
-    return undefined;
-  });
-
   /**
    * The summary a replacement session's first prompt opens with: the Thread's Messages and the
    * final text of each turn, oldest first, as regent recorded them (#1, "Session changes").
@@ -1089,478 +1028,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       }),
       yield* deliverWhenIdle(commandId, threadId, closing, requeued),
     );
-  });
-
-  /**
-   * A turn an Attached Claude TUI started without a delivery reads as Ben's by its text, but a
-   * scheduled wakeup or Monitor prompt reads the same (amendment 7 of #1). A turn with no
-   * `UserPromptSubmit` is Ben's only by its transcript row (#58). When the turn ends,
-   * its transcript row says who it was: `human` resets the Wake budget, as Ben speaking does
-   * (#7); anything else makes it the Harness's own turn. With no row to read, the text stands.
-   */
-  const benTurnEnded = Effect.fn("HeadlessModule.benTurnEnded")(function* (
-    threadId: string,
-    turn: Pick<ReadModel.TurnRow, "turn_id" | "origin" | "prompt_id"> | undefined,
-    transcript: typeof HookPayload.Type.transcript,
-  ) {
-    if (turn?.origin !== "ben" || turn.prompt_id === null) return NOT_BEN;
-    const origin = transcript?.origins[turn.prompt_id];
-    if (origin !== undefined && origin !== "human") {
-      return {
-        ...NOT_BEN,
-        events: [
-          { type: TURN_ORIGIN_CORRECTED, payload: { turnId: turn.turn_id, origin: "harness" } },
-        ],
-      };
-    }
-    const spoke = yield* WakeBudget.benSpokeTo(sql, threadId, "Ben spoke to the Thread.");
-    const held = yield* decisions.inboxHeld(threadId);
-    return {
-      events: [...(held ? [{ type: INBOX_RELEASED, payload: {} }] : []), ...spoke.events],
-      released: spoke.released,
-      effects: spoke.effects,
-      spoke: true,
-    } satisfies BenTurnEnd;
-  });
-
-  /**
-   * What a `SessionStart` hook prints for Claude Code after compaction or `/clear`: the context
-   * reminder as `additionalContext` (#44, "Context after compaction and `/clear`"). The hook
-   * script prints the result's `hookOutput`, and a replayed hook gets the same one.
-   */
-  const sessionStartOutput = Effect.fn("HeadlessModule.sessionStartOutput")(function* (
-    thread: ThreadRow,
-    kind: HarnessReminderKind,
-  ) {
-    // Only a Harness whose registry entry puts the context back through a hook.
-    if (options.harnesses.get(thread.harness)?.contextReinjection !== "hook") return {};
-    const reminder = yield* contextReminder(sql, options.harnesses, {
-      threadId: thread.thread_id,
-      kind,
-    });
-    if (reminder === undefined) return {};
-    return {
-      result: {
-        hookOutput: {
-          hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: reminder },
-        },
-      },
-    };
-  });
-
-  /**
-   * Records a Claude hook event in the Turn ledger. Only the Lease holder's launch may: its
-   * token must match the Lease, and its session must be the Thread's. Anything else (a stale
-   * launch, a nested `claude` that inherited the env, a duplicate) is refused or does nothing.
-   */
-  const decideHook: (
-    commandId: string,
-    threadId: string,
-    payload: typeof HookPayload.Type,
-    now: number,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn("HeadlessModule.decideHook")(
-    function* (commandId, threadId, payload, now) {
-      const { event, input } = payload;
-      if (!isHookEvent(event)) return {};
-      const thread = yield* threadById(threadId);
-      if (thread === undefined || thread.archived_at !== null) {
-        return yield* reject("The hook's Thread is unknown or archived.");
-      }
-      const lease = yield* leaseToken(threadId);
-      if (lease?.token_hash == null || lease.token_hash !== hashToken(payload.token)) {
-        return yield* reject("The hook's token does not belong to the Thread's Lease holder.");
-      }
-      const sessionId = hookString(input, "session_id");
-      if (sessionId === undefined) return yield* reject("The hook reported no session_id.");
-      // A nested `claude` started from the agent's shell inherits the env, token included, but
-      // runs its own session, and fires its own SessionStarts. So the Thread follows a new
-      // session only when its own session just ended for `/clear` under this Lease (#14).
-      // `/compact` keeps the session id (Claude Code 2.1.333), so it needs no following.
-      const source = hookString(input, "source");
-      if (
-        event === "SessionStart" &&
-        sessionId !== thread.session_ref &&
-        source === "clear" &&
-        thread.session_ref !== null &&
-        thread.session_ending === thread.session_ref &&
-        thread.session_ending_generation === lease.generation
-      ) {
-        return {
-          events: [
-            {
-              type: SESSION_CHANGED,
-              payload: { sessionRef: sessionId, previous: thread.session_ref },
-            },
-            { type: SESSION_STARTED_EVENT, payload: { sessionId, source } },
-          ],
-          ...(yield* sessionStartOutput(thread, "clear")),
-        };
-      }
-      if (sessionId !== thread.session_ref) {
-        return yield* reject(
-          `The hook's session ${sessionId} is not the Thread's session, so it is another claude.`,
-        );
-      }
-      const promptId = hookString(input, "prompt_id");
-      const open = yield* readModel.openTurn(threadId);
-      const interruptOpenTurn = (detail: string): Array<NewEvent> =>
-        open === undefined
-          ? []
-          : [
-              {
-                type: TURN_ENDED_EVENT,
-                payload: { turnId: open.turn_id, outcome: "interrupted", detail },
-              },
-            ];
-      switch (event) {
-        case "SessionStart":
-          return {
-            events: [
-              {
-                type: SESSION_STARTED_EVENT,
-                payload: { sessionId, source: source ?? null },
-              },
-            ],
-            // `/compact` keeps the session, so its SessionStart lands here.
-            ...(source === "compact" ? yield* sessionStartOutput(thread, "compact") : {}),
-          };
-        case "UserPromptSubmit": {
-          if (promptId === undefined) return {};
-          if ((yield* turnByPrompt(threadId, promptId)) !== undefined) return {};
-          const prompt = hookString(input, "prompt") ?? "";
-          const deliveryId = yield* deliveryForPrompt(threadId, prompt);
-          const origin = claudeTurnOrigin({
-            prompt,
-            delivered: deliveryId !== undefined,
-            attached: lease.holder_kind === "attached",
-          });
-          const turnId = `${threadId}:${promptId}`;
-          // A Continuation spends a Wake (#7). A turn Ben typed resets the budget once its
-          // transcript row confirms him, when the turn ends (`benTurnEnded`).
-          const budget =
-            origin === "continuation"
-              ? yield* ledger.wakeSpendForContinuation(turnId, deliveryId)
-              : [];
-          // The turn this prompt cuts short may have been Ben's. What a reset releases goes out
-          // when this new turn ends.
-          const previous = yield* benTurnEnded(threadId, open, payload.transcript);
-          return {
-            events: [
-              ...interruptOpenTurn("a new prompt started before it finished"),
-              ...previous.events,
-              {
-                type: TURN_STARTED_EVENT,
-                payload: { turnId, origin, deliveryId: deliveryId ?? null, promptId },
-              },
-              ...(yield* Requests.responderStarted(sql, threadId)),
-              ...budget,
-            ],
-            effects: [...previous.effects],
-          };
-        }
-        case "Stop":
-        case "StopFailure": {
-          if (promptId === undefined) return {};
-          const outcome = event === "Stop" ? "completed" : "failed";
-          const finalText = hookString(input, "last_assistant_message") ?? null;
-          const backgroundPending = Requests.backgroundHolds(
-            (input as { readonly background_tasks?: unknown }).background_tasks,
-          );
-          const events: Array<NewEvent> = [];
-          let closing = 0;
-          let ben = NOT_BEN;
-          let ended: Requests.EndingTurn | undefined;
-          /** A turn whose origin read as Ben's, but whose transcript row says the Harness's. */
-          const corrected = (origin: ReadModel.TurnRow["origin"]): ReadModel.TurnRow["origin"] =>
-            origin === "ben" && ben.events.some((event) => event.type === TURN_ORIGIN_CORRECTED)
-              ? "harness"
-              : origin;
-          if (open?.prompt_id === promptId) {
-            events.push({
-              type: TURN_ENDED_EVENT,
-              payload: { turnId: open.turn_id, outcome, finalText, backgroundPending },
-            });
-            ben = yield* benTurnEnded(threadId, open, payload.transcript);
-            events.push(...ben.events);
-            ended = {
-              turnId: open.turn_id,
-              outcome,
-              origin: corrected(open.origin),
-              deliveryIds: delivered(open.delivery_id),
-              finalText,
-              backgroundPending,
-            };
-          } else {
-            if ((yield* turnByPrompt(threadId, promptId)) !== undefined) return {};
-            // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`). Record it
-            // whole; if it was Ben's, it ends as his typed turns do.
-            const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
-              (delivery) => delivery.status === "sent",
-            );
-            if (sent !== undefined) closing = 1;
-            const turnId = `${threadId}:${promptId}`;
-            const origin = unstartedTurnOrigin({
-              delivered: sent !== undefined,
-              attached: lease.holder_kind === "attached",
-              transcriptOrigin: payload.transcript?.origins[promptId],
-            });
-            events.push(
-              ...interruptOpenTurn("another turn ended before it finished"),
-              {
-                type: TURN_STARTED_EVENT,
-                payload: { turnId, origin, deliveryId: sent?.delivery_id ?? null, promptId },
-              },
-              ...(yield* Requests.responderStarted(sql, threadId)),
-              {
-                type: TURN_ENDED_EVENT,
-                payload: { turnId, outcome, finalText, backgroundPending },
-              },
-            );
-            ben = yield* benTurnEnded(
-              threadId,
-              { turn_id: turnId, origin, prompt_id: promptId },
-              payload.transcript,
-            );
-            events.push(...ben.events);
-            ended = {
-              turnId,
-              outcome,
-              origin: corrected(origin),
-              deliveryIds: delivered(sent?.delivery_id ?? null),
-              finalText,
-              backgroundPending,
-            };
-          }
-          // A Headless process's SDK result follows and may yet fail the turn (amendment 7), so
-          // its cross-check decides the Reply (`decideResult`). A TUI has no result to wait for.
-          const reply =
-            lease.holder_kind === "headless"
-              ? { events: [], effects: [] }
-              : yield* Requests.implicitReply(sql, commandId, now, threadId, ended);
-          // An Approval still pending when its turn ends expires (amendment 9 of #1).
-          const expired = yield* expireApprovals(sql, commandId, now, {
-            threadId,
-            reason: "its turn ended",
-          });
-          const next = yield* deliverWhenIdle(commandId, threadId, closing, new Set(), {
-            fullBudget: ben.spoke,
-            released: new Set(ben.released),
-          });
-          return combine({ events, effects: ben.effects }, expired, reply, next);
-        }
-        case "SessionEnd": {
-          const clear = hookString(input, "reason") === "clear";
-          const expired = yield* expireApprovals(sql, commandId, now, {
-            threadId,
-            reason: "its session ended",
-          });
-          // An Attached TUI closing (#10, Detach): a turn Ben stopped with Esc left Claude's
-          // marker, so it ends here, and his stop holds the Inbox (amendment 11 of #1). A turn
-          // with no marker died mid-turn: it stays open, and Detach continues it Headless.
-          if (lease.holder_kind === "attached" && !clear && open !== undefined) {
-            if (payload.transcript?.userInterrupted !== true) return expired;
-            // Ben's turn may release a hold an earlier stop put on the Inbox; this stop holds it
-            // again, after that release.
-            const ben = yield* benTurnEnded(threadId, open, payload.transcript);
-            return combine(
-              {
-                events: [
-                  ...interruptOpenTurn("Ben stopped it"),
-                  ...ben.events,
-                  { type: INBOX_HELD, payload: {} },
-                ],
-                effects: ben.effects,
-              },
-              expired,
-            );
-          }
-          const ended = yield* benTurnEnded(threadId, open, payload.transcript);
-          return combine(
-            {
-              effects: ended.effects,
-              events: [
-                ...interruptOpenTurn("the session ended before it finished"),
-                ...ended.events,
-                // `/clear`: the SessionStart that follows carries the session's successor.
-                ...(clear
-                  ? [
-                      {
-                        type: SESSION_ENDING,
-                        payload: { sessionRef: sessionId, generation: lease.generation },
-                      },
-                    ]
-                  : []),
-              ],
-            },
-            expired,
-          );
-        }
-        case "PermissionRequest":
-          // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
-          // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks Ben.
-          return {};
-        case "SubagentStart": {
-          const agentId = hookString(input, "agent_id");
-          if (agentId === undefined) return {};
-          const known = yield* sql`
-            SELECT 1 FROM subagents WHERE thread_id = ${threadId} AND agent_id = ${agentId}
-          `;
-          if (known.length > 0) return {};
-          return {
-            events: [
-              {
-                type: SUBAGENT_STARTED,
-                payload: { agentId, agentType: hookString(input, "agent_type") ?? "" },
-              },
-            ],
-          };
-        }
-        case "SubagentStop": {
-          // Claude fires SubagentStops for internal forks it never started (turn spike, A3e).
-          const agentId = hookString(input, "agent_id");
-          if (agentId === undefined) return {};
-          const started = yield* sql`
-            SELECT 1 FROM subagents
-            WHERE thread_id = ${threadId} AND agent_id = ${agentId} AND ended_at IS NULL
-          `;
-          if (started.length === 0) return {};
-          return { events: [{ type: SUBAGENT_ENDED, payload: { agentId } }] };
-        }
-      }
-    },
-  );
-
-  /**
-   * The Driver's turn end for a Thread whose ledger comes from hooks (Headless Claude: the SDK
-   * `result`). The hooks are trusted; the result fills what they missed. A disagreement is
-   * logged (#1, "Turn ledger").
-   */
-  const decideResult: (
-    commandId: string,
-    threadId: string,
-    payload: typeof TurnResultPayload.Type,
-    now: number,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn(
-    "HeadlessModule.decideResult",
-  )(function* (commandId, threadId, payload, now) {
-    const events: Array<NewEvent> = [];
-    const claimed = new Set(payload.deliveryIds);
-    // A delivery the turn consumed whose UserPromptSubmit never arrived.
-    let closing = 0;
-    for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
-      if (!claimed.has(delivery.delivery_id)) continue;
-      closing++;
-      const messageIds = (yield* deliveringOf(delivery.delivery_id)).map(
-        (message) => message.message_id,
-      );
-      events.push({
-        type: DELIVERY_SENT_EVENT,
-        payload: { deliveryId: delivery.delivery_id, messageIds, done: true },
-      });
-    }
-    const unchecked = yield* sql<ReadModel.TurnRow>`
-        SELECT * FROM turns WHERE thread_id = ${threadId} AND result_checked = 0
-        ORDER BY rowid DESC LIMIT 2
-      `;
-    // An open turn carrying another delivery is the next turn, already started.
-    const target = unchecked.find(
-      (turn) =>
-        turn.status !== "open" || turn.delivery_id === null || claimed.has(turn.delivery_id),
-    );
-    const finalText = payload.finalText ?? null;
-    let closesOpen = false;
-    /** The turn this result settles as completed, which may carry the implicit Reply. */
-    let settled: Requests.EndingTurn | undefined;
-    if (target === undefined) {
-      yield* Effect.logWarning(
-        "No hook recorded a Headless Claude turn; recording it from the result",
-        {
-          threadId,
-        },
-      );
-      const turnId = `${threadId}:result:${commandId}`;
-      const deliveryId = payload.deliveryIds[0] ?? null;
-      events.push(
-        {
-          type: TURN_STARTED_EVENT,
-          payload: { turnId, origin: deliveryId === null ? "harness" : "regent", deliveryId },
-        },
-        ...(yield* Requests.responderStarted(sql, threadId)),
-        { type: TURN_ENDED_EVENT, payload: { turnId, outcome: payload.outcome, finalText } },
-        { type: TURN_CHECKED, payload: { turnId } },
-      );
-      settled = {
-        turnId,
-        outcome: payload.outcome,
-        origin: deliveryId === null ? "harness" : "regent",
-        deliveryIds: delivered(deliveryId),
-        finalText,
-        backgroundPending: false,
-      };
-    } else {
-      if (target.status === "open") {
-        closesOpen = true;
-        // An interrupted turn fires no hook (turn spike, A3); any other end should have.
-        if (payload.outcome !== "interrupted") {
-          yield* Effect.logWarning("A Headless Claude turn ended with no Stop hook", {
-            threadId,
-            turnId: target.turn_id,
-          });
-        }
-        events.push({
-          type: TURN_ENDED_EVENT,
-          payload: { turnId: target.turn_id, outcome: payload.outcome, finalText },
-        });
-        settled = {
-          turnId: target.turn_id,
-          outcome: payload.outcome,
-          origin: target.origin,
-          deliveryIds: delivered(target.delivery_id),
-          finalText,
-          backgroundPending: false,
-        };
-      } else if (target.status === "completed" && payload.outcome === "failed") {
-        // Claude can report an API error, a 429 among them, as a success (amendment 7).
-        events.push({
-          type: TURN_ENDED_EVENT,
-          payload: { turnId: target.turn_id, outcome: "failed", finalText: null },
-        });
-      } else if (target.status !== payload.outcome) {
-        yield* Effect.logWarning("The SDK result disagrees with the hooks; trusting the hooks", {
-          threadId,
-          turnId: target.turn_id,
-          hooks: target.status,
-          result: payload.outcome,
-        });
-      }
-      // The Stop hook closed it completed, and the result agrees: its Reply is due now.
-      if (target.status === "completed" && payload.outcome === "completed") {
-        settled = {
-          turnId: target.turn_id,
-          outcome: "completed",
-          origin: target.origin,
-          deliveryIds: delivered(target.delivery_id),
-          finalText: target.final_text,
-          backgroundPending: target.background_pending === 1,
-        };
-      }
-      events.push({ type: TURN_CHECKED, payload: { turnId: target.turn_id } });
-    }
-    const reply =
-      settled === undefined
-        ? { events: [], effects: [] }
-        : yield* Requests.implicitReply(sql, commandId, now, threadId, settled);
-    const expired = closesOpen
-      ? yield* expireApprovals(sql, commandId, now, { threadId, reason: "its turn ended" })
-      : { events: [], effects: [] };
-    if (closesOpen || claimed.size > 0) {
-      const stillOpen = (yield* readModel.openTurn(threadId)) !== undefined && !closesOpen;
-      if (!stillOpen) {
-        const next = yield* deliverWhenIdle(commandId, threadId, closing);
-        return combine({ events }, expired, reply, next);
-      }
-    }
-    return combine({ events }, expired, reply);
   });
 
   /** A Headless process or a birth's hidden TUI started: it takes the Lease. */
@@ -2277,29 +1744,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           };
         }),
       ),
-      [ADAPTER_EVENT]: command(AdapterEventPayload, ({ commandId, threadId, payload }, { now }) =>
-        threadId === undefined
-          ? reject("An Adapter event needs a Thread.")
-          : AttachedTurns.decideAdapterEvent(
-              { sql, decisions, ledger },
-              commandId,
-              threadId,
-              payload,
-              now,
-            ),
-      ),
-      [CLAUDE_HOOK]: command(HookPayload, ({ commandId, threadId, payload }, { now }) =>
-        threadId === undefined
-          ? reject("A hook event needs a Thread.")
-          : decideHook(commandId, threadId, payload, now),
-      ),
-      [Supervisor.TURN_RESULT]: command(
-        TurnResultPayload,
-        ({ commandId, threadId, payload }, { now }) =>
-          threadId === undefined
-            ? Effect.succeed({})
-            : decideResult(commandId, threadId, payload, now),
-      ),
+      ...translated,
       // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
       // about to cut is continued by the next start, free (#13).
       [Supervisor.HEADLESS_STOPPING]: command(Schema.Struct({}), ({ threadId }) =>
@@ -2707,7 +2152,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
       }),
       [TURN_ORIGIN_CORRECTED]: (event) => {
-        const p = event.payload as { turnId: string; origin: TurnOrigin };
+        const p = event.payload as { turnId: string; origin: ReadModel.TurnRow["origin"] };
         return sql`UPDATE turns SET origin = ${p.origin} WHERE turn_id = ${p.turnId}`.pipe(
           Effect.asVoid,
         );
