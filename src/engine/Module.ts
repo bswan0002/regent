@@ -115,16 +115,6 @@ export interface QueryHandler {
   readonly run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>;
 }
 
-/**
- * Adds to another module's accepted decision, in the same transaction: events, effects, and
- * result fields. Runs after the owning decider, and may refuse the command.
- */
-export type Amender = (
-  command: Command,
-  context: DecideContext,
-  decision: Decision,
-) => Effect.Effect<Decision, CommandRejected | SqlError>;
-
 export interface StreamHandler {
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   /** Runs until the client goes away. The socket bounds it and drops with a marker. */
@@ -136,8 +126,6 @@ export interface StreamHandler {
 export interface Module {
   readonly name: string;
   readonly commands?: Readonly<Record<string, CommandHandler>>;
-  /** Keyed by the command type amended, which another module owns. */
-  readonly amends?: Readonly<Record<string, Amender>>;
   /**
    * Applied in the command's transaction, in event order, keyed by event type. A projector
    * that fails with `CommandRejected` rolls the whole command back and records the rejection,

@@ -7,7 +7,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
+import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
+import { makeFakeDriver } from "./fakeDriver.ts";
 import { bootDaemon, connect, tempStateDir, type TestClient } from "./harness.ts";
 
 interface Fixture {
@@ -77,7 +79,14 @@ const boot = (fixture: Fixture, stateDir?: string) =>
   Effect.gen(function* () {
     const daemon = yield* bootDaemon({
       stateDir: stateDir ?? (yield* tempStateDir),
-      modules: [makeThreadsModule({ configDir: fixture.configDir })],
+      // Archive's contract includes Headless's part, so boot what the production Daemon boots.
+      modules: [
+        makeThreadsModule({ configDir: fixture.configDir }),
+        makeHeadlessModule({
+          configDir: fixture.configDir,
+          drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
+        }),
+      ],
     });
     return makeRegent(yield* connect(daemon.socketPath));
   });
@@ -224,7 +233,14 @@ describe("regent new", () => {
       const { fixture } = yield* setup;
       const daemon = yield* bootDaemon({
         stateDir: yield* tempStateDir,
-        modules: [makeThreadsModule({ configDir: fixture.configDir })],
+        // Archive's contract includes Headless's part, so boot what the production Daemon boots.
+        modules: [
+          makeThreadsModule({ configDir: fixture.configDir }),
+          makeHeadlessModule({
+            configDir: fixture.configDir,
+            drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
+          }),
+        ],
       });
       const client = yield* connect(daemon.socketPath);
       const command = {
@@ -499,6 +515,7 @@ describe("regent archive", () => {
       expect(archived.result.archived).toEqual([
         expect.objectContaining({ id: created.id, archivedAt: expect.any(String) }),
       ]);
+      expect(archived.result.failedMessages).toEqual([]);
       expect(again.error.message).toContain("already archived");
       expect(rename.error.message).toContain("archived and cannot be renamed");
       expect(reused).toMatchObject({ name: "dev" });

@@ -16,6 +16,9 @@
  * - Effect ids derive from the command, and a deliver effect that finds its delivery already
  *   handled does nothing, so a re-run never prompts twice.
  * - Archive cancels the Thread's unsettled effects (amendment 2) and stops its process.
+ *   `thread.archive`'s decider calls `archiveContribution` and commits its events and effects
+ *   in the archive's own transaction, as t3code's `dispatchThreadMutation` calls per-concern
+ *   helpers (`Orchestrator.ts:5904-6075`).
  * Deviations:
  * - t3code queues each Message as its own run (`O2/QueuedRunOrder.ts:13-51`); regent batches
  *   (story 76).
@@ -58,7 +61,6 @@ import {
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
 import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
-import { THREAD_ARCHIVE } from "../threads/ThreadsModule.ts";
 import type { Born, Harness } from "../threads/vocabulary.ts";
 import type { HeadlessDrivers } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
@@ -246,6 +248,44 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
       return undefined;
   }
 };
+
+export interface ArchiveContribution {
+  readonly events: ReadonlyArray<NewEvent>;
+  readonly effects: ReadonlyArray<NewEffect>;
+  readonly failedMessages: ReadonlyArray<FailedMessage>;
+}
+
+/**
+ * Headless's part of archiving a Thread, for `thread.archive`'s decider to commit in its own
+ * transaction: cancel unfinished deliveries, fail the Inbox, and stop the process.
+ */
+export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution")(function* (
+  readModel: ReadModel.ReadModel,
+  threadId: string,
+  commandId: string,
+) {
+  const failedMessages: Array<FailedMessage> = (yield* readModel.inbox(threadId)).map(
+    (message) => ({ messageId: message.message_id, sender: message.sender, body: message.body }),
+  );
+  const deliveries = yield* readModel.unfinishedDeliveries(threadId);
+  const events: Array<NewEvent> = deliveries.map((delivery) => ({
+    type: DELIVERY_CANCELLED,
+    payload: { deliveryId: delivery.delivery_id, requeue: [] },
+  }));
+  if (failedMessages.length > 0) {
+    events.push({
+      type: MESSAGE_FAILED,
+      payload: {
+        messageIds: failedMessages.map((message) => message.messageId),
+        reason: "The Thread was archived before the Message was delivered.",
+      },
+    });
+  }
+  const effects: ReadonlyArray<NewEffect> = [
+    { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
+  ];
+  return { events, effects, failedMessages } satisfies ArchiveContribution;
+});
 
 export interface HeadlessModuleOptions {
   readonly configDir: string;
@@ -888,49 +928,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return { events };
         }),
       ),
-    },
-    amends: {
-      // Archiving stops the process and fails the Inbox, in the archive's own transaction.
-      [THREAD_ARCHIVE]: Effect.fn("HeadlessModule.amendThreadArchive")(function* (
-        { commandId, threadId },
-        _context,
-        decision,
-      ) {
-        if (threadId === undefined) return decision;
-        const waiting = yield* readModel.inbox(threadId);
-        const failed: Array<FailedMessage> = waiting.map((message) => ({
-          messageId: message.message_id,
-          sender: message.sender,
-          body: message.body,
-        }));
-        const deliveries = yield* readModel.unfinishedDeliveries(threadId);
-        return {
-          ...decision,
-          events: [
-            ...(decision.events ?? []),
-            ...deliveries.map((delivery) => ({
-              type: DELIVERY_CANCELLED,
-              payload: { deliveryId: delivery.delivery_id, requeue: [] },
-            })),
-            ...(failed.length === 0
-              ? []
-              : [
-                  {
-                    type: MESSAGE_FAILED,
-                    payload: {
-                      messageIds: failed.map((message) => message.messageId),
-                      reason: "The Thread was archived before the Message was delivered.",
-                    },
-                  },
-                ]),
-          ],
-          effects: [
-            ...(decision.effects ?? []),
-            { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
-          ],
-          result: { ...(decision.result as object), failedMessages: failed },
-        };
-      }, Effect.orDie),
     },
     projectors: {
       [MESSAGE_QUEUED]: (event) => {

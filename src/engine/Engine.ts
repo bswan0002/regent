@@ -15,10 +15,6 @@
  *   (amendment 14 of #1).
  * - A command that cancels its Thread's unsettled effects spares the effects it enqueues
  *   itself, so one decision can both supersede old work and start new work.
- * - Another module may amend an accepted decision (`Module.amends`), adding events, effects, and
- *   result fields in the same transaction. t3code's single orchestrator decides everything in
- *   one place; regent's modules own separate read models, and archiving a Thread must also fail
- *   its Inbox and stop its process in that one transaction (amendment 2 of #1).
  * - A projector may fail with `CommandRejected`. The transaction rolls back and the rejection
  *   is recorded like a decider's, so a unique index losing a race between two Threads' locks
  *   (Thread names, ticket #3) is a refusal, not an internal error. t3code's projectors cannot
@@ -37,7 +33,6 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as KeyedLock from "./KeyedLock.ts";
 import {
-  type Amender,
   type Command,
   type CommandHandler,
   CommandRejected,
@@ -186,12 +181,6 @@ export const make: (
   const effects = collect<EffectHandler>(modules, (module) => module.effects);
   const queries = collect<QueryHandler>(modules, (module) => module.queries);
   const streams = collect<StreamHandler>(modules, (module) => module.streams);
-  const amenders = new Map<string, Array<Amender>>();
-  for (const module of modules) {
-    for (const [commandType, amend] of Object.entries(module.amends ?? {})) {
-      amenders.set(commandType, [...(amenders.get(commandType) ?? []), amend]);
-    }
-  }
   const committed = yield* PubSub.unbounded<StoredEvent>();
   const projectors = new Map<
     string,
@@ -266,15 +255,7 @@ export const make: (
       if (stored === undefined) return yield* error;
       return yield* replay(envelope, hash, stored);
     });
-    const decided = yield* Effect.result(
-      Effect.gen(function* () {
-        let decision = yield* handler.decide(command, { now });
-        for (const amend of amenders.get(envelope.type) ?? []) {
-          decision = yield* amend(command, { now }, decision);
-        }
-        return decision;
-      }),
-    );
+    const decided = yield* Effect.result(handler.decide(command, { now }));
     if (decided._tag === "Failure") {
       const error = decided.failure;
       if (error._tag !== "CommandRejected") return yield* error;

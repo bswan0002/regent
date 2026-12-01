@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { CommandRejected, type ModuleFactory } from "../src/engine/Module.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
@@ -42,7 +43,12 @@ const makeFixture: Effect.Effect<Fixture, never, Scope.Scope> = Effect.gen(funct
 let counter = 0;
 const nextId = () => `cmd-${++counter}`;
 
-const boot = (fixture: Fixture, stateDir: string, options: FakeDriverOptions = {}) =>
+const boot = (
+  fixture: Fixture,
+  stateDir: string,
+  options: FakeDriverOptions = {},
+  extraModules: ReadonlyArray<ModuleFactory> = [],
+) =>
   Effect.gen(function* () {
     const fake = makeFakeDriver(options);
     const daemon = yield* bootDaemon({
@@ -50,6 +56,7 @@ const boot = (fixture: Fixture, stateDir: string, options: FakeDriverOptions = {
       modules: [
         makeThreadsModule({ configDir: fixture.configDir }),
         makeHeadlessModule({ configDir: fixture.configDir, drivers: { pi: fake.driver } }),
+        ...extraModules,
       ],
     });
     const client = yield* connect(daemon.socketPath);
@@ -85,10 +92,10 @@ const boot = (fixture: Fixture, stateDir: string, options: FakeDriverOptions = {
     return { fake, regent };
   });
 
-const setup = (options: FakeDriverOptions = {}) =>
+const setup = (options: FakeDriverOptions = {}, extraModules: ReadonlyArray<ModuleFactory> = []) =>
   Effect.gen(function* () {
     const fixture = yield* makeFixture;
-    return { fixture, ...(yield* boot(fixture, yield* tempStateDir, options)) };
+    return { fixture, ...(yield* boot(fixture, yield* tempStateDir, options, extraModules)) };
   });
 
 const realNow = TestClock.withLive(Clock.currentTimeMillis);
@@ -420,6 +427,42 @@ describe("archiving a Headless Thread", () => {
       // Ending the turn now must not deliver anything.
       yield* settle;
       expect(fake.prompts).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails the Inbox, cancels deliveries, and stops the process in one transaction", () =>
+    Effect.gen(function* () {
+      // A projector that refuses `message.failed` rolls back the whole archive while it is on.
+      let refuse = true;
+      const refuseFailedMessages: ModuleFactory = Effect.succeed({
+        name: "refuse-message-failed",
+        projectors: {
+          "message.failed": () =>
+            refuse
+              ? Effect.fail(new CommandRejected({ reason: "Refused by the test." }))
+              : Effect.void,
+        },
+      });
+      const { fake, regent } = yield* setup({}, [refuseFailedMessages]);
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Working on it.");
+      yield* waitFor(() => fake.prompts.length === 1);
+      yield* fake.latest.startTurn;
+      yield* regent.send(thread.id, "Waiting.");
+
+      expect(yield* regent.archive(thread.id)).toMatchObject({
+        error: { code: "rejected", message: "Refused by the test." },
+      });
+      yield* settle;
+      const kept = yield* regent.show(thread.id);
+      expect(kept).toMatchObject({ archivedAt: null, inboxCount: 1, lease: expect.anything() });
+      expect(kept.recentMessages[0]).toMatchObject({ body: "Waiting.", status: "pending" });
+      expect(fake.latest.exited).toBe(false);
+
+      refuse = false;
+      const archived = (yield* regent.archive(thread.id)) as any;
+      expect(archived.failedMessages).toMatchObject([{ body: "Waiting." }]);
+      yield* waitFor(() => fake.latest.exited);
     }).pipe(Effect.scoped),
   );
 

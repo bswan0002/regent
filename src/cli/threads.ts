@@ -21,7 +21,6 @@ import { defaultStateDir, statePaths } from "../paths.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
 import {
   DeliveryMode,
-  type FailedMessage,
   MESSAGE_SEND,
   type SendResult,
   THREAD_PEEK,
@@ -33,6 +32,7 @@ import {
   THREAD_RENAME,
   THREAD_RESOLVE,
   THREAD_SHOW,
+  type ArchiveResult,
   type ListResult,
   type ThreadDetail,
   type ThreadView,
@@ -335,17 +335,14 @@ const archiveCommand = Command.make("archive", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const result = (yield* daemon.dispatch(THREAD_ARCHIVE, {}, target.id)) as {
-          readonly archived: ReadonlyArray<ThreadView>;
-          readonly failedMessages?: ReadonlyArray<FailedMessage>;
-        };
+        const result = (yield* daemon.dispatch(THREAD_ARCHIVE, {}, target.id)) as ArchiveResult;
         if (flags.json) return yield* printJson(result);
         for (const thread of result.archived) {
           yield* Console.log(
             `Archived ${qualified(thread)} (${thread.id}). Read it with \`regent show ${thread.id}\`.`,
           );
         }
-        const failed = result.failedMessages ?? [];
+        const failed = result.failedMessages;
         if (failed.length > 0) {
           yield* Console.log(
             `${failed.length} undelivered Message${failed.length === 1 ? "" : "s"} failed and will not be delivered:`,
