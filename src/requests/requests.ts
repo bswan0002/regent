@@ -32,7 +32,7 @@
  *   same parent/child edge; regent reads the Thread's open outgoing Requests, Questions included.
  * - A turn Ben started never counts as the Reply (#44, story 32). t3code has no such origin.
  * - Delivery is a plain queued Message to the requester (#48). #49 refines it into t3code's
- *   `planDelegatedCompletionDelivery` (steer or queue, batching, the 16 KB cap).
+ *   `planDelegatedCompletionDelivery` (steer or queue, endings delivered together, the 16 KB cap).
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

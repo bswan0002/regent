@@ -20,8 +20,8 @@
  *   in the archive's own transaction, as t3code's `dispatchThreadMutation` calls per-concern
  *   helpers (`Orchestrator.ts:5904-6075`).
  * Deviations:
- * - t3code queues each Message as its own run (`O2/QueuedRunOrder.ts:13-51`); regent batches
- *   (story 76).
+ * - t3code queues each Message as its own run (`O2/QueuedRunOrder.ts:13-51`); regent delivers
+ *   the Messages waiting together in one prompt (story 76).
  * - t3code cancels undelivered Messages silently on archive (`Orchestrator.ts:5910-5931`);
  *   regent fails them and returns them in the archive result, which tells `ben`. Telling
  *   agent senders needs a Message from regent itself, which no ticket has built yet; an agent
@@ -44,7 +44,7 @@
  * steer outcomes `steer.updated {pending|completed|cancelled}` and the requeue of unread steers
  * (`O2/Orchestrator.ts:3653-3790`, `O2/EffectWorker.ts:399-480`). Deviations:
  * - t3code re-dispatches a declined steer as a new queued run with a derived command id; regent
- *   puts its Messages back in the Inbox, where batching sends them with the next delivery.
+ *   puts its Messages back in the Inbox, where they go out with the next delivery.
  * - An interrupt-mode send does not cancel the Thread's unsettled effects (amendment 2). The
  *   worker runs a Thread's effects in order, so a steer or delivery ahead of the interrupt
  *   runs first, and the interrupt's `clear_queue` (pi) or the turn's end (Claude) settles it.
