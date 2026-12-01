@@ -62,8 +62,8 @@
  *
  * The Wake budget (ticket #7, `wakeBudget.ts`): a send from another Thread to one whose budget is
  * spent is held, whatever the Thread is doing. Every prompt delivery runs through
- * `deliverWaiting`, which pays for each unsolicited Message from the budget and holds what it
- * cannot pay for. A `ben` Message, a turn Ben typed, and `wake.budget.reset` reset it and release
+ * `deliverWaiting`, which pays one Wake for a prompt carrying unsolicited Messages and holds
+ * them when no Wake is left (#35). A `ben` Message, a turn Ben typed, and `wake.budget.reset` reset it and release
  * what it held.
  */
 import * as Clock from "effect/Clock";
@@ -588,8 +588,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   /**
    * After a turn or delivery finishes: deliver what waited, if nothing else is under way.
    * `requeued` are Messages this same command puts back in the Inbox, `released` held ones it
-   * releases, and `extra` a Message it adds. The Wake budget pays for the unsolicited ones and
-   * holds what it cannot pay for.
+   * releases, and `extra` a Message it adds. The prompt is one Wake, which the budget pays for
+   * when it carries unsolicited Messages; with no Wake left it holds them.
    */
   const deliverWaiting = Effect.fn("HeadlessModule.deliverWaiting")(function* (
     commandId: string,
@@ -633,7 +633,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     };
   });
 
-  /** A steer that missed its turn runs as the next prompt: a Wake its unsolicited Messages pay. */
+  /** A steer that missed its turn runs as the next prompt: one Wake, if it carries unsolicited Messages. */
   const spendLate = (messages: ReadonlyArray<ReadModel.MessageRow>) =>
     WakeBudget.spend({
       messageIds: messages.filter(WakeBudget.paysForWake).map((message) => message.message_id),

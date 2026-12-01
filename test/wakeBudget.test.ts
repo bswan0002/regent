@@ -45,7 +45,7 @@ const pair = Effect.gen(function* () {
 });
 
 describe("the Wake budget", () => {
-  it.effect("each unsolicited Message that Wakes the Thread spends one; ben's never do", () =>
+  it.effect("each Wake by an unsolicited Message spends one; ben's never do", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, finishTurn } = yield* pair;
       // b's first turn came from Ben's Message and spent nothing.
@@ -105,7 +105,7 @@ describe("the Wake budget", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("Messages queued during a turn spend it when the turn's end delivers them", () =>
+  it.effect("a batch of queued Messages delivered as one prompt spends one Wake", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA } = yield* pair;
       yield* processB.startTurn;
@@ -115,11 +115,47 @@ describe("the Wake budget", () => {
       }
       yield* processB.endTurn("completed");
       yield* waitFor(() => processB.prompts.length === 2);
-      expect(processB.prompts[1]).toContain("one");
-      expect(processB.prompts[1]).toContain("two");
-      expect(processB.prompts[1]).not.toContain("three");
-      const detail = yield* eventually(regent.show(b.id), (d) => d.heldCount === 1);
-      expect(detail).toMatchObject({ wakeBudgetLeft: 0 });
+      for (const body of ["one", "two", "three"]) expect(processB.prompts[1]).toContain(body);
+      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 1, heldCount: 0 });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a batch of only Ben's Messages spends nothing", () =>
+    Effect.gen(function* () {
+      const { regent, b, processB } = yield* pair;
+      yield* processB.startTurn;
+      yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
+      for (const body of ["one", "two"]) {
+        expect(yield* regent.send(b.id, body)).toMatchObject({ outcome: "queued" });
+      }
+      yield* processB.endTurn("completed");
+      yield* waitFor(() => processB.prompts.length === 2);
+      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 2 });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("with one Wake left, a batch goes out whole and later Messages are held", () =>
+    Effect.gen(function* () {
+      const { regent, b, processB, fromA, finishTurn } = yield* pair;
+      yield* fromA("first");
+      yield* waitFor(() => processB.prompts.length === 2);
+      yield* finishTurn;
+      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 1 });
+
+      yield* processB.startTurn;
+      yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
+      for (const body of ["one", "two", "three"]) {
+        expect((yield* fromA(body)).text).toMatch(/^Queued/);
+      }
+      yield* processB.endTurn("completed");
+      yield* waitFor(() => processB.prompts.length === 3);
+      for (const body of ["one", "two", "three"]) expect(processB.prompts[2]).toContain(body);
+      yield* finishTurn;
+      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 0, heldCount: 0 });
+
+      expect((yield* fromA("four")).text).toMatch(/^Held/);
+      yield* settle;
+      expect(processB.prompts).toHaveLength(3);
     }).pipe(Effect.scoped),
   );
 
@@ -211,7 +247,7 @@ describe("allot", () => {
     budget_spent: paid,
   });
 
-  it("delivers ben's and already-paid Messages free, and holds unsolicited ones past the budget", () => {
+  it("delivers a batch whole for one Wake, marking each unsolicited Message paid", () => {
     expect(
       allot(
         [
@@ -223,7 +259,24 @@ describe("allot", () => {
         ],
         1,
       ),
-    ).toEqual({ deliver: ["1", "2", "3"], spend: ["1"], hold: ["4", "5"] });
+    ).toEqual({ deliver: ["1", "2", "3", "4", "5"], spend: ["1", "4", "5"], hold: [] });
+  });
+
+  it("spends nothing on a batch of ben's and already-paid Messages", () => {
+    expect(allot([message("1", "ben"), message("2", "t1", 1)], 0)).toEqual({
+      deliver: ["1", "2"],
+      spend: [],
+      hold: [],
+    });
+  });
+
+  it("holds every unsolicited Message once the budget is spent, and delivers the rest", () => {
+    expect(
+      allot(
+        [message("1", "t1"), message("2", "ben"), message("3", "t2", 1), message("4", "t1")],
+        0,
+      ),
+    ).toEqual({ deliver: ["2", "3"], spend: [], hold: ["1", "4"] });
   });
 });
 
