@@ -170,15 +170,27 @@ describe("a Delegate with several targets", () => {
         {
           target: { name: "wide", overrides: { permission_mode: "auto" } },
           text: 'targets[1] ("wide"): ',
+          also: "auto",
+        },
+        {
+          target: { tsk: "Typo." },
+          text: "targets[1] has no field tsk. A target takes task, role, name, isolation, overrides.",
         },
       ];
-      for (const { target, text } of refusals) {
+      for (const { target, text, also } of refusals) {
         const refused = yield* link.delegate({ task: "Go.", targets: [{ task: "Fine." }, target] });
         expect(refused.isError).toBe(true);
         expect(refused.text).toContain(text);
+        if (also !== undefined) expect(refused.text).toContain(also);
       }
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
       expect(yield* fixture.regent.requests()).toEqual([]);
+      // The human's own Batch may override any Role field.
+      const ben = yield* fixture.regent.delegateBatch(
+        { task: "Go.", targets: [{}, { role: "reviewer", overrides: { born: "headless" } }] },
+        lead.id,
+      );
+      expect(ben.children.map((child) => child.thread.name)).toEqual(["general-1", "reviewer-1"]);
     }).pipe(Effect.scoped),
   );
 

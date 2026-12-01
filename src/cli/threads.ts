@@ -937,11 +937,6 @@ const delegateCommand = Command.make("delegate", {
       const targets =
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
-      if (Option.isSome(flags.name) && targets !== undefined && targets.length > 1) {
-        return yield* new InvalidTargets({
-          reason: "--name names one Child. Give each target its name in --targets instead.",
-        });
-      }
       const identity = yield* sender;
       return yield* withDaemon((daemon) =>
         Effect.gen(function* () {

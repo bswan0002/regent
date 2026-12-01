@@ -313,6 +313,7 @@ export interface DelegateTargetInput {
   };
 }
 
+const TARGET_KEYS: ReadonlyArray<string> = ["task", "role", "name", "isolation", "overrides"];
 const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "born", "layout"] as const;
 
 /**
@@ -322,11 +323,21 @@ const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "born", "layout"] 
 const parseTarget = (
   raw: unknown,
   where: string,
+  /** Refuse fields a target does not take: the call's own arguments carry others too. */
+  options: { readonly strict: boolean },
 ): { readonly target: DelegateTargetInput } | { readonly problem: string } => {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return { problem: `${where} must be an object.` };
   }
   const fields = raw as Record<string, unknown>;
+  if (options.strict) {
+    const unknown = Object.keys(fields).filter((key) => !TARGET_KEYS.includes(key));
+    if (unknown.length > 0) {
+      return {
+        problem: `${where} has no field ${unknown.join(", ")}. A target takes ${TARGET_KEYS.join(", ")}.`,
+      };
+    }
+  }
   for (const key of ["task", "role", "name", "isolation"]) {
     if (fields[key] !== undefined && typeof fields[key] !== "string") {
       return { problem: `${where}.${key} must be a string.` };
@@ -373,23 +384,23 @@ const parseTarget = (
  */
 export const parseDelegateArgs = (
   args: Readonly<Record<string, unknown>>,
-  what: string,
+  label: string,
 ):
   | {
       readonly defaults: DelegateTargetInput;
       readonly targets: ReadonlyArray<DelegateTargetInput> | undefined;
     }
   | { readonly problem: string } => {
-  const own = parseTarget(args, what);
+  const own = parseTarget(args, label, { strict: false });
   if ("problem" in own) return own;
   const raw = args["targets"];
   if (raw === undefined) return { defaults: own.target, targets: undefined };
   if (!Array.isArray(raw) || raw.length === 0) {
-    return { problem: `${what}'s targets must be a non-empty list.` };
+    return { problem: `${label}'s targets must be a non-empty list.` };
   }
   const targets: Array<DelegateTargetInput> = [];
   for (const [index, entry] of raw.entries()) {
-    const parsed = parseTarget(entry, `targets[${index}]`);
+    const parsed = parseTarget(entry, `targets[${index}]`, { strict: true });
     if ("problem" in parsed) return parsed;
     targets.push(parsed.target);
   }

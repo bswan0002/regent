@@ -231,9 +231,6 @@ describe("regent delegate with several targets", () => {
     };
 
     // Refused before the Daemon is asked.
-    expect(await fail(["--name", "x", "One.", "Two."])).toBe(
-      "--name names one Child. Give each target its name in --targets instead.",
-    );
     expect(await fail([])).toBe("Give a task, or --targets.");
     const bad = NodePath.join(root, "bad.json");
     NodeFS.writeFileSync(bad, "[{");
@@ -248,6 +245,9 @@ describe("regent delegate with several targets", () => {
     );
 
     // The Daemon names the target that fails a check, so each task reached it as a target.
+    expect(await fail(["--name", "x", "One.", "Two."])).toBe(
+      "name names one Child. Give each target its own name instead.",
+    );
     expect(await fail(["One.", "Two.", "--role", "nobody"])).toMatch(/^targets\[0\]: No Role/);
     NodeFS.writeFileSync(
       targets,

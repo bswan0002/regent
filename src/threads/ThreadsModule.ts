@@ -155,7 +155,7 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
   const list = payload.targets ?? [payload.name === undefined ? {} : { name: payload.name }];
   if (list.length === 0) return { refused: "targets is empty. Give at least one target." };
   if (payload.targets !== undefined && list.length > 1 && payload.name !== undefined) {
-    return { refused: "name names one Child: give each target its own name instead." };
+    return { refused: "name names one Child. Give each target its own name instead." };
   }
   const seen = new Map<string, number>();
   const targets = [];
@@ -178,19 +178,12 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
       }
       seen.set(target.name, index);
     }
-    const overrides = { ...payload.overrides, ...target.overrides };
     targets.push({
       task,
       name: target.name ?? (list.length === 1 ? payload.name : undefined),
       role: target.role ?? payload.role,
       isolation: target.isolation ?? payload.isolation,
-      overrides: {
-        harness: overrides.harness,
-        model: overrides.model,
-        permissionMode: overrides.permissionMode,
-        born: overrides.born,
-        layout: overrides.layout,
-      },
+      overrides: { ...payload.overrides, ...target.overrides },
     });
   }
   return { list: targets };
@@ -1058,7 +1051,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   : undefined;
               return { task: target.task, planned, isolated };
             });
-            const planned = batched
+            const targetPlan = batched
               ? yield* plan.pipe(
                   Effect.catchTags({
                     CommandRejected: (error) =>
@@ -1066,10 +1059,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   }),
                 )
               : yield* plan;
-            reserved.add(planned.planned.created.name);
-            const branch = planned.isolated?.workspace.branch;
+            reserved.add(targetPlan.planned.created.name);
+            const branch = targetPlan.isolated?.workspace.branch;
             if (branch !== undefined && branch !== null) claimedBranches.push(branch);
-            plans.push(planned);
+            plans.push(targetPlan);
           }
           if (caller !== undefined) {
             const live = yield* sql<{ readonly name: string }>`
