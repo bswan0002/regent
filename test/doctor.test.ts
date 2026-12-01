@@ -22,12 +22,10 @@ const write = (path: string, content: string, mode?: number) => {
 const writeJson = (path: string, value: unknown) => write(path, JSON.stringify(value, null, 2));
 
 const HOOK = (protocol: number) => `#!/usr/bin/perl\nmy $PROTOCOL = ${protocol};\n`;
+/** As in plugins/regent/.mcp.json: a launcher inside the plugin, which finds the checkout. */
 const MCP = {
   mcpServers: {
-    regent: {
-      command: "${REGENT_NODE:-node}",
-      args: ["${REGENT_ROOT}/src/adapters/claude/main.ts"],
-    },
+    regent: { command: "perl", args: ["${CLAUDE_PLUGIN_ROOT}/channel/regent-channel.pl"] },
   },
 };
 
@@ -38,6 +36,8 @@ interface Machine {
   readonly repo: string;
   readonly claudeDir: string;
   readonly installPath: string;
+  /** Writes a plugin's files into `dir`. */
+  readonly plugin: (dir: string) => void;
   readonly managedSettings: string;
   readonly stateFile: string;
   /** Puts a fake command on PATH that prints `output` and exits with `code`. */
@@ -68,11 +68,15 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
     name: "regent",
     plugins: [{ name: "regent", source: "./plugins/regent" }],
   });
-  for (const dir of [NodePath.join(repo, "plugins", "regent"), installPath]) {
+  const plugin = (dir: string) => {
     writeJson(NodePath.join(dir, ".claude-plugin", "plugin.json"), { name: "regent" });
     write(NodePath.join(dir, "hooks", "regent-hook.pl"), HOOK(PROTOCOL_VERSION));
+    write(NodePath.join(dir, "channel", "regent-channel.pl"), "");
     writeJson(NodePath.join(dir, ".mcp.json"), MCP);
-  }
+  };
+  plugin(NodePath.join(repo, "plugins", "regent"));
+  // Claude's cache entry for a local plugin: an old copy it no longer reads.
+  write(NodePath.join(installPath, "hooks", "regent-hook.pl"), HOOK(PROTOCOL_VERSION - 1));
   write(NodePath.join(repo, "src", "adapters", "claude", "main.ts"), "");
   write(NodePath.join(repo, "src", "adapters", "pi", "extension.ts"), "");
 
@@ -119,6 +123,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
     repo,
     claudeDir,
     installPath,
+    plugin,
     managedSettings,
     stateFile,
     command,
@@ -131,6 +136,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
       configDir,
       managedSettingsPath: managedSettings,
       repoRoot: repo,
+      piExtension: NodePath.join(repo, "src", "adapters", "pi", "extension.ts"),
     },
   };
 });
@@ -238,7 +244,7 @@ describe("regent doctor", () => {
       const report = yield* runDoctor(machine.host);
       expect(check(report, "claude-plugin")).toMatchObject({
         status: "fail",
-        fix: `claude plugin marketplace add ${machine.repo} && claude plugin install regent@regent`,
+        fix: `claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
       });
       expect(report.ok).toBe(false);
     }),
@@ -286,49 +292,91 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("fails an installed copy on another protocol, and warns on a stale one", () =>
+  it.live("fails a local plugin on another protocol, with the fix for a local marketplace", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
-      const hook = NodePath.join(machine.installPath, "hooks", "regent-hook.pl");
-      write(hook, HOOK(PROTOCOL_VERSION - 1));
+      write(
+        NodePath.join(machine.repo, "plugins", "regent", "hooks", "regent-hook.pl"),
+        HOOK(PROTOCOL_VERSION - 1),
+      );
       const mismatch = check(yield* runDoctor(machine.host), "adapter");
       expect(mismatch.status).toBe("fail");
       expect(mismatch.summary).toContain(`protocol ${PROTOCOL_VERSION - 1}`);
-      expect(mismatch.fix).toBe(
-        "claude plugin marketplace update regent && claude plugin update regent@regent",
-      );
+      expect(mismatch.fix).toContain(`git -C ${JSON.stringify(machine.repo)} pull`);
+    }),
+  );
 
-      write(hook, `${HOOK(PROTOCOL_VERSION)}# an older hook\n`);
+  it.live("warns when Claude reads the plugin from another checkout", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      const other = NodePath.join(machine.root, "other-checkout");
+      writeJson(NodePath.join(other, ".claude-plugin", "marketplace.json"), {
+        name: "regent",
+        plugins: [{ name: "regent", source: "./plugins/regent" }],
+      });
+      machine.plugin(NodePath.join(other, "plugins", "regent"));
+      writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
+        regent: { source: { source: "directory", path: other }, installLocation: other },
+      });
+      const report = yield* runDoctor(machine.host);
+      expect(check(report, "claude-plugin").summary).toContain(
+        NodePath.join(other, "plugins", "regent"),
+      );
+      expect(check(report, "adapter")).toMatchObject({
+        status: "warn",
+        fix: `claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
+      });
+    }),
+  );
+
+  it.live("compares a copied plugin with its marketplace, and prints the update command", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      // A marketplace cloned from git: Claude runs its copy, not the marketplace folder.
+      writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
+        regent: {
+          source: { source: "github", repo: "example/regent" },
+          installLocation: machine.repo,
+        },
+      });
+      const update =
+        "claude plugin marketplace update regent && claude plugin update regent@regent";
+      const mismatch = check(yield* runDoctor(machine.host), "adapter");
+      expect(mismatch).toMatchObject({ status: "fail", fix: update });
+      expect(mismatch.summary).toContain(machine.installPath);
+
+      machine.plugin(machine.installPath);
+      expect(check(yield* runDoctor(machine.host), "adapter")).toMatchObject({ status: "ok" });
+
+      write(
+        NodePath.join(machine.installPath, "hooks", "regent-hook.pl"),
+        `${HOOK(PROTOCOL_VERSION)}# an older hook\n`,
+      );
       const stale = check(yield* runDoctor(machine.host), "adapter");
-      expect(stale.status).toBe("warn");
+      expect(stale).toMatchObject({ status: "warn", fix: update });
       expect(stale.summary).toContain(NodePath.join("hooks", "regent-hook.pl"));
       expect(stale.summary).toContain("abcdef0");
-      expect(stale.fix).toBe(
-        "claude plugin marketplace update regent && claude plugin update regent@regent",
-      );
     }),
   );
 
   it.live("fails a channel server entry that points at a missing file", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
-      const broken = {
+      const mcp = NodePath.join(machine.repo, "plugins", "regent", ".mcp.json");
+      writeJson(mcp, {
         mcpServers: {
-          regent: {
-            command: "node",
-            args: ["${CLAUDE_PLUGIN_ROOT}/../../src/adapters/claude/main.ts"],
-          },
+          regent: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/../../server.ts"] },
         },
-      };
-      writeJson(NodePath.join(machine.installPath, ".mcp.json"), broken);
-      writeJson(NodePath.join(machine.repo, "plugins", "regent", ".mcp.json"), broken);
+      });
       const channel = check(yield* runDoctor(machine.host), "channel");
       expect(channel.status).toBe("fail");
-      expect(channel.summary).toContain(
-        NodePath.join(machine.claudeDir, "plugins", "cache", "regent", "src", "adapters"),
-      );
+      expect(channel.summary).toContain(NodePath.join(machine.repo, "server.ts"));
 
-      NodeFS.rmSync(NodePath.join(machine.installPath, ".mcp.json"));
+      NodeFS.rmSync(mcp);
+      expect(check(yield* runDoctor(machine.host), "channel")).toMatchObject({ status: "fail" });
+
+      writeJson(mcp, MCP);
+      NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "claude", "main.ts"));
       expect(check(yield* runDoctor(machine.host), "channel")).toMatchObject({ status: "fail" });
     }),
   );
