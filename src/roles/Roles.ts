@@ -171,7 +171,15 @@ interface Layer {
   readonly fields: RoleFile;
 }
 
-type Merged = Partial<Record<RoleField, FieldValue & { readonly key: string }>>;
+/** A field as a layer set it, with the dotted key that set it. */
+interface MergedField extends FieldValue {
+  readonly key: string;
+}
+
+type Merged = Partial<Record<RoleField, MergedField>>;
+
+const invalidName = (name: string) =>
+  `"${name}" is not a valid Role name. Use letters, digits, ".", "_", and "-", starting with a letter or digit.`;
 
 const rolesDir = (configDir: string) => NodePath.join(configDir, "roles");
 
@@ -197,7 +205,7 @@ const layersOf = (
       return {
         role: name,
         file,
-        problem: `"${name}" is not a valid Role name. Name the file with letters, digits, ".", "_", and "-", starting with a letter or digit.`,
+        problem: invalidName(name),
       };
     }
     const parsed = Config.readToml(file);
@@ -216,7 +224,7 @@ const layersOf = (
         role: name,
         file: project.file,
         key: prefix,
-        problem: `"${name}" is not a valid Role name. Use letters, digits, ".", "_", and "-", starting with a letter or digit.`,
+        problem: invalidName(name),
       };
     }
     const decoded = Config.decode(RoleFile, project.file, project.roleTables[name]);
@@ -235,7 +243,7 @@ const layersOf = (
 };
 
 const merge = (layers: ReadonlyArray<Layer>): Merged => {
-  const merged: Record<string, FieldValue & { readonly key: string }> = {};
+  const merged: Record<string, MergedField> = {};
   for (const layer of layers) {
     for (const [field, value] of Object.entries(layer.fields)) {
       merged[field] = {
@@ -251,7 +259,7 @@ const merge = (layers: ReadonlyArray<Layer>): Merged => {
 
 const problemAt = (
   name: string,
-  entry: FieldValue & { readonly key: string },
+  entry: MergedField,
   problem: string,
   keySuffix = "",
 ): RoleProblem => ({
@@ -273,7 +281,7 @@ const checkAgainstHarness = (
   merged: Merged,
   harness: HarnessName,
   harnesses: HarnessRegistry,
-  harnessEntry: (FieldValue & { readonly key: string }) | undefined,
+  harnessEntry: MergedField | undefined,
 ): RoleProblem | string | undefined => {
   const definition = harnesses.get(harness);
   if (definition === undefined) {
@@ -346,9 +354,7 @@ export const listRoles = (context: RoleContext): RoleList => {
       continue;
     }
     const fields: Partial<Record<RoleField, FieldValue>> = {};
-    for (const [field, entry] of Object.entries(loaded) as Array<
-      [RoleField, FieldValue & { readonly key: string }]
-    >) {
+    for (const [field, entry] of Object.entries(loaded) as Array<[RoleField, MergedField]>) {
       fields[field] = {
         value: entry.value,
         source: entry.source,

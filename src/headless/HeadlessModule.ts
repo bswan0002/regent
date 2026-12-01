@@ -1685,15 +1685,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         const messagesPrompt = yield* promptFor(threadId, messages);
         const seeded = seed === null ? messagesPrompt : `${seed}\n\n${messagesPrompt}`;
         // The Thread's first Message opens with its Role's instructions (#44, story 87).
+        const role = thread?.role ?? null;
         const instructions = thread?.role_instructions ?? null;
-        const first =
-          instructions !== null &&
-          (yield* sql`
-            SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered' LIMIT 1
-          `).length === 0;
-        const prompt = first
-          ? `${roleBlock(thread!.role ?? "", instructions)}\n\n${seeded}`
-          : seeded;
+        const prompt =
+          role !== null && instructions !== null && !(yield* decisions.anyDelivered(threadId))
+            ? `${roleBlock(role, instructions)}\n\n${seeded}`
+            : seeded;
         if ((yield* decisions.attachment(threadId)) !== undefined) {
           // Attached: through the TUI's Adapter. If it has none, the Messages go back to the
           // Inbox, and the next Adapter's registration delivers them.

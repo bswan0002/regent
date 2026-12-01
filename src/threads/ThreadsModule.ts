@@ -253,6 +253,12 @@ export interface ArchiveResult {
   readonly failedMessages: ReadonlyArray<FailedMessage>;
 }
 
+/** What `thread.create` returns: the new Thread, and whether its mode was stepped down. */
+export interface CreateResult extends ThreadView {
+  /** The Role's (or a default) mode, broader than the Creator's, that the Thread did not get. */
+  readonly steppedDownFrom?: PermissionMode;
+}
+
 export interface RoleListResult extends RoleList {
   /** The Project whose Roles these are, or null for global Roles only. */
   readonly project: string | null;
@@ -701,7 +707,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               ...(role.steppedDownFrom === undefined
                 ? {}
                 : { steppedDownFrom: role.steppedDownFrom }),
-            },
+            } satisfies CreateResult,
           };
         }),
       ),

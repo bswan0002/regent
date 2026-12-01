@@ -170,6 +170,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
       SELECT reason FROM inbox_holds WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]?.reason));
 
+  /** Whether any Message has reached the Thread yet: until one has, its Role block is still due. */
+  const anyDelivered = (threadId: string) =>
+    sql`
+      SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered' LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
   const inboxHeld = (threadId: string) =>
     inboxHold(threadId).pipe(Effect.map((reason) => reason !== undefined));
 
@@ -552,6 +558,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     attachment,
     inboxHold,
     inboxHeld,
+    anyDelivered,
     promptFor,
     scheduleDelivery,
     outcomeChange,

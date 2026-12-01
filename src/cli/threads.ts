@@ -38,6 +38,7 @@ import {
   THREAD_SHOW,
   ROLE_LIST,
   type ArchiveResult,
+  type CreateResult,
   type RoleListResult,
   type SetResult,
   type ListResult,
@@ -229,7 +230,7 @@ const newCommand = Command.make("new", {
             ...optional("born", flags.born),
             ...optional("role", flags.role),
             ...(identity.kind === "agent" ? { from: identity.from } : {}),
-          })) as ThreadView & { readonly steppedDownFrom?: string };
+          })) as CreateResult;
           const send = Option.isSome(flags.message)
             ? sendMessage(daemon, identity, thread, flags.message.value)
             : undefined;
@@ -770,7 +771,10 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
             if (field === "description" || entry === undefined) continue;
             rows.push([
               `  ${field}`,
-              showValue(entry.value),
+              // Checked against the Harness, but not passed to its launches yet.
+              field === "launch"
+                ? `${showValue(entry.value)} (not applied yet)`
+                : showValue(entry.value),
               entry.file === undefined ? entry.source : `${entry.source} (${entry.file})`,
             ]);
           }
