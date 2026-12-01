@@ -102,11 +102,11 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     expect(JSON.parse(olderAgain.stdout)).toMatchObject({ pid: current.pid, build: BUILD_VERSION });
 
     const stopped = await runCli(["daemon", "stop", "--json"], env);
-    expect(JSON.parse(stopped.stdout)).toEqual({ stopped: true, pid: current.pid });
+    expect(JSON.parse(stopped.stdout)).toEqual({ stopped: true, pid: current.pid, via: "request" });
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });
 
-  it("stops an older Daemon it can only signal, with `daemon stop`", async () => {
+  it("stops an older Daemon with `daemon stop`", async () => {
     const env = { REGENT_STATE_DIR: stateDir() };
     const oldCli = olderCheckout();
     const old = JSON.parse(
@@ -116,7 +116,7 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     const stopped = await runCli(["daemon", "stop", "--json"], env);
 
     expect(stopped.code).toBe(0);
-    expect(JSON.parse(stopped.stdout)).toEqual({ stopped: true, pid: old.pid });
+    expect(JSON.parse(stopped.stdout)).toEqual({ stopped: true, pid: old.pid, via: "request" });
     expect(isAlive(old.pid)).toBe(false);
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });

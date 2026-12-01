@@ -71,10 +71,20 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "stop", "--json"], env);
 
     expect(run.code).toBe(0);
-    expect(JSON.parse(run.stdout)).toEqual({ stopped: true, pid });
+    expect(JSON.parse(run.stdout)).toEqual({ stopped: true, pid, via: "request" });
     expect(isAlive(pid)).toBe(false);
     // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real Daemon subprocess, which no TestClock reaches.
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  it("stop says in plain text which Daemon it stopped", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir() };
+    const { pid } = await statusOf(env);
+
+    const run = await runCli(["daemon", "stop"], env);
+
+    expect(run.code).toBe(0);
+    expect(run.stdout).toBe(`regent Daemon stopped (pid ${pid}).\n`);
   });
 
   it("stop with no Daemon running says so and starts nothing", async () => {

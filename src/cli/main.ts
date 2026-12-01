@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { describeBuild } from "../buildIdentity.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
-import { stopDaemon } from "../client/stopDaemon.ts";
+import { stopDaemon, type StopOutcome } from "../client/stopDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION, StatusResult } from "../protocol.ts";
 import { doctorCommand } from "./doctor.ts";
@@ -42,22 +42,41 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
   ),
 );
 
+/** `regent daemon stop`'s report: one line, or one JSON object with `--json`. */
+const reportStop = (outcome: StopOutcome, json: boolean) => {
+  if (outcome._tag === "NotRunning") {
+    return json ? printJson({ stopped: false }) : Console.log("regent Daemon is not running.");
+  }
+  const { pid, via, reason, killed } = outcome;
+  if (json) {
+    return printJson({
+      stopped: true,
+      pid,
+      via,
+      ...(reason === undefined ? {} : { reason }),
+      ...(killed ? { killed } : {}),
+    });
+  }
+  const ending = killed
+    ? "it outlasted the grace period, so it was killed with SIGKILL"
+    : "it exited";
+  return Console.log(
+    via === "request"
+      ? killed
+        ? `regent Daemon (pid ${pid}) took the stop request, but ${ending}.`
+        : `regent Daemon stopped (pid ${pid}).`
+      : `Could not ask the regent Daemon (pid ${pid}) to stop: ${reason}. Sent it SIGTERM; ${ending}.`,
+  );
+};
+
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon, waiting for it to exit. Kills it if it outlasts the grace period.",
+    "Stop the Daemon, waiting for it to exit. If it cannot be asked to stop, sends SIGTERM to the pid in daemon.json. Kills it if it outlasts the grace period.",
   ),
   Command.withHandler(({ json }) =>
-    Effect.gen(function* () {
-      const pid = yield* stopDaemon(statePaths(defaultStateDir()), { client: "cli" });
-      if (pid === undefined) {
-        return yield* json
-          ? printJson({ stopped: false })
-          : Console.log("regent Daemon is not running.");
-      }
-      yield* json
-        ? printJson({ stopped: true, pid })
-        : Console.log(`regent Daemon stopped (pid ${pid}).`);
-    }),
+    stopDaemon(statePaths(defaultStateDir()), { client: "cli" }).pipe(
+      Effect.flatMap((outcome) => reportStop(outcome, json)),
+    ),
   ),
 );
 
