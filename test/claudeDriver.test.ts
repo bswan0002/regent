@@ -27,7 +27,11 @@ import {
   permissionResult,
   readResult,
 } from "../src/claude/ClaudeDriver.ts";
-import { CONTINUATION_TEXT, claudeTurnOrigin } from "../src/claude/turnOrigin.ts";
+import {
+  CONTINUATION_TEXT,
+  claudeTurnOrigin,
+  unstartedTurnOrigin,
+} from "../src/claude/turnOrigin.ts";
 import type { DriverEvent } from "../src/headless/Driver.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { tempStateDir } from "./harness.ts";
@@ -725,6 +729,17 @@ describe("a Claude turn's origin", () => {
     expect(origin("Fix the bug.", true, true)).toBe("regent");
     expect(origin(`${CONTINUATION_TEXT} …`, true, false)).toBe("continuation");
     expect(origin('  <agent-message from="a1">done</agent-message>', false, true)).toBe("subagent");
+  });
+
+  it("is Ben for a turn with no UserPromptSubmit only when its transcript row says human (#58)", () => {
+    const origin = (transcriptOrigin: string | undefined, delivered: boolean, attached: boolean) =>
+      unstartedTurnOrigin({ transcriptOrigin, delivered, attached });
+    expect(origin("human", false, true)).toBe("ben");
+    expect(origin("scheduled", false, true)).toBe("harness");
+    expect(origin(undefined, false, true)).toBe("harness");
+    expect(origin("human", false, false)).toBe("harness");
+    expect(origin("human", true, true)).toBe("regent");
+    expect(origin(undefined, true, false)).toBe("regent");
   });
 });
 
