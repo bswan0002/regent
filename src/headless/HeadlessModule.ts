@@ -155,6 +155,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "../attach/detach.ts";
+import { roleBlock } from "../roles/Roles.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
 import { lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
@@ -1679,9 +1680,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         const messages = yield* deliveringOf(payload.deliveryId);
         if (messages.length === 0) return;
         // A replacement session's first prompt opens with its seed (#14).
-        const seed = (yield* threadById(threadId))?.session_seed ?? null;
+        const thread = yield* threadById(threadId);
+        const seed = thread?.session_seed ?? null;
         const messagesPrompt = yield* promptFor(threadId, messages);
-        const prompt = seed === null ? messagesPrompt : `${seed}\n\n${messagesPrompt}`;
+        const seeded = seed === null ? messagesPrompt : `${seed}\n\n${messagesPrompt}`;
+        // The Thread's first Message opens with its Role's instructions (#44, story 87).
+        const role = thread?.role ?? null;
+        const instructions = thread?.role_instructions ?? null;
+        const prompt =
+          role !== null && instructions !== null && !(yield* decisions.anyDelivered(threadId))
+            ? `${roleBlock(role, instructions)}\n\n${seeded}`
+            : seeded;
         if ((yield* decisions.attachment(threadId)) !== undefined) {
           // Attached: through the TUI's Adapter. If it has none, the Messages go back to the
           // Inbox, and the next Adapter's registration delivers them.

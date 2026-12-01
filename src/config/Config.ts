@@ -46,6 +46,10 @@ const SettingsFile = Schema.Struct({
   wake_budget: Schema.optionalKey(PositiveInt),
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
   notify_command: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
+  max_delegate_depth: Schema.optionalKey(PositiveInt),
+  max_live_children: Schema.optionalKey(PositiveInt),
+  question_attention_after_seconds: Schema.optionalKey(PositiveInt),
+  request_attention_after_seconds: Schema.optionalKey(PositiveInt),
 });
 
 export interface DaemonSettings {
@@ -55,13 +59,32 @@ export interface DaemonSettings {
   readonly headlessIdleTimeoutSeconds: number;
   /** argv run with each new Attention item as JSON on stdin. */
   readonly notifyCommand: ReadonlyArray<string> | undefined;
+  /** Delegation limits, unless a Project sets its own (#44, "Delegation limits"). */
+  readonly limits: DelegationLimits;
+  /** How long a Question waits unanswered before it becomes an Attention item. */
+  readonly questionAttentionAfterSeconds: number;
+  /** How long a Request stays open before it becomes an Attention item. */
+  readonly requestAttentionAfterSeconds: number;
 }
 
-/** #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). */
+export interface DelegationLimits {
+  /** How many levels below a Thread with no Parent a Delegate may create a Child. */
+  readonly maxDelegateDepth: number;
+  /** How many non-archived Children one Thread may have. */
+  readonly maxLiveChildren: number;
+}
+
+/**
+ * #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). #44
+ * sets the delegation limits and the Attention timers.
+ */
 export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
   notifyCommand: undefined,
+  limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
+  questionAttentionAfterSeconds: 600,
+  requestAttentionAfterSeconds: 1800,
 };
 
 const ProjectFile = Schema.Struct({
@@ -77,6 +100,15 @@ const ProjectFile = Schema.Struct({
       permission_mode: Schema.optionalKey(PermissionMode),
     }),
   ),
+  /** The Role a Delegate starts from when it names none. */
+  default_role: Schema.optionalKey(Schema.String.check(Schema.isPattern(NAME_PATTERN))),
+  max_delegate_depth: Schema.optionalKey(PositiveInt),
+  max_live_children: Schema.optionalKey(PositiveInt),
+  /**
+   * `[roles.<name>]` tables. Each is decoded when its Role is resolved, so a bad one disables
+   * only that Role, not the Project (`../roles/Roles.ts`).
+   */
+  roles: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
 export interface Project {
@@ -94,6 +126,12 @@ export interface Project {
     readonly model: string | undefined;
     readonly permissionMode: PermissionMode | undefined;
   };
+  /** The Role a Delegate starts from when it names none, or undefined for `general`. */
+  readonly defaultRole: string | undefined;
+  /** The Project's own limits, each undefined unless the file sets it. */
+  readonly limits: Partial<DelegationLimits>;
+  /** The `[roles.<name>]` tables, undecoded. */
+  readonly roleTables: Readonly<Record<string, unknown>>;
 }
 
 /** A Project file too broken to use. Its `root` is kept when readable, so its directory still names it. */
@@ -113,7 +151,7 @@ export interface LoadedConfig {
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 const decodeOptions = { errors: "all", onExcessProperty: "error" } as const;
 
-const readToml = (
+export const readToml = (
   file: string,
 ):
   | { readonly ok: true; readonly value: unknown }
@@ -139,7 +177,7 @@ const readToml = (
 };
 
 /** Decodes TOML data, returning the first issue as a problem with its dotted key. */
-const decode = <A>(
+export const decode = <A>(
   schema: Schema.Codec<A, any, never, never>,
   file: string,
   value: unknown,
@@ -159,7 +197,7 @@ const decode = <A>(
   };
 };
 
-const expandHome = (path: string) =>
+export const expandHome = (path: string) =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
 
 const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
@@ -174,6 +212,17 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
     headlessIdleTimeoutSeconds:
       decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
     notifyCommand: decoded.value.notify_command,
+    limits: {
+      maxDelegateDepth:
+        decoded.value.max_delegate_depth ?? DEFAULT_SETTINGS.limits.maxDelegateDepth,
+      maxLiveChildren: decoded.value.max_live_children ?? DEFAULT_SETTINGS.limits.maxLiveChildren,
+    },
+    questionAttentionAfterSeconds:
+      decoded.value.question_attention_after_seconds ??
+      DEFAULT_SETTINGS.questionAttentionAfterSeconds,
+    requestAttentionAfterSeconds:
+      decoded.value.request_attention_after_seconds ??
+      DEFAULT_SETTINGS.requestAttentionAfterSeconds,
   };
 };
 
@@ -254,6 +303,16 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
       model: value.defaults?.model,
       permissionMode: value.defaults?.permission_mode,
     },
+    defaultRole: value.default_role,
+    limits: {
+      ...(value.max_delegate_depth === undefined
+        ? {}
+        : { maxDelegateDepth: value.max_delegate_depth }),
+      ...(value.max_live_children === undefined
+        ? {}
+        : { maxLiveChildren: value.max_live_children }),
+    },
+    roleTables: value.roles ?? {},
   };
 };
 

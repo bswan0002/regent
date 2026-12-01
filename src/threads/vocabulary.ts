@@ -26,6 +26,58 @@ export const PermissionMode = Schema.Literals([
 export type PermissionMode = typeof PermissionMode.Type;
 
 /**
+ * How much each mode allows, for the partial order `plan`, `dontAsk` ≤ `manual` < `acceptEdits`
+ * < `auto` < `bypassPermissions` (#44, story 18). `plan` and `dontAsk` share the bottom rank but
+ * are not comparable: each forbids something the other allows.
+ */
+const PERMISSION_RANK: Record<PermissionMode, number> = {
+  plan: 0,
+  dontAsk: 0,
+  manual: 1,
+  acceptEdits: 2,
+  auto: 3,
+  bypassPermissions: 4,
+};
+
+/**
+ * Whether `child` allows nothing that `creator` does not. Follows t3code's `runtimeModeRank`
+ * (`apps/server/src/mcp/delegatedTaskModes.ts:15-26`, commit 73c1866). Deviation: a partial
+ * order, not a total one, because regent passes Claude's own modes through, and `plan` and
+ * `dontAsk` restrict different things.
+ */
+export const isNoBroaderThan = (child: PermissionMode, creator: PermissionMode): boolean =>
+  child === creator || PERMISSION_RANK[child] < PERMISSION_RANK[creator];
+
+export type CappedPermissionMode =
+  | { readonly mode: PermissionMode; readonly steppedDownFrom?: PermissionMode }
+  | { readonly refused: string };
+
+/**
+ * A new Thread's Permission mode under its Creator's cap (#44, "Permission modes"), as t3code's
+ * `resolveRuntimeMode` (`delegatedTaskModes.ts:39-77`): an `explicit` mode broader than the
+ * Creator's is refused, and an `inherited` one (the Role's or the Project's default) steps down
+ * to the Creator's mode. Ben is uncapped.
+ */
+export const capPermissionMode = (options: {
+  readonly creator: PermissionMode | "ben";
+  readonly inherited: PermissionMode;
+  readonly explicit?: PermissionMode | undefined;
+}): CappedPermissionMode => {
+  const { creator, inherited, explicit } = options;
+  if (creator === "ben") return { mode: explicit ?? inherited };
+  if (explicit !== undefined) {
+    return isNoBroaderThan(explicit, creator)
+      ? { mode: explicit }
+      : {
+          refused: `Permission mode ${explicit} is broader than ${creator}, the creating Thread's mode, so it is refused. Ask for ${creator} or a narrower mode, or leave the mode out to step down to ${creator}.`,
+        };
+  }
+  return isNoBroaderThan(inherited, creator)
+    ? { mode: inherited }
+    : { mode: creator, steppedDownFrom: inherited };
+};
+
+/**
  * How a Thread's Harness session is born. `tui`, the default for Claude, runs the first turn in
  * a hidden TUI so the session keeps Claude Code's interactive prompt and tools for life (#1,
  * story 26; built in #11). `headless` starts it through the Agent SDK or pi RPC.

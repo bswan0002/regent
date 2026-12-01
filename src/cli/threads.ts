@@ -1,5 +1,6 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`, `budget`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`,
+ * `budget`, and `roles`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -35,7 +36,10 @@ import {
   THREAD_RESOLVE,
   THREAD_SET,
   THREAD_SHOW,
+  ROLE_LIST,
   type ArchiveResult,
+  type CreateResult,
+  type RoleListResult,
   type SetResult,
   type ListResult,
   type ThreadDetail,
@@ -166,24 +170,36 @@ const newCommand = Command.make("new", {
   ),
   project: projectFlag,
   name: Flag.String("name").pipe(
-    Flag.withDescription("Thread name. Defaults to the Harness name plus a counter."),
+    Flag.withDescription(
+      "Thread name. Defaults to the Role name (with --role) or the Harness name, plus a counter.",
+    ),
+    Flag.optional,
+  ),
+  role: Flag.String("role").pipe(
+    Flag.withDescription(
+      "The Role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields.",
+    ),
     Flag.optional,
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
-    Flag.withDescription(`Harness. Defaults to the Project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`),
+    Flag.withDescription(
+      `Harness. Defaults to the Role's, else the Project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
+    ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model. Defaults to the Project's defaults.model."),
+    Flag.withDescription("Model. Defaults to the Role's, else the Project's defaults.model."),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
-    Flag.withDescription("Permission mode. Defaults to the Project's, else auto."),
+    Flag.withDescription(
+      "Permission mode. Defaults to the Role's, else the Project's, else auto. From an agent's shell, never broader than that agent's.",
+    ),
     Flag.optional,
   ),
   born: Flag.Literals("born", Born.literals).pipe(
     Flag.withDescription(
-      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK or pi RPC).",
+      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK or pi RPC). Defaults to the Role's.",
     ),
     Flag.optional,
   ),
@@ -199,7 +215,8 @@ const newCommand = Command.make("new", {
     "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(Option.isSome(flags.message) ? sender : Effect.undefined, (identity) =>
+    // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
+    Effect.flatMap(sender, (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const optional = (key: string, value: Option.Option<string>) =>
@@ -211,11 +228,12 @@ const newCommand = Command.make("new", {
             ...optional("model", flags.model),
             ...optional("permissionMode", flags.permissionMode),
             ...optional("born", flags.born),
-          })) as ThreadView;
-          const send =
-            Option.isSome(flags.message) && identity !== undefined
-              ? sendMessage(daemon, identity, thread, flags.message.value)
-              : undefined;
+            ...optional("role", flags.role),
+            ...(identity.kind === "agent" ? { from: identity.from } : {}),
+          })) as CreateResult;
+          const send = Option.isSome(flags.message)
+            ? sendMessage(daemon, identity, thread, flags.message.value)
+            : undefined;
           const attach = daemon
             .dispatch(THREAD_ATTACH, {}, thread.id)
             .pipe(Effect.map((result) => result as AttachResult));
@@ -242,7 +260,7 @@ const newCommand = Command.make("new", {
             });
           }
           yield* Console.log(
-            `Created Thread ${qualified(thread)} (${thread.id}): ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}.`,
+            `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
           );
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
           if (attached !== undefined) yield* Console.log(describeAttach(attached));
@@ -332,6 +350,8 @@ const showCommand = Command.make("show", {
             `  Harness          ${thread.harness}`,
             `  model            ${thread.model}`,
             `  Permission mode  ${thread.permissionMode}`,
+            ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
+            ...(thread.layout === null ? [] : [`  Layout           ${thread.layout}`]),
             `  cwd              ${thread.cwd}`,
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
@@ -707,6 +727,76 @@ const budgetCommand = Command.make("budget", {
   ),
 );
 
+/** How a field reads in `regent roles` when the Role leaves it out. */
+const UNSET: Readonly<Record<string, string>> = {
+  harness: "the Creator's, else the Project's",
+  model: "the Creator's, else the Project's",
+  permission_mode: "the Creator's, else the Project's",
+  born: "the Harness's default",
+  isolation: "shared",
+  layout: "the Project's",
+};
+
+const showValue = (value: unknown) =>
+  typeof value === "string"
+    ? value.includes("\n")
+      ? `${JSON.stringify(value.split("\n")[0])}…`
+      : value
+    : JSON.stringify(value);
+
+const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFlag }).pipe(
+  Command.withDescription(
+    "List the Roles a Project's Threads can start from, and where each field came from: a global Role file, the Project file, or built in. A bad Role is listed as disabled, with the file, key, and problem.",
+  ),
+  Command.withHandler((flags) =>
+    withDaemon((daemon) =>
+      Effect.gen(function* () {
+        const list = (yield* daemon.query(ROLE_LIST, scopeOf(flags.project))) as RoleListResult;
+        if (flags.json) return yield* printJson(list);
+        const lines: Array<string> = [
+          list.project === null
+            ? "Global Roles (run inside a Project's directory, or pass --project, to see its Roles):"
+            : list.projectProblem === undefined
+              ? `Roles in Project ${list.project}:`
+              : `Project ${list.project} is disabled by an invalid config file, so only global Roles are listed. ${list.projectProblem}`,
+        ];
+        for (const role of list.roles) {
+          const description = role.fields.description?.value;
+          lines.push(
+            "",
+            `${role.name}${role.default ? " (default)" : ""}${description === undefined ? "" : `: ${String(description)}`}`,
+          );
+          const rows: Array<Array<string>> = [];
+          for (const [field, entry] of Object.entries(role.fields)) {
+            if (field === "description" || entry === undefined) continue;
+            rows.push([
+              `  ${field}`,
+              // Checked against the Harness, but not passed to its launches yet.
+              field === "launch"
+                ? `${showValue(entry.value)} (not applied yet)`
+                : showValue(entry.value),
+              entry.file === undefined ? entry.source : `${entry.source} (${entry.file})`,
+            ]);
+          }
+          for (const [field, fallback] of Object.entries(UNSET)) {
+            if (!(field in role.fields)) rows.push([`  ${field}`, `(${fallback})`, "-"]);
+          }
+          lines.push(table(rows));
+        }
+        if (list.problems.length > 0) {
+          lines.push("", "Disabled:");
+          for (const problem of list.problems) {
+            lines.push(
+              `  ${problem.role}: ${problem.file}: ${problem.key === undefined ? "" : `${problem.key}: `}${problem.problem}`,
+            );
+          }
+        }
+        yield* Console.log(lines.join("\n"));
+      }),
+    ),
+  ),
+);
+
 export const threadCommands = [
   newCommand,
   listCommand,
@@ -718,4 +808,5 @@ export const threadCommands = [
   sendCommand,
   peekCommand,
   budgetCommand,
+  rolesCommand,
 ] as const;

@@ -486,6 +486,19 @@ const crashRecovery = Effect.gen(function* () {
   `;
 });
 
+/**
+ * Roles (#47): the Role a Thread was created from, its Layout for Attach, its `[launch]` table
+ * (JSON), and its standing instructions, which the first delivered prompt opens with until a
+ * Message has been delivered.
+ */
+const roles = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN role TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN layout TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN launch TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN role_instructions TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -499,4 +512,5 @@ export const migrations = {
   "10_attach": attach,
   "11_harness_registry": harnessRegistry,
   "12_crash_recovery": crashRecovery,
+  "13_roles": roles,
 };
