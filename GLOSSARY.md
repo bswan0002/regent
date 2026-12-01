@@ -64,7 +64,11 @@ The **Daemon**'s record of which turns each **Thread** has started and finished.
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
 
 **Born**:
-How a **Thread**'s **Harness session** is created: in a hidden TUI that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi).
+How a **Thread**'s **Harness session** is created: in a **hidden TUI** that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi). A Thread with no session yet is unborn; its first **Message** births it.
+
+**Hidden TUI**:
+A **Harness**'s own TUI running in a detached Rex session that Ben never sees, used for a **Thread**'s birth. It holds the **Lease** while it runs, and is always killed afterwards.
+_Avoid_: Background TUI
 
 **Lease**:
 The exclusive claim one process holds on a **Harness session**, so that no two processes ever write to it at once.
@@ -140,7 +144,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock, surfaced rather than left silent: a pending **Approval**, an unanswered **Question**, a spent **Wake budget**, or a long-open **Request**.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to `ben`, a failed delivery, a cancelled dialog, or a **Thread** born **Headless** because its **hidden TUI** could not run.
 _Avoid_: Notification, alert
 
 ## Projects and workspaces

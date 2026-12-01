@@ -21,8 +21,7 @@ export const ATTENTION_RESOLVED = "attention.resolved";
 export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
 
 /**
- * The kinds raised so far. Later tickets add theirs (pending Approval, birth fallback, lost
- * session).
+ * The kinds raised so far. Later tickets add theirs (pending Approval, lost session).
  */
 export type AttentionKind =
   /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
@@ -45,7 +44,13 @@ export type AttentionKind =
    * A Thread's Wake budget is spent, so Messages from other Threads wait in its Inbox (#7).
    * Resolved when Ben speaks to the Thread or resets its budget.
    */
-  | "wake-budget-spent";
+  | "wake-budget-spent"
+  /**
+   * A Thread's hidden-TUI birth could not run (Claude's trust dialog, or no terminal), so it
+   * was born Headless (#11). Resolved when Ben next messages the Thread, which shows he has
+   * seen it.
+   */
+  | "birth-fallback";
 
 export interface AttentionItemView {
   readonly id: string;

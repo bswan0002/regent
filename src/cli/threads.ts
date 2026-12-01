@@ -143,7 +143,7 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
   const later = `\`regent show ${name}\` or \`regent peek ${name}\` shows what happens to it.`;
   switch (sent.outcome) {
     case "woke":
-      return `Message ${sent.messageId} woke ${name}: its Headless process gets it now.`;
+      return `Message ${sent.messageId} woke ${name}, which runs a turn on it now.`;
     case "queued":
       return `Message ${sent.messageId} queued in ${name}'s Inbox${sent.fallback === undefined ? "" : ` instead (${sent.fallback})`}: it is delivered when the current turn ends, with any other waiting Messages.`;
     case "held":
@@ -186,7 +186,7 @@ const newCommand = Command.make("new", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project. With a message, the Thread runs its first turn on it Headless.",
+    "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(Option.isSome(flags.message) ? sender : Effect.undefined, (identity) =>

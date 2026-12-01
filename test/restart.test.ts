@@ -19,6 +19,7 @@ import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { makeFakeDriver } from "./fakeDriver.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
 
@@ -74,7 +75,7 @@ const busyOldDaemon = Effect.gen(function* () {
     next: NEW_BUILD,
     modules: [
       makeThreadsModule({ configDir }),
-      makeHeadlessModule({ configDir, drivers: { pi: fake.driver } }),
+      makeHeadlessModule({ configDir, drivers: { pi: fake.driver }, hiddenTui: unusedHiddenTui }),
     ],
   });
   const client = yield* connect(old.socketPath, OLD);

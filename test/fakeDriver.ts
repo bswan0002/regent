@@ -7,7 +7,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/ClaudeDriver.ts";
 import {
+  type BirthSpec,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -71,8 +73,12 @@ export interface FakeDriverOptions {
   readonly echoSteersEarly?: boolean;
 }
 
+export const FAKE_CLAUDE = "/fake/bin/claude";
+
 export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   const processes: Array<FakeProcess> = [];
+  /** Every birth command asked for, in order. */
+  const births: Array<BirthSpec> = [];
   let nextPid = 900_001;
   let sessions = 0;
   /** Fails this many starts before succeeding. */
@@ -80,6 +86,15 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
 
   const driver: HeadlessDriver = {
     ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
+    // As the Claude Driver's, with a fake executable.
+    birthCommand: (spec) =>
+      Effect.sync(() => {
+        births.push(spec);
+        return {
+          argv: birthArgv({ claude: FAKE_CLAUDE, pluginDir: ADAPTER_PLUGIN_DIR, spec }),
+          transcriptPath: `/fake/transcripts/${spec.sessionId}.jsonl`,
+        };
+      }),
     start: (spec) =>
       Effect.gen(function* () {
         if (failStarts > 0) {
@@ -186,6 +201,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   return {
     driver,
     processes,
+    births,
     /** The newest process. */
     get latest(): FakeProcess {
       const last = processes.at(-1);

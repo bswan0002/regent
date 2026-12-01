@@ -11,6 +11,13 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+/** A turn started. Birth watches for it (#11). */
+export const TURN_STARTED_EVENT = "turn.started";
+/** A turn ended, whatever its outcome. Birth waits for it (#11). */
+export const TURN_ENDED_EVENT = "turn.ended";
+/** The Lease holder's Claude session started: its `SessionStart` hook. Birth waits for it (#11). */
+export const SESSION_STARTED_EVENT = "claude.session-started";
+
 export type TurnState = "idle" | "working" | "cut-off" | "blocked-on-approval";
 
 export interface MessageRow {

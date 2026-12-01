@@ -1,0 +1,31 @@
+/**
+ * The environment of a process regent launches for a Thread: a Headless process, or a birth's
+ * hidden TUI. The Adapter plugin's hooks and channel are inert without it.
+ *
+ * t3code's counterpart is the Claude query env (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1789-1799`,
+ * commit 73c1866): the scrubbed host env (`src/env.ts`) plus the thread id
+ * (`PortScanner.AGENT_THREAD_ENV`). regent adds the socket, the launch token, and its checkout,
+ * so the in-harness Adapter can reach the Daemon (amendment 4 of #1); t3code serves its tools over
+ * HTTP MCP instead. `REGENT_HEADLESS` marks a Headless launch; a TUI leaves it unset.
+ */
+import { scrubbedEnv } from "../env.ts";
+import { REGENT_ROOT } from "../paths.ts";
+
+export const launchEnv = (input: {
+  readonly threadId: string;
+  readonly socketPath: string;
+  /** The launch's token (`launchToken.ts`). */
+  readonly token: string;
+  /** Set for a Headless process; unset for a TUI. */
+  readonly headless: boolean;
+}): Record<string, string> =>
+  scrubbedEnv(process.env, {
+    REGENT_THREAD: input.threadId,
+    ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),
+    REGENT_SOCKET: input.socketPath,
+    REGENT_TOKEN: input.token,
+    // The Adapter plugin's channel launcher runs the channel server from this checkout, on the
+    // Daemon's own Node, which strips types; a `node` on PATH may be too old.
+    REGENT_ROOT,
+    REGENT_NODE: process.execPath,
+  });
