@@ -278,12 +278,14 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (row === undefined || row.workspace_state !== "creating") return {};
           if (payload.outcome === "failed") {
             const reason = `Could not create the Workspace for ${label(row)}: ${payload.reason}`;
+            const dropped = yield* dropRequestsTo(sql, threadId, reason);
             return {
               events: [
                 { type: WORKSPACE_FAILED, payload: { threadId, reason } },
-                ...(yield* dropRequestsTo(sql, threadId, reason)),
+                ...dropped.events,
                 ...(row.archived_at === null ? [{ type: THREAD_ARCHIVED, payload: {} }] : []),
               ],
+              effects: dropped.effects,
             };
           }
           const ready = {

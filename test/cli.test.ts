@@ -257,9 +257,12 @@ describe("regent delegate with several targets", () => {
     expect(await fail(["--targets", targets, "One.", "Two."])).toBe(
       "Give the targets either as tasks or in --targets, not both.",
     );
-    expect(await fail(["--targets", targets, "--wake", "all"])).toBe(
-      "wake: all is not available yet. Use wake: each.",
-    );
+    // Either Wake policy reaches the Daemon.
+    for (const wake of ["all", "each"]) {
+      expect(await fail(["--targets", targets, "--wake", wake])).toMatch(
+        /^targets\[1\] \("two"\): No Role/,
+      );
+    }
   });
 });
 

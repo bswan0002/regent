@@ -171,8 +171,9 @@ const DELEGATE_INPUT_SCHEMA = {
     },
     wake: {
       type: "string",
-      enum: ["each"],
-      description: "How a Batch's Replies Wake you. each (the default): one Wake per Reply.",
+      enum: ["all", "each"],
+      description:
+        "How a Batch's Replies Wake you. all (the default): once, when every Child has ended, with every Reply. each: one Wake per Reply.",
     },
     client_request_id: {
       type: "string",

@@ -58,6 +58,32 @@ interface Planned {
 
 const NOTHING = (): Planned => ({ events: [], effects: [] });
 
+/**
+ * A Message waiting in the Inbox that a delivery may take: not held by the Wake budget, and not
+ * an ending an incomplete `all` Batch holds (#147).
+ */
+export const deliverable = (row: ReadModel.InboxRow): boolean =>
+  row.status === "pending" && row.awaits_batch === 0;
+
+/**
+ * `senders`, and the responders of every complete `all` Batch one of their waiting endings
+ * belongs to: a steer that takes one ending of such a Batch takes all of it (#147).
+ */
+const withBatchSenders = (
+  waiting: ReadonlyArray<ReadModel.InboxRow>,
+  senders: ReadonlySet<string>,
+): ReadonlySet<string> => {
+  const batches = new Set(
+    waiting.flatMap((row) => (senders.has(row.sender) ? (row.all_batch_id ?? []) : [])),
+  );
+  if (batches.size === 0) return senders;
+  const widened = new Set(senders);
+  for (const row of waiting) {
+    if (row.all_batch_id !== null && batches.has(row.all_batch_id)) widened.add(row.sender);
+  }
+  return widened;
+};
+
 /** Messages a `requeue` put back in the Inbox, and the deliveries it cancelled. */
 export interface Requeued extends Planned {
   readonly messageIds: ReadonlySet<string>;
@@ -214,7 +240,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (thread === undefined || thread.archived_at !== null) return none;
     if (thread.session_held !== null && staged.sessionReleased !== true) {
       const waiting = (yield* readModel.inbox(threadId))
-        .filter((row) => row.status === "pending" || requeued.has(row.message_id))
+        .filter((row) => deliverable(row) || requeued.has(row.message_id))
         .map((row) => row.message_id);
       if (staged.extra !== undefined) waiting.push(staged.extra.message_id);
       return { events: [], effects: [], held: waiting };
@@ -227,8 +253,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     // A Message Ben released goes free, as the reset's projector records.
     const waiting: Array<WakeBudget.Candidate> = (yield* readModel.inbox(threadId))
       .filter(
-        (row) =>
-          row.status === "pending" || requeued.has(row.message_id) || released.has(row.message_id),
+        (row) => deliverable(row) || requeued.has(row.message_id) || released.has(row.message_id),
       )
       .map((row) => (released.has(row.message_id) ? { ...row, budget_spent: 1 } : row));
     if (staged.extra !== undefined) waiting.push(staged.extra);
@@ -297,6 +322,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ): Effect.fn.Return<Sent, SqlError> {
     const threadId = thread.thread_id;
     const { mode } = input;
+    const waiting = (yield* readModel.inbox(threadId)).filter(deliverable);
+    const senders = withBatchSenders(waiting, input.senders);
     const waits = (fallback?: string): Sent => ({
       outcome: "queued",
       events: [],
@@ -372,16 +399,14 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       const unreadSteer =
         delivery.kind === "steer" &&
         inFlight.every((message) => message.outcome === "steer-requested");
-      const overtaken = inFlight.find((message) => input.senders.has(message.sender));
+      const overtaken = inFlight.find((message) => senders.has(message.sender));
       if (!unreadSteer && overtaken !== undefined) {
         return waits(
           `an earlier Message from ${overtaken.sender} is queued behind the turn and would be overtaken`,
         );
       }
     }
-    const earlier = (yield* readModel.inbox(threadId)).filter(
-      (message) => message.status === "pending" && input.senders.has(message.sender),
-    );
+    const earlier = waiting.filter((message) => senders.has(message.sender));
     const delivery = scheduleDelivery(
       commandId,
       [
@@ -655,7 +680,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     requeued?: Requeued,
   ) {
     const waiting = (yield* readModel.inbox(threadId)).filter(
-      (row) => row.status === "pending" || requeued?.messageIds.has(row.message_id) === true,
+      (row) => deliverable(row) || requeued?.messageIds.has(row.message_id) === true,
     );
     return outcomeChange(waiting, "held");
   });
@@ -756,19 +781,33 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         : yield* sql<RequestRow>`
             SELECT * FROM requests WHERE ${sql.in("request_id", requestIds)}
           `;
+    // An ending of an `all` Batch names its Batch, which is complete once it is delivered (#147).
+    const batchIds = [...new Set(requests.flatMap((request) => request.batch_id ?? []))];
+    const batches =
+      batchIds.length === 0
+        ? []
+        : yield* sql<{ readonly batch_id: string; readonly size: number }>`
+            SELECT b.batch_id, COUNT(r.request_id) AS size
+            FROM batches b JOIN requests r ON r.batch_id = b.batch_id
+            WHERE b.wake_policy = 'all' AND ${sql.in("b.batch_id", batchIds)}
+            GROUP BY b.batch_id
+          `;
+    const batchOf = new Map(batches.map((batch) => [batch.batch_id, batch] as const));
     // A Question names the Request its asker serves, which it is about (#51).
-    const withConcerns = yield* Effect.forEach(requests, (request) =>
-      request.kind !== "question"
-        ? Effect.succeed(request)
+    const described = yield* Effect.forEach(requests, (request) => {
+      const batch = request.batch_id === null ? undefined : batchOf.get(request.batch_id);
+      const named = batch === undefined ? request : { ...request, batch };
+      return request.kind !== "question"
+        ? Effect.succeed(named)
         : questionConcerns(sql, request).pipe(
-            Effect.map((concerns) => (concerns === undefined ? request : { ...request, concerns })),
-          ),
-    );
+            Effect.map((concerns) => (concerns === undefined ? named : { ...named, concerns })),
+          );
+    });
     return formatPrompt(
       messages,
       senders,
       recipient?.project ?? "",
-      new Map(withConcerns.map((request) => [request.request_id, request] as const)),
+      new Map(described.map((request) => [request.request_id, request] as const)),
     );
   });
 

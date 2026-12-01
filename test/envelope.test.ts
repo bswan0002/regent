@@ -164,3 +164,41 @@ describe("the inline cap on Replies (#49, #145)", () => {
     );
   });
 });
+
+describe("a complete all Batch (#147)", () => {
+  const batch = { batch_id: "batch-1", size: 3 };
+  const request = (requestId: string, task: string) =>
+    [requestId, { request_id: requestId, task, state: "replied" as const, batch }] as const;
+  const requests = new Map([request("r-1", "Task one."), request("r-2", "Task two.")]);
+  const ending = (requestId: string, body: string) => ({
+    sender: "t-a",
+    body,
+    request_id: requestId,
+    request_part: "ending" as const,
+  });
+
+  it("names the Batch above its endings, and how many of them follow", () => {
+    expect(
+      formatPrompt(
+        [ending("r-1", "One."), { sender: "ben", body: "Also." }, ending("r-2", "Two.")],
+        senders,
+        "alpha",
+        requests,
+      ),
+    ).toBe(
+      [
+        "3 Messages arrived while you were working. Read them all before you answer.",
+        "[regent: Your Batch batch-1 is complete: all 3 of its Requests have ended. 2 endings follow; you already know how the other 1 ended.]",
+        '[1] [regent: Thread "a" replied to your Request r-1 ("Task one."). Its Reply follows.]\nOne.',
+        "[2] From the human:\nAlso.",
+        '[3] [regent: Thread "a" replied to your Request r-2 ("Task two."). Its Reply follows.]\nTwo.',
+      ].join("\n\n"),
+    );
+  });
+
+  it("puts the Batch line before a lone ending's note", () => {
+    expect(formatPrompt([ending("r-1", "One.")], senders, "alpha", requests)).toBe(
+      '[regent: Your Batch batch-1 is complete: all 3 of its Requests have ended. 1 ending follows; you already know how the other 2 ended.]\n[regent: Thread "a" replied to your Request r-1 ("Task one."). Its Reply follows.]\n\nOne.',
+    );
+  });
+});

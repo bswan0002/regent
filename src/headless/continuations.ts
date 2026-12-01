@@ -20,7 +20,7 @@ import {
   type ResumeCause,
   type ThreadRow,
 } from "./decisions.ts";
-import type { ContinueOptions, Inbox, Requeued } from "./inbox.ts";
+import { type ContinueOptions, deliverable, type Inbox, type Requeued } from "./inbox.ts";
 
 /**
  * The crash-loop cap (amendment 10 of #1; t3code `MAX_CONTINUATION_CHAIN = 3` within 5 minutes,
@@ -160,7 +160,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     }
     if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
-      (row) => row.status === "pending" || requeued.has(row.message_id),
+      (row) => deliverable(row) || requeued.has(row.message_id),
     );
     // A Continuation the last loss already queued goes out again rather than a second one.
     const queuedContinuation = waiting.some((row) => row.sender === REGENT_SENDER);

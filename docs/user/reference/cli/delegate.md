@@ -20,7 +20,7 @@ regent delegate [flags] [<task...>]
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
-| `--wake` | `each \| all` | How a Batch's Replies reach you or the Parent: each, one at a time as they come. Defaults to each. Only each is available yet. |
+| `--wake` | `each \| all` | How a Batch's Replies reach you or the Parent: all, together once every Child has ended, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general. |
 | `--parent` | `string` | A Thread to be the Child's Parent: it gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox. |
 | `--name` | `string` | The Child's name, with one target only. Defaults to the Role name plus a counter. |

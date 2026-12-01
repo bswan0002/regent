@@ -20,6 +20,12 @@
  * Endings never spend the Wake budget, so it never holds them. One prompt inlines at most 16 KB
  * of them (`envelope.ts`).
  *
+ * The `all` Wake policy (#147). An ending of an `all` Batch waits in the Inbox, and no delivery
+ * takes it until the Batch is complete (`batchAwaits`). Completion is read from committed rows
+ * under the requester's lock (`ben` for Ben), never from what one command ends: every ending,
+ * even one nobody is told of, arrives there after its own commit, so the last to arrive sees the
+ * Batch complete, whichever commands ended its Requests, and across a restart.
+ *
  * Questions (#51) are Requests of kind `question`, from a Thread to its Parent, or to Ben without
  * one. `question.ask` opens one under the asker's lock, with a timer effect that opens its
  * `question-unanswered` Attention item if it is still open after
@@ -41,6 +47,8 @@
  * - t3code folds a completion into the parent's already-queued wake run; regent's Inbox holds
  *   endings as Messages, and one effect per arrival delivers whatever waits, which delivers them
  *   together the same way without editing a delivery that may already be on its way.
+ * - t3code has no Batch: completions arriving close together share one wake, but nothing holds
+ *   one back for another. regent's `all` Batch holds every ending until the last (#147).
  * - t3code has no Attention model; its `request-stalled` counterpart is none. The check follows
  *   the quiescence rule (`delegatedTaskProgress`) for what holds a Reply.
  * - t3code's child asks through the Harness's own question tool, and
@@ -58,6 +66,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { pendingApprovals } from "../approvals/approvals.ts";
+import { benReceives } from "../attention/AttentionModule.ts";
 import * as Config from "../config/Config.ts";
 import { ancestorsOf, liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { stopCascade } from "./stop.ts";
@@ -74,6 +83,8 @@ import * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { contextReminder } from "./reminder.ts";
 import {
+  inAllBatch,
+  endingText,
   batchById,
   batchRequests,
   type BatchRow,
@@ -148,6 +159,13 @@ const ASK_NEXT =
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
+/** Asks the command's Thread to deliver the Request endings waiting in its Inbox. */
+const endingsEffect = (commandId: string) => ({
+  id: `effect:request-endings:${commandId}`,
+  type: REQUEST_ENDINGS_EFFECT,
+  payload: {},
+});
+
 /** A Request party as Ben's views name it: `ben`, or the Thread as `project/name`. */
 const partyLabel = (named: ReadonlyMap<string, string>, id: string) =>
   id === "ben" ? "ben" : (named.get(id) ?? id);
@@ -199,13 +217,65 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     threadId: string,
   ) {
     const endings = (yield* readModel.inbox(threadId)).filter(
-      (message) => message.status === "pending" && message.request_part === "ending",
+      (message) => Inbox.deliverable(message) && message.request_part === "ending",
     );
     return yield* inbox.offer(
       commandId,
       threadId,
       new Set(endings.map((message) => message.sender)),
     );
+  });
+
+  /**
+   * Ben's `all` Batch, once complete: one `message-to-ben` item with every ending he is told of
+   * (#147, story 43). Runs on the `ben` lock key, so of two endings arriving together, the later
+   * sees the Batch complete and the item is raised once.
+   */
+  const deliverBatchToBen = Effect.fn("RequestsModule.deliverBatchToBen")(function* (
+    commandId: string,
+    now: number,
+    request: RequestRow,
+  ) {
+    const batchId = request.batch_id;
+    if (request.requester !== "ben" || batchId === null) return {};
+    if (!(yield* inAllBatch(sql, request))) return {};
+    const batch = yield* batchRequests(sql, batchId);
+    if (batch.some((member) => member.state === "open")) return {};
+    const messageId = `batch:${batchId}`;
+    if ((yield* sql`SELECT 1 FROM ben_messages WHERE message_id = ${messageId}`).length > 0) {
+      return {};
+    }
+    const told = batch.filter((member) => member.quiet === 0);
+    // Nothing he is told of: every ending was his own stop.
+    if (told.length === 0) return {};
+    const responders = yield* sql<{
+      readonly thread_id: string;
+      readonly project: string;
+      readonly name: string;
+    }>`
+      SELECT thread_id, project, name FROM threads
+      WHERE ${sql.in(
+        "thread_id",
+        told.map((member) => member.responder),
+      )}
+    `;
+    // A Thread row outlives its archive, so the first responder is always found.
+    const first = responders.find((row) => row.thread_id === told[0]!.responder);
+    if (first === undefined) return {};
+    const others = told.length - 1;
+    return yield* benReceives(sql, commandId, now, {
+      messageId,
+      sender: first,
+      body: [
+        `Batch ${batchId} is complete: all ${batch.length} of its Requests have ended.${
+          told.length === batch.length
+            ? ""
+            : ` ${told.length} ending${told.length === 1 ? " follows" : "s follow"}; you already know how the other ${batch.length - told.length} ended.`
+        }`,
+        ...told.map((member) => endingText(member, member.state, member.outcome ?? "")),
+      ].join("\n\n"),
+      what: `${others === 0 ? "" : `and ${others} other${others === 1 ? "" : "s"} `}ended the Requests of your Batch ${batchId}`,
+    });
   });
 
   const stalledAt = (now: number) => stalledRequests(sql, now, stalledAfterMs(options.configDir));
@@ -456,6 +526,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (threadId === undefined) return yield* reject("A Request is delivered to a Thread.");
           const request = yield* requestById(sql, payload.requestId);
           if (request === undefined) return yield* reject(`No Request ${payload.requestId}.`);
+          if (threadId === "ben") return yield* deliverBatchToBen(commandId, now, request);
           const thread = yield* decisions.threadById(threadId);
           const part =
             threadId === request.responder && request.state === "open"
@@ -472,8 +543,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               : {};
           }
           if (part === undefined) return {};
-          // A canceller is never Woken by its own cancel (#44, story 57).
-          if (part === "ending" && request.ended_by === request.requester) return {};
+          // A canceller is never Woken by its own cancel (#44, story 57), nor a requester by an
+          // ending it is not told of; in an `all` Batch, either may still complete the Batch.
+          if (
+            part === "ending" &&
+            (request.ended_by === request.requester || request.quiet === 1)
+          ) {
+            return (yield* inAllBatch(sql, request)) ? { effects: [endingsEffect(commandId)] } : {};
+          }
           const messageId = `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};
@@ -516,15 +593,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             effects: [
               ...queued.effects,
               ...attention.effects,
-              ...(ending
-                ? [
-                    {
-                      id: `effect:request-endings:${commandId}`,
-                      type: REQUEST_ENDINGS_EFFECT,
-                      payload: {},
-                    },
-                  ]
-                : []),
+              ...(ending ? [endingsEffect(commandId)] : []),
             ],
           };
         }),
@@ -557,6 +626,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             responder,
             task: text,
             batch_id: null,
+            quiet: 0,
             state: "open",
             outcome: null,
             ended_by: null,
@@ -698,11 +768,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           outcome: string;
           endedBy: string;
           turnId: string | null;
+          quiet?: boolean;
         };
         // Whichever ending commits first wins (#44, "Requests").
         return sql`
           UPDATE requests SET state = ${p.state}, outcome = ${p.outcome}, ended_by = ${p.endedBy},
-            reply_turn_id = ${p.turnId}, ended_at = ${event.occurredAt}
+            reply_turn_id = ${p.turnId}, ended_at = ${event.occurredAt},
+            quiet = ${p.quiet === true ? 1 : 0}
           WHERE request_id = ${p.requestId} AND state = 'open'
         `.pipe(Effect.asVoid);
       },

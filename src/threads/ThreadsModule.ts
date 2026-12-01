@@ -143,6 +143,10 @@ const DELEGATE_NEXT =
 const DELEGATE_EACH_NEXT =
   "Each of their Replies will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
 
+/** What a Delegate with several targets under `all` tells its caller (#144, story 52). */
+const delegateAllNext = (count: number) =>
+  `Their Replies Wake you once, when all ${count} have ended. Do not poll or wait. Continue other work, and end your turn when none is left.`;
+
 /** How a refusal names a target: its place in the list, and its name if the call gave one. */
 const targetLabel = (index: number, name: string | undefined) =>
   `targets[${index}]${name === undefined ? "" : ` ("${name}")`}`;
@@ -1004,10 +1008,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if ("refused" in targets) return yield* reject(targets.refused);
           // A list of one is a single-target Delegate (#144, story 7): no Batch.
           const batched = targets.list.length > 1;
-          const wake = payload.wake ?? "each";
-          if (batched && wake === "all") {
-            return yield* reject("wake: all is not available yet. Use wake: each.");
-          }
+          // Several targets Wake their sender once, when all have ended, unless it asks for each.
+          const wake = payload.wake ?? "all";
           const limits = { ...settings.limits, ...project.limits };
           if (caller !== undefined) {
             const depth = (yield* ancestorsOf(caller.thread_id)).length + 1;
@@ -1130,7 +1132,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     batchId,
                     wake,
                     children,
-                    next: DELEGATE_EACH_NEXT,
+                    next: wake === "all" ? delegateAllNext(children.length) : DELEGATE_EACH_NEXT,
                   } satisfies DelegateResult),
           };
         }),
