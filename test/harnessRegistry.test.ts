@@ -27,7 +27,7 @@ const decodes = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
 
 describe("the built-in Harness registry", () => {
   it("lists each Harness once, Claude first as the default", () => {
-    expect(BUILT_IN_HARNESS_NAMES).toEqual(["claude", "pi"]);
+    expect(BUILT_IN_HARNESS_NAMES).toEqual(["claude", "pi", "codex"]);
     expect(makeHarnessRegistry().default.name).toBe("claude");
   });
 
@@ -148,8 +148,8 @@ describe("an unknown Harness", () => {
   it.effect("is refused on the socket, naming the Harnesses regent knows", () =>
     Effect.gen(function* () {
       const { create } = yield* setup;
-      expect(yield* create({ harness: "codex" })).toMatchObject({
-        error: { message: 'Unknown Harness "codex". regent knows: claude, pi, fake.' },
+      expect(yield* create({ harness: "gemini" })).toMatchObject({
+        error: { message: 'Unknown Harness "gemini". regent knows: claude, pi, codex, fake.' },
       });
     }).pipe(Effect.scoped),
   );
@@ -159,11 +159,11 @@ describe("an unknown Harness", () => {
       const { fixture, list } = yield* setup;
       NodeFS.writeFileSync(
         NodePath.join(fixture.configDir, "projects", "beta.toml"),
-        `root = "${NodePath.dirname(fixture.alpha)}"\n[defaults]\nharness = "codex"\n`,
+        `root = "${NodePath.dirname(fixture.alpha)}"\n[defaults]\nharness = "gemini"\n`,
       );
       expect(((yield* list) as any).problems).toEqual([
         expect.stringContaining(
-          'defaults.harness: Expected a Harness regent knows (claude, pi), got "codex"',
+          'defaults.harness: Expected a Harness regent knows (claude, pi, codex), got "gemini"',
         ),
       ]);
     }).pipe(Effect.scoped),

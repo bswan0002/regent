@@ -5,10 +5,10 @@ Codex Threads are fully supported, Headless and Attached. The Daemon runs one `c
 - The Thread record stores Codex's `thread.id`. The Lease stays, and Codex's own one-writer lock is a backstop, failing a second writer loudly instead of forking.
 - The Turn ledger comes from app-server events in both Modes. regent tags the turns it starts, and an untagged turn is Ben's and resets the Wake budget.
 - Delivery uses Codex's native `turn/start`, `thread/queue/add`, and `turn/steer`. The Adapter is a stdio MCP server set in the thread's config, identified per call by thread id. No push channel is needed.
-- Approvals: `auto` maps to `on-request` + `workspace-write` + `auto_review`. While a TUI is attached, the Daemon leaves Approvals to Ben in the TUI; while Headless, an Approval raises an Attention item. `manual`'s mapping is settled when the Driver is built, because approving doesn't widen the sandbox.
-- An interrupt also stops the turn's background terminals, and restarts the app-server if they can't be stopped.
+- Approvals: `auto` maps to `on-request` + `workspace-write` + `auto_review`. While a TUI is attached, the Daemon leaves Approvals to Ben in the TUI; while Headless, an Approval raises an Attention item. `manual` maps to `untrusted` + `workspace-write` + `user` (settled with the Driver, #59): approving doesn't widen the sandbox, so `read-only` would leave a `manual` Thread unable to write even with Ben's approval. The full table is in `src/codex/policy.ts`.
+- An interrupt also stops the turn's background terminals, through `thread/backgroundTerminals/clean` (the method behind the TUI's `/stop`, found with the Driver, #59), and otherwise kills the app-server, which the next delivery starts again.
 - regent doesn't depend on Codex hooks, because the app-server events cover them. Codex writing project trust for each new Workspace is accepted.
-- Model and effort are passed on every resume.
+- Model and effort are passed on every resume. regent has no effort setting, so a Codex Thread's model carries one after `@` (`gpt-6-luna@low`); without it, Codex's configured effort applies.
 
 ## Considered Options
 

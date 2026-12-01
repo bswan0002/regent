@@ -36,7 +36,7 @@ const formatReport = (report: Report): string => {
 
 export const doctorCommand = Command.make("doctor", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Check regent's setup: Node, Claude Code, pi, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.",
+    "Check regent's setup: Node, Claude Code, pi, Codex, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {

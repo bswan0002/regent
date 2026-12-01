@@ -68,7 +68,10 @@ export const setupMessaging = Effect.gen(function* () {
       makeThreadsModule({ configDir }),
       makeHeadlessModule({
         configDir,
-        harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
+        // Every Harness on the fake Driver, so Threads of different Harnesses exchange Messages.
+        harnesses: makeHarnessRegistry({
+          drivers: { pi: fake.driver, claude: fake.driver, codex: fake.driver },
+        }),
         hiddenTui: unusedHiddenTui,
       }),
       makeAttentionModule({ configDir, notify: notifier.notify }),
@@ -91,8 +94,8 @@ export const setupMessaging = Effect.gen(function* () {
     client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
 
   const regent = {
-    create: (name: string, project = "alpha") =>
-      dispatch("thread.create", { project, name }).pipe(
+    create: (name: string, project = "alpha", extra: Record<string, unknown> = {}) =>
+      dispatch("thread.create", { project, name, ...extra }).pipe(
         Effect.map((view) => view as { id: string; name: string }),
       ),
     /** A Message from Ben. */

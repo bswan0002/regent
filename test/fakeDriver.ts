@@ -52,6 +52,8 @@ export interface FakeProcess {
    */
   readonly handled: Effect.Effect<void>;
   readonly startTurn: Effect.Effect<void>;
+  /** A turn Ben typed, in a TUI that shares the process (Codex, ADR-0012). */
+  readonly startTurnByBen: Effect.Effect<void>;
   readonly endTurn: (outcome?: TurnOutcome, finalText?: string) => Effect.Effect<void>;
   /** A turn end that names the prompts it consumed, as Claude's SDK `result` does. */
   readonly result: (options: {
@@ -234,6 +236,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
           ),
           startTurn: emit({ type: "turn-started" }),
+          startTurnByBen: emit({ type: "turn-started", byBen: true }),
           endTurn: (outcome = "completed", finalText) =>
             emit({ type: "turn-ended", outcome, finalText }),
           result: ({ outcome, finalText, promptRefs }) =>

@@ -199,7 +199,7 @@ const newCommand = Command.make("new", {
   ),
   born: Flag.Literals("born", Born.literals).pipe(
     Flag.withDescription(
-      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK or pi RPC). Defaults to the Role's.",
+      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's.",
     ),
     Flag.optional,
   ),

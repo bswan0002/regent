@@ -85,8 +85,11 @@ export interface StartSpec {
 export type TurnOutcome = "completed" | "interrupted" | "failed";
 
 export type DriverEvent =
-  /** The Harness started working: on a delivered prompt, or by itself. */
-  | { readonly type: "turn-started" }
+  /**
+   * The Harness started working: on a delivered prompt, or by itself. `byBen`: Ben started it
+   * by typing in a TUI that shares the process (Codex, ADR-0012), so it resets the Wake budget.
+   */
+  | { readonly type: "turn-started"; readonly byBen?: boolean }
   /** The Harness is idle again and will not continue on its own. */
   | {
       readonly type: "turn-ended";

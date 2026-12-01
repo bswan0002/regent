@@ -1,0 +1,483 @@
+/**
+ * The real Codex Driver and app-server transport, against a scripted fake `codex app-server`
+ * (`fixtures/fake-codex.ts`) on a real unix socket, so no model runs. These run on the live
+ * clock: they spawn real processes.
+ */
+import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Spawns real fake-codex processes and reads their log files.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { CODEX_MCP_SERVER, makeCodexDriver } from "../src/codex/CodexDriver.ts";
+import { codexPolicy, parseCodexModel } from "../src/codex/policy.ts";
+import type { DriverEvent } from "../src/headless/Driver.ts";
+import type { PermissionMode } from "../src/threads/vocabulary.ts";
+import { tempStateDir } from "./harness.ts";
+
+const FAKE_CODEX = NodePath.join(import.meta.dirname, "fixtures", "fake-codex.ts");
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const start = (
+  options: {
+    readonly sessionRef?: string;
+    readonly mustResume?: boolean;
+    readonly permissionMode?: PermissionMode;
+    readonly launchArgs?: ReadonlyArray<string>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const dir = yield* tempStateDir;
+    const logFile = NodePath.join(dir, "codex.log");
+    const driver = makeCodexDriver({
+      command: FAKE_CODEX,
+      adapter: { command: "/usr/bin/true", args: ["adapter"] },
+    });
+    const spawned = yield* driver.start({
+      threadId: "thread-1",
+      cwd: dir,
+      model: "gpt-6-luna@low",
+      permissionMode: options.permissionMode ?? "auto",
+      sessionRef: options.sessionRef,
+      mustResume: options.mustResume ?? false,
+      launchArgs: options.launchArgs ?? [],
+      env: {
+        ...(process.env as Record<string, string>),
+        FAKE_CODEX_LOG: logFile,
+        REGENT_THREAD: "thread-1",
+        REGENT_TOKEN: "token-1",
+        REGENT_SOCKET: "/regent/daemon.sock",
+      },
+    });
+    const events: Array<DriverEvent> = [];
+    const pump = yield* spawned.events.pipe(
+      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+      Effect.forkScoped,
+    );
+    const logged = () =>
+      NodeFS.readFileSync(logFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, any>);
+    const requests = (method: string) =>
+      logged()
+        .filter((entry) => entry.method === method)
+        .map((entry) => entry.params);
+    return { spawned, events, pump, logged, requests, dir };
+  });
+
+/** Waits until `count` events pass `check`. */
+const untilEvents = (
+  events: Array<DriverEvent>,
+  check: (event: DriverEvent) => boolean,
+  count = 1,
+) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- events arrive from a real subprocess into a plain array, which signals nothing to await.
+    while (events.filter(check).length < count) {
+      if ((yield* Clock.currentTimeMillis) > deadline) {
+        return yield* Effect.die(new Error("the awaited events never arrived"));
+      }
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
+      yield* Effect.sleep("5 millis");
+    }
+  });
+
+const untilTurnEnds = (events: Array<DriverEvent>, count = 1) =>
+  untilEvents(events, (event) => event.type === "turn-ended", count);
+
+const turnEvents = (events: Array<DriverEvent>) =>
+  events.filter((event) => event.type !== "activity");
+
+describe("the Codex Driver", () => {
+  it.live(
+    "starts an app-server on a unix socket, starts a thread, and reads a turn from its events",
+    () =>
+      Effect.gen(function* () {
+        const { spawned, events, logged, requests, dir } = yield* start();
+
+        expect(spawned.sessionRef).toMatch(/^thread-\d+$/);
+        const argv = logged()[0]!.argv as Array<string>;
+        expect(argv.slice(0, 2)).toEqual(["app-server", "--listen"]);
+        expect(argv[2]).toMatch(/^unix:\/\/.*\/s\.sock$/);
+        expect(argv.slice(3)).toEqual(["-c", "check_for_update_on_startup=false"]);
+        expect(logged()[0]!.cwd).toBe(NodeFS.realpathSync(dir));
+
+        expect(requests("initialize")[0]).toMatchObject({
+          clientInfo: { name: "regent" },
+          capabilities: { experimentalApi: true },
+        });
+        // The model and effort, the policy for `auto`, regent's instructions, and its Adapter
+        // with the launch's credentials.
+        expect(requests("thread/start")[0]).toMatchObject({
+          model: "gpt-6-luna",
+          cwd: dir,
+          approvalPolicy: "on-request",
+          approvalsReviewer: "auto_review",
+          sandbox: "workspace-write",
+          developerInstructions: expect.stringContaining("regent_send"),
+          config: {
+            model_reasoning_effort: "low",
+            [`mcp_servers.${CODEX_MCP_SERVER}`]: {
+              command: "/usr/bin/true",
+              args: ["adapter"],
+              env: {
+                REGENT_THREAD: "thread-1",
+                REGENT_TOKEN: "token-1",
+                REGENT_SOCKET: "/regent/daemon.sock",
+                REGENT_HEADLESS: "1",
+              },
+            },
+          },
+        });
+
+        const prompted = yield* spawned.prompt("hello");
+        expect(prompted.disposition).toBe("started");
+        expect(prompted.ref).toMatch(/^regent:/);
+        yield* untilTurnEnds(events);
+
+        expect(events).toEqual([
+          { type: "turn-started" },
+          { type: "activity", activity: { kind: "text", text: "echo: hello" } },
+          {
+            type: "turn-ended",
+            outcome: "completed",
+            finalText: "echo: hello",
+            promptRefs: [prompted.ref],
+          },
+        ]);
+        // Tagged as regent's, with the model and effort on the turn.
+        expect(requests("turn/start")[0]).toMatchObject({
+          threadId: spawned.sessionRef,
+          input: [{ type: "text", text: "hello" }],
+          clientUserMessageId: prompted.ref,
+          turnTrigger: "regent",
+          model: "gpt-6-luna",
+          effort: "low",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("passes a Role's launch args to the app-server, ahead of regent's own", () =>
+    Effect.gen(function* () {
+      const { logged } = yield* start({
+        launchArgs: ["-c", "model_verbosity=low", "--enable", "unified_exec"],
+      });
+      expect((logged()[0]!.argv as Array<string>).slice(3)).toEqual([
+        "-c",
+        "model_verbosity=low",
+        "--enable",
+        "unified_exec",
+        "-c",
+        "check_for_update_on_startup=false",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("resumes the given thread with the model and policy passed again", () =>
+    Effect.gen(function* () {
+      const { spawned, requests } = yield* start({
+        sessionRef: "thread-old",
+        mustResume: true,
+        permissionMode: "manual",
+      });
+      expect(spawned.sessionRef).toBe("thread-old");
+      expect(requests("thread/start")).toEqual([]);
+      expect(requests("thread/resume")[0]).toMatchObject({
+        threadId: "thread-old",
+        model: "gpt-6-luna",
+        approvalPolicy: "untrusted",
+        sandbox: "workspace-write",
+        config: { model_reasoning_effort: "low" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports a thread with turns that Codex no longer has as a lost session", () =>
+    Effect.gen(function* () {
+      const lost = yield* Effect.flip(start({ sessionRef: "missing", mustResume: true }));
+      expect(lost).toMatchObject({ _tag: "SessionLost", sessionRef: "missing" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("starts a new thread when one without turns is gone", () =>
+    Effect.gen(function* () {
+      const { spawned, requests } = yield* start({ sessionRef: "missing" });
+      expect(spawned.sessionRef).not.toBe("missing");
+      expect(requests("thread/start")).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("names Codex's writer lock when another session holds the thread", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.flip(start({ sessionRef: "locked", mustResume: true }));
+      expect(failed).toMatchObject({ _tag: "DriverError" });
+      expect(failed.message).toContain("another Codex session holds thread locked");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("queues a prompt in Codex's own queue while a turn runs, and Codex starts it", () =>
+    Effect.gen(function* () {
+      const { spawned, events, requests } = yield* start();
+      const first = yield* spawned.prompt("wait-for-steer");
+      yield* untilEvents(events, (event) => event.type === "turn-started");
+      const queued = yield* spawned.prompt("next one");
+      expect(queued.disposition).toBe("queued");
+      expect(requests("thread/queue/add")[0]).toMatchObject({
+        input: [{ text: "next one" }],
+        clientUserMessageId: queued.ref,
+      });
+      const steered = yield* spawned.steer("go");
+      yield* untilTurnEnds(events, 2);
+      expect(turnEvents(events)).toEqual([
+        { type: "turn-started" },
+        { type: "steer-read", ref: steered.ref },
+        {
+          type: "turn-ended",
+          outcome: "completed",
+          finalText: "echo: go",
+          promptRefs: [first.ref, steered.ref],
+        },
+        // Codex started the queued prompt by itself: still regent's turn, not Ben's.
+        { type: "turn-started" },
+        {
+          type: "turn-ended",
+          outcome: "completed",
+          finalText: "echo: next one",
+          promptRefs: [queued.ref],
+        },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("steers with the running turn's id and its own client message id", () =>
+    Effect.gen(function* () {
+      const { spawned, events, requests } = yield* start();
+      yield* spawned.prompt("wait-for-steer");
+      yield* untilEvents(events, (event) => event.type === "turn-started");
+      const steered = yield* spawned.steer("Change course.");
+      expect(steered.disposition).toBe("queued");
+      yield* untilTurnEnds(events);
+      expect(requests("turn/steer")[0]).toMatchObject({
+        expectedTurnId: "turn-1",
+        clientUserMessageId: steered.ref,
+        input: [{ text: "Change course." }],
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("steers into no turn by starting one", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      const steered = yield* spawned.steer("hello");
+      expect(steered.disposition).toBe("started");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({ promptRefs: [steered.ref] });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "interrupts: drops regent's queued prompt, stops the turn, and cleans its background terminals",
+    () =>
+      Effect.gen(function* () {
+        const { spawned, events, requests } = yield* start();
+        yield* spawned.prompt("hang");
+        yield* untilEvents(
+          events,
+          (event) => event.type === "activity" && event.activity.kind === "tool-started",
+        );
+        const queued = yield* spawned.prompt("never runs");
+        expect(yield* spawned.pendingWork!).toBe(true);
+        yield* spawned.interrupt;
+        yield* untilTurnEnds(events);
+        expect(turnEvents(events)).toEqual([
+          { type: "turn-started" },
+          { type: "input-dropped", ref: queued.ref },
+          {
+            type: "turn-ended",
+            outcome: "interrupted",
+            finalText: undefined,
+            promptRefs: [expect.stringMatching(/^regent:/)],
+          },
+        ]);
+        expect(requests("thread/queue/delete")).toHaveLength(1);
+        expect(requests("turn/interrupt")[0]).toMatchObject({ turnId: "turn-1" });
+        expect(requests("thread/backgroundTerminals/clean")).toHaveLength(1);
+        // Nothing left running, and the queued prompt never started a turn.
+        expect(yield* spawned.pendingWork!).toBe(false);
+        expect(requests("turn/start")).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("fails the interrupt when a background terminal survives the clean", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("stubborn");
+      yield* untilEvents(events, (event) => event.type === "turn-started");
+      const failed = yield* Effect.flip(spawned.interrupt);
+      expect(failed.message).toContain("background terminal(s) still run");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("an interrupt with no turn running only cleans background terminals", () =>
+    Effect.gen(function* () {
+      const { spawned, events, requests } = yield* start();
+      yield* spawned.interrupt;
+      yield* spawned.prompt("after");
+      yield* untilTurnEnds(events);
+      expect(requests("turn/interrupt")).toEqual([]);
+      // The next turn is not taken for an interrupted one.
+      expect(turnEvents(events).at(-1)).toMatchObject({ outcome: "completed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports a turn Ben typed in a TUI as his, and one Codex started as its own", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("then-ben");
+      yield* untilTurnEnds(events, 2);
+      yield* spawned.prompt("then-self");
+      yield* untilTurnEnds(events, 4);
+      expect(
+        turnEvents(events)
+          .filter((event) => event.type === "turn-started")
+          .map((event) => (event.type === "turn-started" ? event.byBen === true : undefined)),
+      ).toEqual([false, true, false, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports a failed turn with Codex's error", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("fail");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({
+        outcome: "failed",
+        detail: "model overloaded",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("holds a command Approval until Ben answers it", () =>
+    Effect.gen(function* () {
+      const { spawned, events, logged } = yield* start({ permissionMode: "manual" });
+      yield* spawned.prompt("approve");
+      yield* untilEvents(events, (event) => event.type === "approval-requested");
+      const requested = events.find((event) => event.type === "approval-requested");
+      expect(requested).toMatchObject({
+        request: {
+          tool: "command",
+          input: { command: "rm -rf build" },
+          title: "Codex wants to run: rm -rf build",
+          reason: "it deletes files",
+        },
+      });
+      const requestId = (requested as Extract<DriverEvent, { type: "approval-requested" }>).request
+        .requestId;
+      expect(
+        yield* spawned.answerApproval!(requestId, { decision: "allow", scope: "session" }),
+      ).toBe(true);
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({
+        finalText: "approval: acceptForSession",
+      });
+      expect(logged().find((entry) => entry.answer !== undefined)?.result).toEqual({
+        decision: "acceptForSession",
+      });
+      // Answered once: a second answer finds nothing pending.
+      expect(yield* spawned.answerApproval!(requestId, { decision: "deny" })).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports an Approval withdrawn when Codex settles it at an interrupt", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start({ permissionMode: "manual" });
+      yield* spawned.prompt("approve");
+      yield* untilEvents(events, (event) => event.type === "approval-requested");
+      const requested = events.find((event) => event.type === "approval-requested") as Extract<
+        DriverEvent,
+        { type: "approval-requested" }
+      >;
+      yield* spawned.interrupt;
+      yield* untilEvents(events, (event) => event.type === "approval-withdrawn");
+      expect(events).toContainEqual({
+        type: "approval-withdrawn",
+        requestId: requested.request.requestId,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("cancels an MCP elicitation so Headless Codex never hangs, and reports it", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.prompt("elicit");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({ finalText: "elicitation: cancel" });
+      expect(events).toContainEqual({
+        type: "dialog-cancelled",
+        method: "mcpServer/elicitation/request",
+        title: "docs asked: Which page?",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("stops the app-server, resolves once it has exited, and removes its socket", () =>
+    Effect.gen(function* () {
+      const { spawned, pump, logged } = yield* start();
+      const socket = (logged()[0]!.argv as Array<string>)[2]!.replace("unix://", "");
+      expect(NodeFS.existsSync(socket)).toBe(true);
+      const exit = yield* spawned.stop;
+      expect(isAlive(spawned.pid)).toBe(false);
+      expect(exit.detail).toMatch(/exited/);
+      // Gone with the process, before the scope closes: a Daemon may exit first.
+      expect(NodeFS.existsSync(NodePath.dirname(socket))).toBe(false);
+      yield* Fiber.join(pump);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports an app-server that exits by itself", () =>
+    Effect.gen(function* () {
+      const { spawned } = yield* start();
+      process.kill(spawned.pid, "SIGKILL");
+      const exit = yield* spawned.exited;
+      expect(exit.detail).toMatch(/exited/);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Codex Permission modes and models", () => {
+  it("maps every Permission mode to an approval policy, sandbox, and reviewer", () => {
+    expect(codexPolicy("auto")).toEqual({
+      approvalPolicy: "on-request",
+      sandbox: "workspace-write",
+      approvalsReviewer: "auto_review",
+    });
+    // An approval never widens the sandbox, so `manual` keeps workspace writes.
+    expect(codexPolicy("manual")).toEqual({
+      approvalPolicy: "untrusted",
+      sandbox: "workspace-write",
+      approvalsReviewer: "user",
+    });
+    expect(codexPolicy("acceptEdits").approvalsReviewer).toBe("user");
+    expect(codexPolicy("plan").sandbox).toBe("read-only");
+    expect(codexPolicy("dontAsk").approvalPolicy).toBe("never");
+    expect(codexPolicy("bypassPermissions").sandbox).toBe("danger-full-access");
+  });
+
+  it("reads an optional effort after @ in the model", () => {
+    expect(parseCodexModel("gpt-6-luna@low")).toEqual({ model: "gpt-6-luna", effort: "low" });
+    expect(parseCodexModel("gpt-6-luna")).toEqual({ model: "gpt-6-luna", effort: undefined });
+    expect(parseCodexModel("gpt-6-luna@")).toEqual({ model: "gpt-6-luna@", effort: undefined });
+  });
+});

@@ -1,0 +1,667 @@
+/**
+ * The Codex Driver (ADR-0012): one `codex app-server --listen unix://…` per Thread, driven over
+ * JSON-RPC (`./appServer/`). The Turn ledger comes from the app-server's own events, and Messages
+ * go in through Codex's native `turn/start`, `thread/queue/add`, and `turn/steer`.
+ *
+ * Follows t3code's `CodexAdapterV2` (`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`,
+ * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md:
+ * - `initialize` with `experimentalApi`, then `initialized`, then `thread/start` or
+ *   `thread/resume` with the cwd, model, policy, and per-thread `config` (`:925-1036`,
+ *   `:8168-8296`).
+ * - Thread identity reaches the stdio MCP server through `mcp_servers.<name>.env`, "because one
+ *   app-server serves many threads" (`:1728-1810`); here because Codex passes no env of its own
+ *   to MCP servers (Codex spike, Q3 #4).
+ * - `turn/completed{status}` ends a turn; a `completed` status counts as interrupted when regent
+ *   asked for the interrupt (`:503-516`, `:7969-7973`).
+ * - `turn/steer{expectedTurnId}` steers the running turn (`:8921-8934`). An interrupt that
+ *   finds a turn starting waits for its `turn/started` (`:9395-9405`).
+ * - Approvals are held as pending server requests until answered; `acceptForSession` covers
+ *   "allow for the session" (`:6448-6670`). Codex settles a pending request itself at a turn's
+ *   end, and the protocol then interrupts its handler (`protocol.ts` `releaseResolvedRequest`),
+ *   which reports it withdrawn.
+ * - Background terminals are stopped through `thread/backgroundTerminals/*` (`:3222-3260`).
+ * Deviations:
+ * - One app-server per Thread on a unix socket, not one over stdio for every thread, so a TUI
+ *   can join it (ADR-0012).
+ * - regent's prompts go as `turn/start` when idle and `thread/queue/add` while a turn runs, so
+ *   Codex's persistent queue implements the `queue` Delivery mode. t3code queues in its own
+ *   orchestrator. Every regent prompt is tagged `turnTrigger: "regent"` and
+ *   `clientUserMessageId: "regent:<id>"`. A turn that starts while regent has nothing waiting
+ *   is reported once its first item shows whose it is: Ben's (`byBen`) when it opens with
+ *   input from another client (an attached TUI), Codex's own otherwise.
+ * - An interrupt also removes regent's queued prompts first (reported `input-dropped`) and then
+ *   stops the turn's background terminals with `thread/backgroundTerminals/clean`, the method
+ *   behind the TUI's `/stop`: Codex leaves an interrupted command running (Codex spike, Q1 #1d).
+ *   If any is left, the interrupt fails, and the Supervisor kills the app-server instead.
+ * - Headless only answers what Ben can answer later: MCP elicitations and `request_user_input`
+ *   are cancelled and reported, as the pi Driver cancels extension dialogs.
+ * - regent's instructions go as `developerInstructions`, which persist with the thread, in
+ *   place of t3code's per-turn `additionalContext`.
+ */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins the Adapter's path once, at module load.
+import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as Cause from "effect/Cause";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { AGENT_INSTRUCTIONS } from "../adapters/AgentLink.ts";
+import {
+  type ApprovalAnswer,
+  type ApprovalRequest,
+  DriverError,
+  type DriverEvent,
+  type HeadlessDriver,
+  type HeadlessProcess,
+  type ProcessExit,
+  SessionLost,
+  type StartSpec,
+} from "../headless/Driver.ts";
+import { processStart } from "../headless/processIdentity.ts";
+import { REGENT_ROOT } from "../paths.ts";
+import { BUILD_VERSION } from "../protocol.ts";
+import * as CodexError from "./appServer/errors.ts";
+import type {
+  CodexAppServerIncomingNotification,
+  CodexAppServerIncomingRequest,
+} from "./appServer/protocol.ts";
+import { type AppServer, startAppServer } from "./appServer/transport.ts";
+import { CODEX_ADAPTER } from "./doctor.ts";
+import { buildAppServerArgs } from "./launch.ts";
+import { codexPolicy, parseCodexModel } from "./policy.ts";
+
+/** The name of regent's MCP server in the thread's config. */
+export const CODEX_MCP_SERVER = "regent";
+
+/** regent's Codex Adapter, a stdio MCP server, run by the Daemon's own Node. */
+const CODEX_ADAPTER_SERVER = NodePath.join(REGENT_ROOT, CODEX_ADAPTER);
+
+/** The `clientUserMessageId` prefix that marks regent's own prompts. */
+const REGENT_INPUT_PREFIX = "regent:";
+/** How long an interrupt waits for a turn regent just started to report `turn/started`. */
+const TURN_START_WAIT = Duration.seconds(10);
+const TOOL_SUMMARY_MAX_CHARS = 200;
+
+const field = (value: unknown, key: string): unknown =>
+  Predicate.isObject(value) ? (value as Record<string, unknown>)[key] : undefined;
+const stringField = (value: unknown, key: string): string | undefined => {
+  const found = field(value, key);
+  return typeof found === "string" ? found : undefined;
+};
+
+const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
+
+const toDriverError = (operation: string) => (error: CodexError.CodexAppServerError) =>
+  new DriverError({ operation, detail: error.message });
+
+const isRequestError = (error: unknown): error is CodexError.CodexAppServerRequestError =>
+  Predicate.isTagged(error, "CodexAppServerRequestError");
+
+/** Codex cannot find the thread: no rollout for its id. */
+const isThreadMissing = (error: CodexError.CodexAppServerError) =>
+  isRequestError(error) && /not found|no rollout/i.test(error.errorMessage);
+
+/** Codex's writer lock: another app-server or TUI holds the thread. */
+const isWriterLocked = (error: CodexError.CodexAppServerError) =>
+  isRequestError(error) && /active writer/i.test(error.errorMessage);
+
+/** The request needs a running turn and there is none (`no active turn to …`). */
+const isNoActiveTurn = (error: CodexError.CodexAppServerError) =>
+  isRequestError(error) && /no active turn|expected.*turn|turn.*mismatch/i.test(error.errorMessage);
+
+/** What Codex's approval requests carry, for the Approval Ben reads. */
+const approvalRequest = (
+  request: CodexAppServerIncomingRequest,
+  fileChanges: ReadonlyMap<string, ReadonlyArray<string>>,
+): ApprovalRequest | undefined => {
+  const params = request.params;
+  const requestId = String(request.id);
+  const reason = stringField(params, "reason");
+  const withReason = reason === undefined ? {} : { reason };
+  switch (request.method) {
+    case "item/commandExecution/requestApproval": {
+      const command = stringField(params, "command");
+      const cwd = stringField(params, "cwd");
+      return {
+        requestId,
+        tool: "command",
+        input: {
+          ...(command === undefined ? {} : { command }),
+          ...(cwd === undefined ? {} : { cwd }),
+        },
+        suggestions: [],
+        title:
+          command === undefined ? "Codex wants to run a command" : `Codex wants to run: ${command}`,
+        ...withReason,
+      };
+    }
+    case "item/fileChange/requestApproval": {
+      const files = fileChanges.get(stringField(params, "itemId") ?? "") ?? [];
+      const grantRoot = stringField(params, "grantRoot");
+      return {
+        requestId,
+        tool: "fileChange",
+        input: { files, ...(grantRoot === undefined ? {} : { grantRoot }) },
+        suggestions: [],
+        title:
+          files.length === 0
+            ? "Codex wants to change files"
+            : `Codex wants to change ${files.join(", ")}`,
+        ...withReason,
+        ...(grantRoot === undefined ? {} : { blockedPath: grantRoot }),
+      };
+    }
+    case "item/permissions/requestApproval":
+      return {
+        requestId,
+        tool: "permissions",
+        input: field(params, "permissions") ?? {},
+        suggestions: [],
+        title: "Codex asks for more permissions",
+        ...withReason,
+      };
+    default:
+      return undefined;
+  }
+};
+
+/** Ben's answer as the reply Codex's request expects. */
+const approvalReply = (request: CodexAppServerIncomingRequest, answer: ApprovalAnswer): unknown => {
+  if (request.method === "item/permissions/requestApproval") {
+    if (answer.decision === "deny") return { permissions: {}, scope: "turn" };
+    const requested = field(request.params, "permissions");
+    const granted = Object.fromEntries(
+      ["network", "fileSystem"].flatMap((key) => {
+        const value = field(requested, key);
+        return value === null || value === undefined ? [] : [[key, value]];
+      }),
+    );
+    return { permissions: granted, scope: answer.scope === "session" ? "session" : "turn" };
+  }
+  if (answer.decision === "deny") return { decision: "decline" };
+  return { decision: answer.scope === "session" ? "acceptForSession" : "accept" };
+};
+
+/** The paths a file-change item touches. */
+const changedPaths = (item: unknown): ReadonlyArray<string> => {
+  const changes = field(item, "changes");
+  return Array.isArray(changes)
+    ? changes.map((change) => stringField(change, "path")).filter(Predicate.isString)
+    : [];
+};
+
+/** A tool item's name and summary, for Peek. */
+const toolActivity = (item: unknown): { tool: string; summary: string } | undefined => {
+  switch (stringField(item, "type")) {
+    case "commandExecution":
+      return { tool: "command", summary: stringField(item, "command") ?? "" };
+    case "fileChange":
+      return { tool: "fileChange", summary: changedPaths(item).join(", ") };
+    case "mcpToolCall":
+      return {
+        tool: `${stringField(item, "server") ?? "mcp"}.${stringField(item, "tool") ?? "tool"}`,
+        summary: "",
+      };
+    case "webSearch":
+      return { tool: "webSearch", summary: stringField(item, "query") ?? "" };
+    case "dynamicToolCall":
+      return { tool: stringField(item, "tool") ?? "tool", summary: "" };
+    default:
+      return undefined;
+  }
+};
+
+const itemFailed = (item: unknown) => {
+  const status = stringField(item, "status");
+  return status === "failed" || status === "declined";
+};
+
+export interface CodexDriverOptions {
+  /** The `codex` CLI. Defaults to `codex` on PATH. */
+  readonly command?: string;
+  /** The Adapter's MCP server command line. Defaults to the repo's, on the Daemon's Node. */
+  readonly adapter?: { readonly command: string; readonly args: ReadonlyArray<string> };
+}
+
+/** The per-thread `config` for `thread/start` and `thread/resume`. */
+const threadConfig = (
+  spec: StartSpec,
+  effort: string | undefined,
+  adapter: { readonly command: string; readonly args: ReadonlyArray<string> },
+) => {
+  const adapterEnv: Record<string, string> = { REGENT_HEADLESS: "1" };
+  for (const key of ["REGENT_THREAD", "REGENT_TOKEN", "REGENT_SOCKET"]) {
+    const value = spec.env[key];
+    if (value !== undefined) adapterEnv[key] = value;
+  }
+  return {
+    ...(effort === undefined ? {} : { model_reasoning_effort: effort }),
+    [`mcp_servers.${CODEX_MCP_SERVER}`]: {
+      command: adapter.command,
+      args: [...adapter.args],
+      env: adapterEnv,
+    },
+  };
+};
+
+export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDriver => ({
+  turnLedger: "driver",
+  start: Effect.fn("CodexDriver.start")(function* (spec) {
+    const { model, effort } = parseCodexModel(spec.model);
+    const policy = codexPolicy(spec.permissionMode);
+    const adapter = options.adapter ?? {
+      command: process.execPath,
+      args: [CODEX_ADAPTER_SERVER],
+    };
+
+    const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
+    const emit = (event: DriverEvent) => Queue.offer(out, event).pipe(Effect.asVoid);
+
+    /** The Codex thread this process runs, once started or resumed. */
+    let threadId: string | undefined;
+    /** The running turn, from `turn/started` to `turn/completed`. */
+    let activeTurnId: string | undefined;
+    /** regent sent `turn/start` and its turn has not started yet. */
+    let startingTurn = false;
+    let turnStarted = yield* Deferred.make<void>();
+    /** regent's prompts in Codex's queue: queued submission id to ref. */
+    const regentQueued = new Map<string, string>();
+    /** Steers Codex accepted for the running turn and has not read yet. */
+    const pendingSteers = new Set<string>();
+    /** The refs of regent's prompts and steers this turn read. */
+    let turnRefs: Array<string> = [];
+    let finalText: string | undefined;
+    let interruptRequested = false;
+    /**
+     * The running turn started while regent had nothing waiting: Ben's from a TUI, or Codex's
+     * own. Its `turn-started` waits for the turn's first item, whose `clientId` tells which.
+     */
+    let unannounced = false;
+    /** The paths each file-change item touches, for its Approval. */
+    const fileChanges = new Map<string, ReadonlyArray<string>>();
+    /** Approvals waiting for Ben, by request id. */
+    const approvals = new Map<string, Deferred.Deferred<ApprovalAnswer>>();
+
+    /** Whether a notification is about this Thread's Codex thread, not a subagent's. */
+    const isThisThread = (params: unknown) => {
+      const id = stringField(params, "threadId");
+      return id === undefined || id === threadId;
+    };
+
+    const onNotification = Effect.fn("CodexDriver.onNotification")(function* (
+      notification: CodexAppServerIncomingNotification,
+    ) {
+      const params = notification.params;
+      if (!isThisThread(params)) return;
+      switch (notification.method) {
+        case "turn/started": {
+          const turnId = stringField(field(params, "turn"), "id");
+          if (turnId === undefined || activeTurnId !== undefined) return;
+          // A turn regent started or queued is regent's at once; any other waits for its input.
+          unannounced = !startingTurn && regentQueued.size === 0;
+          activeTurnId = turnId;
+          startingTurn = false;
+          turnRefs = [];
+          finalText = undefined;
+          yield* Deferred.succeed(turnStarted, undefined);
+          if (unannounced) return;
+          return yield* emit({ type: "turn-started" });
+        }
+        case "item/started": {
+          const item = field(params, "item");
+          if (unannounced) {
+            // Ben's input carries his client's id (the TUI's); Codex's own turn carries none.
+            const clientId =
+              stringField(item, "type") === "userMessage"
+                ? stringField(item, "clientId")
+                : undefined;
+            unannounced = false;
+            yield* emit(
+              clientId !== undefined && !clientId.startsWith(REGENT_INPUT_PREFIX)
+                ? { type: "turn-started", byBen: true }
+                : { type: "turn-started" },
+            );
+          }
+          if (stringField(item, "type") === "userMessage") {
+            const clientId = stringField(item, "clientId");
+            if (clientId === undefined || !clientId.startsWith(REGENT_INPUT_PREFIX)) return;
+            turnRefs.push(clientId);
+            for (const [id, ref] of regentQueued) if (ref === clientId) regentQueued.delete(id);
+            if (pendingSteers.delete(clientId)) {
+              return yield* emit({ type: "steer-read", ref: clientId });
+            }
+            return;
+          }
+          if (stringField(item, "type") === "fileChange") {
+            fileChanges.set(stringField(item, "id") ?? "", changedPaths(item));
+          }
+          const activity = toolActivity(item);
+          if (activity === undefined) return;
+          return yield* emit({
+            type: "activity",
+            activity: {
+              kind: "tool-started",
+              tool: activity.tool,
+              summary: activity.summary.slice(0, TOOL_SUMMARY_MAX_CHARS),
+            },
+          });
+        }
+        case "item/completed": {
+          const item = field(params, "item");
+          if (stringField(item, "type") === "agentMessage") {
+            const text = stringField(item, "text");
+            if (text === undefined || text.length === 0) return;
+            finalText = text;
+            return yield* emit({ type: "activity", activity: { kind: "text", text } });
+          }
+          const activity = toolActivity(item);
+          if (activity === undefined) return;
+          fileChanges.delete(stringField(item, "id") ?? "");
+          return yield* emit({
+            type: "activity",
+            activity: { kind: "tool-ended", tool: activity.tool, isError: itemFailed(item) },
+          });
+        }
+        case "turn/completed": {
+          const turn = field(params, "turn");
+          const turnId = stringField(turn, "id");
+          if (turnId === undefined || turnId !== activeTurnId) return;
+          if (unannounced) {
+            unannounced = false;
+            yield* emit({ type: "turn-started" });
+          }
+          const status = stringField(turn, "status");
+          const outcome =
+            status === "interrupted" || interruptRequested
+              ? "interrupted"
+              : status === "failed"
+                ? "failed"
+                : "completed";
+          const detail = stringField(field(turn, "error"), "message");
+          activeTurnId = undefined;
+          interruptRequested = false;
+          turnStarted = yield* Deferred.make<void>();
+          return yield* emit({
+            type: "turn-ended",
+            outcome,
+            finalText,
+            promptRefs: turnRefs,
+            ...(outcome === "failed" && detail !== undefined ? { detail } : {}),
+          });
+        }
+      }
+    });
+
+    const onRequest = Effect.fn("CodexDriver.onRequest")(function* (
+      request: CodexAppServerIncomingRequest,
+    ) {
+      const approval = approvalRequest(request, fileChanges);
+      if (approval !== undefined) {
+        const answer = yield* Deferred.make<ApprovalAnswer>();
+        approvals.set(approval.requestId, answer);
+        yield* emit({ type: "approval-requested", request: approval });
+        // Codex withdrew it (`serverRequest/resolved` at the turn's end): the protocol
+        // interrupts this handler.
+        const answered = yield* Deferred.await(answer).pipe(
+          Effect.onInterrupt(() =>
+            emit({ type: "approval-withdrawn", requestId: approval.requestId }),
+          ),
+          Effect.ensuring(Effect.sync(() => approvals.delete(approval.requestId))),
+        );
+        return approvalReply(request, answered);
+      }
+      switch (request.method) {
+        case "mcpServer/elicitation/request": {
+          yield* Effect.logWarning("Cancelled an MCP elicitation in a Headless Codex Thread", {
+            threadId: spec.threadId,
+          });
+          yield* emit({
+            type: "dialog-cancelled",
+            method: request.method,
+            title: `${stringField(request.params, "serverName") ?? "An MCP server"} asked: ${
+              stringField(request.params, "message") ?? stringField(request.params, "title") ?? ""
+            }`,
+          });
+          return { action: "cancel", content: null, _meta: null };
+        }
+        case "item/tool/requestUserInput": {
+          const questions = field(request.params, "questions");
+          const asked = Array.isArray(questions)
+            ? questions.map((question) => stringField(question, "question") ?? "").join("\n")
+            : "";
+          yield* emit({
+            type: "dialog-cancelled",
+            method: request.method,
+            title: "Codex asked for input",
+            ...(asked === "" ? {} : { detail: asked }),
+          });
+          return { answers: {} };
+        }
+        default:
+          return yield* CodexError.CodexAppServerRequestError.methodNotFound(request.method);
+      }
+    });
+
+    const server: AppServer = yield* startAppServer({
+      command: options.command ?? "codex",
+      args: buildAppServerArgs(spec.launchArgs),
+      cwd: spec.cwd,
+      env: spec.env,
+      onRequest,
+      onNotification,
+    }).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toDriverError("start")));
+
+    yield* server
+      .request("initialize", {
+        clientInfo: { name: "regent", title: "regent", version: BUILD_VERSION },
+        capabilities: { experimentalApi: true },
+      })
+      .pipe(Effect.andThen(server.notify("initialized")), Effect.mapError(toDriverError("start")));
+
+    const threadParams = {
+      model,
+      cwd: spec.cwd,
+      approvalPolicy: policy.approvalPolicy,
+      approvalsReviewer: policy.approvalsReviewer,
+      sandbox: policy.sandbox,
+      developerInstructions: AGENT_INSTRUCTIONS,
+      config: threadConfig(spec, effort, adapter),
+    };
+    const startThread = server
+      .request("thread/start", threadParams)
+      .pipe(Effect.mapError(toDriverError("start a Codex thread")));
+    const opened =
+      spec.sessionRef === undefined
+        ? yield* startThread
+        : yield* server
+            .request("thread/resume", {
+              threadId: spec.sessionRef,
+              ...threadParams,
+              excludeTurns: true,
+            })
+            .pipe(
+              Effect.catch((error): Effect.Effect<unknown, DriverError | SessionLost> => {
+                if (isThreadMissing(error)) {
+                  return spec.mustResume
+                    ? Effect.fail(
+                        new SessionLost({
+                          sessionRef: spec.sessionRef!,
+                          detail: `Codex has no thread ${spec.sessionRef}: ${error.message}`,
+                        }),
+                      )
+                    : startThread;
+                }
+                return Effect.fail(
+                  new DriverError({
+                    operation: "resume the Codex thread",
+                    detail: isWriterLocked(error)
+                      ? `another Codex session holds thread ${spec.sessionRef} (${error.message}). Close the TUI or app-server that has it open.`
+                      : error.message,
+                  }),
+                );
+              }),
+            );
+    threadId = stringField(field(opened, "thread"), "id");
+    if (threadId === undefined) {
+      yield* server.terminate;
+      return yield* new DriverError({
+        operation: "start",
+        detail: "Codex reported no thread id",
+      });
+    }
+    const codexThread = threadId;
+
+    const started = processStart(server.pid);
+    if (started === undefined) {
+      yield* server.terminate;
+      return yield* new DriverError({
+        operation: "start",
+        detail: `could not read the start time of the Codex app-server (pid ${server.pid})`,
+      });
+    }
+
+    const ref = () => `${REGENT_INPUT_PREFIX}${SecureRandom.uuidV4Unsafe()}`;
+
+    /** `turn/start` when idle, `thread/queue/add` while a turn runs or starts. */
+    const deliverInput = Effect.fn("CodexDriver.deliverInput")(function* (
+      text: string,
+      inputRef: string,
+    ) {
+      if (activeTurnId === undefined && !startingTurn) {
+        startingTurn = true;
+        yield* server
+          .request("turn/start", {
+            threadId: codexThread,
+            input: textInput(text),
+            clientUserMessageId: inputRef,
+            turnTrigger: "regent",
+            model,
+            ...(effort === undefined ? {} : { effort }),
+          })
+          .pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                startingTurn = false;
+              }),
+            ),
+          );
+        return { disposition: "started" as const, ref: inputRef };
+      }
+      const queued = yield* server.request("thread/queue/add", {
+        threadId: codexThread,
+        input: textInput(text),
+        clientUserMessageId: inputRef,
+      });
+      const id = stringField(field(queued, "queuedSubmission"), "id");
+      if (id !== undefined) regentQueued.set(id, inputRef);
+      return { disposition: "queued" as const, ref: inputRef };
+    });
+
+    /** How many entries a list method's first page holds: background terminals, queued input. */
+    const listed = (method: string) =>
+      server.request(method, { threadId: codexThread }).pipe(
+        Effect.map((page) => {
+          const data = field(page, "data");
+          return Array.isArray(data) ? data.length : 0;
+        }),
+      );
+
+    /** Stops what an interrupted turn left running. Fails when a terminal survives. */
+    const stopBackgroundTerminals = Effect.gen(function* () {
+      yield* server.request("thread/backgroundTerminals/clean", { threadId: codexThread });
+      const left = yield* listed("thread/backgroundTerminals/list");
+      if (left > 0) {
+        return yield* new DriverError({
+          operation: "interrupt",
+          detail: `${left} background terminal(s) still run after thread/backgroundTerminals/clean`,
+        });
+      }
+    });
+
+    // Ends the event stream when the process exits.
+    yield* server.exited.pipe(Effect.ensuring(Queue.end(out)), Effect.forkScoped);
+
+    const exited: Effect.Effect<ProcessExit> = server.exited.pipe(
+      Effect.map((code) => ({
+        code,
+        detail: `the Codex app-server exited with code ${code ?? "unknown"}`,
+      })),
+    );
+
+    return {
+      pid: server.pid,
+      processStart: started,
+      sessionRef: codexThread,
+      prompt: (text) =>
+        deliverInput(text, ref()).pipe(Effect.mapError(toDriverError("deliver a prompt"))),
+      steer: (text) => {
+        const steerRef = ref();
+        if (activeTurnId === undefined) {
+          return deliverInput(text, steerRef).pipe(Effect.mapError(toDriverError("steer")));
+        }
+        // Registered first: Codex echoes the steer before it answers the request.
+        pendingSteers.add(steerRef);
+        return server
+          .request("turn/steer", {
+            threadId: codexThread,
+            expectedTurnId: activeTurnId,
+            input: textInput(text),
+            clientUserMessageId: steerRef,
+          })
+          .pipe(
+            Effect.as({ disposition: "queued" as const, ref: steerRef }),
+            Effect.catch((error) => {
+              pendingSteers.delete(steerRef);
+              // The turn ended first: the steer goes as the next prompt.
+              return isNoActiveTurn(error) ? deliverInput(text, steerRef) : Effect.fail(error);
+            }),
+            Effect.mapError(toDriverError("steer")),
+          );
+      },
+      interrupt: Effect.gen(function* () {
+        interruptRequested = true;
+        for (const [id, queuedRef] of regentQueued) {
+          regentQueued.delete(id);
+          yield* server
+            .request("thread/queue/delete", { threadId: codexThread, queuedSubmissionId: id })
+            .pipe(Effect.ignore);
+          yield* emit({ type: "input-dropped", ref: queuedRef });
+        }
+        if (activeTurnId === undefined && startingTurn) {
+          yield* Deferred.await(turnStarted).pipe(Effect.timeoutOption(TURN_START_WAIT));
+        }
+        const turnId = activeTurnId;
+        if (turnId === undefined) {
+          interruptRequested = false;
+        } else {
+          yield* server
+            .request("turn/interrupt", { threadId: codexThread, turnId })
+            .pipe(Effect.catchIf(isNoActiveTurn, () => Effect.void));
+        }
+        yield* stopBackgroundTerminals;
+      }).pipe(
+        Effect.mapError((error) =>
+          Predicate.isTagged(error, "DriverError") ? error : toDriverError("interrupt")(error),
+        ),
+      ),
+      events: Stream.fromQueue(out),
+      exited,
+      stop: server.terminate.pipe(Effect.andThen(exited)),
+      answerApproval: (requestId, answer) =>
+        Effect.suspend(() => {
+          const pending = approvals.get(requestId);
+          return pending === undefined ? Effect.succeed(false) : Deferred.succeed(pending, answer);
+        }),
+      // Background terminals, and input in Codex's queue, whoever queued it.
+      pendingWork: Effect.gen(function* () {
+        if (regentQueued.size > 0) return true;
+        if ((yield* listed("thread/queue/list")) > 0) return true;
+        return (yield* listed("thread/backgroundTerminals/list")) > 0;
+      }).pipe(Effect.orElseSucceed(() => false)),
+    } satisfies HeadlessProcess;
+  }),
+});

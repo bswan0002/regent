@@ -60,7 +60,13 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   const configDir = NodePath.join(root, "config");
   const claudeDir = NodePath.join(home, ".claude");
   const installPath = NodePath.join(claudeDir, "plugins", "cache", "regent", "regent", "0.0.0");
-  const managedSettings = NodePath.join(root, "managed-settings.json");
+  const managedSettings = NodePath.join(
+    root,
+    "Library",
+    "Application Support",
+    "ClaudeCode",
+    "managed-settings.json",
+  );
   const stateFile = NodePath.join(home, ".claude.json");
 
   // The checkout: a marketplace listing the plugin, the plugin, and both Adapters.
@@ -79,6 +85,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   write(NodePath.join(installPath, "hooks", "regent-hook.pl"), hookScript(PROTOCOL_VERSION - 1));
   write(NodePath.join(repo, "src", "adapters", "claude", "main.ts"), "");
   write(NodePath.join(repo, "src", "adapters", "pi", "extension.ts"), "");
+  write(NodePath.join(repo, "src", "adapters", "codex", "main.ts"), "");
 
   // Claude's records of the marketplace, the install, and the enabled plugin.
   writeJson(NodePath.join(claudeDir, "plugins", "known_marketplaces.json"), {
@@ -109,6 +116,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
     );
   command("claude", "2.1.333 (Claude Code)");
   command("pi", "0.84.4");
+  command("codex", "codex-cli 0.172.0");
   command("rex", "rex 0.1.0-preview.25\ncommit: b070aae");
   command("perl", "");
 
@@ -135,9 +143,9 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
       nodeVersion: "24.21.0",
       stateDir,
       configDir,
-      managedSettingsPath: managedSettings,
+      platform: "darwin",
+      systemRoot: root,
       repoRoot: repo,
-      piExtension: NodePath.join(repo, "src", "adapters", "pi", "extension.ts"),
     },
   };
 });
@@ -164,6 +172,8 @@ describe("regent doctor", () => {
         "channel-allowlist",
         "pi",
         "pi-extension",
+        "codex",
+        "codex-adapter",
         "rex",
         "daemon",
         "claude-trust",
@@ -217,6 +227,34 @@ describe("regent doctor", () => {
       NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "pi", "extension.ts"));
       expect(check(yield* runDoctor(machine.host), "pi-extension")).toMatchObject({
         status: "fail",
+      });
+    }),
+  );
+
+  it.live("fails a missing codex, and codex older than 0.171.0", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      expect(check(yield* runDoctor(machine.host), "codex").summary).toBe("Codex 0.172.0.");
+
+      machine.command("codex", "codex-cli 0.170.2");
+      const old = check(yield* runDoctor(machine.host), "codex");
+      expect(old.status).toBe("fail");
+      expect(old.fix).toContain("0.171.0");
+
+      NodeFS.rmSync(NodePath.join(machine.bin, "codex"));
+      const missing = check(yield* runDoctor(machine.host), "codex");
+      expect(missing.status).toBe("fail");
+      expect(missing.summary).toContain("not on PATH");
+    }),
+  );
+
+  it.live("fails a missing Codex Adapter", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "codex", "main.ts"));
+      expect(check(yield* runDoctor(machine.host), "codex-adapter")).toMatchObject({
+        status: "fail",
+        fix: expect.stringContaining('checkout -- "src/adapters/codex/main.ts"'),
       });
     }),
   );
@@ -402,7 +440,7 @@ describe("regent doctor", () => {
       expect(allowlist.status).toBe("fail");
       expect(allowlist.fix).toBe(
         [
-          `sudo mkdir -p ${JSON.stringify(machine.root)}`,
+          `sudo mkdir -p ${JSON.stringify(NodePath.dirname(machine.managedSettings))}`,
           `sudo tee ${JSON.stringify(machine.managedSettings)} >/dev/null <<'EOF'`,
           JSON.stringify(
             {

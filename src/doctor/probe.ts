@@ -37,11 +37,14 @@ export interface DoctorHost {
   readonly nodeVersion: string;
   readonly stateDir: string;
   readonly configDir: string;
-  readonly managedSettingsPath: string;
-  /** The regent checkout: the Claude marketplace, the plugin, and the channel server. */
+  readonly platform: NodeJS.Platform;
+  /**
+   * Where system paths start: `/` on a real host. Each Harness's checks find its system files
+   * (Claude's managed settings) under it.
+   */
+  readonly systemRoot: string;
+  /** The regent checkout, where each Harness's Adapter lives. */
   readonly repoRoot: string;
-  /** The pi extension the pi Driver loads with `-e`. */
-  readonly piExtension: string;
 }
 
 // ---------------------------------------------------------------------------------------------

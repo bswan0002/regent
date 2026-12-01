@@ -1,0 +1,53 @@
+/**
+ * The `codex app-server` command line, and a Codex Role's `[launch]` table (#64).
+ *
+ * A Role's args go to the app-server, which serves both Modes (ADR-0012), so they mostly carry
+ * Codex's own overrides: `-c key=value`, `--enable`, `--disable`. They precede regent's own
+ * `-c`, so where both set a key, regent's wins. The thread's model, policy, sandbox, and MCP
+ * servers are set per thread at `thread/start` and `thread/resume`, which outrank `-c`.
+ *
+ * t3code launches `codex app-server` with fixed arguments and no user args
+ * (`apps/server/src/provider/codexLaunchArgs.ts:19-28`, commit 73c1866), so the reserved list
+ * is regent's own: the flags that pick the transport and socket, which the Driver and an
+ * attached TUI rely on, its authentication, the model regent sets, and the ones that print and
+ * exit or sign Ben out.
+ */
+import { makeRoleLaunch } from "../harness/roleLaunch.ts";
+
+export const CODEX_ROLE_LAUNCH = makeRoleLaunch({
+  harness: "codex",
+  reserved: [
+    // The transport and socket: regent's Driver and an attached TUI connect through them.
+    "--listen",
+    "--stdio",
+    "--remote",
+    "--ws-auth",
+    "--ws-token-file",
+    "--ws-token-sha256",
+    "--ws-shared-secret-file",
+    "--ws-issuer",
+    "--ws-audience",
+    "--ws-max-clock-skew-seconds",
+    // The Workspace and the model, which regent sets per thread.
+    "-C",
+    "--cd",
+    "-m",
+    "--model",
+    // Flags that print and exit, or change who is signed in.
+    "--help",
+    "-h",
+    "--version",
+    "-V",
+    "--print-startup-config",
+    "--startup-sign-out",
+    "--startup-client-info",
+  ],
+});
+
+/** Arguments after `app-server --listen unix://…`. */
+export const buildAppServerArgs = (launchArgs: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...launchArgs,
+  // A TUI's update prompt would block it; the app-server asks the same of its clients.
+  "-c",
+  "check_for_update_on_startup=false",
+];

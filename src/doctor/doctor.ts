@@ -31,7 +31,6 @@ import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { REGENT_ROOT, statePaths } from "../paths.ts";
-import { PI_ADAPTER_EXTENSION } from "../pi/PiDriver.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import {
   type Check,
@@ -54,22 +53,15 @@ export interface Report {
   readonly checks: ReadonlyArray<Check>;
 }
 
-/** Claude Code's managed settings file, where the channel allowlist lives. */
-const managedSettingsPathFor = (platform: NodeJS.Platform): string =>
-  platform === "darwin"
-    ? "/Library/Application Support/ClaudeCode/managed-settings.json"
-    : "/etc/claude-code/managed-settings.json";
-
 /** The host this process runs on. */
 export const currentHost = Effect.fn("doctor.currentHost")(function* (
-  input: Omit<DoctorHost, "managedSettingsPath" | "repoRoot" | "piExtension">,
+  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot">,
 ) {
-  const platform = yield* HostProcess.Platform;
   return {
     ...input,
-    managedSettingsPath: managedSettingsPathFor(platform),
+    platform: yield* HostProcess.Platform,
+    systemRoot: "/",
     repoRoot: REGENT_ROOT,
-    piExtension: PI_ADAPTER_EXTENSION,
   } satisfies DoctorHost;
 });
 
