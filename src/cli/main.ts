@@ -10,6 +10,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { describeBuild } from "../buildIdentity.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { stopDaemon } from "../client/stopDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
@@ -31,7 +32,7 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
       yield* json
         ? printJson(fields)
         : Console.log(
-            `regent Daemon running: pid ${status.pid}, version ${status.build}, protocol ${status.protocol}, ${status.threads} Thread${status.threads === 1 ? "" : "s"}`,
+            `regent Daemon running: pid ${status.pid}, version ${describeBuild(status.build)}, protocol ${status.protocol}, ${status.threads} Thread${status.threads === 1 ? "" : "s"}`,
           );
     }).pipe(Effect.scoped),
   ),

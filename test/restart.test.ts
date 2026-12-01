@@ -21,9 +21,9 @@ import { makeFakeDriver } from "./fakeDriver.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
 
-const OLD: Versions = { protocol: PROTOCOL_VERSION, build: "0.1.0" };
-const NEW_BUILD: Versions = { protocol: PROTOCOL_VERSION, build: "0.2.0" };
-const NEW_PROTOCOL: Versions = { protocol: PROTOCOL_VERSION + 1, build: "0.1.0" };
+const OLD: Versions = { protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" };
+const NEW_BUILD: Versions = { protocol: PROTOCOL_VERSION, build: "bbbbbbb@2000" };
+const NEW_PROTOCOL: Versions = { protocol: PROTOCOL_VERSION + 1, build: "aaaaaaa@1000" };
 
 /**
  * Boots the old Daemon in its own scope, and a launcher that stops it by closing that scope and
@@ -67,8 +67,8 @@ describe("a CLI newer than the Daemon", () => {
       const connection = yield* connectOrStart(paths, { client: "cli", ...NEW_BUILD }, launcher);
 
       expect(log).toEqual(["stop", "spawn"]);
-      expect(connection.welcome).toMatchObject({ build: "0.2.0" });
-      expect(yield* statusOf(connection)).toMatchObject({ build: "0.2.0" });
+      expect(connection.welcome).toMatchObject({ build: "bbbbbbb@2000" });
+      expect(yield* statusOf(connection)).toMatchObject({ build: "bbbbbbb@2000" });
     }).pipe(Effect.scoped),
   );
 
@@ -126,11 +126,11 @@ describe("a CLI newer than the Daemon", () => {
         expect(log).toEqual([]);
         expect(refused._tag).toBe("DaemonRestartBlocked");
         expect(refused.message).toBe(
-          "The regent Daemon runs an older version (protocol 2, build 0.1.0) than this CLI (protocol 2, build 0.2.0), and it cannot restart now: 1 Thread has a Headless turn in progress. Run `regent daemon stop` when no turn is in progress and no Thread is Attached, then retry.",
+          "The regent Daemon runs an older version (protocol 2, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol 2, build bbbbbbb (committed 1970-01-01T00:33:20Z)), and it cannot restart now: 1 Thread has a Headless turn in progress. Run `regent daemon stop` when no turn is in progress and no Thread is Attached, then retry.",
         );
         expect(refused.message).not.toContain("\n");
         // The old Daemon still serves a client of its own version.
-        expect(yield* client.call({ type: "status" })).toMatchObject({ build: "0.1.0" });
+        expect(yield* client.call({ type: "status" })).toMatchObject({ build: "aaaaaaa@1000" });
       }).pipe(Effect.scoped),
   );
 
@@ -140,22 +140,26 @@ describe("a CLI newer than the Daemon", () => {
 
       const sameProtocol = yield* connectOrStart(
         paths,
-        { client: "cli", protocol: OLD.protocol, build: "0.0.9" },
+        { client: "cli", protocol: OLD.protocol, build: "ccccccc@999" },
         launcher,
       );
-      expect(sameProtocol.welcome).toMatchObject({ build: "0.1.0" });
+      expect(sameProtocol.welcome).toMatchObject({ build: "aaaaaaa@1000" });
 
       const olderProtocol = yield* Effect.flip(
         connectOrStart(
           paths,
-          { client: "cli", protocol: OLD.protocol - 1, build: "9.0.0" },
+          { client: "cli", protocol: OLD.protocol - 1, build: "ddddddd@9000" },
           launcher,
         ),
       );
       expect(olderProtocol).toMatchObject({
         _tag: "HandshakeRejected",
         error: { code: "protocol_mismatch" },
-        daemon: { protocol: OLD.protocol, build: "0.1.0", activity: { turns: 0, attached: 0 } },
+        daemon: {
+          protocol: OLD.protocol,
+          build: "aaaaaaa@1000",
+          activity: { turns: 0, attached: 0 },
+        },
       });
       expect(log).toEqual([]);
     }).pipe(Effect.scoped),

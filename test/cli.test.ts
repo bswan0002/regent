@@ -11,6 +11,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { BUILD_VERSION } from "../src/protocol.ts";
 
 const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
 
@@ -90,7 +91,8 @@ describe("regent daemon", () => {
     const first = await statusOf(env);
     const second = await statusOf(env);
 
-    expect(first).toMatchObject({ build: "0.0.0", protocol: 2, threads: 0 });
+    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 2, threads: 0 });
+    expect(BUILD_VERSION).toMatch(/^[0-9a-f]+@\d+$/);
     expect(isAlive(first.pid)).toBe(true);
     expect(second.pid).toBe(first.pid);
   });
@@ -100,7 +102,7 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(
-      /^regent Daemon running: pid \d+, version 0\.0\.0, protocol 2, 0 Threads\n$/,
+      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 2, 0 Threads\n$/,
     );
   });
 

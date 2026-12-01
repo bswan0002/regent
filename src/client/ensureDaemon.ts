@@ -39,7 +39,8 @@ import * as Scope from "effect/Scope";
 import { ALREADY_RUNNING_EXIT_CODE } from "../daemon/OwnershipLock.ts";
 import { scrubbedEnv } from "../env.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
-import { compareBuilds, currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
+import { compareBuilds, describeBuild } from "../buildIdentity.ts";
+import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
 import * as Connection from "./Connection.ts";
 import { stopDaemon } from "./stopDaemon.ts";
 
@@ -73,7 +74,7 @@ export class DaemonRestartBlocked extends Schema.TaggedError<DaemonRestartBlocke
   },
 ) {
   override get message(): string {
-    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${this.daemonBuild}) than this CLI (protocol ${this.clientProtocol}, build ${this.clientBuild}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn is in progress and no Thread is Attached, then retry.`;
+    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${describeBuild(this.daemonBuild)}) than this CLI (protocol ${this.clientProtocol}, build ${describeBuild(this.clientBuild)}), and it cannot restart now: ${this.reason}. Run \`regent daemon stop\` when no turn is in progress and no Thread is Attached, then retry.`;
   }
 }
 

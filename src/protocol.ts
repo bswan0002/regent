@@ -17,11 +17,18 @@
  * (Messages between Threads, see GLOSSARY.md).
  */
 import * as Schema from "effect/Schema";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the checkout root once, at module load.
+import * as NodePath from "node:path";
 import packageJson from "../package.json" with { type: "json" };
+import { readBuild } from "./buildIdentity.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
 export const PROTOCOL_VERSION = 2;
-export const BUILD_VERSION: string = packageJson.version;
+/** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
+export const BUILD_VERSION: string = readBuild(
+  NodePath.resolve(import.meta.dirname, ".."),
+  packageJson.version,
+);
 
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;
@@ -179,27 +186,6 @@ export interface Versions {
 }
 
 export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BUILD_VERSION };
-
-/**
- * Orders two `major.minor.patch` builds: negative when `a` is older. Prerelease and build
- * suffixes are ignored. Deviation from t3code's `compareExactServiceVersions`
- * (`apps/server/src/cloud/serviceProtocol.ts:209`), which also orders prerelease tags: regent
- * publishes no prereleases. Builds that do not parse are unordered and compare as 0, so the CLI
- * never restarts a Daemon it cannot prove older.
- */
-export const compareBuilds = (a: string, b: string): number => {
-  const parse = (build: string) => {
-    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(build);
-    return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
-  };
-  const left = parse(a);
-  const right = parse(b);
-  if (left === undefined || right === undefined) return 0;
-  for (let index = 0; index < 3; index++) {
-    if (left[index] !== right[index]) return left[index]! - right[index]!;
-  }
-  return 0;
-};
 
 /** Splits a byte stream into LF-terminated lines. Splits on LF only, as t3code's pi RPC framing does. */
 export const makeLineSplitter = (onLine: (line: string) => void) => {

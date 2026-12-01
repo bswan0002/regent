@@ -123,11 +123,12 @@ describe("the pi Driver", () => {
 
   it.live("keeps the turn open across a settle that leaves work pending", () =>
     Effect.gen(function* () {
-      const { spawned, events } = yield* start();
+      const { spawned, events, pump } = yield* start();
       yield* spawned.prompt("follow-up");
       yield* untilTurnEnds(events);
-      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves a real subprocess sends no early turn-ended; an absence marks no event to await.
-      yield* Effect.sleep("50 millis");
+      // Every event pi will ever send, so an extra turn-ended cannot arrive after the check.
+      yield* spawned.stop;
+      yield* Fiber.join(pump);
       expect(turnEvents(events)).toEqual([
         { type: "turn-started" },
         { type: "turn-ended", outcome: "completed", finalText: "echo: follow-up" },
