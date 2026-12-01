@@ -192,5 +192,3 @@ export const real = (path: string) => {
     return NodePath.resolve(path);
   }
 };
-
-export const ciTypecheckProbe: number = "not a number";
