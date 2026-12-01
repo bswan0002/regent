@@ -28,10 +28,13 @@ import {
   type StopResult,
 } from "../protocol.ts";
 
-export class SocketListenError extends Schema.TaggedError<SocketListenError>()("SocketListenError", {
-  socketPath: Schema.String,
-  cause: Schema.Defect(),
-}) {
+export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
+  "SocketListenError",
+  {
+    socketPath: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
   override get message(): string {
     return `The regent Daemon could not listen on ${this.socketPath}: ${String(this.cause)}`;
   }
@@ -62,7 +65,10 @@ const toProtocolError = (cause: Cause.Cause<unknown>): ProtocolError => {
     const code = error._tag === undefined ? undefined : errorCodes[error._tag];
     if (code !== undefined) return { code, message: error.message ?? code };
   }
-  return { code: "internal", message: `The Daemon failed to handle the call: ${Cause.pretty(cause)}` };
+  return {
+    code: "internal",
+    message: `The Daemon failed to handle the call: ${Cause.pretty(cause)}`,
+  };
 };
 
 /** Listens until the scope closes. The caller must hold the ownership lock: it unlinks a stale socket. */
@@ -103,7 +109,10 @@ export const listen = (
           if (!welcomed) {
             const hello = decodeHello(line);
             if (hello._tag === "Failure") {
-              write({ type: "error", error: { code: "bad_frame", message: "The first frame must be a valid hello." } });
+              write({
+                type: "error",
+                error: { code: "bad_frame", message: "The first frame must be a valid hello." },
+              });
               socket.end();
               return;
             }
@@ -119,7 +128,12 @@ export const listen = (
               return;
             }
             welcomed = true;
-            write({ type: "welcome", protocol: PROTOCOL_VERSION, build: BUILD_VERSION, pid: process.pid });
+            write({
+              type: "welcome",
+              protocol: PROTOCOL_VERSION,
+              build: BUILD_VERSION,
+              pid: process.pid,
+            });
             return;
           }
           const frame = decodeCall(line);
@@ -127,14 +141,21 @@ export const listen = (
             const id = (() => {
               try {
                 const parsed: unknown = JSON.parse(line);
-                return typeof parsed === "object" && parsed !== null && "id" in parsed && typeof parsed.id === "string"
+                return typeof parsed === "object" &&
+                  parsed !== null &&
+                  "id" in parsed &&
+                  typeof parsed.id === "string"
                   ? parsed.id
                   : "";
               } catch {
                 return "";
               }
             })();
-            write({ id, ok: false, error: { code: "bad_frame", message: "The call frame is not valid." } });
+            write({
+              id,
+              ok: false,
+              error: { code: "bad_frame", message: "The call frame is not valid." },
+            });
             return;
           }
           const { id, call } = frame.value;
@@ -164,7 +185,9 @@ export const listen = (
           resume(Effect.fail(new SocketListenError({ socketPath, cause })));
           return;
         }
-        server.once("error", (cause) => resume(Effect.fail(new SocketListenError({ socketPath, cause }))));
+        server.once("error", (cause) =>
+          resume(Effect.fail(new SocketListenError({ socketPath, cause }))),
+        );
         server.listen(socketPath, () => resume(Effect.void));
       }),
       () =>

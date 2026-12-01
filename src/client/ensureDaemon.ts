@@ -33,10 +33,13 @@ const DAEMON_ENTRY = NodePath.resolve(import.meta.dirname, "../daemon/main.ts");
 const READY_TIMEOUT = Duration.seconds(30);
 const POLL_INTERVAL = Duration.millis(50);
 
-export class DaemonStartFailed extends Schema.TaggedError<DaemonStartFailed>()("DaemonStartFailed", {
-  logPath: Schema.String,
-  detail: Schema.String,
-}) {
+export class DaemonStartFailed extends Schema.TaggedError<DaemonStartFailed>()(
+  "DaemonStartFailed",
+  {
+    logPath: Schema.String,
+    detail: Schema.String,
+  },
+) {
   override get message(): string {
     return `The regent Daemon did not start: ${this.detail}. See ${this.logPath}.`;
   }
@@ -90,7 +93,11 @@ export const connectOrStart = (
         while (true) {
           const attempt = yield* Effect.result(Connection.connect(paths.socket, options));
           if (attempt._tag === "Success") {
-            if (spawned.pid !== undefined && spawned.code === undefined && attempt.success.welcome.pid !== spawned.pid) {
+            if (
+              spawned.pid !== undefined &&
+              spawned.code === undefined &&
+              attempt.success.welcome.pid !== spawned.pid
+            ) {
               yield* Effect.sync(() => {
                 try {
                   process.kill(spawned.pid!, "SIGKILL");
@@ -101,7 +108,8 @@ export const connectOrStart = (
             }
             return attempt.success;
           }
-          if (attempt.failure._tag !== "DaemonUnreachable") return yield* Effect.fail(attempt.failure);
+          if (attempt.failure._tag !== "DaemonUnreachable")
+            return yield* Effect.fail(attempt.failure);
           const code = spawned.code;
           if (code !== undefined && code !== ALREADY_RUNNING_EXIT_CODE) {
             const tail = logTail(paths.log);

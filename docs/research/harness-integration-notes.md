@@ -41,6 +41,7 @@ Docs ship in pi's install: `@earendil-works/pi-coding-agent/docs/extensions.md`.
 Proved attached-mode messaging: a Claude channel plugin `relay@relay-local` and a pi extension sharing a file store, with tools `relay_send` and `relay_agents`. Results: dialog-free Claude launch via the allowlist; idle wake on both harnesses (Claude ~10 s, pi ~5 s); queued delivery to a busy Claude; real mid-turn steer of pi; Ben's half-typed pi draft survived an incoming message; a Claude–pi question and answer round trip in ~18 s.
 
 Gotchas:
+
 - Bun buffers stdin piped from a shell until EOF and fires stdin `close`/`end` spuriously. Test MCP servers with a real MCP client (the spike's `test-client.ts`), and detect shutdown through the transport close plus a parent-pid watchdog.
 - Agents asked to "sleep 25" backgrounded it and ended their turn early (Claude's auto mode refuses long foreground sleeps; the Codex conversion backgrounds shells). Test mid-turn behaviour with genuine foreground work.
 - Defects to fix when porting: the human sender is not a registered agent, so agents report "ben is offline"; Claude's recorded cwd was the plugin directory (Bun `--cwd`), not the project; `spike-check` touches the log before creating its directory.

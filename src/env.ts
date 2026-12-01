@@ -10,7 +10,7 @@
  * Deviation: t3code overwrites `CLAUDE_CODE_ENTRYPOINT` with its own name. regent removes
  * it, so each launch (Agent SDK or TUI) reports its own entrypoint instead of the pane's.
  */
-export const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
+const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   "CLAUDECODE",
   "CLAUDE_CODE_SESSION_ID",
   "CLAUDE_CODE_HOST_SESSION_ID",

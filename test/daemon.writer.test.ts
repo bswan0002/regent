@@ -5,7 +5,7 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 
 const writers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
@@ -16,7 +16,8 @@ vi.mock("node:worker_threads", async (importOriginal) => {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(...args);
       const data = args[1]?.workerData as { requireWal?: boolean; frames?: number } | undefined;
-      if (data !== undefined && data.requireWal === false && data.frames === undefined) writers.push(this);
+      if (data !== undefined && data.requireWal === false && data.frames === undefined)
+        writers.push(this);
     }
   }
   return { ...actual, Worker: RecordedWorker };

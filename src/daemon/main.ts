@@ -17,7 +17,9 @@ const productionModules = [] as const;
 
 const armGraceExit = () => {
   setTimeout(() => {
-    process.stderr.write(`regent Daemon did not shut down within ${Duration.format(STOP_GRACE)}; exiting.\n`);
+    process.stderr.write(
+      `regent Daemon did not shut down within ${Duration.format(STOP_GRACE)}; exiting.\n`,
+    );
     process.exit(1);
   }, Duration.toMillis(STOP_GRACE)).unref();
 };

@@ -68,13 +68,13 @@ better-sqlite3's threads doc is the reference design. A pool of interchangeable 
 
 The test ran 3,000 regent-shaped commands, each one `BEGIN IMMEDIATE` plus 7 statements plus `COMMIT`: a receipt insert, three event inserts with `RETURNING`, a projection upsert, an outbox insert, and a receipt update. Payloads were about 400 bytes. The database was in WAL mode with `checkpoint_fullfsync = ON`. The script was a throwaway `node:sqlite` benchmark. It was not committed, but the setup above is enough to repeat it.
 
-| Setup | Per command | p99 | Worst | Commands > 5 ms |
-|---|---|---|---|---|
-| Main thread, `NORMAL`, default autocheckpoint | 0.04 ms (p50) | 4.0 ms | 10.9 ms | 22 of 3,000 |
-| Main thread, `NORMAL`, autocheckpoint off | 0.06 ms | 0.5 ms | 5.0 ms | 0 |
-| Main thread, `FULL` (macOS plain fsync) | 0.07 ms | 4.1 ms | 9.7 ms | 21 |
-| Main thread, `FULL` + `fullfsync = ON` | 4.1 ms | 11.6 ms | 26 ms | 612 |
-| Worker, one round trip per statement, `NORMAL` | 0.15 ms | 3.9 ms | 11.0 ms | (event loop never blocked over 1.1 ms) |
+| Setup                                          | Per command   | p99     | Worst   | Commands > 5 ms                        |
+| ---------------------------------------------- | ------------- | ------- | ------- | -------------------------------------- |
+| Main thread, `NORMAL`, default autocheckpoint  | 0.04 ms (p50) | 4.0 ms  | 10.9 ms | 22 of 3,000                            |
+| Main thread, `NORMAL`, autocheckpoint off      | 0.06 ms       | 0.5 ms  | 5.0 ms  | 0                                      |
+| Main thread, `FULL` (macOS plain fsync)        | 0.07 ms       | 4.1 ms  | 9.7 ms  | 21                                     |
+| Main thread, `FULL` + `fullfsync = ON`         | 4.1 ms        | 11.6 ms | 26 ms   | 612                                    |
+| Worker, one round trip per statement, `NORMAL` | 0.15 ms       | 3.9 ms  | 11.0 ms | (event loop never blocked over 1.1 ms) |
 
 What the table shows:
 
@@ -132,6 +132,7 @@ No commits touched the file between 73c1866 and today ([commits API](https://api
    - 24.15 bundles 3.51.3, the fixed version.
 
    regent's `engines` says `>=24.10`, and `checkNodeSqliteCompat` accepts any 24.x (`:129-144`). **Raise both to ≥ 24.15.** (t3code's own server has the same gap: `"node": "^22.16 || ^23.11 || >=24.10"`, `t3code:apps/server/package.json:106-107`.)
+
 2. **A dead writer leaves a zombie Daemon.** After the writer exits, every write fails for the rest of the process. t3code's server has no handler for this; the message strings appear only in the client. For regent, a failed writer should end the Daemon. Either fail the Daemon's main scope when the writer's `exit` fires, or treat a `"Database writer exited"` SqlError as a defect. ensureDaemon will then start a fresh Daemon.
 3. **A failed COMMIT is not rolled back.** Effect 4.1.6's `SqlClient.make` runs `onCommitFailure` after a failed COMMIT, "SQLite can keep a transaction open after COMMIT fails, for example on a deferred foreign key violation", and `makeSqliteAcquirers` supplies one that rolls back and poisons the connection if that fails (`effect/src/sql/SqlClient.ts:436-505`, `:776-783` in effect 4.1.6). t3code's `Client.make` call passes neither `onCommitFailure` nor `isTransaction` (`:1114-1126`). With `BEGIN IMMEDIATE` and no deferred foreign keys in regent's migrations, COMMIT can fail mainly on `SQLITE_FULL` or I/O errors. That is rare, but if it happens the writer stays inside the transaction and every later `BEGIN IMMEDIATE` fails. Add an `onCommitFailure` that sends `ROLLBACK` to the writer worker. This is a small, local change.
 4. **The checkpoint worker is not needed at regent's load.** Its job is to keep checkpoints from delaying writes. The event loop is already safe because the writer is a worker. It adds a second writing connection, which is the WAL-reset pattern, and about 110 lines. With Node ≥ 24.15 it is safe to keep, and keeping it keeps the port verbatim. If regent ever has to support an older SQLite, turn it off rather than run it unpatched.

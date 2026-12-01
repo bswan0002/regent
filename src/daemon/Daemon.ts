@@ -53,7 +53,9 @@ export const start = (
     NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     yield* OwnershipLock.acquire(paths.lock);
     const stop = yield* Deferred.make<void, Database.DatabaseWriterExited>();
-    const sql = yield* Database.open(paths.database, (error) => Deferred.doneUnsafe(stop, Effect.fail(error)));
+    const sql = yield* Database.open(paths.database, (error) =>
+      Deferred.doneUnsafe(stop, Effect.fail(error)),
+    );
 
     const factories = yield* DaemonModules;
     const modules = yield* Effect.forEach([coreModule, ...factories], (factory) =>
@@ -72,7 +74,9 @@ export const start = (
       yield* Effect.logInfo("Recovered the effect outbox", reconciled);
     }
 
-    const worker = Worker.make(engine, { workerId: `daemon:${process.pid}:${NodeCrypto.randomUUID()}` });
+    const worker = Worker.make(engine, {
+      workerId: `daemon:${process.pid}:${NodeCrypto.randomUUID()}`,
+    });
     yield* Effect.forkScoped(worker.run);
 
     const status: Effect.Effect<StatusResult, never> = sql<{ readonly count: number }>`

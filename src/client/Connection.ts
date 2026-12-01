@@ -21,19 +21,25 @@ import {
 import { checkSocketPath, type SocketPathTooLong } from "../paths.ts";
 
 /** No Daemon took the connection, so nothing the client meant to do happened. */
-export class DaemonUnreachable extends Schema.TaggedError<DaemonUnreachable>()("DaemonUnreachable", {
-  socketPath: Schema.String,
-  reason: Schema.Literals(["absent", "refused", "other"]),
-  detail: Schema.String,
-}) {
+export class DaemonUnreachable extends Schema.TaggedError<DaemonUnreachable>()(
+  "DaemonUnreachable",
+  {
+    socketPath: Schema.String,
+    reason: Schema.Literals(["absent", "refused", "other"]),
+    detail: Schema.String,
+  },
+) {
   override get message(): string {
     return `No regent Daemon is listening on ${this.socketPath} (${this.detail}).`;
   }
 }
 
-export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()("HandshakeRejected", {
-  error: ProtocolError,
-}) {
+export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()(
+  "HandshakeRejected",
+  {
+    error: ProtocolError,
+  },
+) {
   override get message(): string {
     return this.error.message;
   }
@@ -81,7 +87,11 @@ const unreachableReason = (error: NodeJS.ErrnoException) =>
 export const connect = (
   socketPath: string,
   options: ConnectOptions,
-): Effect.Effect<Connection, SocketPathTooLong | DaemonUnreachable | HandshakeRejected | ConnectionLost, Scope.Scope> =>
+): Effect.Effect<
+  Connection,
+  SocketPathTooLong | DaemonUnreachable | HandshakeRejected | ConnectionLost,
+  Scope.Scope
+> =>
   Effect.gen(function* () {
     yield* checkSocketPath(socketPath);
     const socket = yield* Effect.acquireRelease(
@@ -126,7 +136,10 @@ export const connect = (
           } else if (frame.value.type === "welcome") {
             Deferred.doneUnsafe(welcome, Effect.succeed(frame.value));
           } else {
-            Deferred.doneUnsafe(welcome, Effect.fail(new HandshakeRejected({ error: frame.value.error })));
+            Deferred.doneUnsafe(
+              welcome,
+              Effect.fail(new HandshakeRejected({ error: frame.value.error })),
+            );
           }
           return;
         }

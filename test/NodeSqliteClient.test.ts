@@ -2,7 +2,8 @@
  * Tests for the SQLite client. Copied from t3code
  * `packages/shared/src/nodeSqliteClient.test.ts` (commit 73c1866), MIT, see
  * THIRD_PARTY_NOTICES.md.
- * Changes: imports `vi` from vitest instead of vite-plus, and the client from its regent path.
+ * Changes: imports the client from its regent path, and drops the disable comment for
+ * t3code/no-real-time-wait-in-tests above `eventLoopTurn`, a rule regent does not have (yet).
  */
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
@@ -26,7 +27,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as Tracer from "effect/Tracer";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 
 import * as SqliteClient from "../src/sqlite/NodeSqliteClient.ts";
 
@@ -938,7 +939,6 @@ it.effect("finishes masked database cleanup after its caller is interrupted", ()
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );
 
-// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that lets the worker's queued messages land, not a wait for time
 const eventLoopTurn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 it.effect.each([

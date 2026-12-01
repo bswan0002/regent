@@ -53,12 +53,19 @@ export interface Outbox {
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly notifyAvailable: Effect.Effect<void>;
   readonly awaitAvailable: Effect.Effect<void>;
-  readonly claimNext: (workerId: string, now: number) => Effect.Effect<OutboxRow | undefined, SqlError>;
+  readonly claimNext: (
+    workerId: string,
+    now: number,
+  ) => Effect.Effect<OutboxRow | undefined, SqlError>;
   readonly nextClaimableAt: Effect.Effect<number | undefined, SqlError>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   readonly status: (effectId: string) => Effect.Effect<EffectStatus | undefined, SqlError>;
-  readonly succeed: (effectId: string, workerId: string, now: number) => Effect.Effect<boolean, SqlError>;
+  readonly succeed: (
+    effectId: string,
+    workerId: string,
+    now: number,
+  ) => Effect.Effect<boolean, SqlError>;
   readonly retry: (
     effectId: string,
     workerId: string,
@@ -108,11 +115,7 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
       return created;
     };
 
-    const settle = (
-      effectId: string,
-      workerId: string,
-      set: Statement.Statement<unknown>,
-    ) =>
+    const settle = (effectId: string, workerId: string, set: Statement.Statement<unknown>) =>
       sql<{ readonly effect_id: string }>`
         UPDATE effect_outbox SET ${set}
         WHERE effect_id = ${effectId} AND status = 'running' AND claim_owner = ${workerId}
@@ -120,7 +123,9 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
       `.pipe(
         Effect.tap((rows) =>
           rows.length === 1
-            ? Effect.sync(() => cancellationSignals.delete(effectId)).pipe(Effect.andThen(notifyAvailable))
+            ? Effect.sync(() => cancellationSignals.delete(effectId)).pipe(
+                Effect.andThen(notifyAvailable),
+              )
             : Effect.void,
         ),
         Effect.map((rows) => rows.length === 1),
@@ -181,7 +186,8 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
         `.pipe(
           Effect.map((rows) => {
             const row = rows[0];
-            if (row !== undefined) cancellationSignals.set(row.effect_id, Deferred.makeUnsafe<void>());
+            if (row !== undefined)
+              cancellationSignals.set(row.effect_id, Deferred.makeUnsafe<void>());
             return row;
           }),
         ),
@@ -189,7 +195,10 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
         SELECT MIN(candidate.available_at) AS available_at
         FROM effect_outbox AS candidate
         WHERE ${claimable(undefined)}
-      `.pipe(NodeSqliteClient.readOnly, Effect.map((rows) => rows[0]?.available_at ?? undefined)),
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows[0]?.available_at ?? undefined),
+      ),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) => Effect.sync(() => cancellationSignals.delete(effectId)),
       status: (effectId) =>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { scrubbedEnv } from "../src/env.ts";
 
 describe("scrubbedEnv", () => {
@@ -37,7 +37,10 @@ describe("scrubbedEnv", () => {
 
   it("adds extra variables after scrubbing, and does not change its input", () => {
     const base = { CLAUDECODE: "1", HOME: "/home/me" };
-    expect(scrubbedEnv(base, { REGENT_HEADLESS: "1" })).toEqual({ HOME: "/home/me", REGENT_HEADLESS: "1" });
+    expect(scrubbedEnv(base, { REGENT_HEADLESS: "1" })).toEqual({
+      HOME: "/home/me",
+      REGENT_HEADLESS: "1",
+    });
     expect(base).toEqual({ CLAUDECODE: "1", HOME: "/home/me" });
   });
 });

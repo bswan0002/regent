@@ -4,26 +4,33 @@
   "private": true,
   "description": "Harness-agnostic agent orchestrator",
   "license": "MIT",
-  "type": "module",
-  "engines": {
-    "node": ">=24.15"
-  },
-  "packageManager": "pnpm@12.25.1",
   "bin": {
     "regent": "./bin/regent.ts"
   },
+  "type": "module",
   "scripts": {
+    "prepare": "vp config --no-agent",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "lint": "vp lint --report-unused-disable-directives",
+    "knip": "knip",
+    "knip:check": "knip --no-config-hints",
+    "test": "vp test run",
+    "fmt": "vp fmt",
+    "fmt:check": "vp fmt --check"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.6",
     "effect": "4.1.6"
   },
   "devDependencies": {
-    "@effect/vitest": "4.1.6",
+    "@effect/vitest": "catalog:",
     "@types/node": "^24.19.4",
+    "knip": "6.34.0",
     "typescript": "7.0.2",
-    "vitest": "5.1.2"
-  }
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.15"
+  },
+  "packageManager": "pnpm@12.25.1"
 }

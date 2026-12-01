@@ -36,6 +36,7 @@ import {
 import type { CommandEnvelope } from "../protocol.ts";
 import * as Outbox from "./Outbox.ts";
 
+/** @public Part of `DispatchError`, so callers can name it. */
 export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
   commandType: Schema.String,
 }) {
@@ -44,6 +45,7 @@ export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("Unknow
   }
 }
 
+/** @public Part of the query error union, so callers can name it. */
 export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
   name: Schema.String,
 }) {
@@ -52,6 +54,7 @@ export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQue
   }
 }
 
+/** @public Part of `DispatchError` and the query error union, so callers can name it. */
 export class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("InvalidPayload", {
   target: Schema.String,
   issue: Schema.String,
@@ -61,10 +64,16 @@ export class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("Invali
   }
 }
 
-/** A command id reused for a different command, Thread, or payload. */
-export class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()("CommandIdConflict", {
-  commandId: Schema.String,
-}) {
+/**
+ * A command id reused for a different command, Thread, or payload.
+ * @public Part of `DispatchError`, so callers can name it.
+ */
+export class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()(
+  "CommandIdConflict",
+  {
+    commandId: Schema.String,
+  },
+) {
   override get message(): string {
     return `Command id ${this.commandId} was already used for a different command. Use a new id for a new command, and the same id only to retry the same one.`;
   }
@@ -76,7 +85,12 @@ export interface DispatchResult {
   readonly replayed: boolean;
 }
 
-export type DispatchError = UnknownCommand | InvalidPayload | CommandRejected | CommandIdConflict | SqlError;
+export type DispatchError =
+  | UnknownCommand
+  | InvalidPayload
+  | CommandRejected
+  | CommandIdConflict
+  | SqlError;
 
 export interface Engine {
   readonly dispatch: (command: CommandEnvelope) => Effect.Effect<DispatchResult, DispatchError>;
@@ -108,13 +122,22 @@ const canonicalJson = (value: unknown): string =>
 
 const payloadHash = (command: CommandEnvelope) =>
   NodeCrypto.createHash("sha256")
-    .update(canonicalJson({ type: command.type, threadId: command.threadId ?? null, payload: command.payload ?? null }))
+    .update(
+      canonicalJson({
+        type: command.type,
+        threadId: command.threadId ?? null,
+        payload: command.payload ?? null,
+      }),
+    )
     .digest("hex");
 
 /** Global commands serialize on their own key. */
 const DAEMON_LOCK_KEY = "\u0000daemon";
 
-const collect = <H>(modules: ReadonlyArray<Module>, pick: (module: Module) => Readonly<Record<string, H>> | undefined) => {
+const collect = <H>(
+  modules: ReadonlyArray<Module>,
+  pick: (module: Module) => Readonly<Record<string, H>> | undefined,
+) => {
   const merged = new Map<string, H>();
   for (const module of modules) {
     for (const [name, handler] of Object.entries(pick(module) ?? {})) {
@@ -125,12 +148,18 @@ const collect = <H>(modules: ReadonlyArray<Module>, pick: (module: Module) => Re
   return merged;
 };
 
-export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): Effect.Effect<Engine> =>
+export const make = (
+  sql: SqlClient.SqlClient,
+  modules: ReadonlyArray<Module>,
+): Effect.Effect<Engine> =>
   Effect.gen(function* () {
     const commands = collect<CommandHandler>(modules, (module) => module.commands);
     const effects = collect<EffectHandler>(modules, (module) => module.effects);
     const queries = collect<QueryHandler>(modules, (module) => module.queries);
-    const projectors = new Map<string, Array<(event: StoredEvent) => Effect.Effect<void, SqlError>>>();
+    const projectors = new Map<
+      string,
+      Array<(event: StoredEvent) => Effect.Effect<void, SqlError>>
+    >();
     for (const module of modules) {
       for (const [eventType, projector] of Object.entries(module.projectors ?? {})) {
         projectors.set(eventType, [...(projectors.get(eventType) ?? []), projector]);
@@ -155,7 +184,12 @@ export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): 
               replayed: true,
             });
 
-    const recordRejection = (command: CommandEnvelope, hash: string, rejection: CommandRejected, now: number) =>
+    const recordRejection = (
+      command: CommandEnvelope,
+      hash: string,
+      rejection: CommandRejected,
+      now: number,
+    ) =>
       sql`
         INSERT INTO command_receipts (
           command_id, thread_id, command_type, payload_hash, status, error_code, error_message, accepted_at
@@ -172,9 +206,13 @@ export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): 
         const existing = yield* readReceipt(envelope.commandId);
         if (existing !== undefined) return yield* replay(envelope, hash, existing);
 
-        const payload = yield* handler.decodePayload(envelope.payload).pipe(
-          Effect.mapError((error) => new InvalidPayload({ target: envelope.type, issue: error.message })),
-        );
+        const payload = yield* handler
+          .decodePayload(envelope.payload)
+          .pipe(
+            Effect.mapError(
+              (error) => new InvalidPayload({ target: envelope.type, issue: error.message }),
+            ),
+          );
         const command: Command = {
           commandId: envelope.commandId,
           type: envelope.type,
@@ -206,7 +244,8 @@ export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): 
               ON CONFLICT (command_id) DO NOTHING
               RETURNING command_id
             `;
-            if (reserved.length === 0) return { reserved: false as const, cancelled: [] as ReadonlyArray<string> };
+            if (reserved.length === 0)
+              return { reserved: false as const, cancelled: [] as ReadonlyArray<string> };
 
             let lastSequence: number | undefined;
             for (const event of decision.events ?? []) {
@@ -263,21 +302,34 @@ export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): 
       dispatch: (envelope) =>
         Effect.suspend((): Effect.Effect<DispatchResult, DispatchError> => {
           const handler = commands.get(envelope.type);
-          if (handler === undefined) return Effect.fail(new UnknownCommand({ commandType: envelope.type }));
-          return lock.withLock(envelope.threadId ?? DAEMON_LOCK_KEY, dispatchLocked(envelope, handler));
-        }),
-      query: (name, input) =>
-        Effect.suspend((): Effect.Effect<unknown, UnknownQuery | InvalidPayload | CommandRejected | SqlError> => {
-          const handler = queries.get(name);
-          if (handler === undefined) return Effect.fail(new UnknownQuery({ name }));
-          return handler.decodeInput(input).pipe(
-            Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
-            // Queries only read, so they run on the reader worker.
-            Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
+          if (handler === undefined)
+            return Effect.fail(new UnknownCommand({ commandType: envelope.type }));
+          return lock.withLock(
+            envelope.threadId ?? DAEMON_LOCK_KEY,
+            dispatchLocked(envelope, handler),
           );
         }),
+      query: (name, input) =>
+        Effect.suspend(
+          (): Effect.Effect<
+            unknown,
+            UnknownQuery | InvalidPayload | CommandRejected | SqlError
+          > => {
+            const handler = queries.get(name);
+            if (handler === undefined) return Effect.fail(new UnknownQuery({ name }));
+            return handler.decodeInput(input).pipe(
+              Effect.mapError(
+                (error) => new InvalidPayload({ target: name, issue: error.message }),
+              ),
+              // Queries only read, so they run on the reader worker.
+              Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
+            );
+          },
+        ),
       effectHandler: (effectType) => effects.get(effectType),
-      processBoundEffectTypes: [...effects].filter(([, handler]) => handler.processBound).map(([type]) => type),
+      processBoundEffectTypes: [...effects]
+        .filter(([, handler]) => handler.processBound)
+        .map(([type]) => type),
       outbox,
     } satisfies Engine;
   });
