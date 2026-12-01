@@ -13,8 +13,9 @@
  *
  * The Workspace is one fixed folder, `~/Dev/.regent-live-codex` (or `$REGENT_LIVE_CODEX_WORKSPACE`),
  * emptied before each run and kept after it. Codex asks to trust each new folder, and only Ben
- * may answer that: he trusts this one once, by opening `codex` in it, so runs never add trust
- * entries to `~/.codex/config.toml`. The test is skipped while the folder does not exist, and
+ * may answer that, once, so runs never add trust entries to `~/.codex/config.toml`. Plain `codex`
+ * doesn't ask in a folder outside git; the TUI asks only as a client of an app-server, as Attach
+ * runs it: `codex app-server --listen unix://<sock>`, then `codex --remote unix://<sock> -C <folder>`. The test is skipped while the folder does not exist, and
  * fails rather than answer a trust dialog. A launch may also ask to review Ben's changed hooks
  * (Codex spike, Q2 #9); the test answers "Continue without trusting", so it writes no hook trust.
  */
@@ -102,7 +103,7 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
         }
         if (text.includes("Trust this folder?")) {
           throw new Error(
-            `Codex does not trust ${WORKSPACE}: open \`codex\` there once and trust it.`,
+            `Codex does not trust ${WORKSPACE}: trust it once in \`codex --remote\` on an app-server (see this file's header).`,
           );
         }
         return text.includes("? for shortcuts");
