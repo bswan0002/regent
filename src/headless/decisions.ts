@@ -52,6 +52,9 @@ export const RESUME_TAKEN = "resume.taken";
 const CONTINUATION_CAP = 3;
 const CONTINUATION_WINDOW_MS = 5 * 60_000;
 
+/** Why a Thread's Inbox is held until Ben next speaks to it. */
+export type InboxHoldReason = "ben-stopped" | "crash-loop";
+
 /** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
 export type ResumeCause = "daemon-crash" | "process-exit" | "daemon-stop";
 
@@ -157,7 +160,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
 
   /** Why the Thread's Inbox is held: Ben stopped its turn, or it hit the crash-loop cap. */
   const inboxHold = (threadId: string) =>
-    sql<{ readonly reason: "ben-stopped" | "crash-loop" }>`
+    sql<{ readonly reason: InboxHoldReason }>`
       SELECT reason FROM inbox_holds WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]?.reason));
 
@@ -361,6 +364,20 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
   });
 
   /**
+   * Puts the Messages of every unfinished delivery back in the Inbox, or only of the scheduled
+   * ones, for deliveries whose process or effect is gone.
+   */
+  const requeueUnfinished = Effect.fn("decisions.requeueUnfinished")(function* (
+    threadId: string,
+    only?: "scheduled",
+  ) {
+    const unfinished = (yield* readModel.unfinishedDeliveries(threadId)).filter(
+      (delivery) => only === undefined || delivery.status === only,
+    );
+    return yield* requeue(unfinished.map((delivery) => delivery.delivery_id));
+  });
+
+  /**
    * Cancels unfinished deliveries and puts their Messages back in the Inbox, in their arrival
    * slots. Deliveries already finished are skipped.
    */
@@ -497,7 +514,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
         });
         return {
           events: [
-            ...(held ? [] : [{ type: INBOX_HELD, payload: { reason: "crash-loop" } }]),
+            ...(held
+              ? []
+              : [
+                  { type: INBOX_HELD, payload: { reason: "crash-loop" satisfies InboxHoldReason } },
+                ]),
             ...raised.events,
           ],
           effects: [...raised.effects],
@@ -539,6 +560,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     deliverWhenIdle,
     requeueAccepted,
     requeue,
+    requeueUnfinished,
     continuation,
     resumeAfterLoss,
   };

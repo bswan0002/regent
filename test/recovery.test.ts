@@ -113,10 +113,9 @@ describe("a Daemon that crashed", () => {
       expect(next.fake.prompts[0]).toContain("Do the thing.");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.endTurn("completed", "Done.");
-      const detail = yield* eventually(
-        next.regent.show(thread.id),
-        (detail) => detail.turnState === "idle",
-      );
+      yield* next.fake.latest.handled;
+      const detail = yield* next.regent.show(thread.id);
+      expect(detail.turnState).toBe("idle");
       expect(detail.recentMessages).toMatchObject([{ body: "Do the thing.", status: "delivered" }]);
       yield* settle;
       expect(next.fake.prompts).toHaveLength(1);
@@ -197,6 +196,28 @@ describe("a Daemon that crashed", () => {
       });
       yield* waitFor(() => next.fake.prompts.length === 1);
       expect(next.fake.latest.spec.sessionRef).toBe(headless.sessionRef);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops a Headless process that outlived it before resuming the session", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable({ realProcesses: true });
+      yield* Effect.addFinalizer(() => daemons.first.fake.killSurvivors);
+      const { process: survivor } = yield* midTurn(daemons.first);
+      const alive = () => {
+        try {
+          process.kill(survivor.pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const next = yield* daemons.crash({ realProcesses: false });
+      // Recovery is over before the Daemon answers, and the survivor is gone by then.
+      expect(alive()).toBe(false);
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.latest.spec.sessionRef).toBe(survivor.sessionRef);
     }).pipe(Effect.scoped),
   );
 
@@ -322,6 +343,8 @@ describe("the crash-loop cap", () => {
         (detail) => detail.turnState === "working",
       );
       expect(after.wakeBudgetLeft).toBe(before.wakeBudgetLeft);
+      // The stop recorded the turn it cut as cut off.
+      expect(after.recentTurns[1]).toMatchObject({ origin: "continuation", status: "interrupted" });
       expect(yield* next.regent.attention).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -353,6 +376,24 @@ describe("the transcript-tip check on resume", () => {
       // It resumes anyway: the check is defence in depth.
       yield* waitFor(() => daemon.fake.prompts.length === 2);
       expect(daemon.fake.latest.spec.sessionRef).toBe(process.sessionRef);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("catches a session written while a crashed Daemon was down", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread, process } = yield* daemons.first.idleThread;
+      const lastSeen = yield* Clock.currentTimeMillis;
+      // The Daemon crashes with the idle process holding the Lease. Ben runs `claude --resume`
+      // on the session during the outage, and regent restarts a minute later.
+      yield* TestClock.adjust("1 minute");
+      const next = yield* daemons.crash();
+      next.fake.setTranscriptTip(process.sessionRef, lastSeen + 30_000);
+
+      yield* next.regent.send(thread.id, "Carry on.");
+
+      const items = yield* eventually(next.regent.attention, (items) => items.length === 1);
+      expect(items[0]).toMatchObject({ kind: "session-diverged" });
     }).pipe(Effect.scoped),
   );
 

@@ -662,7 +662,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
    * A Continuation's turn spends a Wake (#7), unless its delivery is free: a planned restart's
    * Continuation, or one Ben released, or one the Wake that sent it already paid for.
    */
-  const continuationSpend = Effect.fn("HeadlessModule.continuationSpend")(function* (
+  const wakeSpendForContinuation = Effect.fn("HeadlessModule.wakeSpendForContinuation")(function* (
     turnId: string,
     deliveryId: string | undefined,
   ) {
@@ -733,7 +733,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         });
         if (origin === "ben") events.push(...(yield* benSpoke));
         if (origin === "continuation") {
-          events.push(...(yield* continuationSpend(event.turnId, delivery?.delivery_id)));
+          events.push(...(yield* wakeSpendForContinuation(event.turnId, delivery?.delivery_id)));
         }
         return { events };
       }
@@ -1229,7 +1229,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // A Continuation spends a Wake (#7). A turn Ben typed resets the budget once its
           // transcript row confirms him, when the turn ends (`benTurnEnded`).
           const budget =
-            origin === "continuation" ? yield* continuationSpend(turnId, deliveryId) : [];
+            origin === "continuation" ? yield* wakeSpendForContinuation(turnId, deliveryId) : [];
           // The turn this prompt cuts short may have been Ben's. What a reset releases goes out
           // when this new turn ends.
           const previous = yield* benTurnEnded(threadId, open, payload.transcript);
@@ -2124,7 +2124,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               },
               // A Continuation's turn spends a Wake (#7).
               ...(origin === "continuation"
-                ? yield* continuationSpend(payload.turnId, payload.deliveryId)
+                ? yield* wakeSpendForContinuation(payload.turnId, payload.deliveryId)
                 : []),
             ],
           };
@@ -2243,13 +2243,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const lease = yield* readModel.lease(threadId);
           const attached = yield* decisions.attachment(threadId);
           if (attached?.status === "running" && payload.attachedAlive) {
-            const scheduled = (yield* readModel.unfinishedDeliveries(threadId)).filter(
-              (delivery) => delivery.status === "scheduled",
-            );
-            events.push(
-              ...(yield* decisions.requeue(scheduled.map((delivery) => delivery.delivery_id)))
-                .events,
-            );
+            events.push(...(yield* decisions.requeueUnfinished(threadId, "scheduled")).events);
             if (attached.adapter !== null) {
               events.push({ type: ATTACH_ADAPTER, payload: { connection: null } });
             }
@@ -2279,9 +2273,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             events.push({ type: ATTACH_ENDED, payload: { detail: "the Daemon stopped first" } });
           }
           if (lease !== undefined && lease.holder_kind !== "attached") {
+            // regent last knew the session when the last Daemon last recorded something for the
+            // Thread: a prompt written after that, while no Daemon ran, was not its process's.
+            const lastSeen = (yield* sql<{ readonly occurred_at: number }>`
+              SELECT occurred_at FROM events WHERE thread_id = ${threadId}
+              ORDER BY sequence DESC LIMIT 1
+            `)[0]?.occurred_at;
             events.push({
               type: LEASE_RELEASED,
-              payload: { generation: lease.generation, detail: "the previous Daemon ended" },
+              payload: {
+                generation: lease.generation,
+                detail: "the previous Daemon ended",
+                ...(lastSeen === undefined ? {} : { leftAt: lastSeen }),
+              },
             });
           }
           // A birth cut off before its first turn started leaves the Thread unborn. Its first
@@ -2292,11 +2296,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (unborn) events.push({ type: SESSION_UNBORN, payload: {} });
           const open = yield* readModel.openTurn(threadId);
           events.push(...(yield* cutOpenTurn(threadId, "the previous Daemon ended")));
-          const requeued = yield* decisions.requeue(
-            (yield* readModel.unfinishedDeliveries(threadId)).map(
-              (delivery) => delivery.delivery_id,
-            ),
-          );
+          const requeued = yield* decisions.requeueUnfinished(threadId);
           events.push(...requeued.events);
           if (unborn) return combine({ events }, orphaned);
           const resumed = yield* decisions.resumeAfterLoss(commandId, threadId, now, {
@@ -2317,7 +2317,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ...WakeBudget.projectors(sql),
       ...approvalProjectors(sql),
       [INBOX_HELD]: (event) => {
-        const p = event.payload as { reason?: string };
+        const p = event.payload as { reason?: Decisions.InboxHoldReason };
         return sql`
           INSERT INTO inbox_holds (thread_id, held_at, reason)
           VALUES (${event.threadId!}, ${event.occurredAt}, ${p.reason ?? "ben-stopped"})
@@ -2464,14 +2464,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           `.pipe(Effect.asVoid);
       },
       [LEASE_RELEASED]: Effect.fn("HeadlessModule.projectLeaseReleased")(function* (event) {
-        const p = event.payload as { generation: string };
+        const p = event.payload as { generation: string; leftAt?: number };
         const released = yield* sql`
           DELETE FROM leases WHERE thread_id = ${event.threadId!} AND generation = ${p.generation}
           RETURNING thread_id
         `;
         if (released.length === 0) return;
         yield* sql`
-          UPDATE threads SET session_left_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
+          UPDATE threads SET session_left_at = ${p.leftAt ?? event.occurredAt}
+          WHERE thread_id = ${event.threadId!}
         `;
       }),
       [SESSION_CHANGED]: Effect.fn("HeadlessModule.projectSessionChanged")(function* (event) {

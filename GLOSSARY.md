@@ -63,6 +63,16 @@ _Avoid_: Close, release
 The **Message** the **Daemon** sends a **Thread** whose turn was cut off (by **Attach**, **Detach**, or a crash) so it picks the turn back up, saying where it stopped and which **Request** it was serving.
 _Avoid_: Proceed, resume message, nudge
 
+**Automatic Continuation**:
+A **Continuation** regent sends on its own after a crash, a lost **Headless** process, or a planned restart. Those after a lost process count against the **crash-loop cap**; those after `regent daemon stop` are free.
+
+**Crash-loop cap**:
+The limit of 3 **automatic Continuations** after lost processes within 5 minutes per **Thread**. Past it, the Thread stops, its Inbox waits until Ben next speaks to it, and an **Attention item** says why. Separate from the **Wake budget**.
+_Avoid_: Retry limit
+
+**Transcript tip**:
+When a **Harness session**'s transcript last had a prompt. Before every resume, regent compares it with when it last knew the session; a newer tip means something regent did not run wrote to the session, and raises an **Attention item**.
+
 **Turn ledger**:
 The **Daemon**'s record of which turns each **Thread** has started and finished. A turn still open when the next one starts or the session ends was interrupted.
 
@@ -150,7 +160,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to `ben`, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, or a Thread **on hold**.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to `ben`, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, or a session whose **transcript tip** shows another writer.
 _Avoid_: Notification, alert
 
 ## Projects and workspaces

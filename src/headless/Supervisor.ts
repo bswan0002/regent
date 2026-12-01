@@ -588,7 +588,12 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
               : entry.stopping
                 ? `stopped by regent (${exit.detail})`
                 : exit.detail,
-            ...(entry.stopping ? { stoppedBy: entry.shuttingDown ? "daemon" : "regent" } : {}),
+            // A process that exits by itself while the Daemon stops is still part of the stop.
+            ...(entry.shuttingDown
+              ? { stoppedBy: "daemon" }
+              : entry.stopping
+                ? { stoppedBy: "regent" }
+                : {}),
             ...(exit.resumeFailed === undefined
               ? {}
               : { resumeFailed: lostReport(exit.resumeFailed) }),
@@ -631,7 +636,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       // next start resumes it as planned too.
       const delivering = yield* sql<{ readonly thread_id: string }>`
         SELECT DISTINCT thread_id FROM deliveries WHERE status IN ('scheduled', 'sent')
-      `.pipe(Effect.orElseSucceed(() => []));
+      `.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not mark undelivered Threads for the next start", {
+            cause: String(cause),
+          }).pipe(Effect.as([])),
+        ),
+      );
       const stopId = SecureRandom.uuidV4Unsafe();
       for (const { thread_id } of delivering) {
         if (live.has(thread_id)) continue;

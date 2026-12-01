@@ -2,12 +2,15 @@
  * A fake Headless Driver for socket-seam tests. It records every start, prompt, and stop, and
  * the test plays the Harness: it starts and ends turns, reports activity, and exits.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- `realProcesses` spawns a real child per start.
+import * as NodeChildProcess from "node:child_process";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/ClaudeDriver.ts";
+import { processStart } from "../src/headless/processIdentity.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
@@ -102,6 +105,12 @@ export interface FakeDriverOptions {
   readonly noLiveSettings?: boolean;
   /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
   readonly holdStarts?: boolean;
+  /**
+   * When set, each process has a real pid: a `sleep` that leads its own process group and
+   * outlives the fake's exit, as a Headless process whose watchdog failed outlives its Daemon.
+   * `killSurvivors` ends the ones still running.
+   */
+  readonly realProcesses?: boolean;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -127,6 +136,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   /** When each session's transcript last had an entry, as `transcriptTip` reports it. */
   const tips = new Map<string, number>();
   const startGate = Deferred.makeUnsafe<void>();
+  const survivors: Array<number> = [];
+  const realPid = () => {
+    const child = NodeChildProcess.spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
+    child.unref();
+    survivors.push(child.pid!);
+    return child.pid!;
+  };
 
   const driver: HeadlessDriver = {
     ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
@@ -184,7 +200,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             });
           });
         const fake: FakeProcess = {
-          pid: nextPid++,
+          pid: options.realProcesses === true ? realPid() : nextPid++,
           spec,
           sessionRef,
           prompts: [],
@@ -245,7 +261,10 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         yield* Effect.addFinalizer(() => exit(0));
         return {
           pid: fake.pid,
-          processStart: `fake-start-${fake.pid}`,
+          processStart:
+            options.realProcesses === true
+              ? (processStart(fake.pid) ?? "")
+              : `fake-start-${fake.pid}`,
           sessionRef,
           prompt: (text: string) =>
             fake.exited
@@ -329,6 +348,18 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     failNextStarts: (count: number) => {
       failStarts = count;
     },
+    /** The real processes `realProcesses` started. */
+    survivors,
+    /** Ends the real processes `realProcesses` started that still run. */
+    killSurvivors: Effect.sync(() => {
+      for (const pid of survivors) {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    }),
     /** How many starts wait under `holdStarts`. */
     get startsWaiting(): number {
       return startsWaiting;

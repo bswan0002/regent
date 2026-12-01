@@ -47,9 +47,7 @@ export const detach = Effect.fn("detach")(function* (
   }
   const requeued =
     options.afterCrash === true
-      ? yield* decisions.requeue(
-          (yield* readModel.unfinishedDeliveries(threadId)).map((delivery) => delivery.delivery_id),
-        )
+      ? yield* decisions.requeueUnfinished(threadId)
       : yield* decisions.requeueAccepted(threadId);
   events.push(...requeued.events);
   const open = yield* readModel.openTurn(threadId);

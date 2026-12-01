@@ -141,9 +141,16 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
     }),
   }),
-  // pi's session file is its transcript: each turn's messages are `message` entries.
+  // pi's session file is its transcript; a prompt is a `message` entry from the user.
   transcriptTip: (spec) =>
-    Effect.sync(() => transcriptTip(spec.sessionRef, (entry) => entry["type"] === "message")),
+    Effect.sync(() =>
+      transcriptTip(
+        spec.sessionRef,
+        (entry) =>
+          entry["type"] === "message" &&
+          (entry["message"] as { readonly role?: unknown } | undefined)?.role === "user",
+      ),
+    ),
   start: Effect.fn("PiDriver.start")(function* (spec) {
     if (spec.sessionRef !== undefined && spec.mustResume) {
       const file = spec.sessionRef;

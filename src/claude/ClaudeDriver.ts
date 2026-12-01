@@ -184,6 +184,23 @@ const isConversationLine = (line: string): boolean => {
 };
 
 /**
+ * A prompt in a Claude transcript: a user entry with text, not a tool result or Claude's own
+ * metadata. Only a process with the session open writes one, so it marks who wrote last.
+ */
+export const isClaudePrompt = (entry: Record<string, unknown>): boolean => {
+  if (entry["type"] !== "user" || entry["isMeta"] === true) return false;
+  const message = entry["message"];
+  if (typeof message !== "object" || message === null) return false;
+  const content = (message as { readonly content?: unknown }).content;
+  if (typeof content === "string") return true;
+  return (
+    Array.isArray(content) &&
+    content.some((block) => (block as { readonly type?: unknown })?.type === "text") &&
+    !content.some((block) => (block as { readonly type?: unknown })?.type === "tool_result")
+  );
+};
+
+/**
  * Whether a session's transcript can be resumed: it holds a conversation, holds only metadata
  * (`empty`), or is `missing`. Follows t3code's `claudeTranscriptState`, which also scans other
  * Projects' folders; regent's Threads keep their cwd, so only the cwd's is read.
@@ -481,10 +498,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     }),
   transcriptTip: (spec) =>
     Effect.sync(() =>
-      transcriptTip(
-        claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef),
-        (entry) => entry["type"] === "user" || entry["type"] === "assistant",
-      ),
+      transcriptTip(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef), isClaudePrompt),
     ),
   start: Effect.fn("ClaudeDriver.start")(function* (spec) {
     const query = options.query ?? sdkQuery;
