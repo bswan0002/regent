@@ -54,6 +54,8 @@ export interface DeliveryRow {
   readonly delivery_id: string;
   readonly thread_id: string;
   readonly status: "scheduled" | "sent" | "done" | "failed" | "cancelled";
+  /** Whether its prompt goes after the running turn or into it. */
+  readonly kind: "prompt" | "steer";
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

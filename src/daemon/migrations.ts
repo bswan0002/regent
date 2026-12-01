@@ -217,9 +217,19 @@ const headlessClaude = Effect.gen(function* () {
   `;
 });
 
+const deliveryModes = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // A delivery's prompt goes after the running turn (`prompt`) or into it (`steer`, #8).
+  yield* sql`
+    ALTER TABLE deliveries ADD COLUMN kind TEXT NOT NULL DEFAULT 'prompt'
+      CHECK (kind IN ('prompt', 'steer'))
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
   "3_headless": headless,
   "4_headless_claude": headlessClaude,
+  "5_delivery_modes": deliveryModes,
 };

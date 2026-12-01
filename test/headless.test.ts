@@ -389,16 +389,6 @@ describe("a Headless pi Thread", () => {
         });
       }).pipe(Effect.scoped),
   );
-
-  it.effect("refuses Delivery modes other than queue for now", () =>
-    Effect.gen(function* () {
-      const { regent } = yield* setup();
-      const thread = yield* regent.create();
-      expect(yield* regent.send(thread.id, "Hi.", "steer")).toMatchObject({
-        error: { code: "rejected", message: expect.stringMatching(/only queue/) },
-      });
-    }).pipe(Effect.scoped),
-  );
 });
 
 /**

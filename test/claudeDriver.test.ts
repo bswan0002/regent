@@ -38,6 +38,11 @@ interface FakeQuery {
   push: (message: unknown) => void;
   interrupts: number;
   closed: boolean;
+  /**
+   * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
+   * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
+   */
+  interruptStyle: "throws" | "result";
 }
 
 /** A stand-in for the SDK's `query()`: one per Driver start. */
@@ -48,6 +53,7 @@ const makeFakeQuery = () => {
     push: () => {},
     interrupts: 0,
     closed: false,
+    interruptStyle: "throws",
   };
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     fake.options = params.options;
@@ -90,6 +96,17 @@ const makeFakeQuery = () => {
       // The SDK's iterator throws once interrupt() has cut the turn.
       interrupt: () => {
         fake.interrupts++;
+        if (fake.interruptStyle === "result") {
+          deliver({
+            done: false,
+            value: result({
+              subtype: "error_during_execution",
+              terminal_reason: "aborted_tools",
+              errors: [],
+            }),
+          });
+          return Promise.resolve({ still_queued: [] });
+        }
         failure = new Error("Claude Code process aborted by user");
         for (const next of waiting.splice(0)) next.reject(failure);
         return Promise.resolve(undefined);
@@ -222,6 +239,70 @@ describe("the Claude Driver", () => {
         { type: "turn-started" },
         { type: "turn-ended", outcome: "completed", finalText: "Next.", promptRefs: [second.ref] },
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("steers with priority next and reports the steer read once Claude starts it", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      yield* process.prompt("Work.");
+      const steered = yield* process.steer("Change course.");
+      expect(steered.disposition).toBe("queued");
+      yield* waitFor(() => fake.received.length === 2);
+      expect(fake.received[1]).toMatchObject({
+        message: { role: "user", content: "Change course." },
+        priority: "next",
+        uuid: steered.ref,
+      });
+      fake.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "queued" });
+      fake.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "started" });
+      yield* waitFor(() => events.some((event) => event.type === "steer-read"));
+      expect(events).toContainEqual({ type: "steer-read", ref: steered.ref });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a steer Claude cancels unread as dropped, but not a cancelled turn", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const first = yield* process.prompt("Work.");
+      const steered = yield* process.steer("Drop me.");
+      fake.push({ type: "command_lifecycle", command_uuid: first.ref, state: "started" });
+      fake.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "discarded" });
+      // Claude cancels the started prompt of a turn it interrupted: not a dropped input.
+      fake.push({ type: "command_lifecycle", command_uuid: first.ref, state: "cancelled" });
+      fake.push(result());
+      yield* waitFor(() => turnEvents(events).length === 2);
+      expect(events.filter((event) => event.type === "input-dropped")).toEqual([
+        { type: "input-dropped", ref: steered.ref },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts the running turn and keeps the process for the next prompt", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      fake.interruptStyle = "result";
+      yield* process.prompt("A long task.");
+      yield* waitFor(() => fake.received.length === 1);
+      yield* process.interrupt;
+      expect(fake.interrupts).toBe(1);
+      yield* waitFor(() => turnEvents(events).length === 2);
+      expect(turnEvents(events)[1]).toMatchObject({ type: "turn-ended", outcome: "interrupted" });
+
+      const next = yield* process.prompt("Then this.");
+      expect(next.disposition).toBe("started");
+      fake.push(result({ result: "Done.", user_message_uuids: [next.ref] }));
+      yield* waitFor(() => turnEvents(events).length === 4);
+      expect(turnEvents(events)[3]).toMatchObject({ outcome: "completed", finalText: "Done." });
+      expect(fake.closed).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not interrupt an idle process", () =>
+    Effect.gen(function* () {
+      const { fake, process } = yield* start();
+      yield* process.interrupt;
+      expect(fake.interrupts).toBe(0);
     }).pipe(Effect.scoped),
   );
 

@@ -36,6 +36,7 @@ import {
   type HeadlessDrivers,
   type HeadlessProcess,
 } from "./Driver.ts";
+import { type InterruptResult, type Interrupter, makeInterrupter } from "./Interrupter.ts";
 import { hashToken, newToken } from "./launchToken.ts";
 import * as ReadModel from "./readModel.ts";
 
@@ -46,6 +47,12 @@ export const TURN_STARTED = "turn.started";
 export const TURN_ENDED = "turn.ended";
 /** A Driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
 export const TURN_RESULT = "turn.result";
+/** The Harness read a steered delivery into the running turn. */
+export const STEER_READ = "steer.read";
+/** A steered delivery was still unread when its turn ended: it runs as the next prompt. */
+export const STEER_LATE = "steer.late";
+/** The Harness dropped a delivery's prompt or steer unread: its Messages go back to the Inbox. */
+export const INPUT_DROPPED = "input.dropped";
 
 /** How long pending background work may keep an idle process warm (amendment 12 of #1). */
 const PENDING_WORK_CAP = Duration.hours(4);
@@ -68,6 +75,9 @@ interface Live {
   turnDeliveryId: string | undefined;
   /** Prompt refs the Harness echoes, to the delivery each prompt carried. */
   readonly promptDeliveries: Map<string, string>;
+  /** Steers the Harness holds for the running turn and has not read, to their delivery. */
+  readonly pendingSteers: Map<string, string>;
+  readonly interrupter: Interrupter;
   /** When the last turn ended or the last prompt went in, for the pending-work cap. */
   lastActiveAt: number;
   /** A delivery being prompted, or accepted but whose turn has not started yet. */
@@ -186,6 +196,31 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   });
 
   /**
+   * At a turn's end, settles the steers the Harness still held for it. One the turn consumed
+   * (Claude lists it in the result) was read. Any other is late: the Harness runs it as its next
+   * prompt, so it becomes a queued delivery (amendment 3 of #1; t3code `ClaudeAdapterV2.ts:10360-10375`).
+   */
+  const settleSteers = Effect.fn("Supervisor.settleSteers")(function* (
+    entry: Live,
+    turnId: string,
+    promptRefs: ReadonlyArray<string>,
+  ) {
+    const consumed = new Set(promptRefs);
+    // Deleting the entry being visited is safe in a Map iteration.
+    for (const [ref, deliveryId] of entry.pendingSteers) {
+      entry.pendingSteers.delete(ref);
+      if (consumed.has(ref)) {
+        yield* report(`${entry.generation}:steer-read:${ref}`, STEER_READ, entry.threadId, {
+          deliveryId,
+        });
+        continue;
+      }
+      entry.promptDeliveries.set(ref, deliveryId);
+      yield* report(`${turnId}:steer-late:${ref}`, STEER_LATE, entry.threadId, { deliveryId });
+    }
+  });
+
+  /**
    * For a Driver whose ledger comes from hooks: its turn events keep the process state, and
    * each turn end goes to the engine as the cross-check of what the hooks recorded.
    */
@@ -207,6 +242,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (turnId === undefined) return;
     entry.openTurnId = undefined;
     entry.lastActiveAt = yield* Clock.currentTimeMillis;
+    yield* settleSteers(entry, turnId, event.promptRefs ?? []);
     const deliveryIds = new Set<string>();
     if (entry.turnDeliveryId !== undefined) deliveryIds.add(entry.turnDeliveryId);
     entry.turnDeliveryId = undefined;
@@ -235,6 +271,28 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       return yield* onHookLedgerEvent(entry, event);
     }
     switch (event.type) {
+      case "steer-read": {
+        const deliveryId = entry.pendingSteers.get(event.ref);
+        if (deliveryId === undefined) return;
+        entry.pendingSteers.delete(event.ref);
+        return yield* report(`${generation}:steer-read:${event.ref}`, STEER_READ, threadId, {
+          deliveryId,
+        });
+      }
+      case "input-dropped": {
+        const deliveryId =
+          entry.pendingSteers.get(event.ref) ?? entry.promptDeliveries.get(event.ref);
+        if (deliveryId === undefined) return;
+        entry.pendingSteers.delete(event.ref);
+        entry.promptDeliveries.delete(event.ref);
+        if (entry.pendingDeliveryId === deliveryId) {
+          entry.pendingDeliveryId = undefined;
+          entry.pendingAccepted = false;
+        }
+        return yield* report(`${generation}:dropped:${event.ref}`, INPUT_DROPPED, threadId, {
+          deliveryId,
+        });
+      }
       case "turn-started": {
         if (entry.openTurnId !== undefined) return;
         yield* cancelIdle(entry);
@@ -252,6 +310,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         const turnId = entry.openTurnId;
         if (turnId === undefined) return;
         entry.openTurnId = undefined;
+        yield* settleSteers(entry, turnId, event.promptRefs ?? []);
         // pi is idle, so a prompt it already accepted was read in this turn.
         if (entry.pendingAccepted) {
           entry.pendingDeliveryId = undefined;
@@ -273,6 +332,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           { generation, sessionRef: event.sessionRef },
         );
       case "activity":
+        if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
         return yield* PubSub.publish(yield* hub(threadId), event.activity);
     }
   });
@@ -355,6 +415,12 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       openTurnId: undefined,
       turnDeliveryId: undefined,
       promptDeliveries: new Map(),
+      pendingSteers: new Map(),
+      interrupter: makeInterrupter({
+        interrupt: spawned.interrupt,
+        // Waits until the exit is recorded: the exit cuts the turn and requeues unread prompts.
+        kill: Effect.suspend(() => stopEntry(entry)),
+      }),
       lastActiveAt: yield* Clock.currentTimeMillis,
       pendingDeliveryId: undefined,
       pendingAccepted: false,
@@ -400,33 +466,80 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }).pipe(Effect.timeoutOption(STOP_ALL_TIMEOUT), Effect.asVoid),
   );
 
+  /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
+  const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
+    threadId: string,
+    deliveryId: string,
+    prompt: string,
+  ) {
+    const entry = live.get(threadId) ?? (yield* start(threadId));
+    yield* cancelIdle(entry);
+    entry.pendingDeliveryId = deliveryId;
+    entry.pendingAccepted = false;
+    const accepted = yield* entry.process.prompt(prompt).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          if (entry.pendingDeliveryId === deliveryId) entry.pendingDeliveryId = undefined;
+        }),
+      ),
+    );
+    if (entry.pendingDeliveryId === deliveryId) entry.pendingAccepted = true;
+    if (accepted.ref !== undefined) entry.promptDeliveries.set(accepted.ref, deliveryId);
+    entry.lastActiveAt = yield* Clock.currentTimeMillis;
+    if (accepted.disposition === "handled") {
+      entry.pendingDeliveryId = undefined;
+      if (entry.openTurnId === undefined) yield* armIdle(entry);
+    }
+    return accepted;
+  });
+
   return {
-    /** Starts or reuses the Thread's process and hands it the prompt. */
     deliver: (threadId: string, deliveryId: string, prompt: string) =>
+      lock.withLock(threadId, deliverLocked(threadId, deliveryId, prompt)),
+    /**
+     * Steers the prompt into the Thread's running turn. With no turn running (it ended, or the
+     * process exited, before this ran) the steer is late, and goes as a queued prompt instead.
+     */
+    steer: (threadId: string, deliveryId: string, prompt: string) =>
       lock.withLock(
         threadId,
         Effect.gen(function* () {
-          const entry = live.get(threadId) ?? (yield* start(threadId));
-          yield* cancelIdle(entry);
-          entry.pendingDeliveryId = deliveryId;
-          entry.pendingAccepted = false;
-          const accepted = yield* entry.process.prompt(prompt).pipe(
-            Effect.tapError(() =>
-              Effect.sync(() => {
-                if (entry.pendingDeliveryId === deliveryId) entry.pendingDeliveryId = undefined;
-              }),
-            ),
-          );
-          if (entry.pendingDeliveryId === deliveryId) entry.pendingAccepted = true;
-          if (accepted.ref !== undefined) entry.promptDeliveries.set(accepted.ref, deliveryId);
-          entry.lastActiveAt = yield* Clock.currentTimeMillis;
-          if (accepted.disposition === "handled") {
-            entry.pendingDeliveryId = undefined;
-            if (entry.openTurnId === undefined) yield* armIdle(entry);
+          const entry = live.get(threadId);
+          if (entry === undefined || entry.openTurnId === undefined) {
+            const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
+            return { disposition: prompted.disposition, late: true };
           }
-          return accepted;
+          const accepted = yield* entry.process.steer(prompt);
+          entry.lastActiveAt = yield* Clock.currentTimeMillis;
+          switch (accepted.disposition) {
+            case "queued":
+              entry.pendingSteers.set(accepted.ref, deliveryId);
+              return { disposition: "queued" as const, late: false };
+            case "started":
+              // The turn ended in the Harness before the steer arrived: it started its own.
+              yield* cancelIdle(entry);
+              entry.pendingDeliveryId = deliveryId;
+              entry.pendingAccepted = true;
+              entry.promptDeliveries.set(accepted.ref, deliveryId);
+              return { disposition: "started" as const, late: true };
+            case "handled":
+              return { disposition: "handled" as const, late: false };
+          }
         }),
       ),
+    /**
+     * Interrupts the Thread's running turn, at once or at the next tool boundary. `idle`: no
+     * turn was running. Not under the Thread's lock: a boundary can be a long wait.
+     */
+    interrupt: (
+      threadId: string,
+      options: { readonly atToolBoundary?: boolean } = {},
+    ): Effect.Effect<InterruptResult | "idle"> =>
+      Effect.suspend(() => {
+        const entry = live.get(threadId);
+        if (entry === undefined || entry.openTurnId === undefined) return Effect.succeed("idle");
+        return entry.interrupter.interrupt(options);
+      }),
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */
     stop: (threadId: string) =>
       lock.withLock(

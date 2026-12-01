@@ -56,18 +56,32 @@ const start = (sessionRef?: string) =>
     return { spawned, events, pump, logged, dir };
   });
 
-const untilTurnEnds = (events: Array<DriverEvent>, count = 1) =>
+/** Waits until `count` events pass `check`. */
+const untilEvents = (
+  events: Array<DriverEvent>,
+  check: (event: DriverEvent) => boolean,
+  count = 1,
+) =>
   Effect.gen(function* () {
     const deadline = (yield* Clock.currentTimeMillis) + 10_000;
     // oxlint-disable-next-line regent/no-polling-loop-in-tests -- events arrive from a real subprocess into a plain array, which signals nothing to await.
-    while (events.filter((event) => event.type === "turn-ended").length < count) {
+    while (events.filter(check).length < count) {
       if ((yield* Clock.currentTimeMillis) > deadline) {
-        return yield* Effect.die(new Error("no turn-ended"));
+        return yield* Effect.die(new Error("the awaited events never arrived"));
       }
       // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
       yield* Effect.sleep("5 millis");
     }
   });
+
+const untilTurnEnds = (events: Array<DriverEvent>, count = 1) =>
+  untilEvents(events, (event) => event.type === "turn-ended", count);
+
+const untilToolStarts = (events: Array<DriverEvent>) =>
+  untilEvents(
+    events,
+    (event) => event.type === "activity" && event.activity.kind === "tool-started",
+  );
 
 const turnEvents = (events: Array<DriverEvent>) =>
   events.filter((event) => event.type !== "activity");
@@ -86,7 +100,7 @@ describe("the pi Driver", () => {
           thread: "thread-1",
         });
 
-        expect(yield* spawned.prompt("hello")).toEqual({ disposition: "started" });
+        expect(yield* spawned.prompt("hello")).toMatchObject({ disposition: "started" });
         yield* untilTurnEnds(events);
 
         expect(events).toEqual([
@@ -146,6 +160,58 @@ describe("the pi Driver", () => {
         outcome: "interrupted",
       });
     }).pipe(Effect.scoped),
+  );
+
+  it.live("steers into the running turn and reports when pi reads the steer", () =>
+    Effect.gen(function* () {
+      const { spawned, events, logged } = yield* start();
+      yield* spawned.prompt("wait-for-steer");
+      yield* untilToolStarts(events);
+      const steered = yield* spawned.steer("Change course.");
+      expect(steered.disposition).toBe("queued");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events)).toEqual([
+        { type: "turn-started" },
+        { type: "steer-read", ref: steered.ref },
+        { type: "turn-ended", outcome: "completed", finalText: "echo: Change course." },
+      ]);
+      expect(
+        logged().filter((entry) => entry.command?.type === "prompt")[1]?.command,
+      ).toMatchObject({ message: "Change course.", streamingBehavior: "steer" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "interrupts with clear_queue before abort, drops the unread steer, and ends the turn interrupted",
+    () =>
+      Effect.gen(function* () {
+        const { spawned, events, logged } = yield* start();
+        yield* spawned.prompt("hang");
+        yield* untilToolStarts(events);
+        const steered = yield* spawned.steer("Never read.");
+        yield* spawned.interrupt;
+        yield* untilTurnEnds(events);
+        // agent_settled carried no `aborted`: the abort regent sent decides it.
+        expect(turnEvents(events)).toEqual([
+          { type: "turn-started" },
+          { type: "input-dropped", ref: steered.ref },
+          { type: "turn-ended", outcome: "interrupted", finalText: undefined },
+        ]);
+        // The abort's own tool_execution_end still reaches Peek; the Supervisor ignores it.
+        expect(events).toContainEqual({
+          type: "activity",
+          activity: { kind: "tool-ended", tool: "bash", isError: true },
+        });
+        const commands = logged()
+          .map((entry) => entry.command?.type)
+          .filter((type) => type === "clear_queue" || type === "abort");
+        expect(commands).toEqual(["clear_queue", "abort"]);
+
+        // The process is kept, and its next turn is not taken for an aborted one.
+        yield* spawned.prompt("after");
+        yield* untilTurnEnds(events, 2);
+        expect(turnEvents(events).at(-1)).toMatchObject({ outcome: "completed" });
+      }).pipe(Effect.scoped),
   );
 
   it.live("answers an extension dialog as cancelled so Headless pi never hangs", () =>

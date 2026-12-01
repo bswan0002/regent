@@ -7,6 +7,12 @@
  * - `abort-me`: the run ends with the assistant `stopReason: "aborted"` and an `agent_settled`
  *   without `aborted`, as pi 1.0 sometimes sends.
  * - `dialog`: an extension asks a `confirm` dialog and the run waits for the answer.
+ * - `wait-for-steer`: a bash tool call that ends only once a steer is queued; pi then reads
+ *   the steer (a user `message_start`) and replies `echo: <steer>`.
+ * - `hang`: a bash tool call that ends only when aborted. The abort ends it with its own
+ *   `tool_execution_end`, and `agent_settled` omits `aborted`, as pi 1.0 does.
+ * A prompt with `streamingBehavior: "steer"` during a run is queued (`disposition: "queued"`)
+ * until the run reads it or `clear_queue` returns it.
  * - anything else: one bash tool call, then a reply `echo: <prompt>`.
  * argv and every command received are appended to `$FAKE_PI_LOG` as JSON lines.
  */
@@ -26,6 +32,9 @@ log({ argv, cwd: process.cwd(), thread: process.env.REGENT_THREAD });
 
 let streaming = false;
 let pending = 0;
+const steering: Array<string> = [];
+let onSteer: (() => void) | undefined;
+let onAbort: (() => void) | undefined;
 const dialogs = new Map<string, (answer: Record<string, unknown>) => void>();
 /** Waiters for the next `get_state` answer, so a run can hold a state until the Driver probes it. */
 const stateProbed: Array<() => void> = [];
@@ -42,7 +51,39 @@ const run = async (message: string) => {
   streaming = true;
   emit({ type: "agent_start" });
   emit({ type: "turn_start" });
+  emit({ type: "message_start", message: { role: "user", content: message } });
   emit({ type: "message_end", message: { role: "user", content: message } });
+  if (message === "wait-for-steer" || message === "hang") {
+    emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: {} });
+    const aborted = await new Promise<boolean>((resolve) => {
+      onAbort = () => resolve(true);
+      if (message === "wait-for-steer") onSteer = () => resolve(false);
+    });
+    onSteer = undefined;
+    onAbort = undefined;
+    emit({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: aborted });
+    let reply = assistant("");
+    const read = aborted ? undefined : steering.shift();
+    if (read !== undefined) {
+      emit({ type: "turn_end", message: assistant(""), toolResults: [] });
+      emit({ type: "turn_start" });
+      emit({
+        type: "message_start",
+        message: { role: "user", content: [{ type: "text", text: read }] },
+      });
+      emit({
+        type: "message_end",
+        message: { role: "user", content: [{ type: "text", text: read }] },
+      });
+      reply = assistant(`echo: ${read}`);
+    }
+    emit({ type: "message_end", message: reply });
+    emit({ type: "turn_end", message: reply, toolResults: [] });
+    emit({ type: "agent_end", messages: [] });
+    streaming = false;
+    emit({ type: "agent_settled" });
+    return;
+  }
   if (message === "abort-me") {
     const reply = assistant("", "aborted");
     emit({ type: "message_end", message: reply });
@@ -124,8 +165,23 @@ process.stdin.on("data", (chunk: string) => {
         for (const resolve of stateProbed.splice(0)) resolve();
         break;
       case "prompt":
+        if (streaming && command.streamingBehavior === "steer") {
+          steering.push(command.message);
+          emit({ type: "queue_update", steering: [...steering], followUp: [] });
+          respond({ disposition: "queued" });
+          onSteer?.();
+          break;
+        }
         respond({ disposition: "started" });
         void run(command.message);
+        break;
+      case "clear_queue":
+        respond({ steering: steering.splice(0), followUp: [] });
+        break;
+      case "abort":
+        onAbort?.();
+        // pi answers an abort once the session is idle.
+        setImmediate(() => respond());
         break;
       case "extension_ui_response":
         dialogs.get(command.id)?.(command);
