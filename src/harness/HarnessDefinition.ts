@@ -69,7 +69,7 @@ export interface BirthSpec {
   readonly env: Readonly<Record<string, string>>;
   /**
    * The Role's `[launch] args` (#64), checked against the Harness's `roleLaunch` when the Role
-   * was validated. The Driver maps them onto its launch.
+   * was validated. `birthCommand` maps them onto the TUI's command line.
    */
   readonly launchArgs: ReadonlyArray<string>;
 }

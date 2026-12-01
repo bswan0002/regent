@@ -221,10 +221,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const describe = (row: Decisions.ThreadRow) => `${row.project}/${row.name}`;
 
   /** How a Harness Attaches, when regent can Attach it: it knows how, and runs the Harness. */
-  const attachOf = (harness: string) =>
-    options.harnesses.driver(harness) === undefined
-      ? undefined
-      : options.harnesses.get(harness)?.attach;
+  const attachOf = (harness: string) => options.harnesses.runnable(harness)?.definition.attach;
 
   /** What the TUI launch needs from the Thread record. */
   const launchSettings = (threadId: string) =>

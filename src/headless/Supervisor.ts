@@ -516,14 +516,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (thread === undefined || thread.archived_at !== null) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
     }
-    const harness = harnesses.get(thread.harness);
-    const driver = harnesses.driver(thread.harness);
-    if (harness === undefined || driver === undefined) {
+    const runnable = harnesses.runnable(thread.harness);
+    if (runnable === undefined) {
       return yield* new DriverError({
         operation: "start",
         detail: `regent has no Headless Driver for ${thread.harness}`,
       });
     }
+    const { definition: harness, driver } = runnable;
     const generation = SecureRandom.uuidV4Unsafe();
     // A session with turns must be resumed: one the Harness can no longer resume is lost (#14).
     const mustResume =
@@ -740,10 +740,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     ) {
       return false;
     }
-    const harness = harnesses.get(thread.harness);
-    if (harness === undefined || harnesses.driver(thread.harness) === undefined) return false;
+    const runnable = harnesses.runnable(thread.harness);
+    if (runnable === undefined) return false;
     const outcome = yield* birth.birth(
-      harness.birthCommand,
+      runnable.definition.birthCommand,
       {
         threadId,
         cwd: thread.cwd,

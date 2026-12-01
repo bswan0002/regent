@@ -15,6 +15,10 @@ export interface HarnessRegistry {
   readonly get: (name: HarnessName) => HarnessDefinition | undefined;
   /** The Headless Driver, or undefined when regent cannot run the Harness. */
   readonly driver: (name: HarnessName) => HeadlessDriver | undefined;
+  /** The definition and its Driver, or undefined when regent cannot run the Harness. */
+  readonly runnable: (
+    name: HarnessName,
+  ) => { readonly definition: HarnessDefinition; readonly driver: HeadlessDriver } | undefined;
 }
 
 /** The error for a Harness name the registry does not hold, listing the ones it does. */
@@ -43,6 +47,11 @@ export const makeHarnessRegistry = (
     default: first,
     get: (name) => byName.get(name),
     driver: (name) => (byName.has(name) ? drivers.get(name) : undefined),
+    runnable: (name) => {
+      const definition = byName.get(name);
+      const driver = drivers.get(name);
+      return definition === undefined || driver === undefined ? undefined : { definition, driver };
+    },
   };
 };
 

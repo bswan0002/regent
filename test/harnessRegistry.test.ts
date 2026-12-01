@@ -82,10 +82,14 @@ describe("the built-in Harness registry", () => {
       ),
     ) as ReadonlyArray<string>;
     expect(loaded).toContain(NodeURL.pathToFileURL(CLI_MAIN).href);
-    // The Driver port (`src/headless/Driver.ts`) imports only Effect; the Harnesses' Drivers
-    // import their SDKs.
+    // The Driver port (`src/headless/Driver.ts`) imports only Effect. The Harnesses' Drivers
+    // import their SDKs and process clients: Claude's Agent SDK, pi's RPC, Codex's app-server.
     expect(
-      loaded.filter((url) => /claude-agent-sdk|\/src\/(claude|pi|codex)\/\w*Driver\.ts$/.test(url)),
+      loaded.filter((url) =>
+        /claude-agent-sdk|\/src\/(claude|pi|codex)\/(\w*Driver|rpc)\.ts$|\/src\/codex\/appServer\//.test(
+          url,
+        ),
+      ),
     ).toEqual([]);
   });
 });

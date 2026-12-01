@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 import { DriverError } from "../headless/Driver.ts";
 import type { AttachSpec, BirthSpec } from "../harness/HarnessDefinition.ts";
 
-/** The Adapter plugin, loaded into every session the Driver starts. */
+/** The Adapter plugin, loaded into every session regent starts or births. */
 export const ADAPTER_PLUGIN_DIR = NodePath.resolve(import.meta.dirname, "../../plugins/regent");
 
 /** The `claude` on the launch's PATH, the installed CLI. */
