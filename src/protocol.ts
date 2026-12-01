@@ -8,15 +8,28 @@
  * first gets any number of event frames with its `id`, and a result frame only if its stream
  * ends or fails.
  *
+ * The handshake frames (`hello`, `welcome`, and the error that answers `hello`) are the one
+ * part every version must read, because a client meets Daemons of other versions there. They
+ * only ever gain optional fields, and a client reads them leniently: a frame from another version
+ * must never fail to decode. A Daemon reports its versions and `activity` in both answers,
+ * so a newer CLI can tell whether restarting an older Daemon would cut off work.
+ *
  * "Call" and "result" name the transport on purpose: Request and Reply are domain terms
  * (Messages between Threads, see GLOSSARY.md).
  */
 import * as Schema from "effect/Schema";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the checkout root once, at module load.
+import * as NodePath from "node:path";
 import packageJson from "../package.json" with { type: "json" };
+import { readBuild } from "./buildIdentity.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
 export const PROTOCOL_VERSION = 2;
-export const BUILD_VERSION: string = packageJson.version;
+/** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
+export const BUILD_VERSION: string = readBuild(
+  NodePath.resolve(import.meta.dirname, ".."),
+  packageJson.version,
+);
 
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;
@@ -29,13 +42,57 @@ export const Hello = Schema.Struct({
 });
 export type Hello = typeof Hello.Type;
 
-export const Welcome = Schema.Struct({
+/**
+ * What stopping the Daemon now would cut off: Threads with a Headless turn in progress (a turn
+ * open, or a delivery not yet taken by the Harness), and Threads whose Lease is held by an
+ * Attached TUI or by one being Attached (`attached` and `birth` Leases). A running Claude subagent
+ * counts as a turn. `background` counts Threads whose Headless process reports background work
+ * pending (Claude background tasks or a scheduled wakeup), which a stop would kill.
+ */
+export const DaemonActivity = Schema.Struct({
+  turns: Schema.Number,
+  attached: Schema.Number,
+  background: Schema.Number,
+});
+export type DaemonActivity = typeof DaemonActivity.Type;
+
+/**
+ * `activity` as Daemons of any version send it. Counts added after the first are optional: a
+ * Daemon that omits `background` predates Claude Headless (#5), so it has none.
+ */
+const ActivityReport = Schema.Struct({
+  turns: Schema.Number,
+  attached: Schema.Number,
+  background: Schema.optionalKey(Schema.Number),
+});
+const decodeActivityReport = Schema.decodeUnknownOption(ActivityReport);
+
+/**
+ * A handshake's `activity`, or undefined when the Daemon sent none or one this client cannot
+ * read. Undefined means "unknown", which never allows a restart.
+ */
+export const readActivity = (report: unknown): DaemonActivity | undefined => {
+  if (report === undefined) return undefined;
+  const decoded = decodeActivityReport(report);
+  return decoded._tag === "Some" ? { background: 0, ...decoded.value } : undefined;
+};
+
+/** `activity` is read with `readActivity`: Daemons from before #25 do not send it. */
+const WelcomeFrame = Schema.Struct({
   type: Schema.Literal("welcome"),
   protocol: Schema.Number,
   build: Schema.String,
   pid: Schema.Number,
+  activity: Schema.optionalKey(Schema.Unknown),
 });
-export type Welcome = typeof Welcome.Type;
+
+/** A Daemon's welcome, as a client holds it. */
+export interface Welcome {
+  readonly protocol: number;
+  readonly build: string;
+  readonly pid: number;
+  readonly activity?: DaemonActivity;
+}
 
 /** A command as a client sends it. `commandId` is chosen by the client and stays stable across retries. */
 export const CommandEnvelope = Schema.Struct({
@@ -120,11 +177,17 @@ export const ResultFrame = Schema.Union([
 ]);
 export type ResultFrame = typeof ResultFrame.Type;
 
+/** The error that answers `hello`. The Daemon's fields are optional: Daemons from before #25 omit them. */
+const HelloError = Schema.Struct({
+  type: Schema.Literal("error"),
+  error: ProtocolError,
+  protocol: Schema.optionalKey(Schema.Number),
+  build: Schema.optionalKey(Schema.String),
+  activity: Schema.optionalKey(Schema.Unknown),
+});
+
 /** The first frame the Daemon writes: `welcome`, or an error that ends the connection. */
-export const HelloResult = Schema.Union([
-  Welcome,
-  Schema.Struct({ type: Schema.Literal("error"), error: ProtocolError }),
-]);
+export const HelloResult = Schema.Union([WelcomeFrame, HelloError]);
 export type HelloResult = typeof HelloResult.Type;
 
 export const StatusResult = Schema.Struct({
@@ -147,6 +210,14 @@ export const protocolMismatchMessage = (daemon: number, client: number): string 
   (daemon < client
     ? "Run `regent daemon stop`, then retry so a current Daemon starts."
     : "Update this client to the regent version the Daemon runs, or stop the Daemon with a matching `regent daemon stop`.");
+
+/** A protocol and build version pair, as a Daemon or client runs it. */
+export interface Versions {
+  readonly protocol: number;
+  readonly build: string;
+}
+
+export const currentVersions: Versions = { protocol: PROTOCOL_VERSION, build: BUILD_VERSION };
 
 /** Splits a byte stream into LF-terminated lines. Splits on LF only, as t3code's pi RPC framing does. */
 export const makeLineSplitter = (onLine: (line: string) => void) => {

@@ -8,3 +8,47 @@ export const jsonFlag = Flag.Boolean("json").pipe(
 );
 
 export const printJson = (value: unknown) => Console.log(JSON.stringify(value));
+
+/**
+ * Whether the command line asks for `--json`. Read from argv, because a failure can come before
+ * `effect/cli` has parsed the flags, or from a parse error. Stops at `--`, after which
+ * arguments are text.
+ */
+export const jsonRequested = (args: ReadonlyArray<string>): boolean => {
+  const end = args.indexOf("--");
+  return (end === -1 ? args : args.slice(0, end)).some(
+    (arg) => arg === "--json" || arg === "--json=true",
+  );
+};
+
+/**
+ * A failure as `--json` prints it: `{ "error": { "tag", "message", "code"? } }`. `tag` is the
+ * error's `_tag`, or `Defect` for a bug. `code` is the Daemon's protocol error code, when the
+ * Daemon refused the handshake or the call. t3code's CLI has no JSON error object to follow; it
+ * only keeps stdout clean in JSON mode (`apps/server/src/cli/workflow.ts:179`), as this does.
+ */
+export const errorJson = (error: unknown, defect: boolean): { readonly error: object } => {
+  // A parse error reaches here as `ShowHelp` wrapping what went wrong.
+  const wrapped = (error as { readonly _tag?: unknown; readonly errors?: unknown }) ?? {};
+  if (
+    !defect &&
+    wrapped._tag === "ShowHelp" &&
+    Array.isArray(wrapped.errors) &&
+    wrapped.errors.length > 0
+  ) {
+    const first = errorJson(wrapped.errors[0], false).error as { readonly tag: string };
+    const messages = wrapped.errors.map((inner: unknown) =>
+      inner instanceof Error ? inner.message : String(inner),
+    );
+    return { error: { tag: first.tag, message: messages.join("; ") } };
+  }
+  const fields = (typeof error === "object" && error !== null ? error : {}) as {
+    readonly _tag?: unknown;
+    readonly message?: unknown;
+    readonly error?: { readonly code?: unknown };
+  };
+  const tag = !defect && typeof fields._tag === "string" ? fields._tag : "Defect";
+  const message = typeof fields.message === "string" ? fields.message : String(error);
+  const code = typeof fields.error?.code === "string" ? fields.error.code : undefined;
+  return { error: { tag, message, ...(code === undefined ? {} : { code }) } };
+};

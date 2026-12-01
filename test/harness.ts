@@ -15,7 +15,7 @@ import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
 import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
 import type { SocketPathTooLong } from "../src/paths.ts";
-import type { Call } from "../src/protocol.ts";
+import type { Call, Versions } from "../src/protocol.ts";
 
 /** Short, because socket paths have a small limit (`maxSocketPathBytes` in src/paths.ts). */
 export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
@@ -31,13 +31,18 @@ export interface TestDaemon {
 export interface BootOptions {
   readonly stateDir: string;
   readonly modules?: ReadonlyArray<ModuleFactory>;
+  /** Plays an older or newer Daemon. */
+  readonly versions?: Versions;
 }
 
 /** Boots a Daemon for the scope. Restart tests boot again on the same directory in a new scope. */
 export const bootDaemon = (
   options: BootOptions,
 ): Effect.Effect<TestDaemon, Daemon.DaemonStartError, Scope.Scope> =>
-  Daemon.start({ stateDir: options.stateDir }).pipe(
+  Daemon.start({
+    stateDir: options.stateDir,
+    ...(options.versions === undefined ? {} : { versions: options.versions }),
+  }).pipe(
     Effect.provideService(DaemonModules, options.modules ?? []),
     Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
   );

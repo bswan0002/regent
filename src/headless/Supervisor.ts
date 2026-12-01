@@ -180,7 +180,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           cause: String(cause),
         }),
       ),
-      Effect.forkIn(fibers),
+      // Started at once, so the timer counts from now even before this fiber yields.
+      Effect.forkIn(fibers, { startImmediately: true }),
     );
   });
 
@@ -215,6 +216,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       deliveryIds.add(deliveryId);
       entry.promptDeliveries.delete(ref);
     }
+    // A prompt queued during this turn starts its own turn next: stay warm for it. Armed before
+    // the result is reported, so a Thread that reads idle always has its idle timer running; the
+    // timer re-checks everything under the Thread's lock when it fires.
+    if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
     yield* report(`${turnId}:result`, TURN_RESULT, threadId, {
       generation,
       outcome: event.outcome,
@@ -222,8 +227,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
       ...(event.detail === undefined ? {} : { detail: event.detail }),
     });
-    // A prompt queued during this turn starts its own turn next: stay warm for it.
-    if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
   });
 
   const onEvent = Effect.fn("Supervisor.onEvent")(function* (entry: Live, event: DriverEvent) {
@@ -437,6 +440,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     activity: (threadId: string) =>
       hub(threadId).pipe(Effect.flatMap(PubSub.subscribe), Effect.map(Stream.fromSubscription)),
     pid: (threadId: string) => live.get(threadId)?.process.pid,
+    /** How many live processes report background work pending, which a stop would kill. */
+    withPendingWork: Effect.gen(function* () {
+      let count = 0;
+      for (const entry of live.values()) {
+        if (entry.process.pendingWork !== undefined && (yield* entry.process.pendingWork)) count++;
+      }
+      return count;
+    }),
   };
 });
 

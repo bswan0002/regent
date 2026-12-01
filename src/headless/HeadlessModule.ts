@@ -1180,6 +1180,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
     },
+    busy: supervisor.withPendingWork,
     recover: Effect.gen(function* () {
       const leases =
         yield* sql<ReadModel.LeaseRow>`SELECT * FROM leases WHERE holder_kind = 'headless'`;

@@ -13,9 +13,11 @@ import * as Stream from "effect/Stream";
 import {
   BUILD_VERSION,
   type ClientKind,
+  DaemonActivity,
   HelloResult,
   makeLineSplitter,
   PROTOCOL_VERSION,
+  readActivity,
   ProtocolError,
   ResultFrame,
   type Call,
@@ -41,6 +43,14 @@ export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()(
   "HandshakeRejected",
   {
     error: ProtocolError,
+    /** The Daemon's own report, from Daemons that send one (#25 on). */
+    daemon: Schema.optionalKey(
+      Schema.Struct({
+        protocol: Schema.Number,
+        build: Schema.String,
+        activity: Schema.optionalKey(DaemonActivity),
+      }),
+    ),
   },
 ) {
   override get message(): string {
@@ -143,11 +153,36 @@ export const connect: (
         if (frame._tag === "Failure") {
           Deferred.doneUnsafe(welcome, Effect.fail(lost));
         } else if (frame.value.type === "welcome") {
-          Deferred.doneUnsafe(welcome, Effect.succeed(frame.value));
-        } else {
+          const { protocol, build, pid } = frame.value;
+          const activity = readActivity(frame.value.activity);
           Deferred.doneUnsafe(
             welcome,
-            Effect.fail(new HandshakeRejected({ error: frame.value.error })),
+            Effect.succeed({
+              protocol,
+              build,
+              pid,
+              ...(activity === undefined ? {} : { activity }),
+            }),
+          );
+        } else {
+          const { error, protocol, build } = frame.value;
+          const activity = readActivity(frame.value.activity);
+          Deferred.doneUnsafe(
+            welcome,
+            Effect.fail(
+              new HandshakeRejected({
+                error,
+                ...(protocol === undefined || build === undefined
+                  ? {}
+                  : {
+                      daemon: {
+                        protocol,
+                        build,
+                        ...(activity === undefined ? {} : { activity }),
+                      },
+                    }),
+              }),
+            ),
           );
         }
         return;

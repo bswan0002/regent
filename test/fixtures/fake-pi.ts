@@ -27,6 +27,8 @@ log({ argv, cwd: process.cwd(), thread: process.env.REGENT_THREAD });
 let streaming = false;
 let pending = 0;
 const dialogs = new Map<string, (answer: Record<string, unknown>) => void>();
+/** Waiters for the next `get_state` answer, so a run can hold a state until the Driver probes it. */
+const stateProbed: Array<() => void> = [];
 const emit = (record: Record<string, unknown>) =>
   process.stdout.write(`${JSON.stringify(record)}\n`);
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -78,11 +80,13 @@ const run = async (message: string) => {
     isError: false,
   });
   if (message === "follow-up") {
-    // Settles with a follow-up still queued, so a get_state probe finds pi busy.
+    // Settles with a follow-up still queued, and holds that state until the Driver's get_state
+    // probe has seen it busy, so the probe never races the follow-up run however slow it is.
     pending = 1;
+    const probed = new Promise<void>((resolve) => stateProbed.push(resolve));
     emit({ type: "agent_end", messages: [] });
     emit({ type: "agent_settled", aborted: false });
-    await pause();
+    await probed;
     pending = 0;
     emit({ type: "agent_start" });
   }
@@ -117,6 +121,7 @@ process.stdin.on("data", (chunk: string) => {
           isCompacting: false,
           pendingMessageCount: pending,
         });
+        for (const resolve of stateProbed.splice(0)) resolve();
         break;
       case "prompt":
         respond({ disposition: "started" });

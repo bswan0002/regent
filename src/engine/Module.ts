@@ -142,6 +142,12 @@ export interface Module {
    * the Daemon is ready only once it is done.
    */
   readonly recover?: Effect.Effect<void>;
+  /**
+   * How many Threads have work in progress that the database does not show and a Daemon stop
+   * would cut off, such as a Harness's background tasks. A CLI restarts an older Daemon only
+   * when every module reports 0 (#25).
+   */
+  readonly busy?: Effect.Effect<number>;
 }
 
 export const command = <A>(

@@ -21,17 +21,17 @@ import type { CommandRejected } from "../engine/Module.ts";
 import { hookCommand } from "../claude/hooks.ts";
 import { bounded } from "./boundedFeed.ts";
 import {
-  BUILD_VERSION,
+  type DaemonActivity,
   type ErrorCode,
   Hello,
   makeLineSplitter,
-  PROTOCOL_VERSION,
   type ProtocolError,
   protocolMismatchMessage,
   type Call,
   CallFrame,
   type StatusResult,
   type StopResult,
+  type Versions,
 } from "../protocol.ts";
 
 export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
@@ -50,7 +50,10 @@ export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
 const SUBSCRIPTION_BUFFER = 1_000;
 
 export interface ServerHandlers {
+  readonly versions: Versions;
   readonly engine: Engine;
+  /** Read for every handshake answer. Left out of the answer if it fails. */
+  readonly activity: Effect.Effect<DaemonActivity, SqlError>;
   readonly status: Effect.Effect<StatusResult, SqlError>;
   /** Called after the result of `stop` is flushed. */
   readonly requestStop: Effect.Effect<void>;
@@ -157,24 +160,36 @@ export const listen: (
               socket.end();
               return;
             }
-            if (hello.value.protocol !== PROTOCOL_VERSION) {
-              write({
-                type: "error",
-                error: {
-                  code: "protocol_mismatch",
-                  message: protocolMismatchMessage(PROTOCOL_VERSION, hello.value.protocol),
-                },
-              });
-              socket.end();
-              return;
-            }
-            welcomed = true;
-            write({
-              type: "welcome",
-              protocol: PROTOCOL_VERSION,
-              build: BUILD_VERSION,
-              pid: process.pid,
-            });
+            const { versions } = handlers;
+            const mismatch = hello.value.protocol !== versions.protocol;
+            // Set now, so a line after `hello` is never read as another `hello`.
+            welcomed = !mismatch;
+            runFork(
+              Effect.result(handlers.activity).pipe(
+                Effect.flatMap((activity) =>
+                  Effect.sync(() => {
+                    const report = {
+                      protocol: versions.protocol,
+                      build: versions.build,
+                      ...(activity._tag === "Success" ? { activity: activity.success } : {}),
+                    };
+                    if (!mismatch) {
+                      write({ type: "welcome", ...report, pid: process.pid });
+                      return;
+                    }
+                    write({
+                      type: "error",
+                      error: {
+                        code: "protocol_mismatch",
+                        message: protocolMismatchMessage(versions.protocol, hello.value.protocol),
+                      },
+                      ...report,
+                    });
+                    socket.end();
+                  }),
+                ),
+              ),
+            );
             return;
           }
           const frame = decodeCall(line);

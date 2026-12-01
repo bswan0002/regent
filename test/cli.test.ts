@@ -11,51 +11,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-
-const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
-
-interface CliRun {
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runCli = (
-  args: ReadonlyArray<string>,
-  env: Record<string, string>,
-  cwd?: string,
-): Promise<CliRun> =>
-  new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
-      ...(cwd === undefined ? {} : { cwd }),
-      env: { ...process.env, ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** Pids of Daemon processes started for this state directory. */
-const daemonsFor = (stateDir: string): Array<number> =>
-  NodeChildProcess.execFileSync("ps", ["-axeww", "-o", "pid=,command="], { encoding: "utf8" })
-    .split("\n")
-    .filter(
-      (line) => line.includes("daemon/main.ts") && line.includes(`REGENT_STATE_DIR=${stateDir}`),
-    )
-    .map((line) => Number(line.trim().split(/\s+/)[0]));
+import { BUILD_VERSION } from "../src/protocol.ts";
+import { daemonsFor, isAlive, runCli } from "./cliProcess.ts";
 
 const stateDirs: Array<string> = [];
 const newStateDir = () => {
@@ -90,7 +47,8 @@ describe("regent daemon", () => {
     const first = await statusOf(env);
     const second = await statusOf(env);
 
-    expect(first).toMatchObject({ build: "0.0.0", protocol: 2, threads: 0 });
+    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 2, threads: 0 });
+    expect(BUILD_VERSION).toMatch(/^[0-9a-f]+@\d+$/);
     expect(isAlive(first.pid)).toBe(true);
     expect(second.pid).toBe(first.pid);
   });
@@ -100,7 +58,7 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(
-      /^regent Daemon running: pid \d+, version 0\.0\.0, protocol 2, 0 Threads\n$/,
+      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 2, 0 Threads\n$/,
     );
   });
 
@@ -223,6 +181,81 @@ describe("regent Thread commands", () => {
 
     const missing = await runCli(["show", "leda"], env, cwd);
     expect(missing.code).toBe(1);
+    expect(missing.stdout).toBe("");
     expect(missing.stderr).toBe('regent: No live Thread named "leda" in Project "demo".\n');
+  });
+});
+
+describe("regent --json failures", () => {
+  /** Runs a failing command with `--json`: one JSON object on stdout, exit code 1. */
+  const failure = async (
+    args: ReadonlyArray<string>,
+    env: Record<string, string>,
+    cwd?: string,
+  ) => {
+    const run = await runCli([...args, "--json"], env, cwd);
+    expect(run.code).toBe(1);
+    expect(run.stdout.endsWith("\n")).toBe(true);
+    expect(run.stdout.trimEnd().split("\n")).toHaveLength(1);
+    return { ...run, json: JSON.parse(run.stdout) as { error: Record<string, string> } };
+  };
+
+  it("print Daemon rejections, unknown names, and config errors as JSON", async () => {
+    const root = newStateDir();
+    NodeFS.mkdirSync(NodePath.join(root, "config", "projects"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, "config", "projects", "broken.toml"), "root = 5\n");
+    const env = {
+      REGENT_STATE_DIR: NodePath.join(root, "state"),
+      REGENT_CONFIG_DIR: NodePath.join(root, "config"),
+    };
+    stateDirs.unshift(env.REGENT_STATE_DIR);
+
+    const unknownThread = await failure(["show", "leda"], env, root);
+    expect(unknownThread.json).toEqual({
+      error: {
+        tag: "CallFailed",
+        code: "rejected",
+        message: 'No live Thread named "leda" in any Project.',
+      },
+    });
+    expect(unknownThread.stderr).toBe("");
+
+    expect((await failure(["new", "--project", "nope"], env, root)).json).toMatchObject({
+      error: { tag: "CallFailed", code: "rejected", message: expect.stringContaining('"nope"') },
+    });
+    expect((await failure(["new", "--project", "broken"], env, root)).json).toMatchObject({
+      error: {
+        tag: "CallFailed",
+        code: "rejected",
+        message: expect.stringContaining("disabled by an invalid config file"),
+      },
+    });
+  });
+
+  it("print parse errors as JSON, with the help on stderr", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir() };
+    expect((await failure(["bogus"], env)).json.error.tag).toBe("UnknownSubcommand");
+    const missing = await failure(["show"], env);
+    expect(missing.json).toEqual({
+      error: { tag: "MissingArgument", message: "Missing required argument: thread" },
+    });
+    expect(missing.stderr).toContain("USAGE");
+    expect((await failure(["new", "--harness", "nope"], env)).json.error.tag).toBe("InvalidValue");
+  });
+
+  it("print connection failures as JSON", async () => {
+    const longDir = NodePath.join(newStateDir(), "a-state-directory-name-long-enough-".repeat(3));
+    const tooLong = await failure(["daemon", "status"], { REGENT_STATE_DIR: longDir });
+    expect(tooLong.json.error).toMatchObject({ tag: "SocketPathTooLong" });
+    expect(tooLong.stderr).toBe("");
+
+    // A database the Daemon cannot open, so it exits at start.
+    const stateDir = newStateDir();
+    NodeFS.writeFileSync(NodePath.join(stateDir, "regent.sqlite"), "not a database");
+    const unstartable = await failure(["list"], { REGENT_STATE_DIR: stateDir });
+    expect(unstartable.json.error).toMatchObject({
+      tag: "DaemonStartFailed",
+      message: expect.stringContaining("did not start"),
+    });
   });
 });
