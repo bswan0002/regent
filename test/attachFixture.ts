@@ -134,9 +134,11 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly projectToml?: string;
   /** A smaller engine stream buffer (`WorldOptions`). */
   readonly streamBuffer?: number;
+  /** Extra lines for `config.toml`. */
+  readonly config?: string;
 }
 
-export const setupAttach = (options: AttachSetupOptions = {}) =>
+export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
@@ -149,6 +151,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         ...(harness === "codex" ? { sharesProcess: true } : {}),
         ...options,
       },
+      ...(config === undefined ? {} : { config }),
       ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
       ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
@@ -278,6 +281,8 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
       regent,
       notifier: world.notifier,
       idleThread,
+      processOf: world.processOf,
+      linkOf: world.linkOf,
       wrapperFor,
       attachRunning,
       /** Loads regent's extension into a fresh fake pi, as pi does on a session switch. */

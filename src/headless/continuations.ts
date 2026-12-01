@@ -136,15 +136,19 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       readonly turnId: string | undefined;
       readonly why: string;
       readonly requeued?: Requeued;
-      /** This same command expired Approvals, which block Continuation as committed ones do. */
-      readonly approvalsExpired: boolean;
+      /** What `expireApprovals` staged: an expired Approval blocks Continuation. */
+      readonly expired: { readonly events: ReadonlyArray<NewEvent> };
+      /** This same command ended the Thread's Attach. */
+      readonly attach?: "headless";
     },
   ) {
     const planned = input.cause === "daemon-stop";
     const requeued = input.requeued?.messageIds ?? new Set<string>();
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return NOTHING();
-    if (input.approvalsExpired || (yield* continuationBlocked(sql, threadId))) return NOTHING();
+    if (input.expired.events.length > 0 || (yield* continuationBlocked(sql, threadId))) {
+      return NOTHING();
+    }
     if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
       (row) => row.status === "pending" || requeued.has(row.message_id),
@@ -179,8 +183,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       if (!resends) return NOTHING();
     }
     const next = yield* inbox.deliver(commandId, threadId, {
+      finishing: "unchecked",
       ...(input.requeued === undefined ? {} : { requeued: input.requeued }),
-      attach: "headless",
+      ...(input.attach === undefined ? {} : { attach: input.attach }),
     });
     if (next.effects.length === 0) return NOTHING();
     return { events: [...counted, ...next.events], effects: next.effects };

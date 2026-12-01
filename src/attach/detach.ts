@@ -139,7 +139,11 @@ export const detach = Effect.fn("detach")(function* (
     } satisfies Decision<typeof DetachResult.Type>;
   }
   const held = (yield* inbox.holdOf(threadId)) !== undefined;
-  const next = yield* inbox.deliver(commandId, threadId, { requeued, attach: "headless" });
+  const next = yield* inbox.deliver(commandId, threadId, {
+    finishing: "unchecked",
+    requeued,
+    attach: "headless",
+  });
   return {
     events: [...events, ...next.events],
     effects: next.effects,
