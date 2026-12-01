@@ -8,51 +8,13 @@
  * A Headless process's Adapter only exposes tools: its Driver keeps the ledger.
  */
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected, type Decision } from "../../engine/Module.ts";
 import { type Decisions, DELIVERY_SENT_EVENT } from "../../headless/decisions.ts";
 import type { TurnLedger, TurnSource } from "../../headless/TurnLedger.ts";
-import { AgentCredentials, authenticateAgent } from "../agentIdentity.ts";
-
-/** An Attached Thread's Adapter reports what its Harness does (#9). */
-export const ADAPTER_EVENT = "adapter.event";
-
-const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
-
-export const AdapterEventPayload = Schema.Struct({
-  from: AgentCredentials,
-  event: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("input"), source: Schema.String }),
-    Schema.Struct({
-      type: Schema.Literal("turn-started"),
-      turnId: Schema.String,
-      /** The delivery whose prompt started it. */
-      deliveryId: Schema.optionalKey(Schema.String),
-      /** The input's source, when input started it: `interactive` is Ben typing. */
-      source: Schema.optionalKey(Schema.String),
-    }),
-    /** The Harness read a pushed delivery into its context. */
-    Schema.Struct({ type: Schema.Literal("delivery-read"), deliveryId: Schema.String }),
-    /**
-     * The TUI moved to another session (pi `/new`, `/resume`, `/fork`). Sent with the previous
-     * session's credentials, which the Thread still knows.
-     */
-    Schema.Struct({ type: Schema.Literal("session-changed"), sessionRef: Schema.String }),
-    Schema.Struct({
-      type: Schema.Literal("turn-ended"),
-      turnId: Schema.String,
-      outcome: TurnOutcome,
-      /** Who stopped an interrupted turn: Ben (Esc), or regent for an interrupt-mode Message. */
-      abortedBy: Schema.optionalKey(Schema.Literals(["ben", "regent"])),
-      finalText: Schema.optionalKey(Schema.String),
-      /** Deliveries pushed for the turn that the Harness never read and no longer holds. */
-      dropped: Schema.Array(Schema.String),
-    }),
-  ]),
-});
-export type AdapterEvent = typeof AdapterEventPayload.Type.event;
+import type { AdapterEventPayload } from "../adapterEvent.ts";
+import { authenticateAgent } from "../agentIdentity.ts";
 
 /** pi may still hold a pushed delivery when a turn ends, so the extension lists what it dropped. */
 const ATTACHED_PI: TurnSource = { idleHoldsNothing: false, settlesApprovals: true };

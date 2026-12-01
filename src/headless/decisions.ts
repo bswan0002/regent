@@ -1,5 +1,5 @@
 /**
- * The Inbox and Turn ledger decisions that more than one module's deciders make: the Headless
+ * The Inbox decisions that more than one module's deciders make: the Headless
  * module's own commands, and Attach and Detach (ticket #9), which commit Headless's part of a
  * handoff in their own transaction. This is t3code's shape for cross-concern work: the owning
  * decider calls per-concern helpers (`Orchestrator.ts:5904-6075`, commit 73c1866), as

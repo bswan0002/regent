@@ -135,7 +135,7 @@ import {
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import * as AttachedTurns from "../adapters/pi/attachedTurns.ts";
-import { ADAPTER_EVENT, AdapterEventPayload } from "../adapters/pi/attachedTurns.ts";
+import { ADAPTER_EVENT, AdapterEventPayload } from "../adapters/adapterEvent.ts";
 import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
