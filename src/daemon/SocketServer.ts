@@ -22,9 +22,10 @@ import {
   PROTOCOL_VERSION,
   type ProtocolError,
   protocolMismatchMessage,
-  type Request,
-  RequestFrame,
+  type Call,
+  CallFrame,
   type StatusResult,
+  type StopResult,
 } from "../protocol.ts";
 
 export class SocketListenError extends Schema.TaggedError<SocketListenError>()("SocketListenError", {
@@ -39,12 +40,12 @@ export class SocketListenError extends Schema.TaggedError<SocketListenError>()("
 export interface ServerHandlers {
   readonly engine: Engine;
   readonly status: Effect.Effect<StatusResult, SqlError>;
-  /** Called after the reply to `stop` is flushed. */
+  /** Called after the result of `stop` is flushed. */
   readonly requestStop: Effect.Effect<void>;
 }
 
 const decodeHello = Schema.decodeUnknownExit(Schema.fromJsonString(Hello));
-const decodeRequest = Schema.decodeUnknownExit(Schema.fromJsonString(RequestFrame));
+const decodeCall = Schema.decodeUnknownExit(Schema.fromJsonString(CallFrame));
 
 const errorCodes: Partial<Record<string, ErrorCode>> = {
   UnknownCommand: "unknown_command",
@@ -61,7 +62,7 @@ const toProtocolError = (cause: Cause.Cause<unknown>): ProtocolError => {
     const code = error._tag === undefined ? undefined : errorCodes[error._tag];
     if (code !== undefined) return { code, message: error.message ?? code };
   }
-  return { code: "internal", message: `The Daemon failed to handle the request: ${Cause.pretty(cause)}` };
+  return { code: "internal", message: `The Daemon failed to handle the call: ${Cause.pretty(cause)}` };
 };
 
 /** Listens until the scope closes. The caller must hold the ownership lock: it unlinks a stale socket. */
@@ -74,16 +75,16 @@ export const listen = (
     const runFork = yield* FiberSet.runtime(fibers)<never>();
     const sockets = new Set<NodeNet.Socket>();
 
-    const handle = (request: Request): Effect.Effect<unknown, unknown> => {
-      switch (request.type) {
+    const handle = (call: Call): Effect.Effect<unknown, unknown> => {
+      switch (call.type) {
         case "status":
           return handlers.status;
         case "stop":
-          return Effect.succeed({ type: "stopping", pid: process.pid });
+          return Effect.succeed<StopResult>({ type: "stopping", pid: process.pid });
         case "dispatch":
-          return handlers.engine.dispatch(request.command);
+          return handlers.engine.dispatch(call.command);
         case "query":
-          return handlers.engine.query(request.name, request.input);
+          return handlers.engine.query(call.name, call.input);
       }
     };
 
@@ -121,7 +122,7 @@ export const listen = (
             write({ type: "welcome", protocol: PROTOCOL_VERSION, build: BUILD_VERSION, pid: process.pid });
             return;
           }
-          const frame = decodeRequest(line);
+          const frame = decodeCall(line);
           if (frame._tag === "Failure") {
             const id = (() => {
               try {
@@ -133,17 +134,17 @@ export const listen = (
                 return "";
               }
             })();
-            write({ id, ok: false, error: { code: "bad_frame", message: "The request frame is not valid." } });
+            write({ id, ok: false, error: { code: "bad_frame", message: "The call frame is not valid." } });
             return;
           }
-          const { id, request } = frame.value;
+          const { id, call } = frame.value;
           runFork(
-            Effect.exit(handle(request)).pipe(
+            Effect.exit(handle(call)).pipe(
               Effect.flatMap((exit) =>
                 Effect.sync(() =>
                   exit._tag === "Success"
                     ? write({ id, ok: true, result: exit.value }, () => {
-                        if (request.type === "stop") runFork(handlers.requestStop);
+                        if (call.type === "stop") runFork(handlers.requestStop);
                       })
                     : write({ id, ok: false, error: toProtocolError(exit.cause) }),
                 ),

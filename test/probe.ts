@@ -27,8 +27,16 @@ const StartPayload = Schema.Struct({
   processBound: Schema.optionalKey(Schema.Boolean),
   /** Makes the projector fail inside the transaction, after the effect is enqueued. */
   poison: Schema.optionalKey(Schema.Boolean),
+  /** The effect never finishes its first attempt. */
+  hang: Schema.optionalKey(Schema.Boolean),
+  /** The command also cancels the Thread's unsettled effects. */
+  cancelOthers: Schema.optionalKey(Schema.Boolean),
 });
-const EffectPayload = Schema.Struct({ key: Schema.String, failTimes: Schema.Number });
+const EffectPayload = Schema.Struct({
+  key: Schema.String,
+  failTimes: Schema.Number,
+  hang: Schema.optionalKey(Schema.Boolean),
+});
 
 export const makeProbe = () => {
   const calls: Array<ProbeCall> = [];
@@ -50,6 +58,7 @@ export const makeProbe = () => {
           at: yield* Clock.currentTimeMillis,
           sawCommit: committed.length > 0,
         });
+        if (claimed.payload.hang === true && claimed.attempt === 1) return yield* Effect.never;
         if (claimed.attempt <= claimed.payload.failTimes) {
           return yield* Effect.fail(new Error(`probe ${claimed.payload.key} failed attempt ${claimed.attempt}`));
         }
@@ -72,9 +81,14 @@ export const makeProbe = () => {
                   {
                     id: `probe:${commandId}`,
                     type: payload.processBound === true ? "probe.bound-effect" : "probe.effect",
-                    payload: { key: payload.key, failTimes: payload.failTimes ?? 0 },
+                    payload: {
+                      key: payload.key,
+                      failTimes: payload.failTimes ?? 0,
+                      ...(payload.hang === undefined ? {} : { hang: payload.hang }),
+                    },
                   },
                 ],
+                ...(payload.cancelOthers === true ? { cancelUnsettledEffects: { reason: "Superseded." } } : {}),
                 result: { started: payload.key },
               }),
         ),

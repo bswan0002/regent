@@ -10,7 +10,6 @@ import * as Semaphore from "effect/Semaphore";
 
 export interface KeyedLock<Key> {
   readonly withLock: <A, E, R>(key: Key, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-  readonly activeKeys: Effect.Effect<ReadonlyArray<Key>>;
 }
 
 interface LockEntry {
@@ -57,6 +56,5 @@ export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Ret
         (semaphore) => semaphore.withPermit(effect),
         () => release(key),
       ),
-    activeKeys: Effect.map(Ref.get(locks), (current) => Array.from(current.keys())),
   } satisfies KeyedLock<Key>;
 });

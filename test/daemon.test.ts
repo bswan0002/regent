@@ -11,7 +11,7 @@ describe("Daemon", () => {
       const stateDir = yield* tempStateDir;
       const daemon = yield* bootDaemon({ stateDir });
       const client = yield* connect(daemon.socketPath);
-      const status = yield* client.request({ type: "status" });
+      const status = yield* client.call({ type: "status" });
       expect(status).toEqual({
         type: "status",
         pid: process.pid,
@@ -38,7 +38,7 @@ describe("Daemon", () => {
     Effect.gen(function* () {
       const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir });
       const client = yield* connect(daemon.socketPath, { build: "0.0.0-other" });
-      const status = yield* client.request({ type: "status" });
+      const status = yield* client.call({ type: "status" });
       expect(status).toMatchObject({ type: "status", build: BUILD_VERSION });
     }).pipe(Effect.scoped),
   );
@@ -58,7 +58,7 @@ describe("Daemon", () => {
       yield* Effect.scoped(bootDaemon({ stateDir }));
       const daemon = yield* bootDaemon({ stateDir });
       const client = yield* connect(daemon.socketPath);
-      expect(yield* client.request({ type: "status" })).toMatchObject({ type: "status" });
+      expect(yield* client.call({ type: "status" })).toMatchObject({ type: "status" });
     }).pipe(Effect.scoped),
   );
 

@@ -7,8 +7,14 @@
  * applies projectors, enqueues effects, and cancels unsettled effects. Cancellation signals
  * and worker wake-ups go out only after commit.
  *
- * Deviation: t3code rebuilds a replay's answer from the command's stored events. regent
- * stores the decider's result on the receipt, which is the same durable fact with less code.
+ * Deviations from t3code:
+ * - t3code rebuilds a replay's answer from the command's stored events. regent stores the
+ *   decider's result on the receipt, which is the same durable fact with less code.
+ * - t3code detects a reused command id only when the Thread differs. regent also stores a
+ *   hash of the command's type, Thread, and payload, and rejects a reuse whose hash differs
+ *   (amendment 14 of #1).
+ * - A command that cancels its Thread's unsettled effects spares the effects it enqueues
+ *   itself, so one decision can both supersede old work and start new work.
  */
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -26,6 +32,7 @@ import {
   type QueryHandler,
   type StoredEvent,
 } from "./Module.ts";
+import type { CommandEnvelope } from "../protocol.ts";
 import * as Outbox from "./Outbox.ts";
 
 export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
@@ -60,13 +67,6 @@ export class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()("
   override get message(): string {
     return `Command id ${this.commandId} was already used for a different command. Use a new id for a new command, and the same id only to retry the same one.`;
   }
-}
-
-export interface CommandEnvelope {
-  readonly commandId: string;
-  readonly type: string;
-  readonly threadId?: string | undefined;
-  readonly payload: unknown;
 }
 
 export interface DispatchResult {
@@ -239,6 +239,7 @@ export const make = (sql: SqlClient.SqlClient, modules: ReadonlyArray<Module>): 
               decision.cancelUnsettledEffects === undefined
                 ? []
                 : yield* outbox.cancelUnsettled({
+                    commandId: envelope.commandId,
                     threadId: envelope.threadId,
                     effectTypes: decision.cancelUnsettledEffects.effectTypes,
                     reason: decision.cancelUnsettledEffects.reason,

@@ -3,8 +3,11 @@
  *
  * Every connection opens with a `hello` frame that carries the protocol and
  * build versions. The Daemon answers `welcome`, or `error` with code
- * `protocol_mismatch` and closes the connection. After that, each request
- * carries a client-chosen `id` and gets exactly one reply with the same `id`.
+ * `protocol_mismatch` and closes the connection. After that, each call carries a
+ * client-chosen `id` and gets exactly one result frame with the same `id`.
+ *
+ * "Call" and "result" name the transport on purpose: Request and Reply are domain terms
+ * (Messages between Threads, see GLOSSARY.md).
  */
 import * as Schema from "effect/Schema";
 import packageJson from "../package.json" with { type: "json" };
@@ -41,26 +44,26 @@ export const CommandEnvelope = Schema.Struct({
 });
 export type CommandEnvelope = typeof CommandEnvelope.Type;
 
-export const StatusRequest = Schema.Struct({ type: Schema.Literal("status") });
-export const StopRequest = Schema.Struct({ type: Schema.Literal("stop") });
-export const DispatchRequest = Schema.Struct({
+export const StatusCall = Schema.Struct({ type: Schema.Literal("status") });
+export const StopCall = Schema.Struct({ type: Schema.Literal("stop") });
+export const DispatchCall = Schema.Struct({
   type: Schema.Literal("dispatch"),
   command: CommandEnvelope,
 });
-export const QueryRequest = Schema.Struct({
+export const QueryCall = Schema.Struct({
   type: Schema.Literal("query"),
   name: Schema.String,
   input: Schema.optionalKey(Schema.Unknown),
 });
 
-export const Request = Schema.Union([StatusRequest, StopRequest, DispatchRequest, QueryRequest]);
-export type Request = typeof Request.Type;
+export const Call = Schema.Union([StatusCall, StopCall, DispatchCall, QueryCall]);
+export type Call = typeof Call.Type;
 
-export const RequestFrame = Schema.Struct({
+export const CallFrame = Schema.Struct({
   id: Schema.String,
-  request: Request,
+  call: Call,
 });
-export type RequestFrame = typeof RequestFrame.Type;
+export type CallFrame = typeof CallFrame.Type;
 
 export const ErrorCode = Schema.Literals([
   "protocol_mismatch",
@@ -70,7 +73,6 @@ export const ErrorCode = Schema.Literals([
   "invalid_payload",
   "rejected",
   "command_id_conflict",
-  "shutting_down",
   "internal",
 ]);
 export type ErrorCode = typeof ErrorCode.Type;
@@ -81,26 +83,33 @@ export const ProtocolError = Schema.Struct({
 });
 export type ProtocolError = typeof ProtocolError.Type;
 
-export const ReplyFrame = Schema.Union([
+export const ResultFrame = Schema.Union([
   Schema.Struct({ id: Schema.String, ok: Schema.Literal(true), result: Schema.Unknown }),
   Schema.Struct({ id: Schema.String, ok: Schema.Literal(false), error: ProtocolError }),
 ]);
-export type ReplyFrame = typeof ReplyFrame.Type;
+export type ResultFrame = typeof ResultFrame.Type;
 
 /** The first frame the Daemon writes: `welcome`, or an error that ends the connection. */
-export const HelloReply = Schema.Union([
+export const HelloResult = Schema.Union([
   Welcome,
   Schema.Struct({ type: Schema.Literal("error"), error: ProtocolError }),
 ]);
-export type HelloReply = typeof HelloReply.Type;
+export type HelloResult = typeof HelloResult.Type;
 
-export interface StatusResult {
-  readonly type: "status";
-  readonly pid: number;
-  readonly protocol: number;
-  readonly build: string;
-  readonly threads: number;
-}
+export const StatusResult = Schema.Struct({
+  type: Schema.Literal("status"),
+  pid: Schema.Number,
+  protocol: Schema.Number,
+  build: Schema.String,
+  threads: Schema.Number,
+});
+export type StatusResult = typeof StatusResult.Type;
+
+export const StopResult = Schema.Struct({
+  type: Schema.Literal("stopping"),
+  pid: Schema.Number,
+});
+export type StopResult = typeof StopResult.Type;
 
 export const protocolMismatchMessage = (daemon: number, client: number): string =>
   `The Daemon speaks protocol ${daemon} and this client speaks protocol ${client}. ` +

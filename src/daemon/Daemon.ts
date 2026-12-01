@@ -20,6 +20,7 @@ import { type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION, type StatusResult } from "../protocol.ts";
 import * as Database from "./Database.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
+import * as RuntimeRecord from "./RuntimeRecord.ts";
 import * as SocketServer from "./SocketServer.ts";
 
 export interface DaemonConfig {
@@ -90,14 +91,14 @@ export const start = (
 
     // Published only once ready, cleared on the way out.
     yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const temporary = `${paths.runtime}.${process.pid}.tmp`;
-        NodeFS.writeFileSync(
-          temporary,
-          JSON.stringify({ pid: process.pid, build: BUILD_VERSION, protocol: PROTOCOL_VERSION, startedAt: Date.now() }),
-        );
-        NodeFS.renameSync(temporary, paths.runtime);
-      }),
+      Effect.sync(() =>
+        RuntimeRecord.write(paths.runtime, {
+          pid: process.pid,
+          build: BUILD_VERSION,
+          protocol: PROTOCOL_VERSION,
+          startedAt: Date.now(),
+        }),
+      ),
       () => Effect.sync(() => NodeFS.rmSync(paths.runtime, { force: true })),
     );
 

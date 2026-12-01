@@ -47,7 +47,7 @@ const engineFoundation = Effect.gen(function* () {
       status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled')),
       attempt_count INTEGER NOT NULL DEFAULT 0,
       available_at INTEGER NOT NULL,
-      lease_owner TEXT,
+      claim_owner TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       completed_at INTEGER,

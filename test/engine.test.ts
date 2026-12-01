@@ -127,7 +127,7 @@ describe("engine retries and cancellation", () => {
 
       const history = yield* waitForHistory(client, "t-1", (types) => types.includes("effect.failed"));
       expect(history).toEqual(["probe.started", "effect.failed"]);
-      const events = (yield* client.request({ type: "query", name: "probe.history", input: { threadId: "t-1" } })) as ReadonlyArray<{
+      const events = (yield* client.call({ type: "query", name: "probe.history", input: { threadId: "t-1" } })) as ReadonlyArray<{
         readonly type: string;
         readonly payload: unknown;
       }>;
@@ -173,7 +173,50 @@ describe("engine retries and cancellation", () => {
   );
 });
 
+describe("engine cancellation within one command", () => {
+  it.effect("a command that cancels the Thread's effects keeps the ones it enqueues itself", () =>
+    Effect.gen(function* () {
+      const { probe, client } = yield* bootWithProbe;
+      yield* client.dispatch({ commandId: "c-1", type: "probe.start", threadId: "t-1", payload: { key: "old", failTimes: 99 } });
+      yield* waitFor(() => probe.calls.length === 1);
+
+      yield* client.dispatch({
+        commandId: "c-2",
+        type: "probe.start",
+        threadId: "t-1",
+        payload: { key: "new", cancelOthers: true },
+      });
+
+      yield* waitForHistory(client, "t-1", (types) => types.includes("probe.done"), { advance: "50 millis" });
+      yield* TestClock.adjust("10 minutes");
+      yield* settle;
+      expect(probe.calls.map((call) => call.key)).toEqual(["old", "new"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("engine recovery", () => {
+  it.effect("after a restart, re-runs a replay-safe effect that was running when the Daemon stopped", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      const before = makeProbe();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const daemon = yield* bootDaemon({ stateDir, modules: [before.module] });
+          const client = yield* connect(daemon.socketPath);
+          yield* client.dispatch({ commandId: "c-1", type: "probe.start", threadId: "t-1", payload: { key: "a", hang: true } });
+          yield* waitFor(() => before.calls.length === 1);
+        }),
+      );
+
+      const after = makeProbe();
+      const daemon = yield* bootDaemon({ stateDir, modules: [after.module] });
+      const client = yield* connect(daemon.socketPath);
+      yield* waitForHistory(client, "t-1", (types) => types.includes("probe.done"));
+      expect(after.calls.map((call) => [call.key, call.attempt])).toEqual([["a", 2]]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("after a restart, requeues replay-safe effects and cancels process-bound ones", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
@@ -210,7 +253,7 @@ type Client = Effect.Success<typeof bootWithProbe>["client"];
 
 const historyTypes = (client: Client, threadId: string) =>
   client
-    .request({ type: "query", name: "probe.history", input: { threadId } })
+    .call({ type: "query", name: "probe.history", input: { threadId } })
     .pipe(Effect.map((events) => (events as ReadonlyArray<{ readonly type: string }>).map((event) => event.type)));
 
 const waitForHistory = (

@@ -3,7 +3,7 @@
  *
  * Ported from t3code `apps/server/src/orchestration-v2/EffectOutbox.ts` (commit 73c1866),
  * MIT, see THIRD_PARTY_NOTICES.md. Kept: in-order claims per Thread, settlement guarded by
- * `lease_owner`, cancellation signals armed at claim, and the process-loss reconcile.
+ * `claim_owner`, cancellation signals armed at claim, and the process-loss reconcile.
  * Dropped: title-generation slots and restart-continuation exclusions, which regent lacks.
  */
 import * as Deferred from "effect/Deferred";
@@ -25,7 +25,7 @@ export interface OutboxRow {
   readonly status: EffectStatus;
   readonly attempt_count: number;
   readonly available_at: number;
-  readonly lease_owner: string | null;
+  readonly claim_owner: string | null;
   readonly last_error: string | null;
 }
 
@@ -37,8 +37,12 @@ export interface Outbox {
     readonly effects: ReadonlyArray<NewEffect>;
     readonly now: number;
   }) => Effect.Effect<void, SqlError>;
-  /** Inside the command's transaction. Returns the ids it cancelled. */
+  /**
+   * Inside the command's transaction. Spares the effects `commandId` itself enqueued.
+   * Returns the ids it cancelled.
+   */
   readonly cancelUnsettled: (input: {
+    readonly commandId: string;
     readonly threadId: string | undefined;
     readonly effectTypes: ReadonlyArray<string> | undefined;
     readonly reason: string;
@@ -110,7 +114,7 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
     ) =>
       sql<{ readonly effect_id: string }>`
         UPDATE effect_outbox SET ${set}
-        WHERE effect_id = ${effectId} AND status = 'running' AND lease_owner = ${workerId}
+        WHERE effect_id = ${effectId} AND status = 'running' AND claim_owner = ${workerId}
         RETURNING effect_id
       `.pipe(
         Effect.tap((rows) =>
@@ -138,14 +142,15 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
           `,
           { discard: true },
         ),
-      cancelUnsettled: ({ threadId, effectTypes, reason, now }) =>
+      cancelUnsettled: ({ commandId, threadId, effectTypes, reason, now }) =>
         effectTypes !== undefined && effectTypes.length === 0
           ? Effect.succeed([])
           : sql<{ readonly effect_id: string }>`
               UPDATE effect_outbox
-              SET status = 'cancelled', lease_owner = NULL, completed_at = ${now},
+              SET status = 'cancelled', claim_owner = NULL, completed_at = ${now},
                   updated_at = ${now}, last_error = ${reason}
               WHERE thread_id IS ${threadId ?? null}
+                AND command_id != ${commandId}
                 AND status IN ('pending', 'running')
                 AND ${effectTypes === undefined ? sql`1 = 1` : sql.in("effect_type", effectTypes)}
               RETURNING effect_id
@@ -164,7 +169,7 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
         sql<OutboxRow>`
           UPDATE effect_outbox
           SET status = 'running', attempt_count = attempt_count + 1,
-              lease_owner = ${workerId}, updated_at = ${now}, last_error = NULL
+              claim_owner = ${workerId}, updated_at = ${now}, last_error = NULL
           WHERE effect_id = (
             SELECT candidate.effect_id FROM effect_outbox AS candidate
             WHERE ${claimable(now)}
@@ -194,19 +199,19 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
         settle(
           effectId,
           workerId,
-          sql`status = 'succeeded', lease_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = NULL`,
+          sql`status = 'succeeded', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = NULL`,
         ),
       retry: (effectId, workerId, { error, availableAt, now }) =>
         settle(
           effectId,
           workerId,
-          sql`status = 'pending', available_at = ${availableAt}, lease_owner = NULL, updated_at = ${now}, last_error = ${error}`,
+          sql`status = 'pending', available_at = ${availableAt}, claim_owner = NULL, updated_at = ${now}, last_error = ${error}`,
         ),
       fail: (effectId, workerId, { error, now }) =>
         settle(
           effectId,
           workerId,
-          sql`status = 'failed', lease_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = ${error}`,
+          sql`status = 'failed', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = ${error}`,
         ),
       reconcileAfterProcessLoss: ({ processBoundTypes, now }) =>
         Effect.gen(function* () {
@@ -215,14 +220,14 @@ export const make = (sql: SqlClient.SqlClient): Effect.Effect<Outbox> =>
               ? []
               : yield* sql`
                   UPDATE effect_outbox
-                  SET status = 'cancelled', lease_owner = NULL, completed_at = ${now}, updated_at = ${now},
+                  SET status = 'cancelled', claim_owner = NULL, completed_at = ${now}, updated_at = ${now},
                       last_error = 'Cancelled because the Daemon ended before the effect completed.'
                   WHERE status IN ('pending', 'running') AND ${sql.in("effect_type", processBoundTypes)}
                   RETURNING effect_id
                 `;
           const requeued = yield* sql`
             UPDATE effect_outbox
-            SET status = 'pending', lease_owner = NULL, available_at = ${now}, updated_at = ${now},
+            SET status = 'pending', claim_owner = NULL, available_at = ${now}, updated_at = ${now},
                 last_error = 'Requeued after the previous Daemon ended.'
             WHERE status = 'running'
             RETURNING effect_id

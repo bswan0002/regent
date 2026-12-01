@@ -11,7 +11,7 @@ import type * as Scope from "effect/Scope";
 import * as Connection from "../src/client/Connection.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
-import type { Request } from "../src/protocol.ts";
+import type { Call } from "../src/protocol.ts";
 
 /** Short, because macOS limits Unix socket paths to 104 bytes. */
 export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
@@ -37,7 +37,7 @@ export const bootDaemon = (options: BootOptions): Effect.Effect<TestDaemon, Daem
   );
 
 export interface TestClient {
-  readonly request: (request: Request) => Effect.Effect<unknown, Connection.RequestFailed | Connection.ConnectionLost>;
+  readonly call: (call: Call) => Effect.Effect<unknown, Connection.CallFailed | Connection.ConnectionLost>;
   /** A dispatch that returns the error frame instead of failing, for asserting rejections. */
   readonly dispatch: (command: {
     readonly commandId: string;
@@ -53,10 +53,10 @@ export const connect = (
 ): Effect.Effect<TestClient, Connection.DaemonUnreachable | Connection.HandshakeRejected | Connection.ConnectionLost, Scope.Scope> =>
   Connection.connect(socketPath, { client: "cli", ...options }).pipe(
     Effect.map((connection) => ({
-      request: connection.request,
+      call: connection.call,
       dispatch: (command) =>
-        connection.request({ type: "dispatch", command }).pipe(
-          Effect.catchTag("RequestFailed", (failed) => Effect.succeed({ error: failed.error })),
+        connection.call({ type: "dispatch", command }).pipe(
+          Effect.catchTag("CallFailed", (failed) => Effect.succeed({ error: failed.error })),
         ),
     })),
   );

@@ -1,6 +1,11 @@
 /**
  * Connects to the Daemon, starting it first if none is listening.
  *
+ * Deviation from t3code, whose CLI never starts its server (it runs under launchd or
+ * systemd): #1 has the first `regent` command start the Daemon, with no launchd plist.
+ * The ready wait and the split between "never connected" and "no answer" follow t3code
+ * `apps/server/src/cli/runningServer.ts` and `serviceLauncher.ts`.
+ *
  * The Daemon starts fully detached: its own process group, stdio to the log file, the
  * `CLAUDE*` deny-list applied, and cwd `/`. It is not a child of the terminal or Rex pane
  * that ran the CLI. Two CLIs racing each start one; the ownership lock lets only one win,
