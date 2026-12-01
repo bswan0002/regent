@@ -25,7 +25,7 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent budget`](./budget): Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before you next speak to it, and how many it holds. --reset resets it.
 - [`regent roles`](./roles): List the Roles a Project's Threads can start from, and where each field came from: a global Role file, the Project file, or built in. A bad Role is listed as disabled, with the file, key, and problem.
 - [`regent delegate`](./delegate): Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.
-- [`regent requests`](./requests): List open Requests across the fleet: who asked whom, how long ago, and the task's first line.
+- [`regent requests`](./requests): List open Requests across the fleet: who asked whom, how long ago, the task's first line, and the Batch each was sent in.
 - [`regent workspace`](./workspace): Manage isolated Workspaces.
   - [`regent workspace rm`](./workspace#regent-workspace-rm): Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.
 - [`regent answer`](./answer): Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.

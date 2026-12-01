@@ -49,7 +49,7 @@ export interface StopCascade {
     readonly pendingOnly: true;
     readonly reason: string;
   };
-  /** Every Thread stopped, each Child before its Parent, the target last. */
+  /** Every Thread stopped, each Child before its Parent, root by root. */
   readonly stopped: ReadonlyArray<StoppedThread>;
   /** Every Request the cascade cancelled. */
   readonly cancelled: ReadonlyArray<string>;
@@ -70,31 +70,44 @@ const on = (
   ),
 });
 
-/** The live descendants of `root`, then `root`: the order a cascade stops them in. */
+/**
+ * Each root's live descendants, then the root, root by root: the order a cascade stops them in.
+ * A Thread under two roots is stopped once, with the first.
+ */
 const cascadeOrder = Effect.fn("stop.cascadeOrder")(function* (
   sql: SqlClient.SqlClient,
-  root: TreeThread,
+  roots: ReadonlyArray<TreeThread>,
 ) {
-  return [...(yield* liveDescendants(sql, root.thread_id)), root];
+  const order: Array<{ readonly thread: TreeThread; readonly root: TreeThread }> = [];
+  const seen = new Set<string>();
+  for (const root of roots) {
+    for (const thread of [...(yield* liveDescendants(sql, root.thread_id)), root]) {
+      if (seen.has(thread.thread_id)) continue;
+      seen.add(thread.thread_id);
+      order.push({ thread, root });
+    }
+  }
+  return order;
 });
 
 /**
- * Stops `root` and every live Thread below it, for `by` (`ben` or the stopping Thread's id), in
- * one command. The caller checks that `by` may stop `root`, and locks the subtree.
+ * Stops each root and every live Thread below it, for `by` (`ben` or the stopping Thread's id),
+ * in one command: several roots for a Batch's cancel (#148). The caller checks that `by` may stop
+ * every root, and locks their subtrees.
  */
 export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
   input: {
-    readonly root: TreeThread;
+    readonly roots: ReadonlyArray<TreeThread>;
     readonly by: string;
     readonly reason: string | undefined;
   },
 ) {
-  const { root, by, reason } = input;
-  const order = yield* cascadeOrder(sql, root);
-  const inCascade = new Set(order.map((thread) => thread.thread_id));
+  const { roots, by, reason } = input;
+  const order = yield* cascadeOrder(sql, roots);
+  const inCascade = new Set(order.map(({ thread }) => thread.thread_id));
   const quiet = new Set([...inCascade, by]);
   const names = yield* threadLabels(sql, [by]);
   const byLabel = by === "ben" ? "the human" : (names.get(by) ?? by);
@@ -105,7 +118,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   const cancelled: Array<RequestRow> = [];
   const endedIds = new Set<string>();
 
-  for (const thread of order) {
+  for (const { thread, root } of order) {
     const id = thread.thread_id;
     const stoppedWith = id === root.thread_id ? "" : ` (with ${label(root)}, above it)`;
     const ended = yield* cancelRequestsTo(sql, commandId, now, id, {
@@ -149,12 +162,12 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
     events,
     effects,
     cancelUnsettledEffects: {
-      threadIds: order.map((thread) => thread.thread_id),
+      threadIds: order.map(({ thread }) => thread.thread_id),
       effectTypes: STOP_CANCELS_EFFECTS,
       pendingOnly: true,
       reason: `Thread stopped by ${byLabel}.`,
     },
-    stopped: order.map((thread) => ({ id: thread.thread_id, thread: label(thread) })),
+    stopped: order.map(({ thread }) => ({ id: thread.thread_id, thread: label(thread) })),
     cancelled: cancelled.map((request) => request.request_id),
   } satisfies StopCascade;
 });
