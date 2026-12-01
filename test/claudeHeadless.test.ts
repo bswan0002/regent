@@ -18,6 +18,7 @@ import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { PROTOCOL_VERSION } from "../src/protocol.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
 
@@ -46,7 +47,11 @@ const setup = Effect.gen(function* () {
     stateDir: yield* tempStateDir,
     modules: [
       makeThreadsModule({ configDir }),
-      makeHeadlessModule({ configDir, drivers: { claude: fake.driver } }),
+      makeHeadlessModule({
+        configDir,
+        drivers: { claude: fake.driver },
+        hiddenTui: unusedHiddenTui,
+      }),
     ],
   });
   const client = yield* connect(daemon.socketPath);
@@ -170,16 +175,6 @@ describe("a Headless Claude Thread", () => {
         cwd: NodeFS.realpathSync(fixture.alpha),
         session: { current: process.sessionRef },
       });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("refuses to wake a Claude Thread waiting for a hidden-TUI birth", () =>
-    Effect.gen(function* () {
-      const { regent, fake } = yield* setup;
-      const thread = yield* regent.create({});
-      const refused = (yield* regent.send(thread.id, "Hi.")) as any;
-      expect(refused.error.message).toContain("--born headless");
-      expect(fake.processes).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 

@@ -10,6 +10,7 @@ import type * as Scope from "effect/Scope";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { makeFakeDriver } from "./fakeDriver.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir, type TestClient } from "./harness.ts";
 
 interface Fixture {
@@ -81,6 +82,7 @@ const modulesFor = (fixture: Fixture) => [
   makeHeadlessModule({
     configDir: fixture.configDir,
     drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
+    hiddenTui: unusedHiddenTui,
   }),
 ];
 

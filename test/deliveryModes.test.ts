@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
@@ -37,7 +38,7 @@ const setup = (options: FakeDriverOptions = {}) =>
       stateDir: yield* tempStateDir,
       modules: [
         makeThreadsModule({ configDir }),
-        makeHeadlessModule({ configDir, drivers: { pi: fake.driver } }),
+        makeHeadlessModule({ configDir, drivers: { pi: fake.driver }, hiddenTui: unusedHiddenTui }),
       ],
     });
     const client = yield* connect(daemon.socketPath);

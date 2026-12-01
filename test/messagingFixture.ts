@@ -16,6 +16,7 @@ import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
 
@@ -64,7 +65,7 @@ export const setupMessaging = Effect.gen(function* () {
     stateDir: yield* tempStateDir,
     modules: [
       makeThreadsModule({ configDir }),
-      makeHeadlessModule({ configDir, drivers: { pi: fake.driver } }),
+      makeHeadlessModule({ configDir, drivers: { pi: fake.driver }, hiddenTui: unusedHiddenTui }),
       makeAttentionModule({ configDir, notify: notifier.notify }),
       makeAdapterModule,
     ],

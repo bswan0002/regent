@@ -10,6 +10,7 @@ import { scrubProcessEnv } from "../env.ts";
 import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
 import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
+import { makeRexHiddenTui } from "../birth/HiddenTui.ts";
 import { makeClaudeDriver } from "../claude/ClaudeDriver.ts";
 import { makePiDriver } from "../pi/PiDriver.ts";
 import { makeAdapterModule } from "../adapters/AdapterModule.ts";
@@ -27,6 +28,7 @@ const productionModules = [
   makeHeadlessModule({
     configDir: defaultConfigDir(),
     drivers: { claude: makeClaudeDriver(), pi: makePiDriver() },
+    hiddenTui: makeRexHiddenTui(),
   }),
 ];
 

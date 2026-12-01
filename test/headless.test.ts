@@ -16,6 +16,7 @@ import { CommandRejected, type ModuleFactory } from "../src/engine/Module.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
 
@@ -55,7 +56,11 @@ const boot = (
       stateDir,
       modules: [
         makeThreadsModule({ configDir: fixture.configDir }),
-        makeHeadlessModule({ configDir: fixture.configDir, drivers: { pi: fake.driver } }),
+        makeHeadlessModule({
+          configDir: fixture.configDir,
+          drivers: { pi: fake.driver },
+          hiddenTui: unusedHiddenTui,
+        }),
         ...extraModules,
       ],
     });

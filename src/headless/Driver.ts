@@ -10,7 +10,8 @@
  * - Events are normalized to regent's Turn ledger vocabulary, so the Daemon's turn and Inbox
  *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
  *   classification) stay inside the Driver.
- * - `attachCommand` arrives with Attach (#9, #10).
+ * - `attachCommand` arrives with Attach (#9, #10). `birthCommand`, its counterpart for a Claude
+ *   session's birth in a hidden TUI (#11), says how to run the TUI; the Supervisor runs it.
  * - t3code's `steerTurn` and `interruptTurn` name the turn they act on; regent's act on the
  *   running turn, because one process runs one Thread and the Supervisor checks the turn.
  *   A steer's later fate comes back as events (`steer-read`, `input-dropped`), as t3code's
@@ -141,9 +142,31 @@ export interface HeadlessProcess {
   readonly pendingWork?: Effect.Effect<boolean>;
 }
 
+/** A session's birth in a hidden TUI (#11): what the TUI runs its first turn on. */
+export interface BirthSpec {
+  /** The new session's id. */
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly model: string;
+  readonly permissionMode: PermissionMode;
+  /** The first turn's prompt. */
+  readonly prompt: string;
+  /** Already scrubbed, with regent's variables set. */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+export interface BirthCommand {
+  /** The TUI's command line, its executable first. */
+  readonly argv: ReadonlyArray<string>;
+  /** Where the TUI writes the session's transcript. */
+  readonly transcriptPath: string;
+}
+
 export interface HeadlessDriver {
   /** Where the Turn ledger comes from. Defaults to `driver`. */
   readonly turnLedger?: "driver" | "hooks";
+  /** How to run a birth in a hidden TUI, for a Harness whose Threads can be born `tui`. */
+  readonly birthCommand?: (spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>;
   /** The process lives until `stop`, its own exit, or the scope closing. */
   readonly start: (spec: StartSpec) => Effect.Effect<HeadlessProcess, DriverError, Scope.Scope>;
 }

@@ -68,6 +68,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import {
+  type BirthSpec,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -232,18 +233,48 @@ export interface ClaudeDriverOptions {
   readonly pluginDir?: string;
 }
 
+/** The hidden TUI's command line for a birth (#1, "Driver interface"; #11). */
+export const birthArgv = (input: {
+  readonly claude: string;
+  readonly pluginDir: string;
+  readonly spec: BirthSpec;
+}): ReadonlyArray<string> => [
+  input.claude,
+  "--session-id",
+  input.spec.sessionId,
+  "--model",
+  input.spec.model,
+  "--permission-mode",
+  input.spec.permissionMode,
+  // The Adapter's hooks report the birth turn, as they do for the Driver's own sessions.
+  "--plugin-dir",
+  input.pluginDir,
+  // After `--`, so a first Message that starts with "-" is never read as a flag.
+  "--",
+  input.spec.prompt,
+];
+
+const noClaude = (operation: string) =>
+  new DriverError({
+    operation,
+    detail: "no claude executable on PATH. Install Claude Code, or put it on the Daemon's PATH.",
+  });
+
 export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDriver => ({
   turnLedger: "hooks",
+  birthCommand: (spec) =>
+    Effect.suspend(() => {
+      const claude = options.claudePath ?? findClaude(spec.env);
+      if (claude === undefined) return Effect.fail(noClaude("be born in a hidden TUI"));
+      return Effect.succeed({
+        argv: birthArgv({ claude, pluginDir: options.pluginDir ?? ADAPTER_PLUGIN_DIR, spec }),
+        transcriptPath: claudeTranscriptPath(spec.env, spec.cwd, spec.sessionId),
+      });
+    }),
   start: Effect.fn("ClaudeDriver.start")(function* (spec) {
     const query = options.query ?? sdkQuery;
     const claudePath = options.claudePath ?? findClaude(spec.env);
-    if (claudePath === undefined) {
-      return yield* new DriverError({
-        operation: "start",
-        detail:
-          "no claude executable on PATH. Install Claude Code, or put it on the Daemon's PATH.",
-      });
-    }
+    if (claudePath === undefined) return yield* noClaude("start");
     // A session with a transcript is resumed; a new or never-used one is started by id.
     const sessionRef = spec.sessionRef ?? SecureRandom.uuidV4Unsafe();
     const resume =
