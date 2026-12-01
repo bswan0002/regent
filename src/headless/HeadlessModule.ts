@@ -29,6 +29,9 @@
  * - Turn origin is `regent` for a turn started by a delivery and `harness` for one pi started
  *   by itself. `ben` arrives with Attach, where Ben types (#9, #10). In an Attached Claude TUI
  *   it is confirmed from the transcript when the turn ends (`benTurnEnded`).
+ * - Esc in an Attached Claude TUI fires no hook, so the turn Ben stopped stays open (the Thread
+ *   shows `working`) until his next prompt cuts it or `SessionEnd` reads Claude's marker. Waiting
+ *   Messages stay in the Inbox meanwhile, as amendment 11 asks after Ben's stop.
  *
  * Headless Claude Threads (ticket #5) record turns from the Adapter plugin's hooks, not from the
  * Driver (ADR-0007): `UserPromptSubmit` opens a turn keyed by `prompt_id`, `Stop` closes it with
@@ -123,7 +126,7 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
-import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
+import { claudeTurnOrigin, type TurnOrigin } from "../claude/turnOrigin.ts";
 import { type Harness, PermissionMode } from "../threads/vocabulary.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
@@ -206,6 +209,8 @@ interface BenTurnEnd {
   /** Ben spoke, so the Wake budget is full. */
   readonly spoke: boolean;
 }
+
+const NOT_BEN: BenTurnEnd = { events: [], released: [], spoke: false };
 
 /** An Attached Thread's Adapter reports what its Harness does (#9). */
 export const ADAPTER_EVENT = "adapter.event";
@@ -1063,12 +1068,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     turn: ReadModel.TurnRow | undefined,
     transcript: typeof HookPayload.Type.transcript,
   ) {
-    const none: BenTurnEnd = { events: [], released: [], spoke: false };
-    if (turn?.origin !== "ben" || turn.prompt_id === null) return none;
+    if (turn?.origin !== "ben" || turn.prompt_id === null) return NOT_BEN;
     const origin = transcript?.origins[turn.prompt_id];
     if (origin !== undefined && origin !== "human") {
       return {
-        ...none,
+        ...NOT_BEN,
         events: [
           { type: TURN_ORIGIN_CORRECTED, payload: { turnId: turn.turn_id, origin: "harness" } },
         ],
@@ -1171,11 +1175,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // transcript row confirms him, when the turn ends (`benTurnEnded`).
           const budget =
             origin === "continuation" ? WakeBudget.spend({ continuation: turnId }) : [];
-          const cut = yield* benTurnEnded(threadId, open, payload.transcript);
+          // The turn this prompt cuts short may have been Ben's. What a reset releases goes out
+          // when this new turn ends.
+          const previous = yield* benTurnEnded(threadId, open, payload.transcript);
           return {
             events: [
               ...interruptOpenTurn("a new prompt started before it finished"),
-              ...cut.events,
+              ...previous.events,
               {
                 type: TURN_STARTED_EVENT,
                 payload: { turnId, origin, deliveryId: deliveryId ?? null, promptId },
@@ -1191,7 +1197,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const finalText = hookString(input, "last_assistant_message") ?? null;
           const events: Array<NewEvent> = [];
           let closing = 0;
-          let ben: BenTurnEnd = { events: [], released: [], spoke: false };
+          let ben = NOT_BEN;
           if (open?.prompt_id === promptId) {
             events.push({
               type: TURN_ENDED_EVENT,
@@ -1244,14 +1250,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // with no marker died mid-turn: it stays open, and Detach continues it Headless.
           if (lease.holder_kind === "attached" && !clear && open !== undefined) {
             if (payload.transcript?.userInterrupted !== true) return expired;
+            // Ben's turn may release a hold an earlier stop put on the Inbox; this stop holds it
+            // again, after that release.
             const ben = yield* benTurnEnded(threadId, open, payload.transcript);
-            const held = yield* decisions.inboxHeld(threadId);
             return combine(
               {
                 events: [
                   ...interruptOpenTurn("Ben stopped it"),
                   ...ben.events,
-                  ...(held ? [] : [{ type: INBOX_HELD, payload: {} }]),
+                  { type: INBOX_HELD, payload: {} },
                 ],
               },
               expired,
@@ -2359,14 +2366,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               WHERE delivery_id = ${p.deliveryId} AND status = 'delivering'
             `;
       }),
-      // A later end (the result marking a completed turn failed) keeps the first end time and
-      // final text.
       [TURN_ORIGIN_CORRECTED]: (event) => {
-        const p = event.payload as { turnId: string; origin: string };
+        const p = event.payload as { turnId: string; origin: TurnOrigin };
         return sql`UPDATE turns SET origin = ${p.origin} WHERE turn_id = ${p.turnId}`.pipe(
           Effect.asVoid,
         );
       },
+      // A later end (the result marking a completed turn failed) keeps the first end time and
+      // final text.
       [TURN_ENDED_EVENT]: (event) => {
         const p = event.payload as { turnId: string; outcome: string; finalText?: string | null };
         return sql`

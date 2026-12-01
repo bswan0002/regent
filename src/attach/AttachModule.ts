@@ -550,10 +550,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const thread = (yield* threadById(row.thread_id))!;
           const settings = yield* launchSettings(row.thread_id);
           const driver = options.drivers[thread.harness];
-          // A session with no turn yet is created by the TUI, not resumed.
+          // A session that never ran a turn (a Thread born by this Attach, or one `/clear` left
+          // unused) holds no conversation to resume, so the TUI creates it.
           const newSession =
             driver?.attachCreatesSession === true &&
-            (yield* readModel.recentTurns(row.thread_id, 1)).length === 0;
+            (yield* sql`
+              SELECT 1 FROM turns
+              WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
+              LIMIT 1
+            `).length === 0;
           const launch = driver?.attachCommand?.({
             cwd: settings.cwd,
             model: settings.model,

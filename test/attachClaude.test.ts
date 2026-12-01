@@ -329,6 +329,25 @@ describe("/clear in an Attached Claude TUI", () => {
       expect(fake.latest.spec.sessionRef).toBe(cleared);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("creates a cleared session that never ran a turn when Attached again", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning, layout, runWrapper } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      const { session, wrapper } = yield* attachRunning(thread.id);
+      const cleared = "55555555-5555-4555-8555-555555555555";
+      yield* session.clear(cleared);
+      yield* eventually(regent.show(thread.id), (detail) => detail.session.current === cleared);
+      // Closed with no prompt: Claude Code wrote no conversation for the cleared session.
+      yield* session.end("prompt_input_exit");
+      yield* wrapper.exited(0);
+
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 2);
+      const { tui } = yield* runWrapper;
+      expect(tui.args.slice(0, 2)).toEqual(["--session-id", cleared]);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("turns in an Attached Claude TUI", () => {
@@ -425,6 +444,23 @@ describe("Detach for Claude", () => {
       // Ben stopped it, so a Message waits until he next speaks to the Thread (amendment 11).
       yield* settle;
       expect(fake.processes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the Inbox held when Ben stops a turn again before closing", () =>
+    Effect.gen(function* () {
+      const { regent, thread, session, wrapper, attachRunning } = yield* attachedMidTurn;
+      yield* session.escape("p2");
+      yield* session.end("other", "p2");
+      expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
+
+      // Attached again, Ben types, stops that turn too, and closes the TUI.
+      const again = yield* attachRunning(thread.id);
+      yield* again.session.prompt("p3", "Try another way.");
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      yield* again.session.escape("p3");
+      yield* again.session.end("other", "p3");
+      expect(yield* again.wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
     }).pipe(Effect.scoped),
   );
 
