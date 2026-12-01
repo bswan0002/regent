@@ -103,6 +103,19 @@ export const claudeSession = (options: {
           }),
         ),
       ),
+    /**
+     * A prompt typed while Stop hooks run: Claude Code queues it, then starts its turn without a
+     * `UserPromptSubmit` (#58). Only its transcript row records it.
+     */
+    queued: (promptId: string, prompt: string, origin = "human") =>
+      Effect.sync(() =>
+        write({
+          type: "user",
+          promptId,
+          turnOrigin: origin,
+          message: { role: "user", content: prompt },
+        }),
+      ),
     stop: (promptId: string, text: string) =>
       Effect.sync(() =>
         write({

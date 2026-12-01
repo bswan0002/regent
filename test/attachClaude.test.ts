@@ -403,6 +403,58 @@ describe("turns in an Attached Claude TUI", () => {
       expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("count as Ben's when typed while Stop hooks ran, with no UserPromptSubmit (#58)", () =>
+    Effect.gen(function* () {
+      const { fake, regent, headlessSession, attachRunning } = yield* setupClaude();
+      // A mid-turn Attach's Continuation spends a Wake, so a reset shows.
+      const thread = yield* regent.create();
+      yield* regent.send(thread.id, "Long task.");
+      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      const process = fake.latest;
+      yield* process.startTurn;
+      yield* headlessSession(process).prompt("p1", "[regent: from ben]\nLong task.", undefined);
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      const seen: Array<any> = [];
+      yield* regent.peek(thread.id).pipe(
+        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        Effect.forkScoped,
+      );
+      yield* waitFor(() => seen.length > 0);
+      const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
+      yield* waitFor(() => seen.some((event) => event.kind === "awaiting-tool-boundary"));
+      yield* process.activity({ kind: "tool-ended", tool: "Bash", isError: false });
+      const { channel, session } = yield* Fiber.join(fiber);
+      yield* waitFor(() => channel.pushes.length === 1);
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* session.stop("p2", "Picked it back up.");
+      const continued = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.turnState === "idle",
+      );
+      expect(continued.wakeBudgetLeft).toBe(continued.wakeBudget - 1);
+
+      // A scheduled wakeup queued the same way stays the Harness's.
+      yield* session.queued("p3", "Check the build again.", "scheduled");
+      yield* session.stop("p3", "Still green.");
+      const scheduled = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns.length === 3,
+      );
+      expect(scheduled.recentTurns[0]).toMatchObject({ origin: "harness", status: "completed" });
+      expect(scheduled.wakeBudgetLeft).toBe(scheduled.wakeBudget - 1);
+
+      // Ben typed while p3's Stop hooks ran: only the Stop fires, and the row says human.
+      yield* session.queued("p4", "Now add tests.");
+      yield* session.stop("p4", "Added.");
+      const typed = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns.length === 4,
+      );
+      expect(typed.recentTurns[0]).toMatchObject({ origin: "ben", status: "completed" });
+      expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("Detach for Claude", () => {

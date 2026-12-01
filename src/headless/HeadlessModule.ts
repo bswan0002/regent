@@ -1131,7 +1131,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
    */
   const benTurnEnded = Effect.fn("HeadlessModule.benTurnEnded")(function* (
     threadId: string,
-    turn: ReadModel.TurnRow | undefined,
+    turn: Pick<ReadModel.TurnRow, "turn_id" | "origin" | "prompt_id"> | undefined,
     transcript: typeof HookPayload.Type.transcript,
   ) {
     if (turn?.origin !== "ben" || turn.prompt_id === null) return NOT_BEN;
@@ -1274,25 +1274,35 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           } else {
             if ((yield* turnByPrompt(threadId, promptId)) !== undefined) return {};
             // A turn whose UserPromptSubmit never arrived: a lost hook, or a turn Claude
-            // started without one. Record it whole.
+            // started without one. Record it whole. A prompt Ben typed while the last turn's
+            // Stop hooks ran is one: Claude Code queued it and fired no UserPromptSubmit
+            // (#58), so its transcript row says whether he typed it.
             const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
               (delivery) => delivery.status === "sent",
             );
             if (sent !== undefined) closing = 1;
             const turnId = `${threadId}:${promptId}`;
+            const origin: TurnOrigin =
+              sent !== undefined
+                ? "regent"
+                : lease.holder_kind === "attached" &&
+                    payload.transcript?.origins[promptId] === "human"
+                  ? "ben"
+                  : "harness";
             events.push(
               ...interruptOpenTurn("another turn ended before it finished"),
               {
                 type: TURN_STARTED_EVENT,
-                payload: {
-                  turnId,
-                  origin: sent === undefined ? "harness" : "regent",
-                  deliveryId: sent?.delivery_id ?? null,
-                  promptId,
-                },
+                payload: { turnId, origin, deliveryId: sent?.delivery_id ?? null, promptId },
               },
               { type: TURN_ENDED_EVENT, payload: { turnId, outcome, finalText } },
             );
+            ben = yield* benTurnEnded(
+              threadId,
+              { turn_id: turnId, origin, prompt_id: promptId },
+              payload.transcript,
+            );
+            events.push(...ben.events);
           }
           // An Approval still pending when its turn ends expires (amendment 9 of #1).
           const expired = yield* expireApprovals(sql, commandId, now, {

@@ -20,7 +20,8 @@
  * Limit: in an Attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
  * reads as Ben here. The transcript row's `turnOrigin` settles it when the turn ends
  * (`transcript.ts`; `HeadlessModule` `benTurnEnded`): only then does a turn reset the Wake
- * budget, and one that was not Ben's becomes `harness`.
+ * budget, and one that was not Ben's becomes `harness`. A prompt typed while Stop hooks run gets
+ * no `UserPromptSubmit` at all (#58); its turn takes its origin from that row alone.
  */
 export type TurnOrigin = "ben" | "regent" | "continuation" | "subagent" | "harness";
 
