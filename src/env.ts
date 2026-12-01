@@ -26,11 +26,20 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   "CLAUDE_CODE_ENTRYPOINT",
 ];
 
+/** The `REX_*` that Rex sets for each block it opens: the block, and the server it lives on. */
+export const REX_BLOCK_VARIABLES: ReadonlyArray<string> = ["REX_BLOCK", "REX_SERVER"];
+
 /**
  * Variables that name the terminal pane, window, or session of the shell that started regent.
  * A process that inherits them acts as if it lived in that pane: with Rex's, an agent could
  * `rex send` keystrokes into Ben's pane or `rex capture` its screen (#66). The Daemon drops them
  * from its own env, so no launch inherits them.
+ *
+ * t3code's counterpart is the terminal Manager's `TERMINAL_ENV_BLOCKLIST`
+ * (`apps/server/src/terminal/Manager.ts:134-147`, commit 73c1866), which drops the tmux, screen,
+ * and Zellij variables from the shells it spawns. Deviations: regent drops them from the Daemon
+ * itself, so every launch is covered; and it adds Rex, WezTerm, kitty, Alacritty, and the
+ * emulators' session ids.
  *
  * - `REX_BLOCK`, `REX_SESSION`, `REX_WINDOW`: Rex's block, session, and window. `rex` scopes
  *   commands to them by default.
@@ -40,8 +49,8 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
  *   targets them.
  * - `WEZTERM_PANE`, `WEZTERM_UNIX_SOCKET`: WezTerm's pane and mux socket. `wezterm cli send-text`
  *   targets them.
- * - `KITTY_WINDOW_ID`, `KITTY_LISTEN_ON`, `KITTY_PID`: kitty's window, remote-control socket, and
- *   process. `kitten @ send-text` targets them.
+ * - `KITTY_WINDOW_ID`, `KITTY_LISTEN_ON`: kitty's window and remote-control socket.
+ *   `kitten @ send-text` targets them.
  * - `ALACRITTY_SOCKET`, `ALACRITTY_WINDOW_ID`: Alacritty's IPC socket and window. `alacritty msg`
  *   targets them.
  * - `TERM_SESSION_ID` (Terminal.app), `ITERM_SESSION_ID` (iTerm2), `WT_SESSION` (Windows
@@ -65,7 +74,6 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
   "WEZTERM_UNIX_SOCKET",
   "KITTY_WINDOW_ID",
   "KITTY_LISTEN_ON",
-  "KITTY_PID",
   "ALACRITTY_SOCKET",
   "ALACRITTY_WINDOW_ID",
   "TERM_SESSION_ID",
@@ -78,15 +86,18 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
  * a Rex server that is not at the default socket. A Harness launch drops it, so a Headless agent
  * holds no Rex address of its own. That is not a sandbox: `rex` falls back to its default socket,
  * so an agent that runs `rex` still reaches a Rex server there, but with no block or session to
- * default to. A TUI in a block regent opened gets its own block's `REX_*` instead (`rexBlockEnv`).
+ * default to. A TUI in a pane regent opened gets that pane's own variables back (`ownPaneEnv`).
+ *
+ * Deviation from t3code's Claude query env (see `../headless/launchEnv.ts`), which keeps the
+ * server's whole env apart from the Claude deny-list: t3code has no terminal multiplexer to hide.
  */
-const REX_SERVER_VARIABLES: ReadonlyArray<string> = ["REX_SERVER"];
+const REX_SERVER = "REX_SERVER";
 
 const DAEMON_DENY: ReadonlySet<string> = new Set([
   ...CLAUDE_HOST_SESSION_VARIABLES,
   ...TERMINAL_PANE_VARIABLES,
 ]);
-const LAUNCH_DENY: ReadonlySet<string> = new Set([...DAEMON_DENY, ...REX_SERVER_VARIABLES]);
+const LAUNCH_DENY: ReadonlySet<string> = new Set([...DAEMON_DENY, REX_SERVER]);
 
 const without = (
   base: NodeJS.ProcessEnv,
@@ -120,21 +131,14 @@ export const scrubProcessEnv = (): void => {
   for (const name of DAEMON_DENY) delete process.env[name];
 };
 
-/** The `REX_*` that name a Rex block and the server it lives on. */
-export const REX_BLOCK_VARIABLES: ReadonlyArray<string> = [
-  "REX_BLOCK",
-  "REX_SESSION",
-  "REX_WINDOW",
-  "REX_SERVER",
-];
-
 /**
- * The `REX_*` that Rex set for the block this process runs in. Only a process in a block regent
- * opened may pass it on: the attached-run wrapper, whose env Rex built for that block.
+ * The pane variables, and the Rex server, of the pane this process runs in. Only a process in a
+ * pane regent opened may pass them on: the attached-run wrapper, which a Layout runs in a new Rex
+ * block, or in a pane of whatever terminal a Project's Layout script uses.
  */
-export const rexBlockEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
+export const ownPaneEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
   const own: Record<string, string> = {};
-  for (const name of REX_BLOCK_VARIABLES) {
+  for (const name of [...TERMINAL_PANE_VARIABLES, REX_SERVER]) {
     const value = env[name];
     if (value !== undefined) own[name] = value;
   }

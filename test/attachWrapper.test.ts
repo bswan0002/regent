@@ -49,13 +49,14 @@ describe("the attached-run wrapper", () => {
       const launchFile = request.argv[2]!;
       expect(NodeFS.statSync(launchFile).mode & 0o777).toBe(0o600);
 
-      // The env Rex builds for the block it opened: that block's REX_*, plus a pane variable the
-      // Rex server happened to have.
+      // The env of the pane the Layout opened: its own REX_*, and a tmux pane as a Layout script
+      // in tmux would give. The Claude host-session variable is not the TUI's.
       const blockEnv = {
         ...process.env,
         REX_BLOCK: "block:own",
         REX_SERVER: "unix:///own.sock",
         TMUX_PANE: "%9",
+        CLAUDECODE: "1",
       };
       expect(yield* run(request.argv, request.cwd, blockEnv)).toBe(3);
       // The launch file is single-use.
@@ -70,9 +71,10 @@ describe("the attached-run wrapper", () => {
         ROLE_VAR: "yes",
         REX_BLOCK: "block:own",
         REX_SERVER: "unix:///own.sock",
+        TMUX_PANE: "%9",
       });
       expect(recorded.env.REGENT_HEADLESS).toBeUndefined();
-      expect(recorded.env.TMUX_PANE).toBeUndefined();
+      expect(recorded.env.CLAUDECODE).toBeUndefined();
       const detail = yield* eventually(
         regent.show(thread.id),
         (detail) => detail.mode === "headless",

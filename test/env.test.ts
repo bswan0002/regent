@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { daemonEnv, scrubbedEnv } from "../src/env.ts";
+import { daemonEnv, ownPaneEnv, scrubbedEnv } from "../src/env.ts";
 
 describe("scrubbedEnv", () => {
   it("removes the variables that tie a process to the Claude Code session that started it", () => {
@@ -63,7 +63,6 @@ describe("scrubbedEnv", () => {
       WEZTERM_UNIX_SOCKET: "/tmp/wez",
       KITTY_WINDOW_ID: "1",
       KITTY_LISTEN_ON: "unix:/tmp/kitty",
-      KITTY_PID: "1",
       ALACRITTY_SOCKET: "/tmp/alacritty",
       ALACRITTY_WINDOW_ID: "1",
       WT_SESSION: "guid",
@@ -96,5 +95,18 @@ describe("daemonEnv", () => {
         { REGENT_STATE_DIR: "/state" },
       ),
     ).toEqual({ REX_SERVER: "unix:///rex.sock", PATH: "/usr/bin", REGENT_STATE_DIR: "/state" });
+  });
+});
+
+describe("ownPaneEnv", () => {
+  it("picks the pane variables and the Rex server, and nothing else", () => {
+    expect(
+      ownPaneEnv({
+        REX_BLOCK: "block:own",
+        REX_SERVER: "unix:///own",
+        TMUX_PANE: "%2",
+        PATH: "/bin",
+      }),
+    ).toEqual({ REX_BLOCK: "block:own", REX_SERVER: "unix:///own", TMUX_PANE: "%2" });
   });
 });

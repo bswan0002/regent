@@ -22,7 +22,7 @@ import * as Exit from "effect/Exit";
 import type * as Connection from "../client/Connection.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import type { DispatchResult } from "../engine/Engine.ts";
-import { rexBlockEnv } from "../env.ts";
+import { ownPaneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { statePaths } from "../paths.ts";
@@ -142,8 +142,8 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
     token: launch.token,
     headless: false,
     roleEnv: tui.env,
-    // Rex built this process's env for the block regent opened, so its REX_* are the TUI's own.
-    rexBlock: rexBlockEnv(process.env),
+    // This process's env is the pane regent's Layout opened, so its pane variables are the TUI's own.
+    ownPane: ownPaneEnv(process.env),
   });
   const child = yield* runChild(tui, env);
   yield* dispatch(ATTACH_STARTED, {

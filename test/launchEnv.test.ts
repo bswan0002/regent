@@ -31,7 +31,7 @@ describe("launchEnv", () => {
     const env = launchEnv({
       ...base,
       headless: false,
-      rexBlock: { REX_BLOCK: "block:own", REX_SERVER: "unix:///own" },
+      ownPane: { REX_BLOCK: "block:own", REX_SERVER: "unix:///own" },
       roleEnv: { REX_SERVER: "unix:///role" },
     });
     expect(env["REX_BLOCK"]).toBe("block:own");

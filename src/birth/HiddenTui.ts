@@ -82,10 +82,6 @@ export interface HiddenTui {
 }
 
 /**
- * Writes the shell's pid, waits for the gate file, then becomes the TUI. `$1` pid file, `$2`
- * gate file; the rest is the TUI's argv.
- */
-/**
  * Runs `env -i "$@"` with the block's own `REX_*` first, so the launch env's pairs in `"$@"` come
  * after them. `${NAME+"NAME=$NAME"}` adds nothing for an unset variable.
  */
@@ -93,6 +89,10 @@ const BLOCK_ENV_SCRIPT = `exec /usr/bin/env -i ${REX_BLOCK_VARIABLES.map(
   (name) => `\${${name}+"${name}=$${name}"}`,
 ).join(" ")} "$@"`;
 
+/**
+ * Writes the shell's pid, waits for the gate file, then becomes the TUI. `$1` pid file, `$2`
+ * gate file; the rest is the TUI's argv.
+ */
 const GATE_SCRIPT = [
   'printf "%s\\n" "$$" > "$1.tmp" && mv "$1.tmp" "$1" || exit 125',
   'while [ ! -e "$2" ]; do sleep 0.05; done',
