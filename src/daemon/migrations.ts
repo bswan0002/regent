@@ -584,6 +584,22 @@ const workspaces = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN workspace_reason TEXT`;
 });
 
+/**
+ * Attach for Codex (#60, ADR-0012): a TUI that joins the running Headless process instead of
+ * taking its session over. Its Attach holds no Lease, so the row itself keeps the app-server's
+ * endpoint and the wrapper's TUI pid and token.
+ */
+const sharedAttach = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN shared INTEGER NOT NULL DEFAULT 0`;
+  // The endpoint the TUI joins (`unix://…`), once the Headless process serves it.
+  yield* sql`ALTER TABLE attachments ADD COLUMN endpoint TEXT`;
+  // The wrapper's token hash, then the TUI's pid and start time, as the Lease holds them.
+  yield* sql`ALTER TABLE attachments ADD COLUMN token_hash TEXT`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN pid INTEGER`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN process_start TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -601,4 +617,5 @@ export const migrations = {
   "14_requests": requests,
   "15_cancel_stop": cancelStop,
   "16_workspaces": workspaces,
+  "17_shared_attach": sharedAttach,
 };

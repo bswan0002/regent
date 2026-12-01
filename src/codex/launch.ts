@@ -12,7 +12,9 @@
  * attached TUI rely on, its authentication, the model regent sets, and the ones that print and
  * exit or sign Ben out.
  */
+import type { AttachSpec } from "../headless/Driver.ts";
 import { makeRoleLaunch } from "../harness/roleLaunch.ts";
+import { parseCodexModel } from "./policy.ts";
 
 export const CODEX_ROLE_LAUNCH = makeRoleLaunch({
   harness: "codex",
@@ -51,3 +53,29 @@ export const buildAppServerArgs = (launchArgs: ReadonlyArray<string>): ReadonlyA
   "-c",
   "check_for_update_on_startup=false",
 ];
+
+/**
+ * The TUI that Attach opens (#60, ADR-0012): `codex resume` as a second client of the Thread's
+ * running app-server, in the Workspace. The model and effort are the Thread's, because the TUI
+ * sends Ben's typed turns with its own, which would otherwise come from Ben's `~/.codex`. The
+ * Role's args went to the app-server, which already applies them, so the TUI gets none.
+ */
+export const buildAttachArgs = (spec: AttachSpec): ReadonlyArray<string> => {
+  if (spec.endpoint === undefined) {
+    throw new Error("A Codex TUI needs the app-server's endpoint to join.");
+  }
+  const { model, effort } = parseCodexModel(spec.model);
+  return [
+    "resume",
+    spec.sessionRef,
+    "--remote",
+    spec.endpoint,
+    "-C",
+    spec.cwd,
+    "-m",
+    model,
+    ...(effort === undefined ? [] : ["-c", `model_reasoning_effort=${effort}`]),
+    "-c",
+    "check_for_update_on_startup=false",
+  ];
+};

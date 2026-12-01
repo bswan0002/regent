@@ -343,6 +343,11 @@ export interface ThreadDetail extends ThreadView {
     readonly block: string | null;
     /** Whether the TUI's Adapter is connected, so Messages reach it. */
     readonly adapter: boolean;
+    /**
+     * The TUI is a second client of the Headless process (Codex, ADR-0012), which keeps the
+     * Lease and delivers Messages: it has no Adapter of its own.
+     */
+    readonly shared: boolean;
   } | null;
   /** Newest first. */
   readonly recentTurns: ReadonlyArray<TurnView>;
@@ -606,7 +611,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       readonly status: "handoff" | "opening" | "running";
       readonly block: string | null;
       readonly adapter: string | null;
-    }>`SELECT status, block, adapter FROM attachments WHERE thread_id = ${row.thread_id}`)[0];
+      readonly shared: number;
+    }>`
+      SELECT status, block, adapter, shared FROM attachments WHERE thread_id = ${row.thread_id}
+    `)[0];
     const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
         `;
@@ -652,6 +660,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               status: attachment.status,
               block: attachment.block,
               adapter: attachment.adapter !== null,
+              shared: attachment.shared === 1,
             },
       recentTurns: turns.map((turn) => ({
         id: turn.turn_id,

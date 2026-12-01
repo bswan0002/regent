@@ -369,6 +369,8 @@ const TurnEndedPayload = Schema.Struct({
   turnId: Schema.String,
   outcome: TurnOutcome,
   finalText: Schema.optionalKey(Schema.String),
+  /** Ben stopped it in a TUI that shares the process (Codex, #60). */
+  byBen: Schema.optionalKey(Schema.Boolean),
 });
 const DeliverySentPayload = Schema.Struct({
   deliveryId: Schema.String,
@@ -417,6 +419,7 @@ const AdapterEventPayload = Schema.Struct({
 });
 export type AdapterEvent = typeof AdapterEventPayload.Type.event;
 const YieldPayload = Schema.Struct({ attachId: Schema.String, atToolBoundary: Schema.Boolean });
+const ServePayload = Schema.Struct({ attachId: Schema.String });
 const DeliveryFailedPayload = Schema.Struct({
   deliveryId: Schema.String,
   error: Schema.String,
@@ -1878,6 +1881,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ...(yield* cutOpenTurn(threadId, payload.detail)),
         ...orphaned.events,
       ];
+      // A TUI that shared the process (Codex, #60) lost it: its Attach ends with it, and a
+      // later process serves no TUI.
+      if ((yield* decisions.anyAttachment(threadId))?.shared === 1) {
+        events.push({
+          type: ATTACH_ENDED,
+          payload: { detail: `the Headless process the TUI shared exited (${payload.detail})` },
+        });
+      }
       const effects: Array<NewEffect> = [...orphaned.effects];
       const unfinished = yield* readModel.unfinishedDeliveries(threadId);
       const requeued = new Set<string>();
@@ -2497,6 +2508,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             if (unfinished.some((delivery) => delivery.status === "scheduled")) {
               return combine({ events }, reply);
             }
+            // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1), as an
+            // Attached pi's does.
+            if (payload.byBen === true && payload.outcome === "interrupted") {
+              if (!(yield* decisions.inboxHeld(threadId))) {
+                events.push({ type: INBOX_HELD, payload: {} });
+              }
+              return combine({ events }, reply);
+            }
             const next = yield* deliverWaiting(commandId, threadId);
             return combine({ events }, reply, next);
           }),
@@ -2581,6 +2600,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (planned !== undefined) events.push({ type: RESUME_TAKEN, payload: {} });
           const lease = yield* readModel.lease(threadId);
           const attached = yield* decisions.attachment(threadId);
+          // A TUI that shared the lost Headless process lost it too (Codex, #60): the Thread
+          // recovers as Headless.
+          if ((yield* decisions.anyAttachment(threadId))?.shared === 1) {
+            events.push({
+              type: ATTACH_ENDED,
+              payload: { detail: "the Daemon ended, and the Headless process the TUI shared" },
+            });
+          }
           if (attached?.status === "running" && payload.attachedAlive) {
             events.push(...(yield* decisions.requeueUnfinished(threadId, "scheduled")).events);
             if (attached.adapter !== null) {
@@ -3048,6 +3075,33 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload: { attachId: payload.attachId, interrupted },
           };
         }),
+      }),
+      // A shared Attach (Codex, #60): the TUI joins the running process, started if need be.
+      [Decisions.HEADLESS_SERVE_EFFECT]: effect(ServePayload, {
+        processBound: true,
+        execute: Effect.fn("HeadlessModule.executeServe")(function* ({ threadId, payload }) {
+          if (threadId === undefined) return;
+          const served = yield* Effect.result(supervisor.serve(threadId));
+          return served._tag === "Success"
+            ? {
+                type: Decisions.ATTACH_SERVED,
+                threadId,
+                payload: { attachId: payload.attachId, endpoint: served.success },
+              }
+            : {
+                type: Decisions.ATTACH_ABORT,
+                threadId,
+                payload: {
+                  attachId: payload.attachId,
+                  reason: `the Headless process could not serve the TUI: ${served.failure.message}`,
+                },
+              };
+        }),
+      }),
+      [Decisions.HEADLESS_TUI_LEFT_EFFECT]: effect(Schema.Struct({}), {
+        processBound: true,
+        execute: ({ threadId }) =>
+          threadId === undefined ? Effect.void : supervisor.tuiLeft(threadId),
       }),
       // What Ben speaking released in a descendant goes out under the descendant's lock.
       [WakeBudget.WAKE_RELEASE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {

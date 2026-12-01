@@ -224,7 +224,7 @@ const newCommand = Command.make("new", {
   ),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
-      "Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there.",
+      "Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it.",
     ),
     Flag.withDefault(false),
   ),
@@ -396,7 +396,7 @@ const showCommand = Command.make("show", {
             ...(thread.attach === null
               ? []
               : [
-                  `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, Adapter ${thread.attach.adapter ? "connected" : "not connected"}`,
+                  `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, ${thread.attach.shared ? "sharing the Headless process" : `Adapter ${thread.attach.adapter ? "connected" : "not connected"}`}`,
                 ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
             ...thread.recentTurns.map(
@@ -600,7 +600,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless.",
+    "Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>

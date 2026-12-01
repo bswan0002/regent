@@ -55,6 +55,10 @@ export interface FakeProcess {
   /** A turn Ben typed, in a TUI that shares the process (Codex, ADR-0012). */
   readonly startTurnByBen: Effect.Effect<void>;
   readonly endTurn: (outcome?: TurnOutcome, finalText?: string) => Effect.Effect<void>;
+  /** Ben's Esc in a TUI that shares the process (Codex, #60). */
+  readonly endTurnByBen: Effect.Effect<void>;
+  /** What `setTuiAttached` was told, in order, under `sharesProcess`. */
+  readonly tui: Array<boolean>;
   /** A turn end that names the prompts it consumed, as Claude's SDK `result` does. */
   readonly result: (options: {
     readonly outcome: TurnOutcome;
@@ -128,6 +132,8 @@ export interface FakeDriverOptions {
   readonly transcriptOf?: (sessionRef: string) => string;
   /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
   readonly transcriptTips?: Readonly<Record<string, number>>;
+  /** As Codex's Driver: a TUI joins the running process at its `attachEndpoint` (#60). */
+  readonly sharesProcess?: boolean;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -163,6 +169,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
 
   const driver: HeadlessDriver = {
     ...(options.turnLedger === undefined ? {} : { turnLedger: options.turnLedger }),
+    ...(options.sharesProcess === true ? { attachSharesProcess: true } : {}),
     // As the Claude Driver's, with a fake executable.
     birthCommand: (spec) =>
       Effect.sync(() => {
@@ -246,6 +253,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           startTurnByBen: emit({ type: "turn-started", byBen: true }),
           endTurn: (outcome = "completed", finalText) =>
             emit({ type: "turn-ended", outcome, finalText }),
+          endTurnByBen: emit({
+            type: "turn-ended",
+            outcome: "interrupted",
+            finalText: undefined,
+            byBen: true,
+          }),
+          tui: [],
           result: ({ outcome, finalText, promptRefs }) =>
             emit({
               type: "turn-ended",
@@ -326,6 +340,15 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             interruptAck = yield* Deferred.make<void>();
           }),
           pendingWork: Effect.sync(() => fake.pendingWork),
+          ...(options.sharesProcess === true
+            ? {
+                attachEndpoint: `unix:///fake/app-server-${fake.pid}.sock`,
+                setTuiAttached: (attached: boolean) =>
+                  Effect.sync(() => {
+                    fake.tui.push(attached);
+                  }),
+              }
+            : {}),
           answerApproval: (requestId: string, answer: ApprovalAnswer) =>
             Effect.sync(() => {
               if (!held.delete(requestId)) return false;

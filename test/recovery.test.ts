@@ -73,6 +73,32 @@ const midTurn = (daemon: Running, body = "Long job.") =>
 const openKinds = (items: ReadonlyArray<any>) => items.map((item) => item.kind).sort();
 
 describe("a Daemon that crashed", () => {
+  it.effect(
+    "ends a Codex Attach, whose TUI lost the app-server it shared, and stays Headless",
+    () =>
+      Effect.gen(function* () {
+        const daemons = yield* restartable({ harness: "codex" });
+        const { layout, regent, idleThread, wrapperFor } = daemons.first;
+        const { thread } = yield* idleThread;
+        yield* regent.attach(thread.id);
+        yield* waitFor(() => layout.opens.length === 1);
+        const wrapper = wrapperFor(layout.opens[0]!.request);
+        yield* wrapper.ready();
+        yield* wrapper.started;
+        yield* eventually(regent.show(thread.id), (detail) => detail.attach?.status === "running");
+
+        const next = yield* daemons.crash();
+
+        const detail = yield* eventually(
+          next.regent.show(thread.id),
+          (detail) => detail.attach === null,
+        );
+        expect(detail).toMatchObject({ mode: "headless", lease: null });
+        yield* next.regent.send(thread.id, "After the crash.");
+        yield* waitFor(() => next.fake.prompts.length === 1);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("continues a Headless turn it cut, in a new process on the same session", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
