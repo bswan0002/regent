@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { ADAPTER_PLUGIN_DIR } from "../src/claude/ClaudeDriver.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { REGENT_ROOT } from "../src/paths.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
@@ -56,7 +57,7 @@ const setup = (tuiOptions: FakeHiddenTuiOptions = {}, stateDir?: string) =>
         makeThreadsModule({ configDir }),
         makeHeadlessModule({
           configDir,
-          drivers: { claude: fake.driver },
+          harnesses: makeHarnessRegistry({ drivers: { claude: fake.driver } }),
           hiddenTui: tui.hiddenTui,
         }),
         makeAttentionModule({ configDir, notify: notifier.notify }),

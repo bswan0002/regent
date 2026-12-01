@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { CommandRejected } from "../engine/Module.ts";
 import { hashToken } from "../headless/launchToken.ts";
-import type { Harness } from "../threads/vocabulary.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
 
 export const AgentCredentials = Schema.Struct({
   threadId: Schema.String,
@@ -34,7 +34,7 @@ export interface AgentThread {
   readonly thread_id: string;
   readonly project: string;
   readonly name: string;
-  readonly harness: Harness;
+  readonly harness: HarnessName;
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));

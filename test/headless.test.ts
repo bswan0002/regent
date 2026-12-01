@@ -18,6 +18,7 @@ import {
   type EngineHandle,
   type ModuleFactory,
 } from "../src/engine/Module.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
@@ -65,7 +66,7 @@ const boot = (
         makeThreadsModule({ configDir: fixture.configDir }),
         makeHeadlessModule({
           configDir: fixture.configDir,
-          drivers: { pi: fake.driver },
+          harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
           hiddenTui: unusedHiddenTui,
         }).pipe(Effect.updateService(DaemonEngine, wrapEngine)),
         ...extraModules,

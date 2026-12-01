@@ -1,0 +1,216 @@
+/**
+ * What `regent doctor` checks share: the report types, the host it looks at, running a CLI with a
+ * timeout, and reading files without failing. The checks themselves live in `doctor.ts` and, per
+ * Harness, in each Harness's own `doctor.ts` (ADR-0010). See `doctor.ts` for the prior art.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Reads Claude's and regent's files synchronously; none of them is large.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+const COMMAND_TIMEOUT = Duration.seconds(5);
+
+export type CheckStatus = "ok" | "warn" | "fail";
+
+export interface Check {
+  /** Stable, for `--json` readers: `node`, `claude`, `pi`, `rex`, `claude-plugin`, ... */
+  readonly id: string;
+  readonly status: CheckStatus;
+  readonly summary: string;
+  /** What to run or change, when the status is not ok. */
+  readonly fix?: string;
+  /** The Project a `claude-trust` check is about. */
+  readonly project?: string;
+}
+
+/** Where doctor looks. Tests point every path at a temporary directory. */
+export interface DoctorHost {
+  /** PATH, CLAUDE_CONFIG_DIR, and anything else the probed commands read. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly home: string;
+  readonly nodeVersion: string;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly managedSettingsPath: string;
+  /** The regent checkout: the Claude marketplace, the plugin, and the channel server. */
+  readonly repoRoot: string;
+  /** The pi extension the pi Driver loads with `-e`. */
+  readonly piExtension: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Versions
+
+/** The first `x.y.z` in a CLI's output, as t3code's `parseGenericCliVersion`. */
+const parseVersion = (output: string): string | undefined =>
+  /\bv?(\d+\.\d+\.\d+)\b/.exec(output)?.[1];
+
+/** Negative when `a` is older. Compares `major.minor.patch`; a missing part counts as 0. */
+export const compareVersions = (a: string, b: string): number => {
+  const partsA = a.split(".").map(Number);
+  const partsB = b.split(".").map(Number);
+  for (let index = 0; index < 3; index++) {
+    const difference = (partsA[index] ?? 0) - (partsB[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Running a command
+
+type CommandRun =
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "TimedOut" }
+  | { readonly _tag: "Failed"; readonly detail: string }
+  | { readonly _tag: "Ran"; readonly code: number; readonly output: string };
+
+/** Looks `name` up on the host's PATH, so a missing command reads as missing, not as a spawn error. */
+export const findOnPath = (name: string, env: DoctorHost["env"]): string | undefined => {
+  for (const directory of (env.PATH ?? "").split(NodePath.delimiter)) {
+    if (directory === "") continue;
+    const candidate = NodePath.join(directory, name);
+    try {
+      NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
+      if (NodeFS.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Not here.
+    }
+  }
+  return undefined;
+};
+
+export const runCommand = (
+  host: DoctorHost,
+  name: string,
+  args: ReadonlyArray<string>,
+): Effect.Effect<CommandRun> => {
+  const path = findOnPath(name, host.env);
+  if (path === undefined) return Effect.succeed({ _tag: "Missing" });
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(host.env)) if (value !== undefined) env[key] = value;
+  return Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(path, args, {
+        env,
+        extendEnv: false,
+        stdin: "ignore",
+        forceKillAfter: Duration.seconds(1),
+      }),
+    );
+    const [output, code] = yield* Effect.all(
+      [Stream.mkString(Stream.decodeText(child.all)), child.exitCode],
+      { concurrency: "unbounded" },
+    );
+    return { _tag: "Ran", code: Number(code), output } satisfies CommandRun;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOption(COMMAND_TIMEOUT),
+    Effect.map(Option.getOrElse((): CommandRun => ({ _tag: "TimedOut" }))),
+    Effect.catch((error) => Effect.succeed<CommandRun>({ _tag: "Failed", detail: error.message })),
+    Effect.provide(NodeServices.layer),
+  );
+};
+
+const firstLine = (output: string) => output.trim().split("\n")[0] ?? "";
+
+export const describeRunFailure = (name: string, run: Exclude<CommandRun, { _tag: "Missing" }>) => {
+  switch (run._tag) {
+    case "TimedOut":
+      return `\`${name}\` did not answer within ${Duration.format(COMMAND_TIMEOUT)}.`;
+    case "Failed":
+      return `\`${name}\` could not be run: ${run.detail}`;
+    case "Ran":
+      return run.code === 0
+        ? `\`${name}\` printed no version: ${firstLine(run.output)}`
+        : `\`${name}\` exited with code ${run.code}: ${firstLine(run.output)}`;
+  }
+};
+
+// ---------------------------------------------------------------------------------------------
+// Reading files
+
+type JsonFile =
+  | { readonly _tag: "Absent" }
+  | { readonly _tag: "Invalid"; readonly detail: string }
+  | { readonly _tag: "Read"; readonly value: unknown };
+
+export const readJson = (path: string): JsonFile => {
+  let text: string;
+  try {
+    text = NodeFS.readFileSync(path, "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { _tag: "Absent" }
+      : { _tag: "Invalid", detail: String(error) };
+  }
+  try {
+    return { _tag: "Read", value: JSON.parse(text) };
+  } catch (error) {
+    return { _tag: "Invalid", detail: String(error) };
+  }
+};
+
+export const readText = (path: string): string | undefined => {
+  try {
+    return NodeFS.readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+export const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const realPath = (path: string): string => {
+  try {
+    return NodeFS.realpathSync(path);
+  } catch {
+    return NodePath.resolve(path);
+  }
+};
+
+/** Every file under `dir`, as paths relative to it. */
+export const listFiles = (dir: string): Array<string> => {
+  const files: Array<string> = [];
+  const walk = (relative: string) => {
+    let entries: Array<NodeFS.Dirent>;
+    try {
+      entries = NodeFS.readdirSync(NodePath.join(dir, relative), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = NodePath.join(relative, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) files.push(path);
+    }
+  };
+  walk("");
+  return files.toSorted();
+};
+
+/** A Harness CLI's version, or the check that fails because it has none. */
+export const probeVersion = Effect.fn("doctor.probeVersion")(function* (
+  host: DoctorHost,
+  id: string,
+  missing: { readonly summary: string; readonly fix: string },
+) {
+  const run = yield* runCommand(host, id, ["--version"]);
+  if (run._tag === "Missing") return { id, status: "fail", ...missing } satisfies Check;
+  const version = run._tag === "Ran" && run.code === 0 ? parseVersion(run.output) : undefined;
+  if (version !== undefined) return version;
+  return {
+    id,
+    status: "fail",
+    summary: describeRunFailure(`${id} --version`, run),
+    fix: `Run \`${id} --version\` to see what is wrong, and reinstall it if it does not start.`,
+  } satisfies Check;
+});

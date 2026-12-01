@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as Connection from "../src/client/Connection.ts";
 import { connectOrStart, type DaemonLauncher, restartBlocker } from "../src/client/ensureDaemon.ts";
 import type { ModuleFactory } from "../src/engine/Module.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
@@ -75,7 +76,11 @@ const busyOldDaemon = Effect.gen(function* () {
     next: NEW_BUILD,
     modules: [
       makeThreadsModule({ configDir }),
-      makeHeadlessModule({ configDir, drivers: { pi: fake.driver }, hiddenTui: unusedHiddenTui }),
+      makeHeadlessModule({
+        configDir,
+        harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
+        hiddenTui: unusedHiddenTui,
+      }),
     ],
   });
   const client = yield* connect(old.socketPath, OLD);

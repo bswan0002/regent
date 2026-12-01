@@ -15,6 +15,7 @@ import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { APPROVAL_ANSWER } from "../src/approvals/ApprovalCommands.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { BEN_ONLY_COMMANDS } from "../src/protocol.ts";
 import { THREAD_SET } from "../src/threads/ThreadsModule.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
@@ -82,7 +83,7 @@ const setup = (
         makeThreadsModule({ configDir }),
         makeHeadlessModule({
           configDir,
-          drivers: { [harness]: fake.driver },
+          harnesses: makeHarnessRegistry({ drivers: { [harness]: fake.driver } }),
           hiddenTui: unusedHiddenTui,
         }),
         makeAttentionModule({ configDir, notify: notifier.notify }),

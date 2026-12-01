@@ -21,6 +21,7 @@ import { LaunchFile, makeAttachModule, type WrapperLaunch } from "../src/attach/
 import type { LayoutExecutor, LayoutRequest } from "../src/attach/Layout.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
@@ -201,7 +202,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         makeThreadsModule({ configDir }),
         makeHeadlessModule({
           configDir,
-          drivers: { [harness]: driver },
+          harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
           hiddenTui: unusedHiddenTui,
           adapters,
         }),
@@ -209,7 +210,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         makeAdapterModule,
         makeAttachModule({
           configDir,
-          drivers: { [harness]: driver },
+          harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
           layout: layout.layout,
           adapters,
         }),

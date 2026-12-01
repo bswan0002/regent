@@ -11,7 +11,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
-import type { Born, Harness } from "../threads/vocabulary.ts";
+import type { Born } from "../threads/vocabulary.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import * as ReadModel from "./readModel.ts";
 import { type DeliveryKind, TURN_ENDED_EVENT } from "./readModel.ts";
@@ -63,7 +64,7 @@ export interface ThreadRow {
   readonly thread_id: string;
   readonly project: string;
   readonly name: string;
-  readonly harness: Harness;
+  readonly harness: HarnessName;
   readonly session_ref: string | null;
   readonly born: Born;
   readonly archived_at: number | null;

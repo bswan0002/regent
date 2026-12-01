@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
 import { DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { PROTOCOL_VERSION } from "../src/protocol.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
@@ -51,7 +52,7 @@ const setupWith = (wrapEngine: (engine: EngineHandle) => EngineHandle = (engine)
         makeThreadsModule({ configDir }),
         makeHeadlessModule({
           configDir,
-          drivers: { claude: fake.driver },
+          harnesses: makeHarnessRegistry({ drivers: { claude: fake.driver } }),
           hiddenTui: unusedHiddenTui,
         }).pipe(Effect.updateService(DaemonEngine, wrapEngine)),
       ],

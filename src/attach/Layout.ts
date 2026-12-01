@@ -16,14 +16,14 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { Harness } from "../threads/vocabulary.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
 
 /** What a Layout gets: the Thread, its Project, and the command to run in a block. */
 export interface LayoutRequest {
   readonly version: 1;
   readonly thread: { readonly id: string; readonly name: string };
   readonly project: { readonly name: string; readonly root: string; readonly rexSession: string };
-  readonly harness: Harness;
+  readonly harness: HarnessName;
   /** The attached-run wrapper, which runs the Harness's TUI. Run it as is, with no shell. */
   readonly argv: ReadonlyArray<string>;
   readonly cwd: string;

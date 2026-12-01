@@ -57,7 +57,7 @@ import {
   type NewEvent,
   stream,
 } from "../engine/Module.ts";
-import type { HeadlessDrivers } from "../headless/Driver.ts";
+import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
 import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken, newToken } from "../headless/launchToken.ts";
@@ -182,7 +182,8 @@ const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 export interface AttachModuleOptions {
   readonly configDir: string;
-  readonly drivers: HeadlessDrivers;
+  /** The Harnesses it Attaches, with their Drivers. */
+  readonly harnesses: HarnessRegistry;
   readonly layout: LayoutExecutor;
   readonly adapters: AdapterHub;
 }
@@ -438,7 +439,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               } satisfies AttachResult,
             } satisfies Decision;
           }
-          if (options.drivers[thread.harness]?.attachCommand === undefined) {
+          if (options.harnesses.driver(thread.harness)?.attachCommand === undefined) {
             return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
           }
           if (project === undefined) {
@@ -450,7 +451,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // Harness can (#10, `regent new --attach`).
           let born: NewEvent | undefined;
           if (thread.session_ref === null) {
-            if (options.drivers[thread.harness]?.attachCreatesSession !== true) {
+            if (options.harnesses.driver(thread.harness)?.attachCreatesSession !== true) {
               return yield* reject(
                 `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
               );
@@ -549,7 +550,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           const thread = (yield* threadById(row.thread_id))!;
           const settings = yield* launchSettings(row.thread_id);
-          const driver = options.drivers[thread.harness];
+          const driver = options.harnesses.driver(thread.harness);
           // A session that never ran a turn (a Thread born by this Attach, or one `/clear` left
           // unused) holds no conversation to resume, so the TUI creates it.
           const newSession =

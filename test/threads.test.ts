@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { makeFakeDriver } from "./fakeDriver.ts";
@@ -81,7 +82,9 @@ const modulesFor = (fixture: Fixture) => [
   makeThreadsModule({ configDir: fixture.configDir }),
   makeHeadlessModule({
     configDir: fixture.configDir,
-    drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
+    harnesses: makeHarnessRegistry({
+      drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
+    }),
     hiddenTui: unusedHiddenTui,
   }),
 ];
