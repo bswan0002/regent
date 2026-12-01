@@ -4,7 +4,7 @@ This walkthrough starts a Claude Code Thread, watches it work, takes it over in 
 
 ## 1. Declare a Project
 
-A Thread belongs to a Project: a directory regent knows about. Create one file for it, `~/.config/regent/projects/demo.toml`:
+A Thread belongs to a Project, which is a directory that regent knows about. Create a file for it, `~/.config/regent/projects/demo.toml`:
 
 ```toml
 root = "~/code/demo"
@@ -13,7 +13,7 @@ root = "~/code/demo"
 model = "sonnet"
 ```
 
-The file name is the Project's name. `root` is the directory, and `defaults.model` is the model new Threads use. [Config files](/reference/config) lists the other keys.
+The file name is the Project's name. `root` is the directory, which must already exist, and `defaults.model` is the model new Threads use. [Config files](/reference/config) lists the other keys.
 
 ## 2. Start a Thread
 
@@ -29,7 +29,7 @@ Created Thread demo/claude-1 (…) from Role general: claude, model sonnet, Perm
 Message … woke demo/claude-1, which runs a turn on it now.
 ```
 
-The Thread is already working. No window opened: it runs Headless.
+The Thread is already working, and no window opened.
 
 ## 3. See it in the list
 

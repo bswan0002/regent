@@ -1,6 +1,6 @@
 # Install
 
-regent has no supported install path yet: no release, package, or installer. It runs from a clone of its repository.
+regent has no supported install path yet. There's no release, package, or installer, so it runs from a clone of its repository.
 
 To try it now, follow the [development setup in the README](https://github.com/bswan0002/regent#development). You need:
 

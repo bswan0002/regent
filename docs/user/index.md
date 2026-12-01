@@ -13,23 +13,23 @@ hero:
       link: /concepts/threads-and-modes
 features:
   - title: Walk away mid-task
-    details: Give a Thread a task, close the terminal, and come back to finished work. A Thread needs no open window, and its conversation is never lost.
+    details: Give a Thread a task, close the terminal, and come back to finished work. A Thread needs no open window, and it keeps its conversation across restarts.
   - title: Pick it up in the real TUI
-    details: Attach opens Claude Code or pi exactly as you know it, with the whole conversation. Close the TUI and the Thread carries on Headless.
+    details: Attach opens Claude Code or pi as you already use it, with the whole conversation. Close the TUI and the Thread carries on Headless.
   - title: Run a fleet, not a tab per agent
-    details: Threads message and wake each other, delegate to Child Threads, and wait for Replies. One Inbox and one Attention list tell you what needs you.
+    details: Threads message and wake each other, delegate to Child Threads, and wait for Replies. Your Inbox and your Attention items tell you what needs you.
 ---
 
 <div class="home-body">
 
 ## One Thread, two Modes
 
-regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex. You start a Thread with a task. regent keeps it running in the background, Headless. When you want to take over, you Attach: the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. Peek shows you what a Thread is doing in either Mode without touching it.
+regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex. You start a Thread with a task, and regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. While a Thread runs Headless, Peek shows you what it's doing.
 
 <figure class="mode-diagram">
 <svg viewBox="0 0 640 300" role="img" aria-labelledby="mode-diagram-title mode-diagram-desc" xmlns="http://www.w3.org/2000/svg">
   <title id="mode-diagram-title">A Thread moving between Headless and Attached</title>
-  <desc id="mode-diagram-desc">regent attach moves a Headless Thread into its TUI in Rex, which makes it Attached. Closing the TUI Detaches it back to Headless. Peek reads the Thread in either Mode.</desc>
+  <desc id="mode-diagram-desc">regent attach moves a Headless Thread into its TUI in Rex, which makes it Attached. Closing the TUI Detaches it back to Headless. Peek shows a Headless Thread's live activity.</desc>
   <defs>
     <marker id="mode-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="md-arrowhead" />
@@ -37,7 +37,7 @@ regent is for developers who run several coding agents at once, with Claude Code
   </defs>
   <rect x="20" y="70" width="220" height="100" rx="10" class="md-box" />
   <text x="130" y="112" class="md-title">Headless</text>
-  <text x="130" y="138" class="md-note">runs in the background</text>
+  <text x="130" y="138" class="md-note">no TUI; regent drives it</text>
   <rect x="400" y="70" width="220" height="100" rx="10" class="md-box md-box-brand" />
   <text x="510" y="112" class="md-title">Attached</text>
   <text x="510" y="138" class="md-note">its TUI, open in Rex</text>
@@ -50,7 +50,6 @@ regent is for developers who run several coding agents at once, with Claude Code
   <rect x="245" y="244" width="150" height="44" rx="8" class="md-box md-box-dashed" />
   <text x="320" y="272" class="md-label">Peek <tspan class="md-note">(read-only)</tspan></text>
   <path d="M245,266 L130,266 L130,170" class="md-line md-line-dashed" />
-  <path d="M395,266 L510,266 L510,170" class="md-line md-line-dashed" />
 </svg>
 </figure>
 
