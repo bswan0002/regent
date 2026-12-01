@@ -401,6 +401,27 @@ describe("a Headless pi Thread", () => {
   );
 });
 
+/**
+ * A probe module whose projector refuses `message.failed` until `allow` is called, which rolls
+ * back the whole command that emitted it.
+ */
+const refuseFailedMessages = () => {
+  let refuse = true;
+  const module: ModuleFactory = Effect.succeed({
+    name: "refuse-message-failed",
+    projectors: {
+      "message.failed": () =>
+        refuse ? Effect.fail(new CommandRejected({ reason: "Refused by the test." })) : Effect.void,
+    },
+  });
+  return {
+    module,
+    allow: () => {
+      refuse = false;
+    },
+  };
+};
+
 describe("archiving a Headless Thread", () => {
   it.effect("stops the process, cancels its pending delivery, and fails undelivered Messages", () =>
     Effect.gen(function* () {
@@ -432,18 +453,8 @@ describe("archiving a Headless Thread", () => {
 
   it.effect("fails the Inbox, cancels deliveries, and stops the process in one transaction", () =>
     Effect.gen(function* () {
-      // A projector that refuses `message.failed` rolls back the whole archive while it is on.
-      let refuse = true;
-      const refuseFailedMessages: ModuleFactory = Effect.succeed({
-        name: "refuse-message-failed",
-        projectors: {
-          "message.failed": () =>
-            refuse
-              ? Effect.fail(new CommandRejected({ reason: "Refused by the test." }))
-              : Effect.void,
-        },
-      });
-      const { fake, regent } = yield* setup({}, [refuseFailedMessages]);
+      const refusal = refuseFailedMessages();
+      const { fake, regent } = yield* setup({}, [refusal.module]);
       const thread = yield* regent.create();
       yield* regent.send(thread.id, "Working on it.");
       yield* waitFor(() => fake.prompts.length === 1);
@@ -459,10 +470,33 @@ describe("archiving a Headless Thread", () => {
       expect(kept.recentMessages[0]).toMatchObject({ body: "Waiting.", status: "pending" });
       expect(fake.latest.exited).toBe(false);
 
-      refuse = false;
+      refusal.allow();
       const archived = (yield* regent.archive(thread.id)) as any;
       expect(archived.failedMessages).toMatchObject([{ body: "Waiting." }]);
       yield* waitFor(() => fake.latest.exited);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("cancels deliveries in the same transaction", () =>
+    Effect.gen(function* () {
+      const refusal = refuseFailedMessages();
+      const { fake, regent } = yield* setup({}, [refusal.module]);
+      const thread = yield* regent.create();
+      fake.failNextStarts(1);
+      yield* regent.send(thread.id, "Soon.");
+      // The first start fails, so the delivery waits out its retry backoff with no turn open:
+      // only the unfinished delivery makes the Thread `working`.
+      yield* settle;
+
+      expect(yield* regent.archive(thread.id)).toMatchObject({ error: { code: "rejected" } });
+      expect(yield* regent.show(thread.id)).toMatchObject({
+        archivedAt: null,
+        turnState: "working",
+      });
+
+      refusal.allow();
+      yield* regent.archive(thread.id);
+      expect(yield* regent.show(thread.id)).toMatchObject({ turnState: "idle" });
     }).pipe(Effect.scoped),
   );
 

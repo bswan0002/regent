@@ -75,18 +75,20 @@ const makeRegent = (client: TestClient) => {
   return { dispatch, query, create, resolveId };
 };
 
+/** Threads and Headless, as the production Daemon boots them: archive's contract spans both. */
+const modulesFor = (fixture: Fixture) => [
+  makeThreadsModule({ configDir: fixture.configDir }),
+  makeHeadlessModule({
+    configDir: fixture.configDir,
+    drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
+  }),
+];
+
 const boot = (fixture: Fixture, stateDir?: string) =>
   Effect.gen(function* () {
     const daemon = yield* bootDaemon({
       stateDir: stateDir ?? (yield* tempStateDir),
-      // Archive's contract includes Headless's part, so boot what the production Daemon boots.
-      modules: [
-        makeThreadsModule({ configDir: fixture.configDir }),
-        makeHeadlessModule({
-          configDir: fixture.configDir,
-          drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
-        }),
-      ],
+      modules: modulesFor(fixture),
     });
     return makeRegent(yield* connect(daemon.socketPath));
   });
@@ -233,14 +235,7 @@ describe("regent new", () => {
       const { fixture } = yield* setup;
       const daemon = yield* bootDaemon({
         stateDir: yield* tempStateDir,
-        // Archive's contract includes Headless's part, so boot what the production Daemon boots.
-        modules: [
-          makeThreadsModule({ configDir: fixture.configDir }),
-          makeHeadlessModule({
-            configDir: fixture.configDir,
-            drivers: { pi: makeFakeDriver().driver, claude: makeFakeDriver().driver },
-          }),
-        ],
+        modules: modulesFor(fixture),
       });
       const client = yield* connect(daemon.socketPath);
       const command = {

@@ -249,7 +249,7 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
   }
 };
 
-export interface ArchiveContribution {
+interface ArchiveContribution {
   readonly events: ReadonlyArray<NewEvent>;
   readonly effects: ReadonlyArray<NewEffect>;
   readonly failedMessages: ReadonlyArray<FailedMessage>;
