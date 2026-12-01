@@ -1,20 +1,27 @@
 /**
  * The Daemon's SQLite database: one file in the state directory, WAL mode.
  *
- * Pragmas and the "newer than this build" refusal follow t3code
- * `apps/server/src/persistence/Sqlite.ts` and `persistence/databaseMigrationHead.ts`
- * (commit 73c1866).
+ * Follows t3code `apps/server/src/persistence/Sqlite.ts` (worker-thread client, pragma block,
+ * statistics reset, damaged-database message) and `persistence/databaseMigrationHead.ts`
+ * (the "newer than this build" refusal), commit 73c1866.
+ *
+ * Deviations:
+ * - Migrations run through `effect/sql/Migrator` in one transaction, without t3code's
+ *   history-divergence checks; regent has one migration so far.
+ * - `auto_vacuum = INCREMENTAL` is set as in t3code, but regent has no counterpart yet to
+ *   t3code's `DatabaseStorage.ts` job that runs `incremental_vacuum`. Freed pages are reused
+ *   for new rows rather than returned to the disk.
  */
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import { migrations } from "./migrations.ts";
 
@@ -33,6 +40,34 @@ export class DatabaseTooNew extends Schema.TaggedError<DatabaseTooNew>()("Databa
     return `The regent database at ${this.databasePath} has schema version ${this.databaseHead}, newer than the ${this.buildHead} this build knows. A newer regent wrote it. Run that regent version, or move the database aside to start fresh.`;
   }
 }
+
+export class DatabaseDamaged extends Schema.TaggedError<DatabaseDamaged>()("DatabaseDamaged", {
+  databasePath: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `The regent database at ${this.databasePath} is damaged or is not a SQLite database, so the Daemon cannot start. To recover, move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. regent creates a new database on the next start.`;
+  }
+}
+
+// SQLITE_CORRUPT and SQLITE_NOTADB; node:sqlite reports extended codes whose low byte is the primary code.
+const DAMAGED_SQLITE_CODES = new Set([11, 26]);
+
+const isDamagedDatabase = (error: unknown): boolean => {
+  const seen = new Set<unknown>();
+  let cause: unknown = error;
+  while (Predicate.isObject(cause) && !seen.has(cause)) {
+    seen.add(cause);
+    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) return true;
+    cause = cause.cause;
+  }
+  return false;
+};
+
+const openError = (databasePath: string) => (cause: unknown) =>
+  isDamagedDatabase(cause)
+    ? new DatabaseDamaged({ databasePath, cause })
+    : new DatabaseOpenError({ databasePath, cause });
 
 export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()("DatabaseOpenError", {
   databasePath: Schema.String,
@@ -63,20 +98,33 @@ const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
 const runMigrations = Migrator.make({});
 
-// The pragma block from t3code `Sqlite.ts` `makeLayerSetup`.
+// t3code `Sqlite.ts` `makeLayerSetup`. These go to the writer connection; the reader and
+// checkpoint workers set their own busy timeout and checkpoint sync.
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // Wait for a briefly held lock rather than fail with SQLITE_BUSY.
   yield* sql`PRAGMA busy_timeout = 5000;`;
   yield* sql`PRAGMA foreign_keys = ON;`;
+  // Only an empty database can switch modes without an offline VACUUM.
   const tables = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
   if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
+  // FULL fsyncs every commit; NORMAL syncs only at WAL checkpoints. A Daemon crash loses
+  // nothing; an OS crash or power loss can roll back commits since the last checkpoint.
   yield* sql`PRAGMA synchronous = NORMAL;`;
   // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
   yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+  // Keep statement journals and sort spills off the disk.
   yield* sql`PRAGMA temp_store = MEMORY;`;
+  // PASSIVE checkpoints keep the WAL at its peak size until the last connection closes.
   yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
   yield* runMigrations({ loader: Migrator.fromRecord(migrations), table: MIGRATIONS_TABLE });
+  // Stale statistics from a small table make the planner scan once it grows; use indexes by default.
+  const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
+  if (statTables.length > 0) {
+    yield* sql`DELETE FROM sqlite_stat1;`;
+    yield* sql`ANALYZE sqlite_schema;`;
+  }
 });
 
 /**
@@ -85,11 +133,11 @@ const setup = Effect.gen(function* () {
  */
 export const open = (
   databasePath: string,
-): Effect.Effect<SqlClient.SqlClient, DatabaseTooNew | DatabaseOpenError, Scope.Scope> =>
+): Effect.Effect<SqlClient.SqlClient, DatabaseTooNew | DatabaseDamaged | DatabaseOpenError, Scope.Scope> =>
   Effect.gen(function* () {
     const databaseHead = yield* Effect.try({
       try: () => recordedHead(databasePath),
-      catch: (cause) => new DatabaseOpenError({ databasePath, cause }),
+      catch: openError(databasePath),
     });
     if (databaseHead > BUILD_MIGRATION_HEAD) {
       return yield* new DatabaseTooNew({ databasePath, databaseHead, buildHead: BUILD_MIGRATION_HEAD });
@@ -98,12 +146,12 @@ export const open = (
     const context = yield* Layer.build(
       NodeSqliteClient.layer({ filename: databasePath, readerWorker: true, writerWorker: true }),
     ).pipe(
-      Effect.mapError((cause: SqlError) => new DatabaseOpenError({ databasePath, cause })),
+      Effect.mapError(openError(databasePath)),
     );
     const sql = Context.get(context, SqlClient.SqlClient);
     yield* setup.pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
-      Effect.mapError((cause) => new DatabaseOpenError({ databasePath, cause })),
+      Effect.mapError(openError(databasePath)),
     );
     return sql;
   });

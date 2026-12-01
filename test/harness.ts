@@ -14,7 +14,7 @@ import { DaemonModules, type ModuleFactory } from "../src/engine/Module.ts";
 import type { SocketPathTooLong } from "../src/paths.ts";
 import type { Call } from "../src/protocol.ts";
 
-/** Short, because macOS limits Unix socket paths to 104 bytes. */
+/** Short, because socket paths have a small limit (`MAX_SOCKET_PATH_BYTES`). */
 export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
   Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"))),
   (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),

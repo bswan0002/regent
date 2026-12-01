@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 
@@ -73,12 +75,24 @@ describe("Daemon", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("refuses to start on a damaged database, saying how to recover", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      NodeFS.writeFileSync(statePaths(stateDir).database, "this is not a SQLite database, just text padded out ".repeat(100));
+
+      const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
+      expect(error._tag).toBe("DatabaseDamaged");
+      expect(error.message).toContain(statePaths(stateDir).database);
+      expect(error.message).toContain("-wal");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses to start on a database schema newer than its own", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
       yield* Effect.scoped(bootDaemon({ stateDir }));
       // A newer regent recorded a migration this build does not know.
-      const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "regent.sqlite"));
+      const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
       db.exec("INSERT INTO regent_migrations (migration_id, name) VALUES (9999, 'from_the_future')");
       db.close();
 

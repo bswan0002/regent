@@ -69,10 +69,14 @@ export const make = (engine: Engine, options: WorkerOptions) => {
             Effect.catchTag("CommandRejected", (rejection) =>
               Effect.logInfo("An effect's report was rejected", { effectId: row.effect_id, reason: rejection.reason }),
             ),
-            // The report's id is taken: an earlier run already reported this effect, and the Daemon
-            // died before settling it. The outcome stands, so settle this run as succeeded.
+            // The report's id derives from this effect's id, so a conflict means an earlier run of
+            // this same effect already reported, and the Daemon died before settling it. The first
+            // outcome stands, so settle this run as succeeded. Logged as a warning, because a
+            // module whose re-runs report differently should know.
             Effect.catchTag("CommandIdConflict", () =>
-              Effect.logInfo("A re-run effect's outcome was already reported", { effectId: row.effect_id }),
+              Effect.logWarning("A re-run effect's outcome was already reported; keeping the first report", {
+                effectId: row.effect_id,
+              }),
             ),
             Effect.asVoid,
           );

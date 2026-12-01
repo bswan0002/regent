@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { makeProbe, settle, waitFor } from "./probe.ts";
 
@@ -211,7 +211,7 @@ describe("engine recovery", () => {
         }),
       );
       // The Daemon died after the effect's report committed but before the effect was settled.
-      const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "regent.sqlite"));
+      const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
       db.prepare("UPDATE effect_outbox SET status = 'running' WHERE effect_id = ?").run("probe:c-1");
       db.close();
 
