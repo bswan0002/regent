@@ -24,6 +24,7 @@ import {
   CLAUDE_MODEL,
   claudeChain,
   claudeRows,
+  claudeToolsBySource,
   LINEAR,
   LIVE,
   type LiveFixture,
@@ -122,9 +123,14 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         new Set(["repl_main_thread", "sdk"]),
       );
       expect(new Set(requests.map((row) => row.shapeHash)).size).toBe(1);
-      const shape = rows.find((row) => row.type === "api-request-shape");
-      const tools = shape!.shape.tools.map((tool: { name: string }) => tool.name);
-      expect(tools).toEqual(expect.arrayContaining(["Artifact", "SendFeedback"]));
+      // The session keeps the tool set of whichever side created it, so the TUI must have made
+      // the first request, and the Headless turns must send the TUI's tools. Which tools a Claude
+      // Code release ships varies, so compare the sets rather than naming tools (#153). The
+      // `shapeHash` check above may imply this, but what Claude Code hashes is undocumented.
+      expect(requests[0]!.querySource).toBe("repl_main_thread");
+      const toolsBySource = claudeToolsBySource(rows);
+      expect(toolsBySource.get("repl_main_thread")!.length).toBeGreaterThan(0);
+      expect(toolsBySource.get("sdk")).toEqual(toolsBySource.get("repl_main_thread"));
     },
     SCENARIO_TIMEOUT,
   );
