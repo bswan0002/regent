@@ -13,7 +13,7 @@ The reasoning behind each choice is in an Architecture Decision Record (ADR) on 
 - [Rex is required and is the only UI; workspaces are pluggable and wt is optional](https://github.com/bswan0002/regent/blob/main/docs/adr/0001-rex-required-workspaces-pluggable.md)
 - [Attached sessions receive messages through in-harness adapters, not typed keystrokes](https://github.com/bswan0002/regent/blob/main/docs/adr/0002-in-harness-adapters-not-keystroke-injection.md)
 - [Threads run headless and hand off to the native TUI on attach](https://github.com/bswan0002/regent/blob/main/docs/adr/0003-headless-threads-with-native-handoff.md)
-- [Claude runs only in Claude Code, so regent keeps two harnesses behind one driver interface](https://github.com/bswan0002/regent/blob/main/docs/adr/0004-claude-runs-only-in-claude-code.md)
+- [Claude runs only in Claude Code](https://github.com/bswan0002/regent/blob/main/docs/adr/0004-claude-runs-only-in-claude-code.md)
 - [Requests and Replies, not Tasks, carry delegated work](https://github.com/bswan0002/regent/blob/main/docs/adr/0006-requests-not-tasks.md)
 - [Turn boundaries come from Claude Code hooks in the Adapter, sent straight to the Daemon](https://github.com/bswan0002/regent/blob/main/docs/adr/0007-turn-boundaries-from-claude-hooks.md)
 - [The Daemon is written with Effect; the Adapters stay plain TypeScript](https://github.com/bswan0002/regent/blob/main/docs/adr/0008-effect-in-the-daemon.md)
