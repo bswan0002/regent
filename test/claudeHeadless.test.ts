@@ -5,10 +5,11 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -22,10 +23,10 @@ import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { afterCommit, bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { HOOK_SCRIPT, runHookScript } from "./hookScript.ts";
 import { settle, waitFor } from "./probe.ts";
 
 const MODEL = "claude-opus-5-5";
-const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
 
 const TEST_PATH = process.env["PATH"] ?? "";
 const realNow = TestClock.withLive(Clock.currentTimeMillis);
@@ -99,20 +100,13 @@ const runHook = (
   input: Record<string, unknown>,
   env: Readonly<Record<string, string>>,
 ): Effect.Effect<number> =>
-  Effect.callback<number>((resume) => {
-    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
-      env: { PATH: TEST_PATH, ...env },
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
-    child.once("exit", (code) => {
+  runHookScript(event, JSON.stringify(input, null, 2), { PATH: TEST_PATH, ...env }).pipe(
+    Effect.map(({ code, stdout }) => {
       // The hook must never write to stdout: Claude adds UserPromptSubmit's to the prompt.
       if (stdout !== "") throw new Error(`the hook wrote to stdout: ${stdout}`);
-      resume(Effect.succeed(code ?? -1));
-    });
-    child.stdin.end(JSON.stringify(input, null, 2));
-  });
+      return code;
+    }),
+  );
 
 /** The hook events of one launch, with its env and session. */
 const hooksOf = (process: FakeProcess) => {
@@ -719,6 +713,56 @@ describe("the Adapter plugin", () => {
     const script = NodeFS.readFileSync(HOOK_SCRIPT, "utf8");
     expect(script).toContain(`my $PROTOCOL = ${PROTOCOL_VERSION};`);
   });
+
+  // #81: the hook's deadline counted whole seconds, so a welcome that came just after the
+  // deadline's second began left no time at all for the result, however soon it followed. The
+  // wall clock's second boundary is what this test is about, so it reads the real clock. Every
+  // timing has slack: the fixed hook has about 0.8 s to spare whatever the runner's load.
+  it.live("waits its whole budget for the Daemon's answer, to the fraction of a second", () =>
+    Effect.gen(function* () {
+      const socketPath = NodePath.join(yield* tempStateDir, "daemon.sock");
+      // The hook starts late in second s, with a 2 s budget, so its deadline is after s + 2.8.
+      // The welcome comes just after s + 2 begins, the result right behind it.
+      const asked = yield* Deferred.make<NodeNet.Socket>();
+      const server = NodeNet.createServer((socket) => {
+        let lines = 0;
+        socket.on("data", (data) => {
+          lines += String(data).split("\n").length - 1;
+          if (lines >= 2) Deferred.doneUnsafe(asked, Effect.succeed(socket));
+        });
+      });
+      yield* Effect.acquireRelease(
+        Effect.callback<void>((resume) => {
+          server.listen(socketPath, () => resume(Effect.void));
+        }),
+        () => Effect.sync(() => server.close()),
+      );
+      const now = yield* Clock.currentTimeMillis;
+      const second = now - (now % 1000) + (now % 1000 < 800 ? 0 : 1000);
+      const sleepUntil = (at: number) =>
+        Clock.currentTimeMillis.pipe(
+          // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- lines events up with a wall-clock second boundary, the case under test.
+          Effect.flatMap((current) => Effect.sleep(Math.max(0, at - current))),
+        );
+      yield* sleepUntil(second + 800);
+      const hook = yield* Effect.forkScoped(
+        runHookScript("SessionStart", "{}", {
+          PATH: TEST_PATH,
+          REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
+          REGENT_TOKEN: "a".repeat(64),
+          REGENT_SOCKET: socketPath,
+          REGENT_HOOK_TIMEOUT: "2",
+        }),
+      );
+      const socket = yield* Deferred.await(asked);
+      yield* sleepUntil(second + 2010);
+      const result = { result: { hookOutput: { answered: true } } };
+      socket.write(`${JSON.stringify({ type: "welcome" })}\n`);
+      socket.end(`${JSON.stringify({ id: "hook", ok: true, result })}\n`);
+      const run = yield* Fiber.join(hook);
+      expect(run.stdout).toBe(`{"answered":true}`);
+    }).pipe(Effect.scoped),
+  );
 
   it("registers the hook script for every event the Daemon reads", () => {
     const hooks = JSON.parse(

@@ -6,7 +6,6 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -23,10 +22,10 @@ import { FAKE_CLAUDE, makeFakeDriver } from "./fakeDriver.ts";
 import { type FakeHiddenTuiOptions, type FakeTui, makeFakeHiddenTui } from "./fakeHiddenTui.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { runHookScript } from "./hookScript.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 const MODEL = "claude-opus-5-5";
-const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
 const TEST_PATH = process.env["PATH"] ?? "";
 const TRUST_SCREEN = [
   "Quick safety check: Is this a project you created or one you trust?",
@@ -103,14 +102,9 @@ const runHook = (
   input: Record<string, unknown>,
   env: Readonly<Record<string, string>>,
 ): Effect.Effect<number> =>
-  Effect.callback<number>((resume) => {
-    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
-      env: { ...env, PATH: TEST_PATH },
-      stdio: ["pipe", "ignore", "inherit"],
-    });
-    child.once("exit", (code) => resume(Effect.succeed(code ?? -1)));
-    child.stdin.end(JSON.stringify(input));
-  });
+  runHookScript(event, JSON.stringify(input), { ...env, PATH: TEST_PATH }).pipe(
+    Effect.map(({ code }) => code),
+  );
 
 /** The session id the TUI was told to create. */
 const sessionOf = (tui: FakeTui) => tui.spec.argv[tui.spec.argv.indexOf("--session-id") + 1]!;

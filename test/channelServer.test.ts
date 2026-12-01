@@ -14,6 +14,7 @@ import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { waitFor } from "./probe.ts";
+import { HOOK_TEST_ENV } from "./hookScript.ts";
 
 const SERVER = NodePath.resolve(import.meta.dirname, "../src/adapters/claude/main.ts");
 
@@ -263,7 +264,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
         () =>
           new Promise<void>((resolve) => {
             const child = NodeChildProcess.spawn("/bin/sh", ["-c", command], {
-              env: sessionEnv(socketPath, processA),
+              env: { ...sessionEnv(socketPath, processA), ...HOOK_TEST_ENV },
               stdio: ["pipe", "ignore", "ignore"],
             });
             child.once("close", () => resolve());
@@ -276,7 +277,8 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
             );
           }),
       );
-      // The hook waits for the Daemon's answer before it exits, so the turn is recorded.
+      // The hook waits for the Daemon's answer before it exits, so the turn is recorded
+      // (`HOOK_TEST_ENV` lets it wait for as long as the test may run).
       const shown = yield* regent.show(a.id);
       expect(shown.recentTurns[0]).toMatchObject({
         id: `${a.id}:prompt-from-cache`,

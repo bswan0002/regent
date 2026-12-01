@@ -24,10 +24,10 @@ import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fake
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { runHookScript } from "./hookScript.ts";
 import { waitFor } from "./probe.ts";
 
 const PI_MODEL = "openai-codex/gpt-6.2-sol";
-const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
 const TEST_PATH = process.env["PATH"] ?? "";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -259,19 +259,9 @@ const runHook = (
   input: Record<string, unknown>,
   env: Readonly<Record<string, string>>,
 ): Effect.Effect<string> =>
-  Effect.callback<string>((resume) => {
-    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
-      env: { PATH: TEST_PATH, ...env },
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      stdout += chunk;
-    });
-    child.once("close", () => resume(Effect.succeed(stdout)));
-    child.stdin.end(encodeJson(input));
-  });
+  runHookScript(event, encodeJson(input), { PATH: TEST_PATH, ...env }).pipe(
+    Effect.map(({ stdout }) => stdout),
+  );
 
 /** A Headless Claude process's hooks: one turn is `prompt`, `stop`, then the SDK `result`. */
 export const hooksOf = (process: FakeProcess) => {

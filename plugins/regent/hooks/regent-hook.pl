@@ -19,10 +19,15 @@ use warnings;
 use IO::Socket::UNIX;
 use IO::Select;
 use JSON::PP;
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
 # Must equal PROTOCOL_VERSION in src/protocol.ts (a test checks it).
 my $PROTOCOL = 3;
+# How long to wait for the Daemon's answer, in seconds. Tests raise it with REGENT_HOOK_TIMEOUT,
+# so a loaded machine slows them instead of letting the hook give up before the Daemon commits.
 my $REPLY_TIMEOUT = 1;
+my $timeout_override = $ENV{REGENT_HOOK_TIMEOUT} // '';
+$REPLY_TIMEOUT = $timeout_override if $timeout_override =~ /\A[0-9]+(?:\.[0-9]+)?\z/;
 
 my $event = shift // '';
 my $thread = $ENV{REGENT_THREAD} // '';
@@ -45,12 +50,14 @@ my $client = IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $socket) or exit
 print $client qq({"type":"hello","protocol":$PROTOCOL,"build":"regent-hook","client":"hook"}\n);
 print $client qq({"id":"hook","call":{"type":"claude-hook","threadId":"$thread","token":"$token","event":"$event","input":$input}}\n);
 
-# Wait for the welcome and the result, or give up.
+# Wait for the welcome and the result, or give up. The clock is monotonic and fractional: with
+# whole seconds from `time`, a welcome that arrived just after a second ticked over left no time
+# for the result (#81).
 my $select = IO::Select->new($client);
 my $buffer = '';
-my $deadline = time + $REPLY_TIMEOUT;
+my $deadline = clock_gettime(CLOCK_MONOTONIC) + $REPLY_TIMEOUT;
 while (($buffer =~ tr/\n//) < 2) {
-  my $left = $deadline - time;
+  my $left = $deadline - clock_gettime(CLOCK_MONOTONIC);
   last if $left <= 0;
   last unless $select->can_read($left);
   my $read = sysread($client, my $chunk, 65536);

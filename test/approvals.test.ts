@@ -5,7 +5,6 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -28,9 +27,9 @@ import { unusedHiddenTui } from "./fakeHiddenTui.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { eventually } from "./messagingFixture.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { runHookScript } from "./hookScript.ts";
 import { waitFor } from "./probe.ts";
 
-const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
 const TEST_PATH = process.env["PATH"] ?? "";
 
 let counter = 0;
@@ -172,17 +171,7 @@ const runHook = (
   event: string,
   input: Record<string, unknown>,
   env: Readonly<Record<string, string>>,
-): Effect.Effect<{ readonly code: number; readonly stdout: string }> =>
-  Effect.callback((resume) => {
-    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
-      env: { PATH: TEST_PATH, ...env },
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
-    child.once("exit", (code) => resume(Effect.succeed({ code: code ?? -1, stdout })));
-    child.stdin.end(JSON.stringify(input));
-  });
+) => runHookScript(event, JSON.stringify(input), { PATH: TEST_PATH, ...env });
 
 const hook = (process: FakeProcess, event: string, input: Record<string, unknown> = {}) =>
   runHook(
