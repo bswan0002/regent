@@ -90,6 +90,23 @@ export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
     Effect.map((rows) => rows[0]),
   );
 
+export interface BatchRow {
+  readonly batch_id: string;
+  /** A Thread id, or `ben`. */
+  readonly requester: string;
+  readonly wake_policy: "each" | "all";
+  readonly created_at: number;
+}
+
+export const batchById = (sql: SqlClient.SqlClient, batchId: string) =>
+  sql<BatchRow>`SELECT * FROM batches WHERE batch_id = ${batchId}`.pipe(
+    Effect.map((rows) => rows[0]),
+  );
+
+/** Every Request in a Batch, in the order they were sent. */
+export const batchRequests = (sql: SqlClient.SqlClient, batchId: string) =>
+  sql<RequestRow>`SELECT * FROM requests WHERE batch_id = ${batchId} ORDER BY rowid`;
+
 /** The effect that asks `to` to queue the Request's `part`. Its id makes it once per part. */
 const sendEffect = (requestId: string, part: RequestPart, to: string): NewEffect => ({
   id: `effect:request:${part}:${requestId}`,

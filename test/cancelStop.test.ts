@@ -412,9 +412,9 @@ describe("a stop across a Daemon crash", () => {
       yield* image.restore;
       const next = yield* setupAttach({ dirs });
 
-      expect((yield* next.regent.query("request.get", { requestId: result.requestId })).state).toBe(
-        "cancelled",
-      );
+      expect(
+        yield* next.regent.query("request.get", { requestId: result.requestId }),
+      ).toMatchObject({ state: "cancelled" });
       yield* waitFor(() => next.fake.processes.some((p) => p.spec.threadId === lead.id));
       const parent = next.fake.processes.findLast((p) => p.spec.threadId === lead.id)!;
       yield* waitFor(() => parent.prompts.length === 1);

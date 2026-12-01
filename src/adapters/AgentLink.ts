@@ -56,6 +56,8 @@ import {
   RequestContext,
   RequestGet,
   RequestList,
+  type BatchCancelResult,
+  type BatchView,
   type RequestView,
   type StoppedThread,
   ThreadStop,
@@ -184,7 +186,8 @@ const REQUEST_INPUT_SCHEMA = {
   properties: {
     request_id: {
       type: "string",
-      description: "A Request you sent or serve. Without it, lists your open outgoing Requests.",
+      description:
+        "A Request you sent or serve, or a Batch you sent. Without it, lists your open outgoing Requests.",
     },
   },
 } as const;
@@ -217,7 +220,11 @@ const ANSWER_INPUT_SCHEMA = {
 const CANCEL_INPUT_SCHEMA = {
   type: "object",
   properties: {
-    request_id: { type: "string", description: "A Request you sent (regent_request lists yours)." },
+    request_id: {
+      type: "string",
+      description:
+        "A Request you sent, or a Batch you sent to cancel every Request still open in it (regent_request lists yours).",
+    },
     reason: { type: "string", description: "Optional. Why; its responder is told." },
     client_request_id: {
       type: "string",
@@ -308,7 +315,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: REQUEST_TOOL,
     label: "regent request",
     description:
-      "With a request_id: that Request's state, responder, age, and its full Reply or failure. Without one: your open outgoing Requests. Do not use it to poll: a Reply Wakes you.",
+      "With a request_id: that Request's state, responder, age, and its full Reply or failure. With a Batch id: its Wake policy, whether it is complete, and each Request in it the same way. Without an id: your open outgoing Requests and their Batches. Do not use it to poll: a Reply Wakes you.",
     promptSnippet: "Look up a Request, or list your open ones",
     inputSchema: REQUEST_INPUT_SCHEMA,
     readOnly: true,
@@ -338,8 +345,8 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: CANCEL_TOOL,
     label: "regent cancel",
     description:
-      "Cancel a Request you sent and no longer need. Its responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how the Request had already ended, with its Reply or failure. Cancelling never Wakes you.",
-    promptSnippet: "Call off a Request you sent",
+      "Cancel a Request you sent and no longer need, or with a Batch id every Request still open in that Batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling never Wakes you.",
+    promptSnippet: "Call off a Request or a Batch you sent",
     inputSchema: CANCEL_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.cancel(args),
@@ -699,14 +706,27 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
-  const describeRequest = (request: RequestView) =>
+  const describeRequest = (request: RequestView, inBatch = request.batchId !== null) =>
     [
-      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}: ${request.state}, opened ${request.ageSeconds}s ago.`,
+      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}${inBatch ? `, in Batch ${request.batchId}` : ""}: ${request.state}, opened ${request.ageSeconds}s ago.`,
       `Task: ${request.task}`,
       ...(request.outcome === null
         ? []
         : [`${request.state === "replied" ? "Reply" : "Outcome"}:\n${request.outcome}`]),
     ].join("\n");
+
+  /** A Batch as its requester reads it: where it stands, then every Request in it. */
+  const describeBatch = (batch: BatchView) => {
+    const open = batch.requests.filter((request) => request.state === "open").length;
+    const wakes =
+      batch.wake === "all"
+        ? "Their Replies Wake you once, when all have ended"
+        : "Each Reply Wakes you";
+    return [
+      `Batch ${batch.batchId} from you, wake ${batch.wake}: ${batch.complete ? "complete, every Request in it has ended." : `${open} of its ${batch.requests.length} Requests are still open. ${wakes}; do not poll.`}`,
+      ...batch.requests.map((request) => `\n${describeRequest(request, false)}`),
+    ].join("\n");
+  };
 
   const request = Effect.fn("AgentLink.request")(function* (
     args: Readonly<Record<string, unknown>>,
@@ -717,7 +737,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (typeof requestId === "string" && requestId !== "") {
       const got = yield* call((daemon) => daemon.query(RequestGet, { requestId, from }));
       if (!got.ok) return failed(got.text);
-      return ok(describeRequest(got.value));
+      return ok("requests" in got.value ? describeBatch(got.value) : describeRequest(got.value));
     }
     const listed = yield* call((daemon) => daemon.query(RequestList, { from }));
     if (!listed.ok) return failed(listed.text);
@@ -728,7 +748,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         "Your open outgoing Requests (each Reply Wakes you; do not poll):",
         ...list.map(
           (item) =>
-            `- ${item.id} to ${party(item.responder)}, open ${item.ageSeconds}s: ${item.firstLine}`,
+            `- ${item.id} to ${party(item.responder)}${item.batchId === null ? "" : `, in Batch ${item.batchId}`}, open ${item.ageSeconds}s: ${item.firstLine}`,
         ),
       ].join("\n"),
     );
@@ -775,7 +795,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const got = yield* call((daemon) => daemon.query(RequestGet, { requestId: questionId, from }));
     if (!got.ok) return failed(got.text);
     const question = got.value;
-    if (question.kind !== "question" || question.requesterId === null) {
+    if ("requests" in question || question.kind !== "question" || question.requesterId === null) {
       return failed(`${questionId} is not a Question.`);
     }
     const requesterId = question.requesterId;
@@ -814,9 +834,27 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           `stopped: ${stopped.map((thread) => thread.thread).join(", ")} (each stays live and idle)`,
         ];
 
+  /** Each Request's status, then the Threads stopped, then the outcomes of earlier endings. */
+  const describeBatchCancel = (result: BatchCancelResult) =>
+    [
+      `batch_id: ${result.batchId}`,
+      ...result.requests.map((request) => `- ${request.requestId}: ${request.status}`),
+      ...stoppedLine(result.stopped),
+      ...result.requests.flatMap((request) =>
+        request.outcome === null
+          ? []
+          : [
+              `${request.status === "already replied" ? "Reply to" : "Outcome of"} ${request.requestId}:`,
+              request.outcome,
+            ],
+      ),
+    ].join("\n");
+
   const cancel = Effect.fn("AgentLink.cancel")(function* (args: Readonly<Record<string, unknown>>) {
     const requestId = nonEmpty(args["request_id"]);
-    if (requestId === undefined) return failed("regent_cancel needs a `request_id` string.");
+    if (requestId === undefined) {
+      return failed("regent_cancel needs a `request_id` string: a Request or a Batch id.");
+    }
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const reason = nonEmpty(args["reason"]);
@@ -832,6 +870,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
     if (!sent.ok) return failed(sent.text);
     const result = sent.value;
+    if ("batchId" in result) return ok(describeBatchCancel(result));
     return ok(
       [
         `status: ${result.status}`,

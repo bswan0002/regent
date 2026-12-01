@@ -10,9 +10,12 @@ export const QUESTION_ASK = "question.ask";
 export const QUESTION_ANSWER = "question.answer";
 /** Stops a Thread and everything below it (#50): `regent stop` and `regent_stop`. */
 export const THREAD_STOP = "thread.stop";
-/** Cancels a Request its requester no longer needs, stopping its responder (#50). */
+/**
+ * Cancels a Request its requester no longer needs, stopping its responder (#50), or every Request
+ * still open in a Batch (#148).
+ */
 export const REQUEST_CANCEL = "request.cancel";
-/** One Request's full state, or the caller's open outgoing Requests. */
+/** One Request's full state, or one Batch's with every Request in it (#148). */
 export const REQUEST_GET = "request.get";
 /** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
 export const REQUEST_LIST = "request.list";
@@ -24,6 +27,7 @@ export const REQUEST_CONTEXT = "request.context";
 
 const RequestKind = Schema.Literals(["delegate", "question"]);
 const RequestState = Schema.Literals(["open", "replied", "failed", "cancelled"]);
+const WakePolicy = Schema.Literals(["each", "all"]);
 
 export const StoppedThread = Schema.Struct({
   id: Schema.String,
@@ -49,22 +53,34 @@ export const ThreadStop = commandOperation(THREAD_STOP, {
   result: StopResult,
 });
 
-const CancelResult = Schema.Struct({
+const CancelStatus = Schema.Struct({
   /** `cancelled`, or how the Request had already ended, with its outcome. */
   status: Schema.Literals(["cancelled", "already replied", "already failed", "already cancelled"]),
   requestId: Schema.String,
   outcome: Schema.NullOr(Schema.String),
+});
+
+const CancelResult = Schema.Struct({
+  ...CancelStatus.fields,
   stopped: Schema.Array(StoppedThread),
 });
-export type CancelResult = typeof CancelResult.Type;
+
+/** A Batch's cancel: each of its Requests' status, in the order they were sent. */
+const BatchCancelResult = Schema.Struct({
+  batchId: Schema.String,
+  requests: Schema.Array(CancelStatus),
+  stopped: Schema.Array(StoppedThread),
+});
+export type BatchCancelResult = typeof BatchCancelResult.Type;
 
 export const RequestCancel = commandOperation(REQUEST_CANCEL, {
   payload: Schema.Struct({
+    /** A Request id, or a Batch id. */
     requestId: Schema.String,
     reason: Schema.optionalKey(Schema.String),
     from: AgentCredentials,
   }),
-  result: CancelResult,
+  result: Schema.Union([CancelResult, BatchCancelResult]),
 });
 
 /** What `regent_ask` returns at once. */
@@ -109,6 +125,8 @@ export const RequestView = Schema.Struct({
   responderId: Schema.String,
   task: Schema.String,
   firstLine: Schema.String,
+  /** The Batch it was sent in, if any. */
+  batchId: Schema.NullOr(Schema.String),
   state: RequestState,
   /** The Reply, or why it failed or was cancelled, once it ended. */
   outcome: Schema.NullOr(Schema.String),
@@ -120,13 +138,28 @@ export const RequestView = Schema.Struct({
 });
 export type RequestView = typeof RequestView.Type;
 
+export const BatchView = Schema.Struct({
+  batchId: Schema.String,
+  /** `ben`, or the requesting Thread as `project/name`. */
+  requester: Schema.String,
+  requesterId: Schema.NullOr(Schema.String),
+  wake: WakePolicy,
+  /** No Request in it is open. */
+  complete: Schema.Boolean,
+  createdAt: Schema.String,
+  /** Every Request in it, in the order they were sent. */
+  requests: Schema.Array(RequestView),
+});
+export type BatchView = typeof BatchView.Type;
+
 export const RequestGet = queryOperation(REQUEST_GET, {
   input: Schema.Struct({
+    /** A Request id, or a Batch id. */
     requestId: Schema.String,
-    /** An agent asking: it sees only Requests it sent or serves. Absent: Ben. */
+    /** An agent asking: it sees only Requests it sent or serves, and Batches it sent. Absent: Ben. */
     from: Schema.optionalKey(AgentCredentials),
   }),
-  result: RequestView,
+  result: Schema.Union([RequestView, BatchView]),
 });
 
 export const RequestList = queryOperation(REQUEST_LIST, {
