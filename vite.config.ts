@@ -32,8 +32,9 @@
  *   `projects`. t3code's root test config exists to
  *   split per-package projects, and its setup files and fake-timer list serve its web and git
  *   tests; regent's tests drive time through Effect's TestClock.
- * - `fmt.ignorePatterns` and `lint.ignorePatterns` list only paths regent has, plus the vendored
- *   skills (`.agents/`, `.claude/`, and for fmt `skills-lock.json`), which upstream tools rewrite.
+ * - `fmt.ignorePatterns` and `lint.ignorePatterns` list only paths regent has (`.repos/` among
+ *   them), plus the vendored skills (`.agents/`, `.claude/`, and for fmt `skills-lock.json`),
+ *   which upstream tools rewrite.
  * - No `fmt.overrides`: t3code's one override formats a devcontainer file regent does not have.
  * - `lint.plugins` drops `react`, and `lint.jsPlugins` drops `@shadcn/lint`, with every rule and
  *   override that names it.
@@ -76,6 +77,8 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      // Read-only reference clones (pnpm sync:repos).
+      ".repos/**",
       // Vendored agent skills, installed and updated by the skills CLI.
       ".agents/**",
       ".claude/**",
@@ -87,7 +90,15 @@ export default defineConfig({
     sortPackageJson: {},
   },
   lint: {
-    ignorePatterns: [".agents/**", ".claude/**", "node_modules", "pnpm-lock.yaml", "*.tsbuildinfo"],
+    ignorePatterns: [
+      ".repos",
+      ".repos/**",
+      ".agents/**",
+      ".claude/**",
+      "node_modules",
+      "pnpm-lock.yaml",
+      "*.tsbuildinfo",
+    ],
     plugins: ["eslint", "oxc", "unicorn", "typescript"],
     jsPlugins: ["./oxlint-plugin-regent/index.ts"],
     categories: {
