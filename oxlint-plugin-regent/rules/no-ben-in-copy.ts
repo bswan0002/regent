@@ -27,9 +27,6 @@ export default defineRule({
         if (node.parent?.type === "TaggedTemplateExpression") return;
         check(node, node.quasis.map((quasi) => quasi.value.cooked ?? "").join(""));
       },
-      JSXText(node) {
-        check(node, node.value);
-      },
     };
   },
 });

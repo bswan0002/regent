@@ -1,8 +1,9 @@
 /**
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts`, `test/utils.ts`, and every file
- * in `rules/` are copied verbatim, except that the tests name the plugin `regent` and
- * `test/utils.ts` loads it from this folder with a `regent-oxlint-` temp prefix.
+ * in `rules/` but regent's own `no-ben-in-copy` are copied verbatim, except that the tests name
+ * the plugin `regent` and `test/utils.ts` loads it from this folder with a `regent-oxlint-` temp
+ * prefix.
  *
  * Deviations from t3code, each with its reason:
  * - The plugin is named `regent`, so its rules are `regent/<rule>`. The ticket (#23) asks for a

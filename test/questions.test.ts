@@ -272,6 +272,13 @@ describe("Questions", () => {
       const link = yield* fixture.linkOf(process);
       const asked = yield* askAndEnd(process, link, "Ship it?");
       expect(field(asked.text, "to")).toBe("the human (you have no Parent)");
+      // regent_request names the stored `ben` responder as the human too.
+      expect((yield* link.request({})).text).toMatch(
+        new RegExp(`^- ${asked.id} to the human, open \\d+s: Ship it\\?$`, "m"),
+      );
+      expect((yield* link.request({ request_id: asked.id })).text).toMatch(
+        new RegExp(`^Request ${asked.id} \\(question\\) from alpha/solo to the human: open,`),
+      );
       const [item] = yield* unanswered(fixture);
       expect(item!.summary).toBe(
         `alpha/solo asked you a Question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,

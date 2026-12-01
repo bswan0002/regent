@@ -71,7 +71,6 @@ const ANSWER_TOOL = "regent_answer";
 const CANCEL_TOOL = "regent_cancel";
 const STOP_TOOL = "regent_stop";
 
-/** The address agents send the human Messages to (#140). */
 const HUMAN_ADDRESS = "human";
 /** `ben` was the address before #140; agents and Roles that learned it keep working. */
 const isHumanAddress = (to: string) => to === HUMAN_ADDRESS || to === "ben";
