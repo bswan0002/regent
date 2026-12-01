@@ -422,9 +422,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const threadId = thread.thread_id;
     const { messageId, sender, deliveryMode } = message;
     const fromBen = sender === "ben";
-    const spoke = fromBen
-      ? yield* resetBudget(threadId, "Ben sent the Thread a Message.")
-      : undefined;
+    const spoke = fromBen ? yield* benSpoke(threadId, "Ben sent the Thread a Message.") : undefined;
     const sessionReleased = fromBen && thread.session_held !== null;
     const routed: Sent = yield* Effect.gen(function* () {
       // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
@@ -438,7 +436,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         mode: deliveryMode,
         senders: new Set([sender]),
         extra: { message_id: messageId, sender, budget_spent: 0 },
-        ...(spoke === undefined ? {} : { reset: { ...spoke, holdReleased: true } }),
+        ...(spoke === undefined ? {} : { reset: spoke }),
         sessionReleased,
       });
     });
@@ -450,7 +448,6 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         ...(sessionReleased
           ? [{ type: SESSION_RELEASED, payload: { sessionRef: thread.session_held } }]
           : []),
-        ...(fromBen ? yield* releaseHold(threadId) : []),
         {
           type: MESSAGE_QUEUED,
           payload: {
@@ -657,8 +654,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    * Ben spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
    * is released (#7, amendment 11 of #1).
    */
-  const benSpoke = Effect.fn("inbox.benSpoke")(function* (threadId: string) {
-    const spoke = yield* resetBudget(threadId, "Ben spoke to the Thread.");
+  const benSpoke = Effect.fn("inbox.benSpoke")(function* (
+    threadId: string,
+    why = "Ben spoke to the Thread.",
+  ) {
+    const spoke = yield* resetBudget(threadId, why);
     const released = yield* releaseHold(threadId);
     return {
       events: [...released, ...spoke.events],

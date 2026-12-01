@@ -137,7 +137,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       readonly why: string;
       readonly requeued?: Requeued;
       /** What `expireApprovals` staged: an expired Approval blocks Continuation. */
-      readonly expired: { readonly events: ReadonlyArray<unknown> };
+      readonly expired: { readonly events: ReadonlyArray<NewEvent> };
       /** This same command ended the Thread's Attach. */
       readonly attach?: "headless";
     },
