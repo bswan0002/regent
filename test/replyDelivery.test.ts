@@ -1,7 +1,7 @@
 /**
  * Reply delivery (#49): how a Request's ending reaches its requester. Steered into a running
- * turn where the Harness and Mode can steer, queued otherwise, batched with other waiting
- * endings, never spending the Wake budget, and capped at 16 KB inline per prompt. Plus the
+ * turn where the Harness and Mode can steer, queued otherwise, delivered together with other
+ * waiting endings, never spending the Wake budget, and sharing 16 KB inline per prompt (#145). Plus the
  * `request-stalled` Attention check. Driven over the Daemon socket, with fake pi Drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -120,20 +120,20 @@ describe("steer or queue", () => {
       yield* eventually(endingsIn(fixture, parent.thread.id), (endings) => endings.length === 2);
       expect(parent.process.prompts).toHaveLength(2);
 
-      // Both wait in the Inbox now, so they go out in one batch: steered into the turn that
+      // Both wait in the Inbox now, so they go out together: steered into the turn that
       // starts, if their delivery runs after it starts, or in the prompt after it ends.
       yield* piTurn(parent.process, "Checked.");
       yield* waitFor(
         () => parent.process.prompts.length === 3 || parent.process.steers.length === 1,
       );
-      const batches = [
+      const delivered = [
         ...parent.process.prompts.slice(2),
         ...parent.process.steers.map((s) => s.text),
       ];
-      expect(batches).toHaveLength(1);
-      expect(batches[0]).toContain("2 Messages arrived");
-      expect(batches[0]).toContain("Result A.");
-      expect(batches[0]).toContain("Result B.");
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).toContain("2 Messages arrived");
+      expect(delivered[0]).toContain("Result A.");
+      expect(delivered[0]).toContain("Result B.");
     }).pipe(Effect.scoped),
   );
 
@@ -201,6 +201,44 @@ describe("the inline cap", () => {
       expect(prompt).toContain(`regent_request with request_id ${a!.requestId}`);
       const full = yield* parent.link.request({ request_id: a!.requestId });
       expect(full.text).toContain(long);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a very long Reply delivered with a short one leaves the short one whole", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const parent = yield* piParent(fixture);
+      yield* parent.process.startTurn;
+      const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
+      yield* parent.process.endTurn("completed", "Delegated.");
+      yield* parent.process.handled;
+      // Ben's Message is on its way, so both Replies wait and go out together after it.
+      yield* fixture.regent.send(parent.thread.id, "Also check the tests.");
+      yield* waitFor(() => parent.process.prompts.length === 2);
+      const long = "y".repeat(20_000);
+      yield* piTurn(a!.process, long);
+      yield* piTurn(b!.process, "Result B.");
+      yield* eventually(endingsIn(fixture, parent.thread.id), (endings) => endings.length === 2);
+
+      yield* piTurn(parent.process, "Checked.");
+      yield* waitFor(
+        () => parent.process.prompts.length === 3 || parent.process.steers.length === 1,
+      );
+      const delivered = [
+        ...parent.process.prompts.slice(2),
+        ...parent.process.steers.map((s) => s.text),
+      ];
+      expect(delivered).toHaveLength(1);
+      const prompt = delivered[0]!;
+      expect(prompt).toContain("2 Messages arrived");
+      // The 9-byte Reply leaves 15,991 bytes of the 16 KB for the long one, which arrived first.
+      expect(prompt).toContain(`replied to your Request ${b!.requestId} ("Task B.")`);
+      expect(prompt).toContain("Result B.");
+      expect(prompt).not.toContain(`regent_request with request_id ${b!.requestId}`);
+      expect(prompt).toContain(`${"y".repeat(15_991)}\n\n[regent: Truncated`);
+      expect(prompt).not.toContain("y".repeat(15_992));
+      expect(prompt).toContain("shared by its 2 outcomes");
+      expect(prompt).toContain(`regent_request with request_id ${a!.requestId}`);
     }).pipe(Effect.scoped),
   );
 });

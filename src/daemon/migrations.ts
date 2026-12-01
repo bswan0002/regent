@@ -140,7 +140,7 @@ const headless = Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX messages_by_thread ON messages (thread_id, status)`;
-  // One prompt carrying a batch of Messages. Unfinished while `scheduled` or `sent`.
+  // One prompt carrying Messages delivered together. Unfinished while `scheduled` or `sent`.
   yield* sql`
     CREATE TABLE deliveries (
       delivery_id TEXT PRIMARY KEY,

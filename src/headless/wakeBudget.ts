@@ -119,7 +119,7 @@ export const paysForWake = (message: Candidate): boolean =>
 
 /**
  * Splits Messages bound for one prompt, in arrival order, into those that go and those the
- * budget holds. The prompt is one Wake: with any Wake left, the whole batch goes and its
+ * budget holds. The prompt is one Wake: with any Wake left, they all go together and their
  * unsolicited Messages that have not paid share one. With none left, every such Message is held
  * and the rest go, which keeps each sender's order.
  */
