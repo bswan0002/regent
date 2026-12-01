@@ -659,7 +659,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             argv: [process.execPath, WRAPPER_PATH, launchFile],
             cwd: (yield* launchSettings(threadId)).cwd,
           };
-          yield* options.layout.open(request, project.layout);
+          // A Role's Layout wins over the Project's (#44, story 91).
+          yield* options.layout.open(request, thread.layout ?? project.layout);
           if (yield* awaitRunning(threadId, payload.attachId)) return;
           return {
             type: ATTACH_ABORT,

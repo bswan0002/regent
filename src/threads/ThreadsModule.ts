@@ -35,11 +35,7 @@ import { resolveAttention } from "../attention/attention.ts";
 import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
-import {
-  type HarnessRegistry,
-  makeHarnessRegistry,
-  unknownHarness,
-} from "../harness/HarnessRegistry.ts";
+import { type HarnessRegistry, makeHarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
 import {
   archiveContribution,
@@ -47,10 +43,17 @@ import {
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
+import {
+  GENERAL_ROLE,
+  listRoles,
+  resolveRole,
+  type RoleCreator,
+  type RoleList,
+} from "../roles/Roles.ts";
+import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import {
   Born,
-  DEFAULT_PERMISSION_MODE,
   didYouMean,
   isThreadId,
   nameProblem,
@@ -66,6 +69,8 @@ export const THREAD_SHOW = "thread.show";
 export const THREAD_RESOLVE = "thread.resolve";
 /** `regent set`: change a Thread's model or Permission mode. */
 export const THREAD_SET = "thread.set";
+/** `regent roles`: the Roles a Project can use, with where each field came from. */
+export const ROLE_LIST = "role.list";
 
 /** Where a command was run, so a Thread or Project can be found from it. */
 const Where = {
@@ -82,6 +87,13 @@ const CreatePayload = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(PermissionMode),
   born: Schema.optionalKey(Born),
+  /** The Role to start from. Defaults to `general`. */
+  role: Schema.optionalKey(Schema.String),
+  /**
+   * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
+   * Role's `overridable` list limits the fields above. Absent: Ben, uncapped.
+   */
+  from: Schema.optionalKey(AgentCredentials),
 });
 
 const RenamePayload = Schema.Struct({ name: Schema.String });
@@ -118,10 +130,17 @@ const CreatedEvent = Schema.Struct({
   cwd: Schema.String,
   // Absent on Threads created before ticket #5, which were never born in a TUI.
   born: Schema.optionalKey(Born),
+  // Absent on Threads created before Roles (#47).
+  role: Schema.optionalKey(Schema.String),
+  layout: Schema.optionalKey(Schema.String),
+  launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  instructions: Schema.optionalKey(Schema.String),
 });
 const RenamedEvent = Schema.Struct({ name: Schema.String });
 const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
 const decodeRenamedEvent = Schema.decodeUnknownEffect(RenamedEvent);
+const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
 /** What `list` prints for each Thread, and the head of what `show` prints. */
 export interface ThreadView {
@@ -132,6 +151,10 @@ export interface ThreadView {
   readonly model: string;
   readonly permissionMode: PermissionMode;
   readonly cwd: string;
+  /** The Role it was created from, or null for a Thread from before Roles. */
+  readonly role: string | null;
+  /** Its Role's Layout script, which Attach opens it in, or null for the Project's Layout. */
+  readonly layout: string | null;
   /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
   readonly mode: "headless" | "attached";
   readonly turnState: ReadModel.TurnState;
@@ -230,6 +253,16 @@ export interface ArchiveResult {
   readonly failedMessages: ReadonlyArray<FailedMessage>;
 }
 
+export interface RoleListResult extends RoleList {
+  /** The Project whose Roles these are, or null for global Roles only. */
+  readonly project: string | null;
+  /**
+   * Set when the Project's file is invalid: the Project is disabled, so only global Roles are
+   * listed, as "file: key: problem".
+   */
+  readonly projectProblem?: string;
+}
+
 export interface ListResult {
   /** The Project listed, or null for every Project. */
   readonly project: string | null;
@@ -246,6 +279,8 @@ interface ThreadRow {
   readonly model: string;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
+  readonly role: string | null;
+  readonly layout: string | null;
   readonly session_ref: string | null;
   /** Absent on a row built before insertion. */
   readonly session_held?: string | null;
@@ -254,9 +289,6 @@ interface ThreadRow {
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
-
-/** How a `born` mode reads in a sentence. */
-const bornLabel = (born: Born): string => (born === "headless" ? "Headless" : "in a TUI");
 
 const iso = (millis: number | null) =>
   millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -290,6 +322,8 @@ const toView = (
   model: row.model,
   permissionMode: row.permission_mode,
   cwd: row.cwd,
+  role: row.role,
+  layout: row.layout,
   mode: runtime.mode,
   turnState: runtime.turnState,
   inboxCount: runtime.inboxCount,
@@ -590,35 +624,43 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = yield* projectForNewThread(config, payload);
-          const harness = payload.harness ?? project.defaults.harness ?? harnesses.default.name;
-          const definition = harnesses.get(harness);
-          if (definition === undefined)
-            return yield* reject(unknownHarness(harness, harnesses.names));
-          const model = payload.model ?? project.defaults.model;
-          if (model === undefined || model.length === 0) {
-            return yield* reject(
-              `No model for the new Thread. Pass --model, or set defaults.model in ${project.file}.`,
-            );
+          let creator: RoleCreator = "ben";
+          if (payload.from !== undefined) {
+            const agent = yield* authenticateAgent(sql, payload.from);
+            const row = (yield* threadById(agent.thread_id))!;
+            creator = {
+              harness: row.harness,
+              model: row.model,
+              permissionMode: row.permission_mode,
+            };
           }
-          const permissionMode =
-            payload.permissionMode ?? project.defaults.permissionMode ?? DEFAULT_PERMISSION_MODE;
-          const born = payload.born ?? definition.born.default;
-          if (!definition.born.supported.includes(born)) {
-            const supported = definition.born.supported.map(bornLabel);
-            const can =
-              supported.length === 1
-                ? `are always born ${supported[0]}`
-                : `can be born ${supported.join(" or ")}`;
-            return yield* reject(`${harness} Threads ${can}. Leave out --born ${born}.`);
-          }
+          const resolved = resolveRole({
+            configDir: options.configDir,
+            project,
+            harnesses,
+            name: payload.role ?? GENERAL_ROLE,
+            creator,
+            overrides: {
+              harness: payload.harness,
+              model: payload.model,
+              permissionMode: payload.permissionMode,
+              born: payload.born,
+            },
+            overridesBy: creator === "ben" ? "ben" : "agent",
+          });
+          if ("refused" in resolved) return yield* reject(resolved.refused);
+          const { role } = resolved;
+          const { harness, model, permissionMode, born } = role;
           const live = yield* liveInProject(project.name);
           const taken = new Set(live.map((row) => row.name));
           let name = payload.name;
           if (name === undefined) {
-            // Harness name plus the lowest free counter, until Roles name Threads.
+            // The Role's name plus the lowest free counter (#44, story 88). With no Role named,
+            // the Harness's, as before Roles.
+            const stem = payload.role ?? harness;
             let counter = 1;
-            while (taken.has(`${harness}-${counter}`)) counter++;
-            name = `${harness}-${counter}`;
+            while (taken.has(`${stem}-${counter}`)) counter++;
+            name = `${stem}-${counter}`;
           } else {
             const problem = nameProblem(name);
             if (problem !== undefined) return yield* reject(problem);
@@ -633,6 +675,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             permissionMode,
             cwd: project.root,
             born,
+            role: role.name,
+            ...(role.layout === undefined ? {} : { layout: role.layout }),
+            ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
+            ...(role.instructions === undefined ? {} : { instructions: role.instructions }),
           };
           const row: ThreadRow = {
             session_ref: null,
@@ -643,12 +689,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             model: created.model,
             permission_mode: created.permissionMode,
             cwd: created.cwd,
+            role: created.role,
+            layout: created.layout ?? null,
             created_at: now,
             archived_at: null,
           };
           return {
             events: [{ type: THREAD_CREATED, payload: created }],
-            result: toView(row, settings),
+            result: {
+              ...toView(row, settings),
+              ...(role.steppedDownFrom === undefined
+                ? {}
+                : { steppedDownFrom: role.steppedDownFrom }),
+            },
           };
         }),
       ),
@@ -787,11 +840,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         const created = yield* decodeCreatedEvent(event.payload).pipe(Effect.orDie);
         yield* sql`
               INSERT INTO threads (
-                thread_id, project, name, harness, model, permission_mode, cwd, created_at, born
+                thread_id, project, name, harness, model, permission_mode, cwd, created_at, born,
+                role, layout, launch, role_instructions
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
-                ${created.born ?? "headless"}
+                ${created.born ?? "headless"}, ${created.role ?? null}, ${created.layout ?? null},
+                ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
+                ${created.instructions ?? null}
               )
             `.pipe(
           Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
@@ -817,6 +873,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           `.pipe(Effect.asVoid),
     },
     queries: {
+      [ROLE_LIST]: query(Schema.Struct(Where), (input) =>
+        Effect.gen(function* () {
+          const config = yield* loadConfig;
+          const name = yield* currentProjectName(config, input);
+          const project = config.projects.find((candidate) => candidate.name === name);
+          const disabled = config.projectProblems.find((problem) => problem.project === name);
+          return {
+            project: name ?? null,
+            ...(disabled === undefined ? {} : { projectProblem: Config.formatProblem(disabled) }),
+            ...listRoles({ configDir: options.configDir, project, harnesses }),
+          } satisfies RoleListResult;
+        }),
+      ),
       [THREAD_RESOLVE]: query(RefInput, (input) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;

@@ -97,6 +97,11 @@ export interface ThreadRow {
   readonly session_seed: string | null;
   /** When regent's Lease on the current session was last released. */
   readonly session_left_at: number | null;
+  /** The Role the Thread was created from; null before Roles (#47). */
+  readonly role: string | null;
+  readonly role_instructions: string | null;
+  /** The Role's Layout script, which Attach opens instead of the Project's. */
+  readonly layout: string | null;
 }
 
 /** An Attach in progress or in place (ticket #9). The row goes when the Thread Detaches. */
@@ -149,7 +154,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
         SELECT thread_id, project, name, harness, session_ref, born, archived_at, session_ending,
-          session_ending_generation, session_held, session_released, session_seed, session_left_at
+          session_ending_generation, session_held, session_released, session_seed, session_left_at,
+          role, role_instructions, layout
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 
