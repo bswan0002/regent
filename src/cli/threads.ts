@@ -48,7 +48,7 @@ import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/a
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { QuestionAnswer, RequestGet, RequestList, ThreadStop } from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly, partyName, shellIdentity } from "./shellIdentity.ts";
+import { AgentShellRefused, benOnly, partyNamer, shellIdentity } from "./shellIdentity.ts";
 
 const projectFlag = Flag.String("project").pipe(
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
@@ -164,7 +164,7 @@ const newCommand = Command.make("new", {
   ),
   born: Flag.Literals("born", Born.literals).pipe(
     Flag.withDescription(
-      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's.",
+      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's, else the Harness's.",
     ),
     Flag.optional,
   ),
@@ -297,7 +297,7 @@ const showCommand = Command.make("show", {
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const party = partyName(process.env);
+        const party = partyNamer(process.env);
         const thread = yield* daemon.query(ThreadShow, {
           ...scopeOf(flags.project),
           ref: flags.thread,
@@ -415,7 +415,7 @@ const archiveCommand = Command.make("archive", {
           );
         }
         const failed = result.failedMessages;
-        const party = partyName(process.env);
+        const party = partyNamer(process.env);
         if (failed.length > 0) {
           yield* Console.log(
             `${failed.length} undelivered Message${failed.length === 1 ? "" : "s"} failed and will not be delivered:`,
@@ -681,7 +681,7 @@ const peekCommand = Command.make("peek", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const party = partyName(process.env);
+        const party = partyNamer(process.env);
         yield* daemon.subscribe(ThreadPeek, { threadId: target.id }).pipe(
           Stream.runForEach((event) => {
             if (flags.json) return printJson(event);
@@ -836,20 +836,24 @@ const delegateCommand = Command.make("delegate", {
     Flag.optional,
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
-    Flag.withDescription("Harness. Defaults to the Role's."),
+    Flag.withDescription(
+      "Harness. Defaults to the Role's, else the Creator's, else the Project's.",
+    ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model. Defaults to the Role's."),
+    Flag.withDescription("Model. Defaults to the Role's, else the Creator's, else the Project's."),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
-    Flag.withDescription("Permission mode. Defaults to the Role's."),
+    Flag.withDescription(
+      "Permission mode. Defaults to the Role's, else the Creator's, else the Project's.",
+    ),
     Flag.optional,
   ),
   born: Flag.Literals("born", Born.literals).pipe(
     Flag.withDescription(
-      "How the Child's session is born: tui or headless. Defaults to the Role's.",
+      "How the Child's session is born: tui or headless. Defaults to the Role's, else the Harness's.",
     ),
     Flag.optional,
   ),
@@ -932,7 +936,7 @@ const requestsCommand = Command.make("requests", {
           if (list.requests.length === 0) {
             return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
           }
-          const party = partyName(process.env);
+          const party = partyNamer(process.env);
           const age = (seconds: number) =>
             seconds < 120
               ? `${seconds}s`

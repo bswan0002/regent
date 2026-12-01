@@ -72,7 +72,7 @@ export const benOnly = (env: ShellEnv, what: string): string | undefined =>
  * shell, and "the human" in an agent's, which must not read "you" as itself. Other ids print as
  * given; `--json` keeps `ben`.
  */
-export const partyName = (env: ShellEnv): ((id: string | undefined) => string) => {
+export const partyNamer = (env: ShellEnv): ((id: string | undefined) => string) => {
   const human = shellIdentity(env).kind === "ben" ? "you" : "the human";
   return (id) => (id === "ben" ? human : String(id));
 };

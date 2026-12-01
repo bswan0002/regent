@@ -6,7 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { partyName } from "../src/cli/shellIdentity.ts";
+import { formatAttentionItem } from "../src/cli/attention.ts";
+import { partyNamer } from "../src/cli/shellIdentity.ts";
 import { formatPeek } from "../src/cli/threads.ts";
 
 const REFERENCE = NodePath.resolve(import.meta.dirname, "../docs/user/reference/cli");
@@ -39,10 +40,10 @@ describe("CLI help", () => {
 
 describe("naming the human in output", () => {
   it("is you in your shell, and the human in an agent's, so the agent never reads it as itself", () => {
-    expect(partyName(HUMAN_SHELL)("ben")).toBe("you");
-    expect(partyName(AGENT_SHELL)("ben")).toBe("the human");
-    expect(partyName({ REGENT_THREAD: "t1" })("ben")).toBe("the human");
-    expect(partyName(HUMAN_SHELL)("app/reviewer")).toBe("app/reviewer");
+    expect(partyNamer(HUMAN_SHELL)("ben")).toBe("you");
+    expect(partyNamer(AGENT_SHELL)("ben")).toBe("the human");
+    expect(partyNamer({ REGENT_THREAD: "t1" })("ben")).toBe("the human");
+    expect(partyNamer(HUMAN_SHELL)("app/reviewer")).toBe("app/reviewer");
   });
 
   it("names Peek's senders and turn origins that way, and agents by their Thread", () => {
@@ -50,18 +51,36 @@ describe("naming the human in output", () => {
     const message = (sender: string) =>
       formatPeek(
         { type: "message", at, sender, body: "Hi.\nMore.", outcome: "woke" },
-        partyName(HUMAN_SHELL),
+        partyNamer(HUMAN_SHELL),
       );
     expect(message("ben")).toBe("10:00:00 Message from you (woke): Hi.");
     expect(message("app/reviewer")).toBe("10:00:00 Message from app/reviewer (woke): Hi.");
     expect(
       formatPeek(
         { type: "message", at, sender: "ben", body: "Hi.", outcome: "woke" },
-        partyName(AGENT_SHELL),
+        partyNamer(AGENT_SHELL),
       ),
     ).toBe("10:00:00 Message from the human (woke): Hi.");
-    expect(formatPeek({ type: "turn-started", at, origin: "ben" }, partyName(HUMAN_SHELL))).toBe(
+    expect(formatPeek({ type: "turn-started", at, origin: "ben" }, partyNamer(HUMAN_SHELL))).toBe(
       "10:00:00 turn started (you)",
+    );
+  });
+
+  it("lists a Message to you in `regent attention` as a message", () => {
+    const line = formatAttentionItem({
+      id: "a1",
+      kind: "message-to-ben",
+      threadId: "t1",
+      thread: "app/reviewer",
+      summary: "app/reviewer sent you a Message.",
+      hint: "Read it with `regent inbox`.",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      resolvedAt: "2026-12-01T10:05:00.000Z",
+      resolution: "You read the Message.",
+    });
+    expect(line).not.toMatch(/\bben\b/i);
+    expect(line.split("\n")[0]).toBe(
+      "2026-12-01T10:00:00.000Z  message  app/reviewer  (resolved 2026-12-01T10:05:00.000Z: You read the Message.)",
     );
   });
 });
