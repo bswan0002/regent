@@ -19,6 +19,11 @@
  *   is recorded like a decider's, so a unique index losing a race between two Threads' locks
  *   (Thread names, ticket #3) is a refusal, not an internal error. t3code's projectors cannot
  *   refuse a command.
+ * - A command may decide for other Threads too (`lockThreads`; the stop and archive cascades,
+ *   #50): it holds every one of their locks, taken in sorted order, and its events, effects, and
+ *   effect cancellations may each name their Thread. t3code's `cancelDelegatedTask` nests two
+ *   threads' locks and dispatches one command per thread; regent commits a cascade in one
+ *   transaction.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- payloadHash is a synchronous SHA-256; Effect's Digest is an async service.
 import * as NodeCrypto from "node:crypto";
@@ -290,7 +295,7 @@ export const make: (
             const payloadJson = yield* encodeJson(event.payload ?? null).pipe(Effect.orDie);
             const rows = yield* sql<{ readonly sequence: number }>`
                 INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
-                VALUES (${envelope.commandId}, ${envelope.threadId ?? null}, ${event.type},
+                VALUES (${envelope.commandId}, ${event.threadId ?? envelope.threadId ?? null}, ${event.type},
                         ${payloadJson}, ${now})
                 RETURNING sequence
               `;
@@ -300,7 +305,7 @@ export const make: (
               ...event,
               sequence,
               commandId: envelope.commandId,
-              threadId: envelope.threadId,
+              threadId: event.threadId ?? envelope.threadId,
               occurredAt: now,
             };
             storedEvents.push(stored);
@@ -323,6 +328,8 @@ export const make: (
                   threadId: envelope.threadId,
                   effectTypes: decision.cancelUnsettledEffects.effectTypes,
                   spareEffectTypes: decision.cancelUnsettledEffects.spareEffectTypes,
+                  threadIds: decision.cancelUnsettledEffects.threadIds,
+                  pendingOnly: decision.cancelUnsettledEffects.pendingOnly,
                   reason: decision.cancelUnsettledEffects.reason,
                   now,
                 });
@@ -348,16 +355,66 @@ export const make: (
     return { result: decision.result ?? null, replayed: false };
   });
 
+  /** Holds every key's lock, taken in sorted order so two cascades never wait on each other. */
+  const withLocks = <A, E>(keys: ReadonlyArray<string>, effect: Effect.Effect<A, E>) =>
+    [...keys]
+      .sort()
+      .reduceRight<Effect.Effect<A, E>>((inner, key) => lock.withLock(key, inner), effect);
+
+  /**
+   * A command that decides for other Threads too (#50): lock them all, then check the set did not
+   * grow while waiting (a Delegate under a Child's lock adds a grandchild). If it did, let go and
+   * lock the larger set. A command already committed replays without asking.
+   */
+  const dispatchCascade = Effect.fn("Engine.dispatchCascade")(function* (
+    envelope: CommandEnvelope,
+    handler: CommandHandler,
+    primary: string,
+    lockThreads: NonNullable<CommandHandler["lockThreads"]>,
+  ) {
+    const payload = yield* handler
+      .decodePayload(envelope.payload)
+      .pipe(
+        Effect.mapError(
+          (error) => new InvalidPayload({ target: envelope.type, issue: error.message }),
+        ),
+      );
+    const command: Command = {
+      commandId: envelope.commandId,
+      type: envelope.type,
+      threadId: envelope.threadId,
+      payload,
+    };
+    let keys = new Set([primary, ...(yield* lockThreads(command))]);
+    while (true) {
+      const held = keys;
+      const attempt = yield* withLocks(
+        [...held],
+        Effect.gen(function* () {
+          const wanted = new Set([primary, ...(yield* lockThreads(command))]);
+          if ([...wanted].some((key) => !held.has(key))) {
+            return { done: false as const, keys: new Set([...held, ...wanted]) };
+          }
+          return { done: true as const, result: yield* dispatchLocked(envelope, handler) };
+        }),
+      );
+      if (attempt.done) return attempt.result;
+      keys = attempt.keys;
+    }
+  });
+
   return {
     dispatch: (envelope) =>
       Effect.suspend((): Effect.Effect<DispatchResult, DispatchError> => {
         const handler = commands.get(envelope.type);
         if (handler === undefined)
           return Effect.fail(new UnknownCommand({ commandType: envelope.type }));
-        return lock.withLock(
-          envelope.threadId ?? DAEMON_LOCK_KEY,
-          dispatchLocked(envelope, handler),
-        );
+        const primary = envelope.threadId ?? DAEMON_LOCK_KEY;
+        const lockThreads = handler.lockThreads;
+        if (lockThreads === undefined) {
+          return lock.withLock(primary, dispatchLocked(envelope, handler));
+        }
+        return dispatchCascade(envelope, handler, primary, lockThreads);
       }),
     query: (name, input) =>
       Effect.suspend(

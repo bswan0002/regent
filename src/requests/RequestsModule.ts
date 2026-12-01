@@ -59,6 +59,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { pendingApprovals } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
+import { ancestorsOf, liveDescendants, type TreeThread } from "../threads/tree.ts";
+import { stopCascade, type StoppedThread } from "./stop.ts";
 import {
   command,
   CommandRejected,
@@ -94,6 +96,10 @@ export const QUESTION_ANSWER = "question.answer";
 /** A Question's timer ran out: opens its Attention item if it is still open. */
 const QUESTION_OVERDUE = "question.overdue";
 const QUESTION_TIMER_EFFECT = "question.timer";
+/** Stops a Thread and everything below it (#50): `regent stop` and `regent_stop`. */
+export const THREAD_STOP = "thread.stop";
+/** Cancels a Request its requester no longer needs, stopping its responder (#50). */
+export const REQUEST_CANCEL = "request.cancel";
 
 /** One Request's full state, or the caller's open outgoing Requests. */
 export const REQUEST_GET = "request.get";
@@ -122,6 +128,31 @@ const AnswerPayload = Schema.Struct({
   from: Schema.optionalKey(AgentCredentials),
 });
 const OverduePayload = Schema.Struct({ requestId: Schema.String });
+const StopPayload = Schema.Struct({
+  reason: Schema.optionalKey(Schema.String),
+  /** An agent stopping a Thread below it. Absent: Ben. */
+  from: Schema.optionalKey(AgentCredentials),
+});
+const CancelPayload = Schema.Struct({
+  requestId: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
+  from: AgentCredentials,
+});
+
+export interface StopResult {
+  /** Every Thread stopped, each Child before its Parent, the target last. */
+  readonly stopped: ReadonlyArray<StoppedThread>;
+  /** Every Request cancelled. */
+  readonly cancelled: ReadonlyArray<string>;
+}
+
+export interface CancelResult {
+  /** `cancelled`, or how the Request had already ended, with its outcome. */
+  readonly status: "cancelled" | "already replied" | "already failed" | "already cancelled";
+  readonly requestId: string;
+  readonly outcome: string | null;
+  readonly stopped: ReadonlyArray<StoppedThread>;
+}
 const SendEffectPayload = Schema.Struct({ requestId: Schema.String, to: Schema.String });
 
 const GetInput = Schema.Struct({
@@ -337,9 +368,141 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ? Effect.succeed("ben")
       : authenticateAgent(sql, from).pipe(Effect.map((thread) => thread.thread_id));
 
+  const treeThread = (threadId: string) =>
+    sql<TreeThread & { readonly archived_at: number | null }>`
+      SELECT thread_id, project, name, parent, archived_at FROM threads
+      WHERE thread_id = ${threadId}
+    `.pipe(Effect.map((rows) => rows[0]));
+
+  /** A Thread and its live subtree: the locks a stop of it takes. */
+  const subtreeIds = (threadId: string) =>
+    liveDescendants(sql, threadId).pipe(
+      Effect.map((rows) => [threadId, ...rows.map((row) => row.thread_id)]),
+    );
+
+  /** Commits a stop cascade as a decision. */
+  const decideStop = Effect.fn("RequestsModule.decideStop")(function* (
+    commandId: string,
+    now: number,
+    root: TreeThread,
+    by: string,
+    reason: string | undefined,
+  ) {
+    const cascade = yield* stopCascade(sql, commandId, now, { root, by, reason });
+    return {
+      cascade,
+      decision: {
+        events: cascade.events,
+        effects: cascade.effects,
+        cancelUnsettledEffects: cascade.cancelUnsettledEffects,
+      },
+    };
+  });
+
   return {
     name: "requests",
     commands: {
+      /**
+       * Stops a Thread and its subtree (#44, "Cancel and stop"). Ben may stop any Thread; an
+       * agent only one below it in the Parent chain (stories 53-54).
+       */
+      [THREAD_STOP]: command(
+        StopPayload,
+        ({ commandId, threadId, payload }, { now }) =>
+          Effect.gen(function* () {
+            if (threadId === undefined) return yield* reject("Stop needs a Thread.");
+            const target = yield* treeThread(threadId);
+            if (target === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            const targetLabel = `${target.project}/${target.name}`;
+            if (target.archived_at !== null) {
+              return yield* reject(
+                `Thread ${targetLabel} is archived, so there is nothing to stop.`,
+              );
+            }
+            const by = yield* asker(payload.from);
+            if (by !== "ben" && !(yield* ancestorsOf(sql, threadId)).includes(by)) {
+              return yield* reject(
+                by === threadId
+                  ? "A Thread cannot stop itself with regent_stop: end your turn instead."
+                  : `Only Ben or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
+              );
+            }
+            const { cascade, decision } = yield* decideStop(
+              commandId,
+              now,
+              target,
+              by,
+              payload.reason,
+            );
+            return {
+              ...decision,
+              result: {
+                stopped: cascade.stopped,
+                cancelled: cascade.cancelled,
+              } satisfies StopResult,
+            };
+          }),
+        {
+          lockThreads: ({ threadId }) =>
+            threadId === undefined ? Effect.succeed([]) : subtreeIds(threadId),
+        },
+      ),
+      /**
+       * `regent_cancel` (#44, "Cancel and stop"): only the requester may cancel, and cancelling
+       * stops the responder. A Request that already ended reports how, with its outcome, so a
+       * Reply that arrived first is never lost (story 56). The canceller is never Woken.
+       */
+      [REQUEST_CANCEL]: command(
+        CancelPayload,
+        ({ commandId, payload }, { now }) =>
+          Effect.gen(function* () {
+            const by = yield* asker(payload.from);
+            const request = yield* requestById(sql, payload.requestId);
+            if (request === undefined || request.requester !== by) {
+              return yield* reject(
+                `No Request ${payload.requestId} that you sent. Only a Request's requester may cancel it; regent_request lists yours.`,
+              );
+            }
+            if (request.state !== "open") {
+              return {
+                result: {
+                  status: `already ${request.state}`,
+                  requestId: request.request_id,
+                  outcome: request.outcome,
+                  stopped: [],
+                } satisfies CancelResult,
+              };
+            }
+            const responder = yield* treeThread(request.responder);
+            if (responder === undefined) {
+              return yield* reject(`Request ${payload.requestId} has no responder Thread.`);
+            }
+            const { cascade, decision } = yield* decideStop(
+              commandId,
+              now,
+              responder,
+              by,
+              payload.reason,
+            );
+            return {
+              ...decision,
+              result: {
+                status: "cancelled",
+                requestId: request.request_id,
+                outcome: null,
+                stopped: cascade.stopped,
+              } satisfies CancelResult,
+            };
+          }),
+        {
+          lockThreads: ({ payload }) =>
+            requestById(sql, payload.requestId).pipe(
+              Effect.flatMap((request) =>
+                request === undefined ? Effect.succeed([]) : subtreeIds(request.responder),
+              ),
+            ),
+        },
+      ),
       /**
        * Queues a Request at its responder, or its ending at its requester, whichever Thread this
        * is. Each part is queued once, by its Message id, so a re-run effect does nothing.
@@ -365,6 +528,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               : {};
           }
           if (part === undefined) return {};
+          // A canceller is never Woken by its own cancel (#44, story 57).
+          if (part === "ending" && request.ended_by === request.requester) return {};
           const messageId = `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};

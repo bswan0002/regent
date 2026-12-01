@@ -1,6 +1,8 @@
 /**
  * The agent side of an Adapter: one connection to the Daemon that the Claude channel server, the
  * pi extension, and the Codex MCP server share, and the tools it serves (`agentTools`).
+ * `regent_cancel` and `regent_stop` (#50) follow t3code's `task_cancel`
+ * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:121-135`), with a client request id.
  *
  * The connection opens with a `hello` that carries the Adapter's protocol and build versions and
  * its identity. A Daemon that refuses the versions makes the link inert for good: every tool
@@ -48,6 +50,10 @@ import {
 import {
   type AnswerResult,
   type AskResult,
+  type CancelResult,
+  REQUEST_CANCEL,
+  type StopResult,
+  THREAD_STOP,
   QUESTION_ANSWER,
   QUESTION_ASK,
   type ContextResult,
@@ -58,6 +64,7 @@ import {
   type RequestView,
 } from "../requests/RequestsModule.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
+import type { StoppedThread } from "../requests/stop.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -66,6 +73,8 @@ const ROLES_TOOL = "regent_roles";
 const REQUEST_TOOL = "regent_request";
 const ASK_TOOL = "regent_ask";
 const ANSWER_TOOL = "regent_answer";
+const CANCEL_TOOL = "regent_cancel";
+const STOP_TOOL = "regent_stop";
 
 const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to Ben as "ben". An idle Thread wakes to read it. Reports how it was actually delivered.';
@@ -181,6 +190,35 @@ const ANSWER_INPUT_SCHEMA = {
   required: ["question_id", "answer"],
 } as const;
 
+const CANCEL_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    request_id: { type: "string", description: "A Request you sent (regent_request lists yours)." },
+    reason: { type: "string", description: "Optional. Why; its responder is told." },
+    client_request_id: {
+      type: "string",
+      description: "Optional. Reuse it only to retry the same cancel.",
+    },
+  },
+  required: ["request_id"],
+} as const;
+
+const STOP_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    thread: {
+      type: "string",
+      description: "A Thread below you in the Parent chain: your Child, or one of its Children.",
+    },
+    reason: { type: "string", description: "Optional. Why; the stopped Threads are told." },
+    client_request_id: {
+      type: "string",
+      description: "Optional. Reuse it only to retry the same stop.",
+    },
+  },
+  required: ["thread"],
+} as const;
+
 /** A regent tool as both Adapters register it. */
 export interface AgentTool {
   readonly name: string;
@@ -272,6 +310,26 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     readOnly: false,
     run: (link, args) => link.answer(args),
   },
+  {
+    name: CANCEL_TOOL,
+    label: "regent cancel",
+    description:
+      "Cancel a Request you sent and no longer need. Its responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how the Request had already ended, with its Reply or failure. Cancelling never Wakes you.",
+    promptSnippet: "Call off a Request you sent",
+    inputSchema: CANCEL_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.cancel(args),
+  },
+  {
+    name: STOP_TOOL,
+    label: "regent stop",
+    description:
+      "Stop a Thread below you in the Parent chain: interrupt its turn, cancel the Request it serves and those waiting for it, and stop its Children first. Stopped Threads stay live and idle. To call off one Request you sent, use regent_cancel.",
+    promptSnippet: "Stop a Thread below you, and its Children",
+    inputSchema: STOP_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.stop(args),
+  },
 ];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
@@ -339,6 +397,10 @@ export interface AgentLink {
    * session (`clear`), or undefined when there is nothing to keep or the Daemon cannot say.
    */
   readonly contextReminder: (kind: HarnessReminderKind) => Effect.Effect<string | undefined>;
+  /** `regent_cancel`. */
+  readonly cancel: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_stop`. */
+  readonly stop: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -723,6 +785,79 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return (got.value as ContextResult).text ?? undefined;
   });
 
+  const nonEmpty = (value: unknown) =>
+    typeof value === "string" && value.trim() !== "" ? value : undefined;
+
+  const stoppedLine = (stopped: ReadonlyArray<StoppedThread>) =>
+    stopped.length === 0
+      ? []
+      : [
+          `stopped: ${stopped.map((thread) => thread.thread).join(", ")} (each stays live and idle)`,
+        ];
+
+  const cancel = Effect.fn("AgentLink.cancel")(function* (args: Readonly<Record<string, unknown>>) {
+    const requestId = nonEmpty(args["request_id"]);
+    if (requestId === undefined) return failed("regent_cancel needs a `request_id` string.");
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const reason = nonEmpty(args["reason"]);
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+        type: REQUEST_CANCEL,
+        threadId: options.threadId,
+        payload: { requestId, from, ...(reason === undefined ? {} : { reason }) },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as CancelResult;
+    return ok(
+      [
+        `status: ${result.status}`,
+        `request_id: ${result.requestId}`,
+        ...stoppedLine(result.stopped),
+        ...(result.outcome === null
+          ? []
+          : [`${result.status === "already replied" ? "Reply" : "Outcome"}:\n${result.outcome}`]),
+      ].join("\n"),
+    );
+  });
+
+  const stop = Effect.fn("AgentLink.stop")(function* (args: Readonly<Record<string, unknown>>) {
+    const ref = nonEmpty(args["thread"]);
+    if (ref === undefined) return failed("regent_stop needs a `thread` string.");
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const scope = yield* ownProject;
+    if (!scope.ok) return failed(scope.text);
+    const resolved = yield* call({
+      type: "query",
+      name: THREAD_RESOLVE,
+      input: { project: scope.value, ref },
+    });
+    if (!resolved.ok) return failed(resolved.text);
+    const target = resolved.value as ThreadView;
+    const reason = nonEmpty(args["reason"]);
+    const sent = yield* call({
+      type: "dispatch",
+      command: {
+        commandId: `agent:${options.threadId}:stop:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+        type: THREAD_STOP,
+        threadId: target.id,
+        payload: { from, ...(reason === undefined ? {} : { reason }) },
+      },
+    });
+    if (!sent.ok) return failed(sent.text);
+    const result = (sent.value as DispatchResult).result as StopResult;
+    return ok(
+      [
+        ...stoppedLine(result.stopped),
+        `cancelled: ${result.cancelled.length === 0 ? "no Requests" : result.cancelled.join(", ")}`,
+      ].join("\n"),
+    );
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -801,6 +936,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     ask,
     answer,
     contextReminder,
+    cancel,
+    stop,
     report,
     listen,
     close: drop,

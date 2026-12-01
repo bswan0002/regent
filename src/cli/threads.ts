@@ -1,6 +1,6 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`,
- * `budget`, `roles`, `delegate`, `requests`, and `answer`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `set`, `send`,
+ * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -58,6 +58,8 @@ import {
   REQUEST_LIST,
   type RequestListResult,
   type RequestView,
+  type StopResult,
+  THREAD_STOP,
 } from "../requests/RequestsModule.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
@@ -471,6 +473,50 @@ const archiveCommand = Command.make("archive", {
           }
         }
       }),
+    ),
+  ),
+);
+
+const stopCommand = Command.make("stop", {
+  thread: threadArgument,
+  reason: Flag.String("reason").pipe(
+    Flag.withDescription("Why. The stopped Threads and their requesters are told."),
+    Flag.optional,
+  ),
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.",
+  ),
+  Command.withHandler((flags) =>
+    // From an agent's shell, as that agent: it may stop only Threads below it.
+    Effect.flatMap(sender, (identity) =>
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const target = yield* resolveThread(daemon, flags.thread, flags.project);
+          const result = (yield* daemon.dispatch(
+            THREAD_STOP,
+            {
+              ...Option.match(flags.reason, {
+                onNone: () => ({}),
+                onSome: (reason) => ({ reason }),
+              }),
+              ...(identity.kind === "agent" ? { from: identity.from } : {}),
+            },
+            target.id,
+          )) as StopResult;
+          if (flags.json) return yield* printJson(result);
+          for (const thread of result.stopped) {
+            yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
+          }
+          yield* Console.log(
+            result.cancelled.length === 0
+              ? "No Requests were cancelled."
+              : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
+          );
+        }),
+      ),
     ),
   ),
 );
@@ -1000,6 +1046,7 @@ export const threadCommands = [
   showCommand,
   renameCommand,
   archiveCommand,
+  stopCommand,
   attachCommand,
   setCommand,
   sendCommand,

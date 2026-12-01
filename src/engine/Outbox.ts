@@ -49,6 +49,10 @@ export interface Outbox {
     readonly threadId: string | undefined;
     readonly effectTypes: ReadonlyArray<string> | undefined;
     readonly spareEffectTypes?: ReadonlyArray<string> | undefined;
+    /** Other Threads to cancel for instead of the command's own (a cascade, #50). */
+    readonly threadIds?: ReadonlyArray<string> | undefined;
+    /** Only effects not yet claimed. */
+    readonly pendingOnly?: boolean | undefined;
     readonly reason: string;
     readonly now: number;
   }) => Effect.Effect<ReadonlyArray<string>, SqlError>;
@@ -153,7 +157,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
               effect_id, command_id, thread_id, effect_type, payload_json,
               status, attempt_count, available_at, created_at, updated_at
             ) VALUES (
-              ${effect.id}, ${commandId}, ${threadId ?? null}, ${effect.type},
+              ${effect.id}, ${commandId}, ${effect.threadId ?? threadId ?? null}, ${effect.type},
               ${JSON.stringify(effect.payload ?? null)}, 'pending', 0,
               ${now + (effect.delayMs ?? 0)}, ${now}, ${now}
             )
@@ -163,16 +167,31 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         ),
       // Deviation from t3code's `cancelUnsettledEffects`: `spareEffectTypes` leaves effects that
       // act for other Threads, such as a Reply's delivery to its requester (#48).
-      cancelUnsettled: ({ commandId, threadId, effectTypes, spareEffectTypes, reason, now }) =>
-        effectTypes !== undefined && effectTypes.length === 0
+      // Also a deviation: `threadIds` and `pendingOnly` serve a stop or archive cascade (#50).
+      cancelUnsettled: ({
+        commandId,
+        threadId,
+        effectTypes,
+        spareEffectTypes,
+        threadIds,
+        pendingOnly,
+        reason,
+        now,
+      }) =>
+        (effectTypes !== undefined && effectTypes.length === 0) ||
+        (threadIds !== undefined && threadIds.length === 0)
           ? Effect.succeed([])
           : sql<{ readonly effect_id: string }>`
               UPDATE effect_outbox
               SET status = 'cancelled', claim_owner = NULL, completed_at = ${now},
                   updated_at = ${now}, last_error = ${reason}
-              WHERE thread_id IS ${threadId ?? null}
+              WHERE ${
+                threadIds === undefined
+                  ? sql`thread_id IS ${threadId ?? null}`
+                  : sql.in("thread_id", threadIds)
+              }
                 AND command_id != ${commandId}
-                AND status IN ('pending', 'running')
+                AND ${pendingOnly === true ? sql`status = 'pending'` : sql`status IN ('pending', 'running')`}
                 AND ${effectTypes === undefined ? sql`1 = 1` : sql.in("effect_type", effectTypes)}
                 AND ${
                   spareEffectTypes === undefined || spareEffectTypes.length === 0
