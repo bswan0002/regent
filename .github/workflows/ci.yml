@@ -60,6 +60,11 @@ jobs:
       - name: Check unused code
         run: vp run knip:check
 
+      # Like fmt and knip: fails when the committed CLI reference differs from what
+      # the CLI's --help prints, and names the command that regenerates it.
+      - name: Check CLI reference
+        run: vp run docs:cli:check
+
       # VitePress fails the build on a dead internal link.
       - name: Build docs site
         run: vp run docs:build

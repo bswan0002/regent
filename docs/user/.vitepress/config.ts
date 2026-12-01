@@ -1,4 +1,5 @@
 import { defineConfig } from "vitepress";
+import cliCommands from "../reference/cli/sidebar.json" with { type: "json" };
 
 export default defineConfig({
   title: "regent",
@@ -11,7 +12,7 @@ export default defineConfig({
       { text: "Get started", link: "/get-started/install" },
       { text: "Concepts", link: "/concepts/threads-and-modes" },
       { text: "Guides", link: "/guides/delegate-and-walk-away" },
-      { text: "Reference", link: "/reference/cli" },
+      { text: "Reference", link: "/reference/cli/" },
       { text: "GitHub", link: "https://github.com/bswan0002/regent" },
     ],
     sidebar: [
@@ -46,7 +47,7 @@ export default defineConfig({
       {
         text: "Reference",
         items: [
-          { text: "CLI", link: "/reference/cli" },
+          { text: "CLI", link: "/reference/cli/", collapsed: true, items: cliCommands },
           { text: "Config files", link: "/reference/config" },
           { text: "Glossary", link: "/reference/glossary" },
         ],
