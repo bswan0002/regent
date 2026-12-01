@@ -12,6 +12,7 @@ regent runs on Node 24.15 or later, straight from TypeScript (ADR-0009), and use
 pnpm install                    # also installs the pre-commit hook
 pnpm typecheck
 pnpm test                       # vp test run
+pnpm test:live                  # the opt-in Real-Harness contract suite (below)
 pnpm lint                       # oxlint, through vp lint
 pnpm fmt                        # oxfmt, through vp fmt; pnpm fmt:check only reports
 pnpm knip:check                 # unused files, exports, and dependencies
@@ -20,6 +21,8 @@ pnpm knip:check                 # unused files, exports, and dependencies
 ```
 
 The toolchain is [Vite+](https://viteplus.dev) (`vp`), configured in `vite.config.ts`, as in t3code. The pre-commit hook (`.vite-hooks/pre-commit`) runs `vp staged`: it formats and then lints the staged files, and runs knip when code or a manifest changes.
+
+`pnpm test:live` runs the `*.live.test.ts` files against real Claude Code (on Haiku), pi (on your default pi model), and Rex, in temp Projects under `~/Dev`; `pnpm test` skips them. They take several minutes and spend real tokens. They need `./bin/regent.ts doctor` to pass, and they open, then kill, their own scratch Rex sessions.
 
 The Daemon keeps its socket, lock, database, and log in `$REGENT_STATE_DIR`, or `~/.local/state/regent` when that is unset.
 
