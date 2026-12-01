@@ -29,6 +29,7 @@ import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import type { EngineHandle } from "../engine/Module.ts";
 import { scrubbedEnv } from "../env.ts";
+import { REGENT_ROOT } from "../paths.ts";
 import type { Harness, PermissionMode } from "../threads/vocabulary.ts";
 import {
   DriverError,
@@ -408,8 +409,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           REGENT_HEADLESS: "1",
           REGENT_SOCKET: options.socketPath,
           REGENT_TOKEN: token,
-          // The Adapter plugin's channel server runs on the Daemon's own Node, which strips
-          // types; a `node` on PATH may be too old (plugins/regent/.mcp.json).
+          // The Adapter plugin's channel launcher runs the channel server from this checkout,
+          // on the Daemon's own Node, which strips types; a `node` on PATH may be too old.
+          REGENT_ROOT,
           REGENT_NODE: process.execPath,
         }),
       })

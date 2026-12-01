@@ -5,6 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "./HostProcess.ts";
 
+/**
+ * The regent checkout this process runs from. Every regent launch passes it to the Harness as
+ * `REGENT_ROOT`, because Claude Code runs an installed plugin from a cache copy that holds none
+ * of regent's source (`plugins/regent/channel/regent-channel.pl`).
+ */
+export const REGENT_ROOT: string = NodePath.resolve(import.meta.dirname, "..");
+
 /** Where the Daemon keeps its socket, lock, database, and log. One per user. */
 export const defaultStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
   env.REGENT_STATE_DIR ??

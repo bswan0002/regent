@@ -5,11 +5,13 @@
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns the channel server and an intermediate parent as real processes.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as Effect from "effect/Effect";
 import type { FakeProcess } from "./fakeDriver.ts";
+import { tempStateDir } from "./harness.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { waitFor } from "./probe.ts";
 
@@ -146,5 +148,125 @@ describe("the Claude channel server", () => {
       (parent.stdio[3] as NodeJS.WritableStream).end();
       expect(stderr).toContain("shutting down (parent exited)");
     }),
+  );
+});
+
+/** The plugin as Claude Code's cache holds it: a copy of the directory, away from the repo. */
+const PLUGIN = NodePath.resolve(import.meta.dirname, "../plugins/regent");
+const REPO = NodePath.resolve(import.meta.dirname, "..");
+
+const cachedPlugin = Effect.gen(function* () {
+  const dir = NodePath.join(yield* tempStateDir, "cache", "regent", "0.0.0");
+  NodeFS.cpSync(PLUGIN, dir, { recursive: true });
+  return dir;
+});
+
+/** Starts the channel server as `.mcp.json` says, from `pluginRoot`. */
+const startFromPlugin = (pluginRoot: string, env: Record<string, string>) => {
+  const config = JSON.parse(NodeFS.readFileSync(NodePath.join(pluginRoot, ".mcp.json"), "utf8"));
+  const server = config.mcpServers.regent as { command: string; args: Array<string> };
+  return Effect.acquireRelease(
+    Effect.promise(async () => {
+      const transport = new StdioClientTransport({
+        command: server.command,
+        args: server.args.map((arg) => arg.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginRoot)),
+        env,
+        stderr: "pipe",
+      });
+      let stderr = "";
+      transport.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      const client = new Client({ name: "regent-test", version: "0" });
+      await client.connect(transport);
+      return { client, stderr: () => stderr };
+    }),
+    ({ client }) => Effect.promise(() => client.close()),
+  );
+};
+
+describe("the Claude plugin from Claude Code's cache copy", () => {
+  it.effect("starts the channel server from REGENT_ROOT in a session regent launched", () =>
+    Effect.gen(function* () {
+      const { regent, wake, socketPath } = yield* setupMessaging;
+      const a = yield* regent.create("a");
+      yield* regent.create("b");
+      const processA = yield* wake(a.id);
+      const plugin = yield* cachedPlugin;
+      const { client } = yield* startFromPlugin(plugin, {
+        ...sessionEnv(socketPath, processA),
+        REGENT_ROOT: REPO,
+        REGENT_NODE: process.execPath,
+      });
+      const { tools } = yield* Effect.promise(() => client.listTools());
+      expect(tools.map((tool) => tool.name)).toEqual(["regent_send", "regent_threads"]);
+      const listed = yield* Effect.promise(() =>
+        client.callTool({ name: "regent_threads", arguments: {} }),
+      );
+      expect(textOf(listed)).toContain("- b: pi, headless, idle");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is a quiet MCP server with no tools in Ben's own sessions", () =>
+    Effect.gen(function* () {
+      const plugin = yield* cachedPlugin;
+      const { client, stderr } = yield* startFromPlugin(plugin, baseEnv());
+      expect(client.getServerVersion()).toMatchObject({ name: "regent" });
+      expect((yield* Effect.promise(() => client.listTools())).tools).toEqual([]);
+      yield* Effect.promise(() => client.ping());
+      expect(stderr()).toBe("");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays quiet and says why when REGENT_ROOT names no checkout", () =>
+    Effect.gen(function* () {
+      const plugin = yield* cachedPlugin;
+      const { client, stderr } = yield* startFromPlugin(plugin, {
+        ...baseEnv(),
+        REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
+        REGENT_ROOT: plugin,
+      });
+      expect((yield* Effect.promise(() => client.listTools())).tools).toEqual([]);
+      expect(stderr()).toContain("REGENT_ROOT does not name a regent checkout");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs the hooks from the copy", () =>
+    Effect.gen(function* () {
+      const { regent, wake, socketPath } = yield* setupMessaging;
+      const a = yield* regent.create("a");
+      const processA = yield* wake(a.id);
+      const plugin = yield* cachedPlugin;
+      const hooks = JSON.parse(
+        NodeFS.readFileSync(NodePath.join(plugin, "hooks/hooks.json"), "utf8"),
+      );
+      const command = (hooks.hooks.UserPromptSubmit[0].hooks[0].command as string).replaceAll(
+        "${CLAUDE_PLUGIN_ROOT}",
+        plugin,
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            const child = NodeChildProcess.spawn("/bin/sh", ["-c", command], {
+              env: sessionEnv(socketPath, processA),
+              stdio: ["pipe", "ignore", "ignore"],
+            });
+            child.once("close", () => resolve());
+            child.stdin.end(
+              JSON.stringify({
+                session_id: processA.sessionRef,
+                prompt_id: "prompt-from-cache",
+                prompt: "typed",
+              }),
+            );
+          }),
+      );
+      // The hook waits for the Daemon's answer before it exits, so the turn is recorded.
+      const shown = yield* regent.show(a.id);
+      expect(shown.recentTurns[0]).toMatchObject({
+        id: `${a.id}:prompt-from-cache`,
+        status: "open",
+      });
+    }).pipe(Effect.scoped),
   );
 });

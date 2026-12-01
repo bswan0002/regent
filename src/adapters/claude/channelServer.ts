@@ -1,6 +1,8 @@
 /**
- * The Claude Adapter's channel server: the stdio MCP server in regent's Claude plugin
- * (`plugins/regent/.mcp.json`). In a session regent launched (`REGENT_THREAD` set) it handshakes
+ * The Claude Adapter's channel server: the stdio MCP server in regent's Claude plugin. The
+ * plugin's launcher (`plugins/regent/channel/regent-channel.pl`) runs it from the checkout named
+ * by `REGENT_ROOT`, because an installed plugin runs from Claude Code's cache copy, which holds
+ * none of regent's source. In a session regent launched (`REGENT_THREAD` set) it handshakes
  * with the Daemon and serves `regent_send` and `regent_threads`. In any other session it serves
  * no tools, so Ben's own Claude sessions are unaffected (#1, story 56).
  *
@@ -12,6 +14,8 @@
  * with its defects fixed (`docs/research/harness-integration-notes.md`):
  * - `ben` is a real recipient, so agents never report him offline (`AgentLink`).
  * - It runs with `node` on an absolute path, not `bun --cwd`, so it keeps the session's cwd.
+ * - Without regent's env the launcher serves a tool-less MCP server itself, so Ben's own sessions
+ *   never start Node or show the plugin as failed.
  * - Shutdown is detected from the transport closing plus a parent-pid watchdog, never from stdin
  *   events alone, which Bun fired spuriously.
  *
