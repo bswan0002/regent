@@ -137,7 +137,7 @@ describe("Delegate", () => {
         });
         const childProcess = yield* fixture.processOf(fixture.pi, result.thread.id);
         yield* waitFor(() => childProcess.prompts.length === 1);
-        expect(childProcess.prompts[0]).toContain("[regent: Ben delegated this Request");
+        expect(childProcess.prompts[0]).toContain("[regent: the human delegated this Request");
         yield* piTurn(childProcess, "It is short.");
         const inbox = yield* eventually(
           fixture.regent.inbox(),

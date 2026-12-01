@@ -72,9 +72,7 @@ describe("the Claude channel server", () => {
       expect(client.getServerCapabilities()).toMatchObject({
         experimental: { "claude/channel": {} },
       });
-      expect(client.getInstructions()).toContain(
-        'Message Ben, the human, with regent_send to "ben"',
-      );
+      expect(client.getInstructions()).toContain('Message the human with regent_send to "human"');
       const { tools } = yield* Effect.promise(() => client.listTools());
       expect(tools.map((tool) => [tool.name, tool._meta])).toEqual([
         ["regent_send", { "anthropic/alwaysLoad": true }],
@@ -105,7 +103,7 @@ describe("the Claude channel server", () => {
       const toBen = yield* Effect.promise(() =>
         client.callTool({ name: "regent_send", arguments: { to: "ben", body: "Done." } }),
       );
-      expect(textOf(toBen)).toMatch(/^Delivered to Ben's Inbox/);
+      expect(textOf(toBen)).toMatch(/^Delivered to the human's Inbox/);
       expect(yield* regent.inbox()).toEqual([expect.objectContaining({ body: "Done." })]);
     }).pipe(Effect.scoped),
   );

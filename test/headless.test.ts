@@ -141,7 +141,9 @@ describe("a Headless pi Thread", () => {
       yield* fake.latest.endTurn();
       yield* waitFor(() => fake.prompts.length === 2);
       expect(fake.processes).toHaveLength(1);
-      expect(fake.prompts[1]).toMatch(/\[1\] From ben:\nSecond\.\n\n\[2\] From ben:\nThird\./);
+      expect(fake.prompts[1]).toMatch(
+        /\[1\] From the human:\nSecond\.\n\n\[2\] From the human:\nThird\./,
+      );
 
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn();

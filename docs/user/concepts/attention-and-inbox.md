@@ -36,7 +36,7 @@ When you Attach a Thread, its TUI asks you natively instead, and regent raises n
 
 ## Your Inbox holds Messages sent to you
 
-A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, as `ben`. A Thread writes to you when it wants you to know something but doesn't need an answer.
+A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`. A Thread writes to you when it wants you to know something but doesn't need an answer.
 
 `regent inbox` prints your unread Messages, oldest first, and marks them read. Each Message to you also raises an Attention item, which resolves when you read it or message that Thread.
 

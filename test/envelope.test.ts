@@ -20,7 +20,7 @@ describe("the sender envelope", () => {
         "alpha",
       ),
     ).toBe(
-      '[regent: Thread "a" in Project "alpha" (Delivery mode steer) sent this Message, not Ben. Answer it with regent_send to "a".]\n\nStop that.',
+      '[regent: Thread "a" in Project "alpha" (Delivery mode steer) sent this Message, not the human. Answer it with regent_send to "a".]\n\nStop that.',
     );
   });
 

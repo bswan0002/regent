@@ -111,7 +111,7 @@ export const listen: (
           if (client !== "cli" && handlers.engine.benOnly(call.command.type)) {
             return Effect.fail(
               new CommandRejected({
-                reason: `Only Ben can send ${call.command.type}, from the regent CLI.`,
+                reason: `Only the human can send ${call.command.type}, from the regent CLI.`,
               }),
             );
           }

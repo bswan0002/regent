@@ -90,13 +90,13 @@ const requestNote = (
   const sender = senders.get(message.sender);
   const who =
     message.sender === "ben"
-      ? "Ben"
+      ? "the human"
       : sender === undefined
         ? `Thread ${message.sender}`
         : `Thread "${sender.name}"${sender.project === recipientProject ? "" : ` in Project "${sender.project}"`}`;
   const back =
     message.sender === "ben"
-      ? "Ben"
+      ? "the human"
       : `"${sender === undefined ? message.sender : address(sender, recipientProject)}"`;
   if (request.kind === "question") return questionNote(message, request, who);
   if (message.request_part === "request") {
@@ -125,7 +125,7 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
       question.concerns === undefined
         ? ""
         : ` while serving Request ${question.concerns.request_id} ("${firstLine(question.concerns.task)}")`;
-    return `[regent: ${who} asks you a Question (${id})${about}. If the answer follows from your task, answer it with regent_answer, question_id "${id}". Otherwise ask Ben with regent_send to "ben", then pass his answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]`;
+    return `[regent: ${who} asks you a Question (${id})${about}. If the answer follows from your task, answer it with regent_answer, question_id "${id}". Otherwise ask the human with regent_send to "human", then pass the answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]`;
   }
   const task = firstLine(question.task);
   return question.state === "replied"
@@ -181,7 +181,7 @@ export const formatPrompt = (
     }
     const sender = describeSender(message, senders, recipientProject);
     if (sender === undefined || LEADING_COMMAND.test(message.body)) return message.body;
-    return `[regent: ${sender.who} sent this Message, not Ben. Answer it with regent_send to "${sender.reply}".]\n\n${message.body}`;
+    return `[regent: ${sender.who} sent this Message, not the human. Answer it with regent_send to "${sender.reply}".]\n\n${message.body}`;
   }
   return [
     `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
@@ -191,8 +191,8 @@ export const formatPrompt = (
       const sender = describeSender(message, senders, recipientProject);
       const from =
         sender === undefined
-          ? `From ${message.sender === "regent" ? "regent" : "ben"}`
-          : `From ${sender.who} (an agent, not Ben; answer with regent_send to "${sender.reply}")`;
+          ? `From ${message.sender === "regent" ? "regent" : "the human"}`
+          : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;
       return `[${index + 1}] ${from}:\n${message.body}`;
     }),
   ].join("\n\n");

@@ -805,7 +805,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ...messages.map((message) => ({
         at: message.delivered_at ?? message.created_at,
         text: `${when(message.delivered_at ?? message.created_at)} Message from ${
-          message.sender === "ben" ? "ben" : (names.get(message.sender) ?? message.sender)
+          message.sender === "ben" ? "the human" : (names.get(message.sender) ?? message.sender)
         }:\n${clip(message.body)}`,
       })),
       ...turns.map((turn) => ({
@@ -868,7 +868,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         commandId,
         now,
         threadId,
-        `${describe(thread)} lost its session (${lost.detail}), and regent cannot give it a new one by itself because ${why}, so it is on hold until Ben replaces the session.`,
+        `${describe(thread)} lost its session (${lost.detail}), and regent cannot give it a new one by itself because ${why}, so it is on hold until its session is replaced.`,
       );
       return combine(
         {

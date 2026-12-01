@@ -971,7 +971,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const depth = (yield* ancestorsOf(caller.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
               return yield* reject(
-                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. Do the work yourself, or ask Ben.`,
+                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. Do the work yourself, or ask the human.`,
               );
             }
             const live = yield* sql<{ readonly name: string }>`
