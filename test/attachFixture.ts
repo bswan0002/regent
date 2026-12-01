@@ -25,6 +25,7 @@ import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
+import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
@@ -219,6 +220,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           layout: layout.layout,
           adapters,
         }),
+        makeRequestsModule({ configDir }),
       ],
     });
     const client = yield* connect(daemon.socketPath);
@@ -253,6 +255,11 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           threadId,
         ).pipe(Effect.map((sent) => sent as any)),
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
+      /** Ben's own Delegate (#48), under `parentId` when given. */
+      delegate: (payload: Record<string, unknown>, parentId?: string) =>
+        dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId).pipe(
+          Effect.map((result) => result as any),
+        ),
       query: (name: string, input: unknown) =>
         client.call({ type: "query", name, input }).pipe(Effect.map((reply) => reply as any)),
       peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),

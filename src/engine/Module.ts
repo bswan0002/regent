@@ -53,6 +53,11 @@ export interface Decision {
    */
   readonly cancelUnsettledEffects?: {
     readonly effectTypes?: ReadonlyArray<string>;
+    /**
+     * Types to leave running: effects that act for other Threads, such as delivering a Reply
+     * the Thread already gave to its requester (#48).
+     */
+    readonly spareEffectTypes?: ReadonlyArray<string>;
     readonly reason: string;
   };
   /** What the client gets back. Stored with the receipt so a replay returns the same value. */

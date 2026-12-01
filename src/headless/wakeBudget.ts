@@ -23,8 +23,8 @@
  *   delivered never do.
  *
  * The reset is written as "Ben spoke to this Thread or an ancestor": `benSpokeTo` resets every
- * Thread for which Ben speaking to `threadId` counts, which is the Thread and its descendants.
- * Threads have no Parents until build step 4, so that is the Thread alone.
+ * Thread for which Ben speaking to `threadId` counts, which is the Thread and its descendants
+ * through the Parent chain.
  *
  * The deciders that own a Message's route call these helpers and commit their events in their
  * own transaction, as `attention.ts` is called (t3code's explicit calls from the owning decider).
@@ -45,6 +45,11 @@ import type { NewEffect, NewEvent, StoredEvent } from "../engine/Module.ts";
 export const WAKE_SPENT = "wake.spent";
 export const WAKE_RESET = "wake.reset";
 export const MESSAGES_HELD = "messages.held";
+/**
+ * Delivers what a reset released in a descendant of the Thread Ben spoke to, under that
+ * descendant's own lock: dispatches `wake.budget.reset` on it.
+ */
+export const WAKE_RELEASE_EFFECT = "wake.release";
 
 /** The configured budget, or the default when the config is invalid. */
 export const budgetSize = (configDir: string): number => {
@@ -80,9 +85,18 @@ export const remaining = Effect.fn("wakeBudget.remaining")(function* (
 
 /**
  * The Threads Ben speaking to `threadId` resets: the Thread and every descendant, since each of
- * those has Ben speaking to it or an ancestor. No Thread has a Parent before build step 4.
+ * those has Ben speaking to it or an ancestor in its Parent chain (#48).
  */
-const reachedBy = (threadId: string): ReadonlyArray<string> => [threadId];
+const reachedBy = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql<{ readonly thread_id: string }>`
+    WITH RECURSIVE down(thread_id, depth) AS (
+      SELECT ${threadId}, 0
+      UNION ALL
+      SELECT t.thread_id, down.depth + 1 FROM threads t JOIN down ON t.parent = down.thread_id
+      WHERE down.depth < 64
+    )
+    SELECT DISTINCT thread_id FROM down
+  `.pipe(Effect.map((rows) => rows.map((row) => row.thread_id)));
 
 /** A Message that may go out as a prompt. */
 export interface Candidate {
@@ -178,7 +192,7 @@ export const benSpokeTo = Effect.fn("wakeBudget.benSpokeTo")(function* (
   threadId: string,
   resolution: string,
 ) {
-  const threadIds = reachedBy(threadId);
+  const threadIds = yield* reachedBy(sql, threadId);
   const held = yield* sql<{ readonly message_id: string; readonly thread_id: string }>`
     SELECT message_id, thread_id FROM messages
     WHERE ${sql.in("thread_id", threadIds)} AND status = 'held' ORDER BY rowid
@@ -196,9 +210,21 @@ export const benSpokeTo = Effect.fn("wakeBudget.benSpokeTo")(function* (
     held.length === 0 && spentRows.length === 0
       ? []
       : [{ type: WAKE_RESET, payload: { threadIds } }];
+  // The caller delivers its own Thread's; each descendant's go out under its own lock.
+  const descendants = new Map<string, string>();
+  for (const row of held) {
+    if (row.thread_id !== threadId && !descendants.has(row.thread_id)) {
+      descendants.set(row.thread_id, row.message_id);
+    }
+  }
   return {
     events: [...events, ...resolved],
-    released: held.map((row) => row.message_id),
+    released: held.filter((row) => row.thread_id === threadId).map((row) => row.message_id),
+    effects: [...descendants].map(([descendant, first]): NewEffect => ({
+      id: `effect:wake-release:${first}`,
+      type: WAKE_RELEASE_EFFECT,
+      payload: { threadId: descendant },
+    })),
   };
 });
 

@@ -12,7 +12,13 @@
  *   names its sender, `ben` included.
  * - One Message from Ben has no note, as t3code leaves text a person typed: it reads as if he
  *   typed it, and its turn counts as Ben speaking.
+ * - A Request (#48) says who delegated it and that the final message is its Reply, so the
+ *   responder never answers it with `regent_send`; its ending names the responder and the
+ *   Request it answers, with the task's first line, so the requester can tell what came back
+ *   even after its own session was cleared. Ben's Request gets a note too: it is not his typing.
  */
+
+import { firstLine } from "../requests/requests.ts";
 
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
@@ -22,7 +28,51 @@ export interface EnvelopeMessage {
   readonly body: string;
   /** The Delivery mode the sender asked for. Named in the envelope unless it is `queue`. */
   readonly requested_mode?: string;
+  /** The Request it carries, if any (#48). */
+  readonly request_id?: string | null;
+  readonly request_part?: "request" | "ending" | null;
 }
+
+/** What the envelope of a Request or its ending names. */
+export interface EnvelopeRequest {
+  readonly request_id: string;
+  readonly task: string;
+  readonly state: "open" | "replied" | "failed" | "cancelled";
+}
+
+/** The note for a Request or its ending, or undefined for a plain Message. */
+const requestNote = (
+  message: EnvelopeMessage,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest>,
+): string | undefined => {
+  const request = message.request_id == null ? undefined : requests.get(message.request_id);
+  if (request === undefined || message.request_part == null) return undefined;
+  const sender = senders.get(message.sender);
+  const who =
+    message.sender === "ben"
+      ? "Ben"
+      : sender === undefined
+        ? `Thread ${message.sender}`
+        : `Thread "${sender.name}"${sender.project === recipientProject ? "" : ` in Project "${sender.project}"`}`;
+  const back =
+    message.sender === "ben"
+      ? "Ben"
+      : `"${sender === undefined ? message.sender : address(sender, recipientProject)}"`;
+  if (message.request_part === "request") {
+    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to ${back} as your Reply, so make it your answer; do not send it with regent_send.]`;
+  }
+  const task = firstLine(request.task);
+  switch (request.state) {
+    case "replied":
+      return `[regent: ${who} replied to your Request ${request.request_id} ("${task}"). Its Reply follows.]`;
+    case "failed":
+      return `[regent: Your Request ${request.request_id} to ${who} ("${task}") failed. Why, and its last message, follow.]`;
+    default:
+      return `[regent: Your Request ${request.request_id} to ${who} ("${task}") was ${request.state}.]`;
+  }
+};
 
 export interface SenderLabel {
   readonly project: string;
@@ -58,9 +108,17 @@ export const formatPrompt = (
   messages: ReadonlyArray<EnvelopeMessage>,
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
 ): string => {
   if (messages.length === 1) {
     const [message] = messages as [EnvelopeMessage];
+    const note = requestNote(message, senders, recipientProject, requests);
+    if (note !== undefined) {
+      // A leading slash command or skill stays first, so the Harness still parses it.
+      return LEADING_COMMAND.test(message.body)
+        ? `${message.body}\n\n${note}`
+        : `${note}\n\n${message.body}`;
+    }
     const sender = describeSender(message, senders, recipientProject);
     if (sender === undefined || LEADING_COMMAND.test(message.body)) return message.body;
     return `[regent: ${sender.who} sent this Message, not Ben. Answer it with regent_send to "${sender.reply}".]\n\n${message.body}`;
@@ -68,6 +126,8 @@ export const formatPrompt = (
   return [
     `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
     ...messages.map((message, index) => {
+      const note = requestNote(message, senders, recipientProject, requests);
+      if (note !== undefined) return `[${index + 1}] ${note}\n${message.body}`;
       const sender = describeSender(message, senders, recipientProject);
       const from =
         sender === undefined

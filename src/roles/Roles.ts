@@ -37,7 +37,7 @@ import {
 export const GENERAL_ROLE = "general";
 
 /** Where a Thread works: the Creator's Workspace, or one of its own (Workspace providers). */
-const Isolation = Schema.Literals(["shared", "isolated"]);
+export const Isolation = Schema.Literals(["shared", "isolated"]);
 export type Isolation = typeof Isolation.Type;
 
 /** The fields a Role may let a Delegate override (`overridable`). */

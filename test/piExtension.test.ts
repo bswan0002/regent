@@ -45,7 +45,7 @@ const envOf = (socketPath: string, process: FakeProcess) => ({
 });
 
 describe("the pi Adapter extension", () => {
-  it.effect("registers regent_send and regent_threads up front and sends as its Thread", () =>
+  it.effect("registers every regent tool up front and sends as its Thread", () =>
     Effect.gen(function* () {
       const { fake, regent, wake, socketPath } = yield* setupMessaging;
       const a = yield* regent.create("a");
@@ -57,6 +57,9 @@ describe("the pi Adapter extension", () => {
       expect([...pi.tools.values()].map((tool) => [tool.name, tool.exposure])).toEqual([
         ["regent_send", "direct"],
         ["regent_threads", "direct"],
+        ["regent_delegate", "direct"],
+        ["regent_roles", "direct"],
+        ["regent_request", "direct"],
       ]);
       yield* pi.emit("session_start");
       expect(pi.notices).toEqual([]);

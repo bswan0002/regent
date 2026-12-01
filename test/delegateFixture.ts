@@ -1,0 +1,205 @@
+/**
+ * A Daemon with one Project (alpha) whose Threads default to pi, a fake pi Driver and a fake
+ * Claude Driver whose Turn ledger comes from hooks, and the Requests module: for Delegate and
+ * implicit-Reply tests driven over the socket as the CLI and Adapters drive them (#48).
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as AgentLink from "../src/adapters/AgentLink.ts";
+import { makeAdapterModule } from "../src/adapters/AdapterModule.ts";
+import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
+import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
+import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
+import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
+import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
+import { makeFakeNotifier } from "./fakeNotifier.ts";
+import { unusedHiddenTui } from "./fakeHiddenTui.ts";
+import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { waitFor } from "./probe.ts";
+
+const PI_MODEL = "openai-codex/gpt-6.2-sol";
+const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
+const TEST_PATH = process.env["PATH"] ?? "";
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+let counter = 0;
+const nextId = () => `delegate-cmd-${++counter}`;
+
+export interface DelegateFixtureOptions {
+  /** Extra lines for alpha's Project file. */
+  readonly project?: string;
+  /** Role files, by name. */
+  readonly roles?: Readonly<Record<string, string>>;
+  /** Extra lines for `config.toml`. */
+  readonly config?: string;
+}
+
+export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
+  Effect.gen(function* () {
+    const root = yield* tempStateDir;
+    const configDir = NodePath.join(root, "config");
+    const alpha = NodePath.join(root, "alpha");
+    for (const dir of [
+      alpha,
+      NodePath.join(configDir, "projects"),
+      NodePath.join(configDir, "roles"),
+    ]) {
+      NodeFS.mkdirSync(dir, { recursive: true });
+    }
+    NodeFS.writeFileSync(
+      NodePath.join(configDir, "projects", "alpha.toml"),
+      `root = "${alpha}"\n${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
+    );
+    if (options.config !== undefined) {
+      NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), options.config);
+    }
+    for (const [name, body] of Object.entries(options.roles ?? {})) {
+      NodeFS.writeFileSync(NodePath.join(configDir, "roles", `${name}.toml`), body);
+    }
+    const pi = makeFakeDriver();
+    const claude = makeFakeDriver({ turnLedger: "hooks" });
+    const notifier = makeFakeNotifier();
+    const harnesses = makeHarnessRegistry({ drivers: { pi: pi.driver, claude: claude.driver } });
+    const daemon = yield* bootDaemon({
+      stateDir: yield* tempStateDir,
+      modules: [
+        makeThreadsModule({ configDir, harnesses }),
+        makeHeadlessModule({ configDir, harnesses, hiddenTui: unusedHiddenTui }),
+        makeAttentionModule({ configDir, notify: notifier.notify }),
+        makeAdapterModule,
+        makeRequestsModule({ configDir }),
+      ],
+    });
+    const client = yield* connect(daemon.socketPath);
+    const result = (reply: unknown) =>
+      "error" in (reply as object) ? reply : (reply as { result: unknown }).result;
+    const dispatch = (type: string, payload: unknown, threadId?: string) =>
+      client
+        .dispatch({
+          commandId: nextId(),
+          type,
+          ...(threadId === undefined ? {} : { threadId }),
+          payload,
+        })
+        .pipe(Effect.map(result));
+    const query = (name: string, input: unknown) =>
+      client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
+
+    const regent = {
+      create: (name: string, payload: Record<string, unknown> = {}) =>
+        dispatch("thread.create", { project: "alpha", name, born: "headless", ...payload }).pipe(
+          Effect.map((view) => view as { id: string; name: string }),
+        ),
+      /** A Message from Ben. */
+      send: (threadId: string, body: string) => dispatch("message.send", { body }, threadId),
+      /** Ben's own Delegate, from the CLI. */
+      delegate: (payload: Record<string, unknown>, parentId?: string) =>
+        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
+          Effect.map((value) => value as any),
+        ),
+      archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
+      show: (ref: string) => query("thread.show", { project: "alpha", ref }),
+      list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),
+      requests: (all = false) =>
+        query("request.list", { all }).pipe(Effect.map((list) => list.requests as Array<any>)),
+      request: (requestId: string) => query("request.get", { requestId }),
+      inbox: () =>
+        query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages as Array<any>)),
+      attention: () =>
+        query("attention.list", { all: true }).pipe(Effect.map((list) => list.items as Array<any>)),
+    };
+
+    /** The process of a Thread, once it has one. */
+    const processOf = (driver: typeof pi, threadId: string) =>
+      Effect.gen(function* () {
+        yield* waitFor(() => driver.processes.some((p) => p.spec.threadId === threadId));
+        return driver.processes.findLast((p) => p.spec.threadId === threadId)!;
+      });
+
+    /** Wakes a Thread with a Message from Ben, so it has a process and a Lease. */
+    const wake = (driver: typeof pi, threadId: string, body = "Start.") =>
+      Effect.gen(function* () {
+        yield* regent.send(threadId, body);
+        const process = yield* processOf(driver, threadId);
+        yield* waitFor(() => process.prompts.length > 0);
+        return process;
+      });
+
+    /** The Adapter of a running process, as the channel server or pi extension makes it. */
+    const linkOf = (process: FakeProcess): Effect.Effect<AgentLink.AgentLink, never, Scope.Scope> =>
+      Effect.acquireRelease(
+        Effect.sync(() =>
+          AgentLink.make({
+            socketPath: daemon.socketPath,
+            threadId: process.spec.threadId,
+            token: process.spec.env["REGENT_TOKEN"]!,
+            harness: process.spec.env["REGENT_HARNESS"] ?? "pi",
+            session: () => process.sessionRef,
+          }),
+        ),
+        (link) => link.close,
+      );
+
+    return {
+      pi,
+      claude,
+      notifier,
+      regent,
+      dispatch,
+      query,
+      wake,
+      processOf,
+      linkOf,
+      configDir,
+      alpha,
+    };
+  });
+
+export type DelegateFixture = Effect.Success<ReturnType<typeof setupDelegate>>;
+
+/** Runs the plugin's hook script as Claude Code would, with `env` as the session's env. */
+const runHook = (
+  event: string,
+  input: Record<string, unknown>,
+  env: Readonly<Record<string, string>>,
+): Effect.Effect<number> =>
+  Effect.callback<number>((resume) => {
+    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
+      env: { PATH: TEST_PATH, ...env },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    child.once("exit", (code) => resume(Effect.succeed(code ?? -1)));
+    child.stdin.end(encodeJson(input));
+  });
+
+/** A Headless Claude process's hooks: one turn is `prompt`, `stop`, then the SDK `result`. */
+export const hooksOf = (process: FakeProcess) => {
+  const fire = (event: string, input: Record<string, unknown> = {}) =>
+    runHook(
+      event,
+      { session_id: process.sessionRef, hook_event_name: event, ...input },
+      process.spec.env,
+    );
+  return {
+    fire,
+    prompt: (promptId: string, prompt: string) =>
+      fire("UserPromptSubmit", { prompt_id: promptId, prompt }),
+    stop: (promptId: string, text: string, backgroundTasks: ReadonlyArray<unknown> = []) =>
+      fire("Stop", {
+        prompt_id: promptId,
+        last_assistant_message: text,
+        stop_hook_active: false,
+        background_tasks: backgroundTasks,
+      }),
+    subagentStart: (agentId: string) =>
+      fire("SubagentStart", { agent_id: agentId, agent_type: "general-purpose" }),
+    subagentStop: (agentId: string) =>
+      fire("SubagentStop", { agent_id: agentId, agent_type: "general-purpose" }),
+  };
+};

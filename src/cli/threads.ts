@@ -1,6 +1,6 @@
 /**
  * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `attach`, `set`, `send`, `peek`,
- * `budget`, and `roles`.
+ * `budget`, `roles`, `delegate`, and `requests`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -37,6 +37,8 @@ import {
   THREAD_SET,
   THREAD_SHOW,
   ROLE_LIST,
+  THREAD_DELEGATE,
+  type DelegateResult,
   type ArchiveResult,
   type CreateResult,
   type RoleListResult,
@@ -48,6 +50,8 @@ import {
 import { type AttachResult, THREAD_ATTACH } from "../attach/AttachModule.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
+import { Isolation } from "../roles/Roles.ts";
+import { REQUEST_LIST, type RequestListResult } from "../requests/RequestsModule.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
 
@@ -794,6 +798,156 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
   ),
 );
 
+const delegateCommand = Command.make("delegate", {
+  task: Argument.String("task").pipe(
+    Argument.withDescription("The task. The Child starts with only this, as a Request."),
+  ),
+  project: projectFlag,
+  role: Flag.String("role").pipe(
+    Flag.withDescription(
+      "The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general.",
+    ),
+    Flag.optional,
+  ),
+  parent: Flag.String("parent").pipe(
+    Flag.withDescription(
+      "A Thread to be the Child's Parent: it gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox.",
+    ),
+    Flag.optional,
+  ),
+  name: Flag.String("name").pipe(
+    Flag.withDescription("The Child's name. Defaults to the Role name plus a counter."),
+    Flag.optional,
+  ),
+  isolation: Flag.Literals("isolation", Isolation.literals).pipe(
+    Flag.withDescription(
+      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own (not built yet). Defaults to the Role's.",
+    ),
+    Flag.optional,
+  ),
+  harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
+    Flag.withDescription("Harness. Overrides the Role's."),
+    Flag.optional,
+  ),
+  model: Flag.String("model").pipe(
+    Flag.withDescription("Model. Overrides the Role's."),
+    Flag.optional,
+  ),
+  permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
+    Flag.withDescription("Permission mode. Overrides the Role's."),
+    Flag.optional,
+  ),
+  born: Flag.Literals("born", Born.literals).pipe(
+    Flag.withDescription("How the Child's session is born: tui or headless. Overrides the Role's."),
+    Flag.optional,
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.flatMap(sender, (identity) =>
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const optional = (key: string, value: Option.Option<string>) =>
+            Option.match(value, { onNone: () => ({}), onSome: (inner) => ({ [key]: inner }) });
+          // An agent's shell delegates as that agent: its own Child, capped and limited.
+          const parentId =
+            identity.kind === "agent"
+              ? identity.from.threadId
+              : Option.isSome(flags.parent)
+                ? (
+                    (yield* daemon.query(THREAD_RESOLVE, {
+                      ...scopeOf(flags.project),
+                      ref: flags.parent.value,
+                    })) as ThreadView
+                  ).id
+                : undefined;
+          const overrides = {
+            ...optional("harness", flags.harness),
+            ...optional("model", flags.model),
+            ...optional("permissionMode", flags.permissionMode),
+            ...optional("born", flags.born),
+          };
+          const result = (yield* daemon.dispatch(
+            THREAD_DELEGATE,
+            {
+              ...scopeOf(flags.project),
+              task: flags.task,
+              ...optional("role", flags.role),
+              ...optional("name", flags.name),
+              ...optional("isolation", flags.isolation),
+              ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
+              ...(identity.kind === "agent" ? { from: identity.from } : {}),
+            },
+            parentId,
+          )) as DelegateResult;
+          if (flags.json) return yield* printJson(result);
+          const child = result.thread;
+          yield* Console.log(
+            [
+              `Delegated Request ${result.requestId} to ${qualified(child)} (${child.id}), from Role ${child.role}: ${child.harness}, model ${child.model}, Permission mode ${child.permissionMode}${child.steppedDownFrom === undefined ? "" : ` (stepped down from ${child.steppedDownFrom})`}.`,
+              `Workspace: ${result.workspace.path} (${result.workspace.isolation}).`,
+              parentId === undefined
+                ? "Its Reply comes to your Inbox (`regent inbox`). `regent requests` lists open Requests."
+                : "Its Reply goes to its Parent. `regent requests` lists open Requests.",
+            ].join("\n"),
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
+const requestsCommand = Command.make("requests", {
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("Include Requests that ended."),
+    Flag.withDefault(false),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List open Requests across the fleet: who asked whom, how long ago, and the task's first line.",
+  ),
+  Command.withHandler((flags) =>
+    // From an agent's shell, only that agent's own outgoing Requests.
+    Effect.flatMap(sender, (identity) =>
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const list = (yield* daemon.query(REQUEST_LIST, {
+            all: flags.all,
+            ...(identity.kind === "agent" ? { from: identity.from } : {}),
+          })) as RequestListResult;
+          if (flags.json) return yield* printJson(list);
+          if (list.requests.length === 0) {
+            return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
+          }
+          const age = (seconds: number) =>
+            seconds < 120
+              ? `${seconds}s`
+              : seconds < 7200
+                ? `${Math.round(seconds / 60)}m`
+                : `${Math.round(seconds / 3600)}h`;
+          yield* Console.log(
+            table([
+              ["ID", "FROM", "TO", "STATE", "AGE", "TASK"],
+              ...list.requests.map((request) => [
+                request.id,
+                request.requester,
+                request.responder,
+                request.state,
+                age(request.ageSeconds),
+                request.firstLine,
+              ]),
+            ]),
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
 export const threadCommands = [
   newCommand,
   listCommand,
@@ -806,4 +960,6 @@ export const threadCommands = [
   peekCommand,
   budgetCommand,
   rolesCommand,
+  delegateCommand,
+  requestsCommand,
 ] as const;

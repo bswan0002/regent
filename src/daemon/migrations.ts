@@ -499,6 +499,49 @@ const roles = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN role_instructions TEXT`;
 });
 
+/**
+ * Delegate and Requests (#48): a Thread's Parent, Creator, and Workspace; the Requests record;
+ * which Request a Message carries and in what part (the Request itself, or its ending); and
+ * whether a Claude turn ended with background work pending, which holds its implicit Reply.
+ */
+const requests = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The supervising Thread, or null. Fixed at creation in step 4.
+  yield* sql`ALTER TABLE threads ADD COLUMN parent TEXT`;
+  // The creating Thread's id, or 'ben'. Null on Threads from before Delegate.
+  yield* sql`ALTER TABLE threads ADD COLUMN creator TEXT`;
+  // How the Workspace (the Thread's cwd) was made: 'shared' only, until isolated Workspaces.
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_provider TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_branch TEXT`;
+  yield* sql`CREATE INDEX threads_by_parent ON threads (parent)`;
+  yield* sql`
+    CREATE TABLE requests (
+      request_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('delegate', 'question')),
+      -- A Thread id, or 'ben'.
+      requester TEXT NOT NULL,
+      responder TEXT NOT NULL,
+      task TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('open', 'replied', 'failed', 'cancelled')),
+      -- The Reply, or the failure or cancellation reason.
+      outcome TEXT,
+      -- Who ended it: a Thread id, 'ben', or 'regent'.
+      ended_by TEXT,
+      -- The turn whose final message was the Reply.
+      reply_turn_id TEXT,
+      created_at INTEGER NOT NULL,
+      ended_at INTEGER
+    )
+  `;
+  yield* sql`CREATE INDEX requests_by_responder ON requests (responder, state)`;
+  yield* sql`CREATE INDEX requests_by_requester ON requests (requester, state)`;
+  // The Request a Message carries: 'request' (to the responder) or 'ending' (to the requester).
+  yield* sql`ALTER TABLE messages ADD COLUMN request_id TEXT`;
+  yield* sql`ALTER TABLE messages ADD COLUMN request_part TEXT`;
+  // A Claude Stop hook listed background work that holds a Reply (#44, "Requests").
+  yield* sql`ALTER TABLE turns ADD COLUMN background_pending INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -513,4 +556,5 @@ export const migrations = {
   "11_harness_registry": harnessRegistry,
   "12_crash_recovery": crashRecovery,
   "13_roles": roles,
+  "14_requests": requests,
 };

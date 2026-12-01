@@ -35,6 +35,10 @@ export interface MessageRow {
   readonly failure: string | null;
   /** 1 once the Message paid its recipient's Wake budget. */
   readonly budget_spent: number;
+  /** The Request it carries (#48), or null for a plain Message. */
+  readonly request_id: string | null;
+  /** `request` to the responder, or `ending` to the requester. */
+  readonly request_part: "request" | "ending" | null;
 }
 
 export interface TurnRow {
@@ -49,6 +53,8 @@ export interface TurnRow {
   /** Claude's prompt_id; null for pi. */
   readonly prompt_id: string | null;
   readonly result_checked: number;
+  /** 1 when a Claude Stop hook listed background work that holds a Reply (#48). */
+  readonly background_pending: number;
 }
 
 export interface LeaseRow {
