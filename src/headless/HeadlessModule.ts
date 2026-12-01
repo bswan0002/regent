@@ -745,14 +745,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           : event.source === "interactive"
             ? "ben"
             : "harness";
-        events.push({
-          type: TURN_STARTED_EVENT,
-          payload: {
-            turnId: event.turnId,
-            origin,
-            deliveryId: fromDelivery ? delivery.delivery_id : null,
+        events.push(
+          {
+            type: TURN_STARTED_EVENT,
+            payload: {
+              turnId: event.turnId,
+              origin,
+              deliveryId: fromDelivery ? delivery.delivery_id : null,
+            },
           },
-        });
+          ...(yield* Requests.responderStarted(sql, threadId)),
+        );
         const effects: Array<NewEffect> = [];
         if (origin === "ben") {
           const spoke = yield* benSpoke;
@@ -916,9 +919,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     }
     const holder = (yield* readModel.lease(threadId))?.holder_kind;
     // Some Harnesses steer and stop turns while Attached (pi through its Adapter: #1, 71-72).
-    const reachable =
-      holder === "headless" ||
-      (holder === "attached" && options.harnesses.get(input.harness)?.steersWhileAttached === true);
+    const reachable = yield* decisions.steerReachable(
+      threadId,
+      options.harnesses.get(input.harness)?.steersWhileAttached === true,
+    );
     if (!reachable) {
       return queued(
         holder === "attached"
@@ -1289,6 +1293,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 type: TURN_STARTED_EVENT,
                 payload: { turnId, origin, deliveryId: deliveryId ?? null, promptId },
               },
+              ...(yield* Requests.responderStarted(sql, threadId)),
               ...budget,
             ],
             effects: [...previous.effects],
@@ -1346,6 +1351,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 type: TURN_STARTED_EVENT,
                 payload: { turnId, origin, deliveryId: sent?.delivery_id ?? null, promptId },
               },
+              ...(yield* Requests.responderStarted(sql, threadId)),
               {
                 type: TURN_ENDED_EVENT,
                 payload: { turnId, outcome, finalText, backgroundPending },
@@ -1520,6 +1526,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           type: TURN_STARTED_EVENT,
           payload: { turnId, origin: deliveryId === null ? "harness" : "regent", deliveryId },
         },
+        ...(yield* Requests.responderStarted(sql, threadId)),
         { type: TURN_ENDED_EVENT, payload: { turnId, outcome: payload.outcome, finalText } },
         { type: TURN_CHECKED, payload: { turnId } },
       );
@@ -2259,6 +2266,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   deliveryId: fromDelivery ? payload.deliveryId : null,
                 },
               },
+              ...(yield* Requests.responderStarted(sql, threadId)),
               // A turn Ben typed resets the Wake budget and releases what it held (#7).
               ...(origin === "ben" ? yield* benSpoke(threadId) : []),
               // A Continuation's turn spends a Wake (#7).

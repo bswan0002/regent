@@ -83,7 +83,13 @@ export type AttentionKind =
    * regent did not run wrote to it (amendment 5 of #1). Resolved when Ben next messages the
    * Thread.
    */
-  | "session-diverged";
+  | "session-diverged"
+  /**
+   * A Request has been open longer than `request_attention_after_seconds`, and its responder is
+   * idle with nothing holding its Reply (#49). Resolved when the Request ends or the responder
+   * starts a turn.
+   */
+  | "request-stalled";
 
 export interface AttentionItemView {
   readonly id: string;

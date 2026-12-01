@@ -44,7 +44,7 @@ const productionModules = [
     layout: makeRexLayout(),
     adapters,
   }),
-  makeRequestsModule({ configDir: defaultConfigDir() }),
+  makeRequestsModule({ configDir: defaultConfigDir(), harnesses }),
 ];
 
 const armGraceExit = () => {

@@ -16,9 +16,43 @@
  *   responder never answers it with `regent_send`; its ending names the responder and the
  *   Request it answers, with the task's first line, so the requester can tell what came back
  *   even after its own session was cleared. Ben's Request gets a note too: it is not his typing.
+ * - The endings of one prompt are inlined up to 16 KB in total (#49), as t3code's
+ *   `delegatedCompletionWakeDetail` (`Orchestrator.ts:995-1020`) inlines results up to
+ *   `DELEGATED_RESULT_INLINE_BYTES`. t3code drops a result that does not fit for a pointer to
+ *   `task_status`; regent keeps the part that fits and adds a pointer to `regent_request`.
  */
 
 import { firstLine } from "../requests/requests.ts";
+
+/** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
+const INLINE_ENDING_BYTES = 16_000;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** The longest prefix of `text` within `bytes` UTF-8 bytes, never splitting a character. */
+const prefixWithin = (text: string, bytes: number): string =>
+  decoder.decode(encoder.encode(text).subarray(0, bytes)).replace(/\uFFFD$/u, "");
+
+/**
+ * The body of each Message as the prompt inlines it: a Request ending's body counts against the
+ * prompt's inline cap, and the part past it is cut, with a pointer to the full text.
+ */
+const capEndings = (messages: ReadonlyArray<EnvelopeMessage>): ReadonlyArray<EnvelopeMessage> => {
+  let left = INLINE_ENDING_BYTES;
+  return messages.map((message) => {
+    if (message.request_part !== "ending" || message.request_id == null) return message;
+    const size = encoder.encode(message.body).length;
+    if (size <= left) {
+      left -= size;
+      return message;
+    }
+    const kept = prefixWithin(message.body, left);
+    left = 0;
+    const body = `${kept}\n\n[regent: Reply truncated: it is ${size} bytes, and one delivery inlines at most ${INLINE_ENDING_BYTES} bytes of Replies. Read the rest with regent_request with request_id ${message.request_id}.]`;
+    return { ...message, body };
+  });
+};
 
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
@@ -105,11 +139,12 @@ const describeSender = (
 };
 
 export const formatPrompt = (
-  messages: ReadonlyArray<EnvelopeMessage>,
+  sent: ReadonlyArray<EnvelopeMessage>,
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
   requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
 ): string => {
+  const messages = capEndings(sent);
   if (messages.length === 1) {
     const [message] = messages as [EnvelopeMessage];
     const note = requestNote(message, senders, recipientProject, requests);

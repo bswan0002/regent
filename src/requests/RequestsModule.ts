@@ -9,22 +9,57 @@
  * Wake budget. The lifecycle rules themselves are helpers the owning deciders call
  * (`requests.ts`).
  *
+ * Reply delivery (#49). An ending waits in the requester's Inbox, and an effect then asks the
+ * requester to deliver every ending waiting there at once (`REQUEST_ENDINGS_DELIVER`), so endings
+ * that arrive together go out together:
+ * - an idle requester Wakes with them, in one prompt;
+ * - a busy one with a running turn its Harness and Mode can steer (Headless, or Attached pi and
+ *   Codex) gets them steered into that turn, in one steer, with each responder's earlier waiting
+ *   Messages ahead of its ending, since order is per sender (amendment 14 of #1);
+ * - otherwise they wait, and the turn's end delivers them with the rest of the Inbox.
+ * Endings never spend the Wake budget, so it never holds them. One prompt inlines at most 16 KB
+ * of them (`envelope.ts`).
+ *
+ * `request-stalled` (#44, "Requests"): a fiber checks every minute for Requests open longer than
+ * `request_attention_after_seconds` whose responder is idle with nothing holding its Reply, and
+ * dispatches `REQUEST_STALLED_CHECK` only when it finds one, so a quiet Daemon writes nothing.
+ * The item resolves when the Request ends (`endRequest`) or the responder starts a turn
+ * (`responderStarted`, called where the Headless module starts turns).
+ *
  * Prior art, t3code at commit 73c1866: `OrchestratorMcpService` serves `delegate_task` and
- * `task_status` from one projection of tasks; regent's Request record plays that part. Deviation:
- * t3code delivers a child's completion through the parent's own run queue
- * (`offerDelegatedCompletionDelivery`); regent delivers it as a queued Message in the parent's
- * Inbox, which #49 turns into steer-or-queue with batching.
+ * `task_status` from one projection of tasks; regent's Request record plays that part.
+ * `planDelegatedCompletionDelivery` (`Orchestrator.ts:15559-15760`) batches completions into one
+ * queued wake while that wake has not started, and steers into a live run. Deviations:
+ * - t3code folds a completion into the parent's already-queued wake run; regent's Inbox holds
+ *   endings as Messages, and one effect per arrival delivers whatever waits, which batches the
+ *   same way without editing a delivery that may already be on its way.
+ * - t3code has no Attention model; its `request-stalled` counterpart is none. The check follows
+ *   the quiescence rule (`delegatedTaskProgress`) for what holds a Reply.
  */
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
-import { command, CommandRejected, effect, type ModuleFactory, query } from "../engine/Module.ts";
+import * as Config from "../config/Config.ts";
+import {
+  command,
+  CommandRejected,
+  DaemonEngine,
+  effect,
+  type ModuleFactory,
+  type NewEvent,
+  query,
+} from "../engine/Module.ts";
+import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
 import {
   firstLine,
+  openStalled,
+  stalledRequests,
   REQUEST_DELIVER,
   REQUEST_ENDED,
   REQUEST_OPENED,
@@ -39,6 +74,14 @@ import {
 export const REQUEST_GET = "request.get";
 /** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
 export const REQUEST_LIST = "request.list";
+
+/** Delivers every Request ending waiting in a Thread's Inbox: steered, prompted, or left. */
+const REQUEST_ENDINGS_DELIVER = "request.endings.deliver";
+const REQUEST_ENDINGS_EFFECT = "request.endings";
+/** Opens `request-stalled` for each Request that has stalled. */
+const REQUEST_STALLED_CHECK = "request.stalled.check";
+/** How often the Daemon looks for stalled Requests. */
+const STALLED_CHECK_INTERVAL = Duration.minutes(1);
 
 const DeliverPayload = Schema.Struct({ requestId: Schema.String });
 const SendEffectPayload = Schema.Struct({ requestId: Schema.String, to: Schema.String });
@@ -85,13 +128,97 @@ const iso = (millis: number | null) =>
 
 export interface RequestsModuleOptions {
   readonly configDir: string;
+  readonly harnesses: HarnessRegistry;
 }
+
+/** The configured stall threshold, or the default when the config is invalid. */
+const stalledAfterMs = (configDir: string) => {
+  const settings = Config.load(configDir).settings;
+  const seconds =
+    "problem" in settings
+      ? Config.DEFAULT_SETTINGS.requestAttentionAfterSeconds
+      : settings.requestAttentionAfterSeconds;
+  return seconds * 1000;
+};
 
 export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFactory = Effect.fn(
   "RequestsModule.makeRequestsModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const engine = yield* DaemonEngine;
   const decisions = Decisions.make(sql, options.configDir);
+  const { readModel } = decisions;
+
+  /**
+   * Delivers the Request endings waiting in the Thread's Inbox, all at once: a prompt for an
+   * idle Thread, a steer into a running turn regent can reach, or nothing, for the turn's end
+   * to deliver.
+   */
+  const deliverEndings = Effect.fn("RequestsModule.deliverEndings")(function* (
+    commandId: string,
+    threadId: string,
+  ) {
+    const thread = yield* decisions.threadById(threadId);
+    if (thread === undefined || thread.archived_at !== null) return {};
+    const inbox = yield* readModel.inbox(threadId);
+    const endings = inbox.filter(
+      (message) => message.status === "pending" && message.request_part === "ending",
+    );
+    if (endings.length === 0) return {};
+    const open = yield* readModel.openTurn(threadId);
+    const unfinished = yield* readModel.unfinishedDeliveries(threadId);
+    if (open === undefined && unfinished.length === 0) {
+      const woke = yield* decisions.deliverWaiting(commandId, threadId);
+      return { events: woke.events, effects: woke.effects };
+    }
+    // A prompt on its way has no turn to steer into yet; the endings go after it.
+    if (open === undefined || !(yield* decisions.mayDeliver(threadId))) return {};
+    const steers = options.harnesses.get(thread.harness)?.steersWhileAttached === true;
+    if (!(yield* decisions.steerReachable(threadId, steers))) return {};
+    const senders = new Set(endings.map((message) => message.sender));
+    for (const delivery of unfinished) {
+      const inFlight = yield* decisions.deliveringOf(delivery.delivery_id);
+      // A responder's earlier Message queued behind the turn would be overtaken by a steer.
+      const unreadSteer =
+        delivery.kind === "steer" &&
+        inFlight.every((message) => message.outcome === "steer-requested");
+      if (!unreadSteer && inFlight.some((message) => senders.has(message.sender))) return {};
+    }
+    const steered = inbox.filter(
+      (message) => message.status === "pending" && senders.has(message.sender),
+    );
+    const delivery = decisions.scheduleDelivery(
+      commandId,
+      steered.map((message) => message.message_id),
+      "steer",
+    );
+    return {
+      events: [...decisions.outcomeChange(steered, "steer-requested"), ...delivery.events],
+      effects: delivery.effects,
+    };
+  });
+
+  const stalledAt = (now: number) => stalledRequests(sql, now, stalledAfterMs(options.configDir));
+
+  /** Every minute: dispatches the check when a Request has stalled, so it opens its item. */
+  const watchStalled = Effect.gen(function* () {
+    while (true) {
+      yield* Effect.sleep(STALLED_CHECK_INTERVAL);
+      const now = yield* Clock.currentTimeMillis;
+      const found = yield* stalledAt(now).pipe(Effect.orElseSucceed(() => []));
+      if (found.length === 0) continue;
+      yield* engine
+        .dispatch({ commandId: `request-stalled:${now}`, type: REQUEST_STALLED_CHECK, payload: {} })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not check for stalled Requests", {
+              cause: Cause.pretty(cause),
+            }),
+          ),
+        );
+    }
+  });
+  yield* Effect.forkScoped(watchStalled);
 
   const labels = Effect.fn("RequestsModule.labels")(function* (ids: ReadonlyArray<string>) {
     const threadIds = [...new Set(ids)].filter((id) => id !== "ben" && id !== "regent");
@@ -163,6 +290,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (exists.length > 0) return {};
           const sender = part === "request" ? request.requester : request.responder;
           const named = yield* labels([sender]);
+          // An ending waits for `REQUEST_ENDINGS_DELIVER`, which takes every ending then waiting.
+          const ending = part === "ending";
           const queued = yield* decisions.queueMessage(commandId, threadId, {
             messageId,
             sender,
@@ -172,10 +301,38 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             requestPart: part,
             // A Request spends its responder's Wake budget; an ending never spends its
             // requester's (#44, stories 39 and 79).
-            free: part === "ending",
+            free: ending,
+            wake: !ending,
           });
-          return { events: queued.events, effects: queued.effects };
+          return {
+            events: queued.events,
+            effects: [
+              ...queued.effects,
+              ...(ending
+                ? [
+                    {
+                      id: `effect:request-endings:${commandId}`,
+                      type: REQUEST_ENDINGS_EFFECT,
+                      payload: {},
+                    },
+                  ]
+                : []),
+            ],
+          };
         }),
+      ),
+      [REQUEST_ENDINGS_DELIVER]: command(Schema.Struct({}), ({ commandId, threadId }) =>
+        threadId === undefined
+          ? reject("Endings are delivered to a Thread.")
+          : deliverEndings(commandId, threadId),
+      ),
+      [REQUEST_STALLED_CHECK]: command(Schema.Struct({}), ({ commandId }, { now }) =>
+        openStalled(sql, commandId, now, stalledAfterMs(options.configDir)).pipe(
+          Effect.map((planned) => ({
+            events: planned.events as ReadonlyArray<NewEvent>,
+            effects: planned.effects,
+          })),
+        ),
       ),
     },
     projectors: {
@@ -210,6 +367,15 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       },
     },
     effects: {
+      [REQUEST_ENDINGS_EFFECT]: effect(Schema.Struct({}), {
+        processBound: false,
+        execute: ({ threadId }) =>
+          Effect.succeed(
+            threadId === undefined
+              ? undefined
+              : { type: REQUEST_ENDINGS_DELIVER, threadId, payload: {} },
+          ),
+      }),
       [REQUEST_SEND_EFFECT]: effect(SendEffectPayload, {
         processBound: false,
         execute: ({ payload }) =>
