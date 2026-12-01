@@ -38,6 +38,8 @@ export const DELIVERY_CANCELLED = "delivery.cancelled";
 export const LEASE_ACQUIRED = "lease.acquired";
 export const LEASE_RELEASED = "lease.released";
 export const SESSION_CHANGED = "session.changed";
+/** The Thread's Claude session ended for `/clear`: the next `SessionStart` is its new one. */
+export const SESSION_ENDING = "session.ending";
 export const TURN_CHECKED = "turn.checked";
 export const SUBAGENT_STARTED = "subagent.started";
 export const SUBAGENT_ENDED = "subagent.ended";

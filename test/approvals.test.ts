@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { APPROVAL_ANSWER, type ApprovalAnswer } from "../src/approvals/operations.ts";
 import { WORKSPACE_REMOVE } from "../src/workspaces/workspaces.ts";
 import { THREAD_SET, type ThreadSet } from "../src/threads/operations.ts";
+import { WAKE_BUDGET_RESET } from "../src/headless/operations.ts";
 import { type PayloadOf, queryOperation } from "../src/engine/Operation.ts";
 import { catalogue } from "./catalogue.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
@@ -272,10 +273,10 @@ describe("an Approval", () => {
 });
 
 describe("commands only Ben may send", () => {
-  it("name the Approval answer, regent set, and regent workspace rm", () => {
+  it("name the Approval answer, regent set, regent budget --reset, and regent workspace rm", () => {
     const benOnly = catalogue.operations.filter((op) => op.kind === "command" && op.benOnly);
     expect(benOnly.map((op) => op.name).toSorted()).toEqual(
-      [APPROVAL_ANSWER, THREAD_SET, WORKSPACE_REMOVE].toSorted(),
+      [APPROVAL_ANSWER, THREAD_SET, WAKE_BUDGET_RESET, WORKSPACE_REMOVE].toSorted(),
     );
   });
 });

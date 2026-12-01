@@ -10,16 +10,21 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { CommandRejected, type Decision } from "../../engine/Module.ts";
+import { CommandRejected, command, type Decision } from "../../engine/Module.ts";
 import { type Decisions, DELIVERY_SENT_EVENT } from "../../headless/decisions.ts";
-import type { TurnLedger, TurnSource } from "../../headless/TurnLedger.ts";
-import type { AdapterEventPayload } from "../adapterEvent.ts";
+import type { TurnLedger, TurnSource, TurnTranslator } from "../../headless/TurnLedger.ts";
+import { ADAPTER_EVENT, type AdapterEventPayload, AdapterEventReport } from "../adapterEvent.ts";
 import { authenticateAgent } from "../agentIdentity.ts";
 
 /** pi may still hold a pushed delivery when a turn ends, so the extension lists what it dropped. */
-const ATTACHED_PI: TurnSource = { idleHoldsNothing: false, settlesApprovals: true };
+const ATTACHED_PI: TurnSource = {
+  idleHoldsNothing: false,
+  settlesApprovals: true,
+  confirmsBenAtEnd: false,
+  endCheckedLater: false,
+};
 
-export const decideAdapterEvent: (
+const decideAdapterEvent: (
   input: {
     readonly sql: SqlClient.SqlClient;
     readonly decisions: Decisions;
@@ -83,3 +88,11 @@ export const decideAdapterEvent: (
     }
   },
 );
+
+export const attachedPiTurns: TurnTranslator = (context) => ({
+  [ADAPTER_EVENT]: command(AdapterEventReport, ({ commandId, threadId, payload }, { now }) =>
+    threadId === undefined
+      ? Effect.fail(new CommandRejected({ reason: "An Adapter event needs a Thread." }))
+      : decideAdapterEvent(context, commandId, threadId, payload, now),
+  ),
+});

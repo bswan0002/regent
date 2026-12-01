@@ -15,6 +15,11 @@ import type * as SqlClient from "effect/sql/SqlClient";
 export const TURN_STARTED_EVENT = "turn.started";
 /** A turn ended, whatever its outcome. Birth waits for it (#11). */
 export const TURN_ENDED_EVENT = "turn.ended";
+/**
+ * A turn the source read as Ben's was not his, by the source's later account (a scheduled
+ * wakeup or Monitor event in an Attached Claude TUI, #10): it becomes the Harness's.
+ */
+export const TURN_ORIGIN_CORRECTED = "turn.origin-corrected";
 /** The Lease holder's Claude session started: its `SessionStart` hook. Birth waits for it (#11). */
 export const SESSION_STARTED_EVENT = "claude.session-started";
 
@@ -87,6 +92,9 @@ export const make = (sql: SqlClient.SqlClient) => {
       ORDER BY rowid
     `;
 
+  const turn = (turnId: string) =>
+    sql<TurnRow>`SELECT * FROM turns WHERE turn_id = ${turnId}`.pipe(Effect.map((rows) => rows[0]));
+
   const openTurn = (threadId: string) =>
     sql<TurnRow>`
       SELECT * FROM turns WHERE thread_id = ${threadId} AND status = 'open'
@@ -136,6 +144,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   return {
     inbox,
+    turn,
     openTurn,
     unfinishedDeliveries,
     lease,

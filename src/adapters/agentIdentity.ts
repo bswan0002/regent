@@ -6,7 +6,7 @@
  * from the agent's shell inherits the env, token included. So an Adapter also names its Harness
  * session, which a nested Harness cannot share: Claude gives every MCP server its session id in
  * `CLAUDE_CODE_SESSION_ID`, and a pi extension reads its session file. The Claude hooks prove
- * themselves the same way (`HeadlessModule` `decideHook`).
+ * themselves the same way (`../claude/turns.ts`).
  *
  * t3code authenticates its MCP calls with a hashed per-session bearer token bound to the thread
  * and provider session (`apps/server/src/mcp/McpSessionRegistry.ts:122-221`, commit 73c1866).

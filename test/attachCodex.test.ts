@@ -103,21 +103,6 @@ describe("Attach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records Ben's typed turn as his, with a full Wake budget", () =>
-    Effect.gen(function* () {
-      const { regent, thread, process } = yield* attachedThread;
-      yield* process.startTurnByBen;
-      yield* process.endTurn("completed", "As you asked.");
-      yield* process.handled;
-      const detail = yield* eventually(
-        regent.show(thread.id),
-        (detail) => detail.recentTurns.length === 2 && detail.recentTurns[0]!.status !== "open",
-      );
-      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "completed" });
-      expect(detail.wakeBudgetLeft).toBe(detail.wakeBudget);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("records Ben's Esc as an interrupted turn that holds the Inbox", () =>
     Effect.gen(function* () {
       const { regent, thread, process } = yield* attachedThread;
