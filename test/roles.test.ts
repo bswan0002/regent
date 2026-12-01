@@ -256,7 +256,7 @@ describe("regent roles", () => {
       );
       expect(problems.positional).toContain(`"do it" is not a flag or a flag's value`);
       expect(problems.short).toContain(`"-d" has no Agent SDK option`);
-      expect(problems.twice).toContain(`"--effort" is set twice`);
+      expect(problems.twice).toContain(`"--effort" is set twice. claude launches take it once.`);
       expect(problems["regent-env"]).toContain(`"REGENT_SOCKET" is one of regent's own variables`);
       expect(problems.fine).toBeUndefined();
       expect(list.roles.map((role: any) => role.name)).toContain("fine");

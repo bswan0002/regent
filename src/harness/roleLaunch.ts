@@ -12,21 +12,29 @@
  *   instead of failing a launch.
  * - Args are a TOML array, so there is no tokenizer.
  * - A flag's value is the next token that does not start with `-`, without t3code's list of pi
- *   flags that take values: a flag regent does not know may take one.
+ *   flags that take values: a flag regent does not know may take one. The cost: a positional
+ *   after a flag that takes no value (`--offline "do X"`) passes as its value, and a value that
+ *   starts with `-` must be written `--flag=value`.
  * - Environment variables named `REGENT_*` are refused: the Adapter reads regent's own.
  */
 import * as Schema from "effect/Schema";
+import type { HarnessName } from "./HarnessDefinition.ts";
 
 export interface RoleLaunchRules {
   /** The Harness, for messages. */
-  readonly harness: string;
+  readonly harness: HarnessName;
   /** Flags regent sets itself, or that would take the process out of regent's hands. */
   readonly reserved: ReadonlyArray<string>;
   /**
    * Why a flag cannot be used, for flags that collide with nothing but that one of the
-   * Harness's launches cannot carry (the Agent SDK). `repeated`: an earlier arg set it too.
+   * Harness's launches cannot carry (the Agent SDK).
    */
-  readonly unsupported?: (flag: string, repeated: boolean) => string | undefined;
+  readonly unsupported?: (flag: string) => string | undefined;
+  /**
+   * Set: only these flags may be given more than once (the Agent SDK takes most flags as a
+   * map). Unset: any flag may repeat.
+   */
+  readonly repeatable?: ReadonlyArray<string>;
 }
 
 /** A Role's `[launch]` table as a launch reads it. */
@@ -94,8 +102,11 @@ const launchArgsProblem = (
     if (rules.reserved.includes(flag)) {
       return `"${flag}" is set by regent on ${rules.harness} launches, so a Role cannot set it.`;
     }
-    const unsupported = rules.unsupported?.(flag, seen.has(flag));
+    const unsupported = rules.unsupported?.(flag);
     if (unsupported !== undefined) return unsupported;
+    if (seen.has(flag) && rules.repeatable !== undefined && !rules.repeatable.includes(flag)) {
+      return `"${flag}" is set twice. ${rules.harness} launches take it once.`;
+    }
     seen.add(flag);
   }
   return undefined;
@@ -127,23 +138,16 @@ const StoredLaunch = Schema.Struct({
   args: Schema.optionalKey(Schema.Array(Schema.String)),
   env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
-const decodeStoredLaunch = Schema.decodeUnknownOption(StoredLaunch);
+const decodeStoredLaunch = Schema.decodeUnknownOption(Schema.fromJsonString(StoredLaunch));
 
 /**
- * A Thread's stored `[launch]` table as its launches apply it. It was checked against the
- * Harness when the Thread was created; one that no longer decodes applies nothing.
+ * A Thread's stored `[launch]` table (the `threads.launch` JSON) as its launches apply it. It
+ * was checked against the Harness when the Thread was created, so only its shape is decoded
+ * here; one that no longer decodes applies nothing.
  */
-export const roleLaunchSettings = (stored: unknown): RoleLaunchSettings => {
-  if (stored === null || stored === undefined) return NO_ROLE_LAUNCH;
-  const decoded = decodeStoredLaunch(typeof stored === "string" ? safeJson(stored) : stored);
+export const roleLaunchSettings = (stored: string | null): RoleLaunchSettings => {
+  if (stored === null) return NO_ROLE_LAUNCH;
+  const decoded = decodeStoredLaunch(stored);
   if (decoded._tag === "None") return NO_ROLE_LAUNCH;
   return { args: decoded.value.args ?? [], env: decoded.value.env ?? {} };
-};
-
-const safeJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 };

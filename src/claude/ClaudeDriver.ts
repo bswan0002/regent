@@ -445,7 +445,7 @@ export const birthArgv = (input: {
   // The Adapter's hooks report the birth turn, as they do for the Driver's own sessions.
   "--plugin-dir",
   input.pluginDir,
-  // The Role's (#64), checked against `CLAUDE_ROLE_LAUNCH`.
+  // The Role's `[launch] args` (#64), checked against `CLAUDE_ROLE_LAUNCH`.
   ...input.spec.launchArgs,
   // After `--`, so a first Message that starts with "-" is never read as a flag.
   "--",

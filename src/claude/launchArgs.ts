@@ -50,6 +50,8 @@ const RESERVED: ReadonlyArray<string> = [
   "--include-partial-messages",
   "--replay-user-messages",
   "--sdk-url",
+  // Skips plugin hooks, which would silence regent's Adapter.
+  "--bare",
   // The Thread's Workspace is regent's.
   "--worktree",
   "-w",
@@ -66,15 +68,13 @@ const REPEATABLE: ReadonlyArray<string> = ["--add-dir", "--plugin-dir"];
 export const CLAUDE_ROLE_LAUNCH = makeRoleLaunch({
   harness: "claude",
   reserved: RESERVED,
-  unsupported: (flag, repeated) => {
+  repeatable: REPEATABLE,
+  unsupported: (flag) => {
     if (!flag.startsWith("--")) {
-      return `"${flag}" has no Agent SDK option, which Headless Claude Threads need. Use its long form.`;
+      return `"${flag}" has no Agent SDK option, which Headless Claude Threads need. Use its long form, and write a value that starts with "-" as --flag=value.`;
     }
     if (flag === "--append-system-prompt-file") {
       return `"${flag}" has no Agent SDK option, which Headless Claude Threads need. Use --append-system-prompt.`;
-    }
-    if (repeated && !REPEATABLE.includes(flag)) {
-      return `"${flag}" is set twice. The Agent SDK, which Headless Claude Threads use, takes it once.`;
     }
     return undefined;
   },
@@ -82,29 +82,28 @@ export const CLAUDE_ROLE_LAUNCH = makeRoleLaunch({
 
 /** The SDK options a Role's args set. */
 export interface SdkLaunchOptions {
-  readonly extraArgs: Record<string, string | null>;
+  readonly extraArgs: Readonly<Record<string, string | null>>;
   readonly additionalDirectories: Array<string>;
   readonly plugins: NonNullable<Options["plugins"]>;
   readonly appendSystemPrompt: string | undefined;
 }
 
-/** Maps a Role's args, already checked by `CLAUDE_ROLE_LAUNCH`, onto the SDK's options. */
+/**
+ * Maps a Role's args onto the SDK's options. They were checked by `CLAUDE_ROLE_LAUNCH` when the
+ * Role was validated, so args that do not parse map to nothing.
+ */
 export const sdkLaunchOptions = (args: ReadonlyArray<string>): SdkLaunchOptions => {
-  const options: SdkLaunchOptions = {
-    extraArgs: {},
-    additionalDirectories: [],
-    plugins: [],
-    appendSystemPrompt: undefined,
-  };
-  const parsed = parseLaunchArgs(args);
-  if ("problem" in parsed) return options;
+  const extraArgs: Record<string, string | null> = {};
+  const additionalDirectories: Array<string> = [];
+  const plugins: SdkLaunchOptions["plugins"] = [];
   let appendSystemPrompt: string | undefined;
-  for (const { flag, value } of parsed.flags) {
-    if (flag === "--add-dir" && value !== null) options.additionalDirectories.push(value);
-    else if (flag === "--plugin-dir" && value !== null) {
-      options.plugins.push({ type: "local", path: value });
-    } else if (flag === "--append-system-prompt" && value !== null) appendSystemPrompt = value;
-    else options.extraArgs[flag.slice(2)] = value;
+  const parsed = parseLaunchArgs(args);
+  for (const { flag, value } of "problem" in parsed ? [] : parsed.flags) {
+    if (flag === "--add-dir" && value !== null) additionalDirectories.push(value);
+    else if (flag === "--plugin-dir" && value !== null)
+      plugins.push({ type: "local", path: value });
+    else if (flag === "--append-system-prompt" && value !== null) appendSystemPrompt = value;
+    else extraArgs[flag.slice(2)] = value;
   }
-  return { ...options, appendSystemPrompt };
+  return { extraArgs, additionalDirectories, plugins, appendSystemPrompt };
 };

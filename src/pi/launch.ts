@@ -53,9 +53,9 @@ export const buildPiAttachLaunch = (input: {
 
 /**
  * A pi Role's `[launch]` table. The reserved flags are t3code's (`RESERVED_PI_LAUNCH_ARGUMENTS`,
- * `mcpInjection.ts:15-33`, commit 73c1866), plus those regent sets on every launch (`--model`)
- * and those that would unload regent's Adapter (`--no-extensions`). t3code lets a launch set
- * `--model`: its pi settings have no model of their own.
+ * `mcpInjection.ts:15-33`, commit 73c1866), plus `--model`, which regent sets on every launch,
+ * `--provider`, which would change how pi reads it, and `--no-extensions`, which would unload
+ * regent's Adapter. t3code lets a launch set both: its pi settings have no model of their own.
  */
 export const PI_ROLE_LAUNCH = makeRoleLaunch({
   harness: "pi",
@@ -69,6 +69,7 @@ export const PI_ROLE_LAUNCH = makeRoleLaunch({
     "--list-models",
     "--mode",
     "--model",
+    "--provider",
     "--no-extensions",
     "-ne",
     "--no-session",
