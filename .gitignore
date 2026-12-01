@@ -1,2 +1,4 @@
 node_modules/
 .repos/
+docs/user/.vitepress/dist
+docs/user/.vitepress/cache

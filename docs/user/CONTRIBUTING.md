@@ -1,0 +1,30 @@
+# Writing the user docs
+
+This directory is the public site at <https://regent.benswanson.dev>. It's for people who use regent. ADRs, research, and agent guides stay in the rest of `docs/` and are never published. This note is excluded from the build.
+
+## The content rule
+
+Document what a user notices or decides, not how it works underneath.
+
+- Every concept page answers three questions: what it is, what you'll see, and what you can do.
+- Name a specific number or internal term (Lease, Turn ledger, AdapterHub) only when it shows up in regent's output or the user can configure it. Write "regent retries a few times, then flags you," not "3 in 5 minutes."
+- Leave anything deeper to the reader's own agent. The Under the hood page says so and gives a prompt for it.
+- Use the terms regent prints (Thread, Mode, Inbox, Attention item), as `GLOSSARY.md` defines them, but don't copy its entries.
+- Write about the design as specified, in the present tense, even where the code hasn't caught up. When behavior changes, rewrite the affected text.
+
+## Word limits
+
+- A concept page has at most 600 words.
+- The whole site stays around 5,000–6,000 words.
+
+If a page needs more than its budget, cut mechanics instead of raising the budget.
+
+## Build and preview
+
+```sh
+pnpm docs:build     # builds into docs/user/.vitepress/dist; fails on a dead internal link
+pnpm docs:preview   # serves that build locally
+pnpm docs:dev       # live-reloading dev server while you write
+```
+
+A new page needs a sidebar entry in `.vitepress/config.ts`.

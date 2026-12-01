@@ -18,7 +18,10 @@
     "test:live": "REGENT_LIVE=1 vp test run .live.test",
     "sync:repos": "scripts/sync-reference-repos.sh",
     "fmt": "vp fmt",
-    "fmt:check": "vp fmt --check"
+    "fmt:check": "vp fmt --check",
+    "docs:dev": "vitepress dev docs/user",
+    "docs:build": "vitepress build docs/user",
+    "docs:preview": "vitepress preview docs/user"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.332",
@@ -37,7 +40,8 @@
     "@types/react": "19.3.3",
     "ink-testing-library": "4.0.0",
     "knip": "6.34.0",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "vitepress": "2.0.0-alpha.20"
   },
   "engines": {
     "node": ">=24.15"

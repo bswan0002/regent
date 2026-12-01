@@ -23,6 +23,10 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. See `docs/agents/domain.md`.
 
+### User docs
+
+The public site at regent.benswanson.dev is built from `docs/user/` only. Before you add or edit a page there, read `docs/user/CONTRIBUTING.md` for the content rule and word limits.
+
 ## Prior art
 
 Before you design or build a component, find its counterpart in t3code (github.com/pingdotgg/t3code): read it in `.repos/t3code`, a read-only clone pinned to the commit `docs/research/t3code-vs-regent.md` studied. Follow it, or record why regent deviates in the spec, the ticket, or an ADR. `pnpm sync:repos` creates or updates the clone; run it first in a fresh worktree. Never edit or import from `.repos/`. Copied t3code code keeps its MIT notice: see `THIRD_PARTY_NOTICES.md`.

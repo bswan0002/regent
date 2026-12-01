@@ -18,6 +18,8 @@
   ],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
+  // The docs site's root is docs/user, not the repo root where knip's VitePress plugin looks.
+  "vitepress": { "config": ["docs/user/.vitepress/config.ts"] },
   "ignoreDependencies": ["@effect/language-service"],
   // The Adapter plugin's hook script runs under the system perl, as Claude Code runs it. Rex is
   // a system tool regent requires (ADR-0001); the live birth test calls it.
