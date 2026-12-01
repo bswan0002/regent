@@ -89,6 +89,13 @@ export interface Staged {
   readonly attach?: "headless" | "live";
 }
 
+/** How `continueWith` queues a Continuation. */
+export interface ContinueOptions {
+  /** Spends no Wake: a planned restart's (prior-art comment on #1, section 18). */
+  readonly free?: boolean;
+  readonly attach?: Staged["attach"];
+}
+
 /** What a send or a composed Message did at once, and the events and effects that do it. */
 export interface Sent extends Planned {
   readonly outcome: SendOutcome;
@@ -686,36 +693,39 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * A Message from regent, delivered alone so it runs before anything else waiting: a
    * Continuation. Its turn's start spends a Wake (#7), so with none left it waits, held, for Ben;
-   * a `free` one spends none.
+   * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, as
+   * `deliver` holds what waits, unless this command stages the Attach state (`attach`).
    */
   const continueWith = Effect.fn("inbox.continueWith")(function* (
     commandId: string,
     threadId: string,
     body: string,
-    free: boolean,
+    options: ContinueOptions,
   ) {
+    const free = options.free === true;
     const messageId = `continuation:${commandId}`;
+    const queued = (outcome: "woke" | "held" | "queued"): NewEvent => ({
+      type: MESSAGE_QUEUED,
+      payload: {
+        messageId,
+        sender: REGENT_SENDER,
+        senderName: REGENT_SENDER,
+        body,
+        deliveryMode: "queue",
+        outcome,
+        ...(free ? { free: true } : {}),
+      },
+    });
+    if (options.attach === undefined && (yield* awaitingTui(threadId))) {
+      return { events: [queued("queued")], effects: [] } satisfies Planned;
+    }
     const size = budgetSize();
     const spent = !free && (yield* WakeBudget.left(sql, threadId, size)) === 0;
     const delivery = spent
       ? yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size)
       : scheduleDelivery(commandId, [messageId]);
     return {
-      events: [
-        {
-          type: MESSAGE_QUEUED,
-          payload: {
-            messageId,
-            sender: REGENT_SENDER,
-            senderName: REGENT_SENDER,
-            body,
-            deliveryMode: "queue",
-            outcome: spent ? "held" : "woke",
-            ...(free ? { free: true } : {}),
-          },
-        },
-        ...delivery.events,
-      ],
+      events: [queued(spent ? "held" : "woke"), ...delivery.events],
       effects: [...delivery.effects],
     } satisfies Planned;
   });
