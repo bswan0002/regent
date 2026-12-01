@@ -56,13 +56,13 @@ const delegateMany = (
     return children;
   });
 
-/** Request endings that reached the Thread's Inbox. */
+/** The Messages Children sent the Thread: here, only their Request endings. */
 const endingsIn = (fixture: DelegateFixture, threadId: string) =>
   fixture.regent
     .show(threadId)
     .pipe(
       Effect.map((detail: any) =>
-        (detail.recentMessages as Array<any>).filter((message) => message.id.startsWith("ending:")),
+        (detail.recentMessages as Array<any>).filter((message) => message.senderThreadId !== null),
       ),
     );
 
@@ -102,7 +102,7 @@ describe("steer or queue", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Reply to a Parent with no turn running yet waits, and goes in its next prompt", () =>
+  it.effect("Replies to a Parent with no turn running yet wait, and go out together", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);
@@ -118,17 +118,22 @@ describe("steer or queue", () => {
       yield* piTurn(a!.process, "Result A.");
       yield* piTurn(b!.process, "Result B.");
       yield* eventually(endingsIn(fixture, parent.thread.id), (endings) => endings.length === 2);
-      yield* settle;
-      expect(parent.process.steers).toEqual([]);
       expect(parent.process.prompts).toHaveLength(2);
 
+      // Both wait in the Inbox now, so they go out in one batch: steered into the turn that
+      // starts, if their delivery runs after it starts, or in the prompt after it ends.
       yield* piTurn(parent.process, "Checked.");
-      yield* waitFor(() => parent.process.prompts.length === 3);
-      const prompt = parent.process.prompts[2]!;
-      expect(prompt).toContain("2 Messages arrived");
-      expect(prompt).toContain("Result A.");
-      expect(prompt).toContain("Result B.");
-      expect(parent.process.steers).toEqual([]);
+      yield* waitFor(
+        () => parent.process.prompts.length === 3 || parent.process.steers.length === 1,
+      );
+      const batches = [
+        ...parent.process.prompts.slice(2),
+        ...parent.process.steers.map((s) => s.text),
+      ];
+      expect(batches).toHaveLength(1);
+      expect(batches[0]).toContain("2 Messages arrived");
+      expect(batches[0]).toContain("Result A.");
+      expect(batches[0]).toContain("Result B.");
     }).pipe(Effect.scoped),
   );
 
@@ -257,6 +262,26 @@ describe("request-stalled", () => {
         );
         expect(resolved[0].resolution).toContain("started a turn");
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not open before the Request is request_attention_after_seconds old", () =>
+    Effect.gen(function* () {
+      // The default threshold, 30 minutes.
+      const fixture = yield* setupDelegate();
+      const older = yield* fixture.regent.delegate({ task: "Older." });
+      const olderProcess = yield* fixture.processOf(fixture.pi, older.thread.id);
+      yield* waitFor(() => olderProcess.prompts.length === 1);
+      yield* piTurn(olderProcess, "Half.", "interrupted");
+      yield* TestClock.adjust("25 minutes");
+      const newer = yield* fixture.regent.delegate({ task: "Newer." });
+      const newerProcess = yield* fixture.processOf(fixture.pi, newer.thread.id);
+      yield* waitFor(() => newerProcess.prompts.length === 1);
+      yield* piTurn(newerProcess, "Half.", "interrupted");
+
+      // The check that finds the older Request stalled sees the newer one about 5 minutes old.
+      const items = yield* afterMinutes(stalledItems(fixture), (items) => items.length > 0);
+      expect(items.map((item) => item.threadId)).toEqual([older.thread.id]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("does not open while the responder waits on its own Delegate", () =>

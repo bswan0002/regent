@@ -123,7 +123,7 @@ const endRequest = Effect.fn("requests.endRequest")(function* (
   const stalledResolved = yield* resolveAttention(
     sql,
     { causeKeys: [stalledCause(request.request_id)] },
-    `The Request ${input.state === "replied" ? "ended: replied" : `ended: ${input.state}`}.`,
+    `The Request ended: ${input.state}.`,
   );
   const ended: NewEvent = {
     type: REQUEST_ENDED,

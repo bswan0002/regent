@@ -51,7 +51,6 @@ import {
   DaemonEngine,
   effect,
   type ModuleFactory,
-  type NewEvent,
   query,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -205,17 +204,22 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     while (true) {
       yield* Effect.sleep(STALLED_CHECK_INTERVAL);
       const now = yield* Clock.currentTimeMillis;
-      const found = yield* stalledAt(now).pipe(Effect.orElseSucceed(() => []));
-      if (found.length === 0) continue;
-      yield* engine
-        .dispatch({ commandId: `request-stalled:${now}`, type: REQUEST_STALLED_CHECK, payload: {} })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not check for stalled Requests", {
-              cause: Cause.pretty(cause),
-            }),
-          ),
-        );
+      yield* stalledAt(now).pipe(
+        Effect.flatMap((found) =>
+          found.length === 0
+            ? Effect.void
+            : engine.dispatch({
+                commandId: `request-stalled:${now}`,
+                type: REQUEST_STALLED_CHECK,
+                payload: {},
+              }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not check for stalled Requests", {
+            cause: Cause.pretty(cause),
+          }),
+        ),
+      );
     }
   });
   yield* Effect.forkScoped(watchStalled);
@@ -327,12 +331,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           : deliverEndings(commandId, threadId),
       ),
       [REQUEST_STALLED_CHECK]: command(Schema.Struct({}), ({ commandId }, { now }) =>
-        openStalled(sql, commandId, now, stalledAfterMs(options.configDir)).pipe(
-          Effect.map((planned) => ({
-            events: planned.events as ReadonlyArray<NewEvent>,
-            effects: planned.effects,
-          })),
-        ),
+        openStalled(sql, commandId, now, stalledAfterMs(options.configDir)),
       ),
     },
     projectors: {

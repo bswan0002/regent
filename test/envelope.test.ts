@@ -49,7 +49,7 @@ describe("the inline cap on Replies (#49)", () => {
 
   it("inlines a Reply up to 16 KB, then truncates it with a pointer to regent_request", () => {
     const prompt = formatPrompt([ending("r-1", "x".repeat(20_000))], senders, "alpha", requests);
-    expect(prompt).toContain(`${"x".repeat(16_000)}\n\n[regent: Reply truncated`);
+    expect(prompt).toContain(`${"x".repeat(16_000)}\n\n[regent: Truncated`);
     expect(prompt).not.toContain("x".repeat(16_001));
     expect(prompt).toContain("20000 bytes");
     expect(prompt).toContain("regent_request with request_id r-1");
@@ -63,14 +63,14 @@ describe("the inline cap on Replies (#49)", () => {
       requests,
     );
     expect(prompt).toContain(`${"a".repeat(10_000)}\n`);
-    expect(prompt).toContain(`${"b".repeat(6_000)}\n\n[regent: Reply truncated`);
+    expect(prompt).toContain(`${"b".repeat(6_000)}\n\n[regent: Truncated`);
     expect(prompt).not.toContain("b".repeat(6_001));
     expect(prompt).toContain("regent_request with request_id r-2");
   });
 
   it("never splits a character when it truncates", () => {
     const prompt = formatPrompt([ending("r-1", "é".repeat(10_000))], senders, "alpha", requests);
-    expect(prompt).toContain(`${"é".repeat(8_000)}\n\n[regent: Reply truncated`);
+    expect(prompt).toContain(`${"é".repeat(8_000)}\n\n[regent: Truncated`);
     expect(prompt).not.toContain("�");
   });
 

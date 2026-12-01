@@ -49,7 +49,7 @@ const capEndings = (messages: ReadonlyArray<EnvelopeMessage>): ReadonlyArray<Env
     }
     const kept = prefixWithin(message.body, left);
     left = 0;
-    const body = `${kept}\n\n[regent: Reply truncated: it is ${size} bytes, and one delivery inlines at most ${INLINE_ENDING_BYTES} bytes of Replies. Read the rest with regent_request with request_id ${message.request_id}.]`;
+    const body = `${kept}\n\n[regent: Truncated: this is ${size} bytes, and one delivery inlines at most ${INLINE_ENDING_BYTES} bytes of Request outcomes. Read the rest with regent_request with request_id ${message.request_id}.]`;
     return { ...message, body };
   });
 };
