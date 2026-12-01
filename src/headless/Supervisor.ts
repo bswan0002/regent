@@ -38,6 +38,7 @@ import {
   type DriverEvent,
   type HeadlessDrivers,
   type HeadlessProcess,
+  lostReport,
   type SessionLost,
   type TurnOutcome,
 } from "./Driver.ts";
@@ -134,13 +135,6 @@ export interface SupervisorOptions {
 }
 
 const STOP_ALL_TIMEOUT = Duration.seconds(10);
-
-/** A lost session as a command payload reports it. */
-export const lostReport = (lost: SessionLost) => ({
-  sessionRef: lost.sessionRef,
-  detail: lost.detail,
-  ...(lost.modifiedAt === undefined ? {} : { modifiedAt: lost.modifiedAt }),
-});
 
 export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorOptions) {
   const { sql, engine, drivers } = options;

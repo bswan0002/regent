@@ -355,12 +355,9 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           ? "Claude found no conversation to resume"
           : undefined);
       if (why === undefined) return undefined;
-      const now = claudeTranscriptState(claudeTranscriptPath(spec.env, spec.cwd, sessionRef));
-      return new SessionLost({
-        sessionRef,
-        detail: why,
-        ...(now.modifiedAt === undefined ? {} : { modifiedAt: now.modifiedAt }),
-      });
+      // No `modifiedAt`: this process held the Lease and may have written the file itself, so
+      // a recent write says nothing about another writer.
+      return new SessionLost({ sessionRef, detail: why });
     };
 
     const spawnClaudeCodeProcess = (spawnOptions: SpawnOptions): SpawnedProcess => {

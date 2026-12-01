@@ -115,7 +115,7 @@ import { claudeTurnOrigin } from "../claude/turnOrigin.ts";
 import type { Born, Harness } from "../threads/vocabulary.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
-import type { HeadlessDrivers } from "./Driver.ts";
+import { type HeadlessDrivers, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
 import * as ReadModel from "./readModel.ts";
@@ -949,11 +949,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // A nested `claude` started from the agent's shell inherits the env, token included, but
       // runs its own session, and fires its own SessionStarts. So the Thread follows a new
       // session only when its own session just ended for `/clear` under this Lease (#14).
+      // `/compact` keeps the session id (Claude Code 2.1.333), so it needs no following.
       const source = hookString(input, "source");
       if (
         event === "SessionStart" &&
         sessionId !== thread.session_ref &&
-        (source === "clear" || source === "compact") &&
+        source === "clear" &&
         thread.session_ref !== null &&
         thread.session_ending === thread.session_ref &&
         thread.session_ending_generation === lease.generation
@@ -1373,7 +1374,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             threadId,
             payload: {
               deliveryId: payload.deliveryId,
-              lost: Supervisor.lostReport(sent.failure),
+              lost: lostReport(sent.failure),
               holderAlive: lease !== undefined && isSameProcess(lease.pid, lease.process_start),
             },
           };

@@ -52,6 +52,13 @@ export class SessionLost extends Schema.TaggedError<SessionLost>()("SessionLost"
   }
 }
 
+/** A lost session as a command payload reports it. */
+export const lostReport = (lost: SessionLost) => ({
+  sessionRef: lost.sessionRef,
+  detail: lost.detail,
+  ...(lost.modifiedAt === undefined ? {} : { modifiedAt: lost.modifiedAt }),
+});
+
 export interface StartSpec {
   readonly threadId: string;
   readonly cwd: string;

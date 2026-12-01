@@ -626,6 +626,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 "effect-failed",
                 "dialog-cancelled",
                 "session-held",
+                "lost-session",
               ],
             },
             "The Thread was archived.",
