@@ -4,6 +4,8 @@
  *
  * Modes, from argv:
  * - `silent`: accepts connections on the socket and never writes a byte.
+ * - `deaf`: welcomes the client, then never answers its calls, `stop` included.
+ * - `mismatch`: refuses every handshake as a Daemon on another protocol version would.
  * - `stubborn`: as `silent`, and ignores SIGTERM, so only SIGKILL stops it.
  * - `no-socket`: records its pid but does not listen, as a Daemon whose socket file was removed.
  * - `unrecorded`: as `silent`, with no `daemon.json`.
@@ -13,11 +15,14 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
-const mode = process.argv[2] ?? "silent";
+const MODES = ["silent", "deaf", "mismatch", "stubborn", "no-socket", "unrecorded"] as const;
+export type Mode = (typeof MODES)[number];
+
+const mode = process.argv[2] as Mode;
+if (!MODES.includes(mode)) throw new Error(`unknown mode: ${process.argv[2]}`);
 const stateDir = process.env.REGENT_STATE_DIR;
 if (stateDir === undefined) throw new Error("REGENT_STATE_DIR is not set");
 
-const sockets: Array<NodeNet.Socket> = [];
 if (mode === "stubborn") process.on("SIGTERM", () => {});
 
 const record = () => {
@@ -28,6 +33,24 @@ const record = () => {
   );
 };
 
+/** Answers the client's `hello`, if this mode answers it at all. */
+const answerHello = (socket: NodeNet.Socket) => {
+  if (mode === "deaf") {
+    socket.write(
+      `${JSON.stringify({ type: "welcome", protocol: 0, build: "mute@0", pid: process.pid })}\n`,
+    );
+  } else if (mode === "mismatch") {
+    socket.end(
+      `${JSON.stringify({
+        type: "error",
+        error: { code: "protocol_mismatch", message: "The Daemon speaks protocol 0." },
+        protocol: 0,
+        build: "mute@0",
+      })}\n`,
+    );
+  }
+};
+
 if (mode === "no-socket") {
   record();
   process.stdout.write("ready\n");
@@ -35,8 +58,8 @@ if (mode === "no-socket") {
   setInterval(() => {}, 60_000);
 } else {
   const server = NodeNet.createServer((socket) => {
-    sockets.push(socket);
     socket.on("error", () => {});
+    socket.once("data", () => answerHello(socket));
   });
   server.listen(NodePath.join(stateDir, "daemon.sock"), () => {
     record();

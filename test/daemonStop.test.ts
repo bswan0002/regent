@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { isAlive, runCli } from "./cliProcess.ts";
+import type { Mode } from "./fixtures/mute-daemon/daemon/main.ts";
 
 const MUTE_DAEMON = NodePath.join(import.meta.dirname, "fixtures/mute-daemon/daemon/main.ts");
 
@@ -23,8 +24,6 @@ const newStateDir = () => {
   cleanups.push(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
-
-type Mode = "silent" | "stubborn" | "no-socket" | "unrecorded";
 
 interface MuteDaemon {
   readonly pid: number;
@@ -64,6 +63,38 @@ describe("regent daemon stop", () => {
     const result = JSON.parse(run.stdout) as Record<string, unknown>;
     expect(result).toMatchObject({ stopped: true, pid, via: "SIGTERM" });
     expect(result.reason).toMatch(/did not answer/);
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it("signals a Daemon that welcomes the CLI but never answers the stop request", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir() };
+    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "deaf");
+
+    const run = await runCli(["daemon", "stop", "--json"], env);
+
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual({
+      stopped: true,
+      pid,
+      via: "SIGTERM",
+      reason: "it did not answer within 5s",
+    });
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it("signals a Daemon that refuses the handshake, as one on another protocol version", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir() };
+    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "mismatch");
+
+    const run = await runCli(["daemon", "stop", "--json"], env);
+
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual({
+      stopped: true,
+      pid,
+      via: "SIGTERM",
+      reason: "it refused the connection: The Daemon speaks protocol 0.",
+    });
     expect(isAlive(pid)).toBe(false);
   });
 

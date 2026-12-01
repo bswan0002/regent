@@ -43,31 +43,40 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
 );
 
 /** `regent daemon stop`'s report: one line, or one JSON object with `--json`. */
-const reportStop = (outcome: StopOutcome, json: boolean) => {
+const reportStop = Effect.fn("cli/main.reportStop")(function* (
+  outcome: StopOutcome,
+  json: boolean,
+) {
   if (outcome._tag === "NotRunning") {
-    return json ? printJson({ stopped: false }) : Console.log("regent Daemon is not running.");
+    return yield* json
+      ? printJson({ stopped: false })
+      : Console.log("regent Daemon is not running.");
   }
-  const { pid, via, reason, killed } = outcome;
+  const { pid, killed } = outcome;
   if (json) {
-    return printJson({
+    return yield* printJson({
       stopped: true,
       pid,
-      via,
-      ...(reason === undefined ? {} : { reason }),
+      ...(outcome._tag === "Stopped"
+        ? { via: "request" }
+        : { via: "SIGTERM", reason: outcome.reason }),
       ...(killed ? { killed } : {}),
     });
   }
-  const ending = killed
+  const exit = killed
     ? "it outlasted the grace period, so it was killed with SIGKILL"
     : "it exited";
-  return Console.log(
-    via === "request"
-      ? killed
-        ? `regent Daemon (pid ${pid}) took the stop request, but ${ending}.`
-        : `regent Daemon stopped (pid ${pid}).`
-      : `Could not ask the regent Daemon (pid ${pid}) to stop: ${reason}. Sent it SIGTERM; ${ending}.`,
+  if (outcome._tag === "Signalled") {
+    return yield* Console.log(
+      `Could not ask the regent Daemon (pid ${pid}) to stop: ${outcome.reason}. Sent it SIGTERM; ${exit}.`,
+    );
+  }
+  return yield* Console.log(
+    killed
+      ? `regent Daemon (pid ${pid}) took the stop request, but ${exit}.`
+      : `regent Daemon stopped (pid ${pid}).`,
   );
-};
+});
 
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   Command.withDescription(
