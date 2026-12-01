@@ -667,6 +667,7 @@ describe("the Adapter plugin", () => {
       );
     }
     expect(Object.keys(hooks).toSorted()).toEqual([
+      "PermissionRequest",
       "SessionEnd",
       "SessionStart",
       "Stop",

@@ -18,11 +18,13 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type { DispatchError, Engine, InvalidPayload, UnknownQuery } from "../engine/Engine.ts";
-import type { CommandRejected } from "../engine/Module.ts";
+import { CommandRejected } from "../engine/Module.ts";
 import { handshakeCommand } from "../adapters/AdapterModule.ts";
 import { hookCommand } from "../claude/hooks.ts";
 import { bounded } from "./boundedFeed.ts";
 import {
+  BEN_ONLY_COMMANDS,
+  type ClientKind,
   type DaemonActivity,
   type ErrorCode,
   Hello,
@@ -100,6 +102,7 @@ export const listen: (
 
     const handle = (
       call: Exclude<Call, { readonly type: "subscribe" }>,
+      client: ClientKind,
     ): Effect.Effect<
       unknown,
       SqlError | DispatchError | UnknownQuery | InvalidPayload | CommandRejected
@@ -110,6 +113,13 @@ export const listen: (
         case "stop":
           return Effect.succeed<StopResult>({ type: "stopping", pid: process.pid });
         case "dispatch":
+          if (client !== "cli" && BEN_ONLY_COMMANDS.has(call.command.type)) {
+            return Effect.fail(
+              new CommandRejected({
+                reason: `Only Ben can send ${call.command.type}, from the regent CLI.`,
+              }),
+            );
+          }
           return handlers.engine.dispatch(call.command);
         case "query":
           return handlers.engine.query(call.name, call.input);
@@ -152,6 +162,7 @@ export const listen: (
         );
       let greeted = false;
       let welcomed = false;
+      let client: ClientKind = "cli";
       socket.on(
         "data",
         makeLineSplitter((line) => {
@@ -167,7 +178,8 @@ export const listen: (
               return;
             }
             const { versions } = handlers;
-            const { protocol, build, client, adapter } = hello.value;
+            const { protocol, build, adapter } = hello.value;
+            client = hello.value.client;
             // Only the protocol must match. Ben's installed plugin runs code from his checkout,
             // so after a pull an Adapter's build differs from a Daemon started earlier, and
             // refusing it would break the tools until the Daemon restarted. A differing
@@ -277,7 +289,7 @@ export const listen: (
             return;
           }
           runFork(
-            Effect.exit(handle(call)).pipe(
+            Effect.exit(handle(call, client)).pipe(
               Effect.flatMap((exit) =>
                 Effect.sync(() =>
                   exit._tag === "Success"

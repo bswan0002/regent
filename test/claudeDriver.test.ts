@@ -18,8 +18,11 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import {
   ADAPTER_PLUGIN_DIR,
+  ASK_DENIED,
   claudeTranscriptPath,
   makeClaudeDriver,
+  PLAN_DENIED,
+  permissionResult,
   readResult,
 } from "../src/claude/ClaudeDriver.ts";
 import { CONTINUATION_TEXT, claudeTurnOrigin } from "../src/claude/turnOrigin.ts";
@@ -38,6 +41,8 @@ interface FakeQuery {
   push: (message: unknown) => void;
   interrupts: number;
   closed: boolean;
+  /** What `setModel` and `setPermissionMode` were called with, in order. */
+  readonly settings: Array<string>;
   /**
    * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
    * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
@@ -53,6 +58,7 @@ const makeFakeQuery = () => {
     push: () => {},
     interrupts: 0,
     closed: false,
+    settings: [],
     interruptStyle: "throws",
   };
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
@@ -115,6 +121,14 @@ const makeFakeQuery = () => {
       close: () => {
         fake.closed = true;
         child.kill("SIGKILL");
+      },
+      setModel: (model: string) => {
+        fake.settings.push(`model ${model}`);
+        return Promise.resolve();
+      },
+      setPermissionMode: (mode: string) => {
+        fake.settings.push(`mode ${mode}`);
+        return Promise.resolve(undefined);
       },
     };
   }) as unknown as typeof sdkQuery;
@@ -462,6 +476,214 @@ describe("the Claude Driver", () => {
       expect(yield* pendingAfterPushes).toBe(true);
     }).pipe(Effect.scoped),
   );
+});
+
+/** An abort the test controls, as the SDK's for a request. */
+const newAbort = () => new AbortController();
+
+/** Calls the Driver's `canUseTool` as the SDK does. */
+const askToUse = (
+  fake: FakeQuery,
+  toolName: string,
+  input: Record<string, unknown>,
+  extra: { readonly signal?: AbortSignal; readonly toolUseID?: string } = {},
+) =>
+  Effect.promise(() =>
+    fake.options!.canUseTool!(toolName, input, {
+      signal: extra.signal ?? new AbortController().signal,
+      toolUseID: extra.toolUseID ?? "toolu_1",
+      requestId: "req-1",
+      suggestions: [
+        {
+          type: "addRules",
+          rules: [{ toolName }],
+          behavior: "allow",
+          destination: "localSettings",
+        },
+      ],
+      title: `Claude wants to use ${toolName}`,
+      decisionReason: "outside the mode",
+    }),
+  );
+
+describe("the Claude Driver's Approvals", () => {
+  it.effect("holds a tool call outside the mode until Ben's answer reaches it", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const asked = yield* askToUse(fake, "Write", { file_path: "a.txt" }).pipe(Effect.forkScoped);
+      yield* waitFor(() => events.some((event) => event.type === "approval-requested"));
+      expect(events).toContainEqual({
+        type: "approval-requested",
+        request: {
+          requestId: "toolu_1",
+          tool: "Write",
+          input: { file_path: "a.txt" },
+          suggestions: [
+            {
+              type: "addRules",
+              rules: [{ toolName: "Write" }],
+              behavior: "allow",
+              destination: "localSettings",
+            },
+          ],
+          title: "Claude wants to use Write",
+          reason: "outside the mode",
+        },
+      });
+      expect(yield* process.answerApproval!("toolu_1", { decision: "allow", scope: "once" })).toBe(
+        true,
+      );
+      expect(yield* Fiber.join(asked)).toEqual({
+        behavior: "allow",
+        updatedInput: { file_path: "a.txt" },
+        toolUseID: "toolu_1",
+      });
+      // Answered once only.
+      expect(yield* process.answerApproval!("toolu_1", { decision: "deny" })).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a request Claude withdraws, and answers it cancelled", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      const abort = newAbort();
+      const asked = yield* askToUse(fake, "Bash", { command: "ls" }, { signal: abort.signal }).pipe(
+        Effect.forkScoped,
+      );
+      yield* waitFor(() => events.some((event) => event.type === "approval-requested"));
+      abort.abort();
+      expect(yield* Fiber.join(asked)).toMatchObject({ behavior: "deny", interrupt: true });
+      yield* waitFor(() => events.some((event) => event.type === "approval-withdrawn"));
+      expect(events).toContainEqual({ type: "approval-withdrawn", requestId: "toolu_1" });
+      expect(yield* process.answerApproval!("toolu_1", { decision: "allow", scope: "once" })).toBe(
+        false,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("answers AskUserQuestion and ExitPlanMode at once, and reports them for Ben", () =>
+    Effect.gen(function* () {
+      const { fake, events } = yield* start();
+      const asked = yield* askToUse(fake, "AskUserQuestion", {
+        questions: [
+          {
+            question: "Which database?",
+            header: "DB",
+            options: [{ label: "sqlite" }, { label: "pg" }],
+            multiSelect: false,
+          },
+        ],
+      });
+      expect(asked).toMatchObject({ behavior: "deny", message: ASK_DENIED });
+      const planned = yield* askToUse(fake, "ExitPlanMode", { plan: "1. Do it." });
+      expect(planned).toMatchObject({ behavior: "deny", message: PLAN_DENIED });
+      yield* waitFor(
+        () => events.filter((event) => event.type === "dialog-cancelled").length === 2,
+      );
+      expect(events.filter((event) => event.type === "dialog-cancelled")).toEqual([
+        {
+          type: "dialog-cancelled",
+          method: "AskUserQuestion",
+          title: "Which database? (sqlite / pg)",
+          detail: "Which database? (sqlite / pg)",
+        },
+        {
+          type: "dialog-cancelled",
+          method: "ExitPlanMode",
+          title: "a plan to review",
+          detail: "1. Do it.",
+        },
+      ]);
+      expect(events.some((event) => event.type === "approval-requested")).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("cancels an MCP elicitation and reports it", () =>
+    Effect.gen(function* () {
+      const { fake, events } = yield* start();
+      const answered = yield* Effect.promise(() =>
+        fake.options!.onElicitation!(
+          { serverName: "github", message: "Sign in", mode: "url", url: "https://example.com" },
+          { signal: new AbortController().signal, requestId: "e1" },
+        ),
+      );
+      expect(answered).toEqual({ action: "cancel" });
+      yield* waitFor(() => events.some((event) => event.type === "dialog-cancelled"));
+      expect(events).toContainEqual({
+        type: "dialog-cancelled",
+        method: "MCP elicitation",
+        title: "github: Sign in",
+        detail: "https://example.com",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("applies a new model and Permission mode to the running query", () =>
+    Effect.gen(function* () {
+      const { fake, process } = yield* start();
+      yield* process.applySettings!({ model: "claude-haiku-5-5", permissionMode: "acceptEdits" });
+      yield* process.applySettings!({ permissionMode: "manual" });
+      expect(fake.settings).toEqual(["model claude-haiku-5-5", "mode acceptEdits", "mode manual"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Ben's answer as a permission result", () => {
+  const base = {
+    toolName: "Write",
+    toolInput: { file_path: "a.txt" },
+    toolUseID: "toolu_1",
+  };
+
+  it("allows for the session with Claude's suggestions, or a rule for the tool", () => {
+    const suggestion = {
+      type: "addRules" as const,
+      rules: [{ toolName: "Write", ruleContent: "a.txt" }],
+      behavior: "allow" as const,
+      destination: "localSettings" as const,
+    };
+    expect(
+      permissionResult({
+        ...base,
+        suggestions: [suggestion],
+        answer: { decision: "allow", scope: "session" },
+      }),
+    ).toEqual({
+      behavior: "allow",
+      updatedInput: { file_path: "a.txt" },
+      toolUseID: "toolu_1",
+      updatedPermissions: [{ ...suggestion, destination: "session" }],
+    });
+    expect(
+      permissionResult({
+        ...base,
+        suggestions: undefined,
+        answer: { decision: "allow", scope: "session" },
+      }),
+    ).toMatchObject({
+      updatedPermissions: [
+        {
+          type: "addRules",
+          rules: [{ toolName: "Write" }],
+          behavior: "allow",
+          destination: "session",
+        },
+      ],
+    });
+  });
+
+  it("denies with Ben's reason, when he gave one", () => {
+    expect(
+      permissionResult({ ...base, suggestions: [], answer: { decision: "deny", reason: "No." } }),
+    ).toEqual({
+      behavior: "deny",
+      message: "Ben declined this tool call and said:\nNo.",
+      toolUseID: "toolu_1",
+    });
+    expect(
+      permissionResult({ ...base, suggestions: [], answer: { decision: "deny" } }),
+    ).toMatchObject({ message: "Ben declined this tool call." });
+  });
 });
 
 describe("reading a Claude result", () => {

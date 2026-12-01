@@ -9,10 +9,13 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/ClaudeDriver.ts";
 import {
+  type ApprovalAnswer,
+  type ApprovalRequest,
   type BirthSpec,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
+  type LiveSettings,
   type ProcessExit,
   SessionLost,
   type StartSpec,
@@ -55,7 +58,19 @@ export interface FakeProcess {
   ) => Effect.Effect<void>;
   readonly changeSession: (sessionRef: string) => Effect.Effect<void>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
-  readonly dialog: (method: string, title: string) => Effect.Effect<void>;
+  readonly dialog: (method: string, title: string, detail?: string) => Effect.Effect<void>;
+  /** Holds a tool call for Ben, as the Claude Driver's `canUseTool` does. */
+  readonly requestApproval: (
+    request: Partial<ApprovalRequest> & { readonly requestId: string },
+  ) => Effect.Effect<void>;
+  /** The Harness withdrew a held call, as an interrupt does. */
+  readonly withdrawApproval: (requestId: string) => Effect.Effect<void>;
+  /** The Harness stops waiting for a held call without reporting it. */
+  readonly forgetApproval: (requestId: string) => void;
+  /** Answers the process received, in order. */
+  readonly answers: Array<{ readonly requestId: string; readonly answer: ApprovalAnswer }>;
+  /** Settings `regent set` applied live, in order. */
+  readonly settings: Array<LiveSettings>;
   /** The process exits by itself, as on a crash. */
   readonly exit: (code?: number) => Effect.Effect<void>;
   /**
@@ -77,6 +92,8 @@ export interface FakeDriverOptions {
    * `releaseSteer`: the echo wins the race with the steer's own reply.
    */
   readonly echoSteersEarly?: boolean;
+  /** As pi's Driver: no live settings, so `regent set` restarts the process. */
+  readonly noLiveSettings?: boolean;
 }
 
 export const FAKE_CLAUDE = "/fake/bin/claude";
@@ -122,6 +139,8 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
+        /** Calls held for Ben. */
+        const held = new Set<string>();
         const exit = (code: number, resumeFailed?: SessionLost) =>
           Effect.gen(function* () {
             if (fake.exited) return;
@@ -163,8 +182,31 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             Queue.offer(events, { type: "activity", activity }).pipe(Effect.asVoid),
           changeSession: (ref) =>
             Queue.offer(events, { type: "session-changed", sessionRef: ref }).pipe(Effect.asVoid),
-          dialog: (method, title) =>
-            Queue.offer(events, { type: "dialog-cancelled", method, title }).pipe(Effect.asVoid),
+          dialog: (method, title, detail) =>
+            Queue.offer(events, {
+              type: "dialog-cancelled",
+              method,
+              title,
+              ...(detail === undefined ? {} : { detail }),
+            }).pipe(Effect.asVoid),
+          requestApproval: (request) =>
+            Effect.suspend(() => {
+              held.add(request.requestId);
+              return Queue.offer(events, {
+                type: "approval-requested",
+                request: { tool: "Write", input: {}, suggestions: [], ...request },
+              });
+            }).pipe(Effect.asVoid),
+          withdrawApproval: (requestId) =>
+            Effect.suspend(() => {
+              held.delete(requestId);
+              return Queue.offer(events, { type: "approval-withdrawn", requestId });
+            }).pipe(Effect.asVoid),
+          forgetApproval: (requestId) => {
+            held.delete(requestId);
+          },
+          answers: [],
+          settings: [],
           exit: (code = 1) => exit(code),
           failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
@@ -205,6 +247,20 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             interruptAck = yield* Deferred.make<void>();
           }),
           pendingWork: Effect.sync(() => fake.pendingWork),
+          answerApproval: (requestId: string, answer: ApprovalAnswer) =>
+            Effect.sync(() => {
+              if (!held.delete(requestId)) return false;
+              fake.answers.push({ requestId, answer });
+              return true;
+            }),
+          ...(options.noLiveSettings === true
+            ? {}
+            : {
+                applySettings: (settings: LiveSettings) =>
+                  Effect.sync(() => {
+                    fake.settings.push(settings);
+                  }),
+              }),
           events: Stream.fromQueue(events),
           exited: Deferred.await(exitDeferred),
           stop: Effect.gen(function* () {

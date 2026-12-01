@@ -34,10 +34,12 @@ import type { EngineHandle } from "../engine/Module.ts";
 import { launchEnv } from "./launchEnv.ts";
 import type { Born, Harness, PermissionMode } from "../threads/vocabulary.ts";
 import {
+  type ApprovalAnswer,
   DriverError,
   type DriverEvent,
   type HeadlessDrivers,
   type HeadlessProcess,
+  type LiveSettings,
   lostReport,
   type SessionLost,
   type TurnOutcome,
@@ -50,6 +52,10 @@ export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
+/** A tool call waits for Ben's answer (#12). */
+export const APPROVAL_REQUEST = "approval.request";
+/** The Harness withdrew a pending Approval's request. */
+export const APPROVAL_WITHDRAWN = "approval.withdrawn";
 export const TURN_STARTED = "turn.started";
 export const TURN_ENDED = "turn.ended";
 /** A Driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
@@ -111,6 +117,11 @@ interface Live {
   pendingAccepted: boolean;
   idleTimer: Fiber.Fiber<void> | undefined;
   stopping: boolean;
+  /**
+   * `regent set` changed a setting this process could not take live: the next delivery that
+   * finds it idle restarts it, so the new launch gets them.
+   */
+  staleSettings: boolean;
 }
 
 interface ThreadRow {
@@ -385,7 +396,42 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           `${generation}:dialog:${++entry.dialogs}`,
           HEADLESS_DIALOG_CANCELLED,
           threadId,
-          { method: event.method, title: event.title },
+          {
+            method: event.method,
+            title: event.title,
+            ...(event.detail === undefined ? {} : { detail: event.detail }),
+          },
+        );
+      case "approval-requested": {
+        const { requestId } = event.request;
+        const recorded = yield* Effect.result(
+          engine.dispatch({
+            commandId: `${generation}:approval:${requestId}`,
+            type: APPROVAL_REQUEST,
+            threadId,
+            payload: { generation, ...event.request },
+          }),
+        );
+        if (recorded._tag === "Success") return;
+        // Unrecorded, no one could ever answer it, and the Harness would wait for good.
+        yield* Effect.logWarning("An Approval was not recorded; denying its tool call", {
+          threadId,
+          requestId,
+          cause: recorded.failure.message,
+        });
+        if (entry.process.answerApproval === undefined) return;
+        yield* entry.process.answerApproval(requestId, {
+          decision: "deny",
+          reason: `regent could not record the Approval: ${recorded.failure.message}`,
+        });
+        return;
+      }
+      case "approval-withdrawn":
+        return yield* report(
+          `${generation}:approval-withdrawn:${event.requestId}`,
+          APPROVAL_WITHDRAWN,
+          threadId,
+          { generation, requestId: event.requestId },
         );
       case "activity":
         if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
@@ -486,6 +532,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       pendingAccepted: false,
       idleTimer: undefined,
       stopping: false,
+      staleSettings: false,
     };
     live.set(threadId, entry);
 
@@ -597,6 +644,15 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (!live.has(threadId) && (yield* birthIfUnborn(threadId, prompt))) {
       return { disposition: "started" };
     }
+    // An idle process launched with settings `regent set` has since changed starts again.
+    const current = live.get(threadId);
+    if (
+      current?.staleSettings === true &&
+      current.openTurnId === undefined &&
+      current.pendingDeliveryId === undefined
+    ) {
+      yield* stopEntry(current);
+    }
     const entry = live.get(threadId) ?? (yield* start(threadId));
     yield* cancelIdle(entry);
     entry.pendingDeliveryId = deliveryId;
@@ -701,6 +757,52 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           ),
         );
       }),
+    /**
+     * Hands Ben's answer to the process that asked. `false`: that process is gone, or no longer
+     * waits for the request.
+     */
+    answerApproval: (
+      threadId: string,
+      generation: string,
+      requestId: string,
+      answer: ApprovalAnswer,
+    ): Effect.Effect<boolean> =>
+      Effect.suspend(() => {
+        const entry = live.get(threadId);
+        if (
+          entry === undefined ||
+          entry.generation !== generation ||
+          entry.process.answerApproval === undefined
+        ) {
+          return Effect.succeed(false);
+        }
+        return entry.process.answerApproval(requestId, answer);
+      }),
+    /**
+     * Applies `regent set`'s new settings to the Thread's process, if one runs. One that cannot
+     * take them live is restarted: now if it is idle, else by the next delivery that finds it so.
+     * Either way the next launch reads them from the Thread.
+     */
+    applySettings: (threadId: string, settings: LiveSettings): Effect.Effect<void> =>
+      lock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const entry = live.get(threadId);
+          if (entry === undefined) return;
+          if (entry.process.applySettings !== undefined) {
+            const applied = yield* Effect.result(entry.process.applySettings(settings));
+            if (applied._tag === "Success") return;
+            yield* Effect.logWarning("Could not apply new settings live; restarting when idle", {
+              threadId,
+              cause: applied.failure.message,
+            });
+          }
+          entry.staleSettings = true;
+          if (entry.openTurnId === undefined && entry.pendingDeliveryId === undefined) {
+            yield* stopEntry(entry);
+          }
+        }),
+      ),
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */
     stop: (threadId: string) =>
       lock.withLock(

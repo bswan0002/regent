@@ -42,8 +42,18 @@
  * - `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set (t3code sets it, `:1786-1800`): regent
  *   picks up a cut-off turn with its own Continuation (#13), and two "continue" signals would
  *   make the agent repeat work.
- * - No `resumeSessionAt` trimming, canUseTool, MCP injection, or usage accounting: Approvals
- *   arrive with #12 and lost sessions with #14.
+ * - Approvals (#12) follow `canUseToolEffect` (`:13541-13808`): `canUseTool` is installed in
+ *   every mode, the call waits on a Deferred raced against the SDK's abort signal, and the
+ *   answer maps as `permissionResultFromDecision` does (`:5020-5083`), "allow for session"
+ *   included. A withdrawn request (the signal aborted) is reported, so the Daemon expires it.
+ *   Deviations: AskUserQuestion and ExitPlanMode are denied at once and reported as dialogs, not
+ *   held for answers, and every MCP elicitation is cancelled (t3code shows a card for some,
+ *   `:13810-13970`): a Headless Thread has no one to ask, so Ben gets an Attention item instead
+ *   (amendment 9 of #1).
+ * - `regent set` applies a new model or Permission mode to the running query with `setModel`
+ *   and `setPermissionMode`, as t3code does (`:2080-2113`).
+ * - No `resumeSessionAt` trimming, MCP injection, or usage accounting: lost sessions arrive
+ *   with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
  *   child's exit (prior-art comment on #1, section 6). t3code closes the query and moves on.
  * - Interrupt keeps the process (#1, "Interrupt keeps the process"); t3code always closes the
@@ -59,7 +69,12 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import {
+  type CanUseTool,
+  type ElicitationResult,
+  type OnElicitation,
   type Options,
+  type PermissionResult,
+  type PermissionUpdate,
   query as sdkQuery,
   type Query,
   type SDKMessage,
@@ -77,6 +92,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import {
+  type ApprovalAnswer,
   type BirthSpec,
   DriverError,
   type DriverEvent,
@@ -249,6 +265,120 @@ export const readResult = (
   };
 };
 
+/**
+ * Ben's answer as the SDK's permission result. Follows t3code `permissionResultFromDecision`
+ * (`ClaudeAdapterV2.ts:5020-5083`): an allow for the session turns Claude's suggestions, or a
+ * rule for the tool, into session permissions.
+ */
+export const permissionResult = (input: {
+  readonly toolName: string;
+  readonly toolInput: Record<string, unknown>;
+  readonly toolUseID: string;
+  readonly suggestions: ReadonlyArray<PermissionUpdate> | undefined;
+  readonly answer: ApprovalAnswer;
+}): PermissionResult => {
+  const { answer } = input;
+  if (answer.decision === "allow") {
+    if (answer.scope === "once") {
+      return { behavior: "allow", updatedInput: input.toolInput, toolUseID: input.toolUseID };
+    }
+    const suggested = (input.suggestions ?? []).map((suggestion): PermissionUpdate => ({
+      ...suggestion,
+      destination: "session",
+    }));
+    return {
+      behavior: "allow",
+      updatedInput: input.toolInput,
+      toolUseID: input.toolUseID,
+      updatedPermissions:
+        suggested.length > 0
+          ? suggested
+          : [
+              {
+                type: "addRules",
+                rules: [{ toolName: input.toolName }],
+                behavior: "allow",
+                destination: "session",
+              },
+            ],
+    };
+  }
+  const reason = answer.reason?.trim();
+  return {
+    behavior: "deny",
+    message:
+      reason === undefined || reason === ""
+        ? "Ben declined this tool call."
+        : `Ben declined this tool call and said:\n${reason}`,
+    toolUseID: input.toolUseID,
+  };
+};
+
+/** What a Headless Thread tells Claude when it asks a question no one is there to answer. */
+export const ASK_DENIED =
+  "No one is watching this regent Thread, so regent cannot ask Ben this now. It raised an Attention item showing him your question. If you can go on without the answer, do; otherwise end your turn and say what you need. Ben answers with a Message.";
+/** What a Headless Thread tells Claude when it proposes a plan. */
+export const PLAN_DENIED =
+  "regent showed your plan to Ben in an Attention item. Stop here and wait for his feedback or go-ahead, which comes as a Message.";
+
+const MAX_DIALOG_DETAIL_CHARS = 2_000;
+
+/** AskUserQuestion's questions, one per line, for Ben to read. */
+const questionsOf = (input: Record<string, unknown>): ReadonlyArray<string> => {
+  const questions = input["questions"];
+  if (!Array.isArray(questions)) return [];
+  return questions.flatMap((question) => {
+    const text = stringField(question, "question");
+    if (text === undefined) return [];
+    const options = field(question, "options");
+    const labels = Array.isArray(options)
+      ? options.flatMap((option) => stringField(option, "label") ?? [])
+      : [];
+    return [labels.length === 0 ? text : `${text} (${labels.join(" / ")})`];
+  });
+};
+
+/**
+ * A request for a person that is not an Approval, answered at once for a Headless Thread
+ * (amendment 9 of #1): what to report, and what to tell Claude. Undefined for an Approval.
+ */
+const dialogFor = (
+  toolName: string,
+  toolInput: Record<string, unknown>,
+):
+  | {
+      readonly event: Extract<DriverEvent, { readonly type: "dialog-cancelled" }>;
+      readonly message: string;
+    }
+  | undefined => {
+  const clip = (text: string) => text.slice(0, MAX_DIALOG_DETAIL_CHARS);
+  if (toolName === "AskUserQuestion") {
+    const questions = questionsOf(toolInput);
+    return {
+      event: {
+        type: "dialog-cancelled",
+        method: "AskUserQuestion",
+        title: questions[0] ?? "",
+        ...(questions.length === 0 ? {} : { detail: clip(questions.join("\n")) }),
+      },
+      message: ASK_DENIED,
+    };
+  }
+  if (toolName === "ExitPlanMode") {
+    const plan = stringField(toolInput, "plan");
+    return {
+      event: {
+        type: "dialog-cancelled",
+        method: "ExitPlanMode",
+        title: "a plan to review",
+        ...(plan === undefined || plan === "" ? {} : { detail: clip(plan) }),
+      },
+      message: PLAN_DENIED,
+    };
+  }
+  return undefined;
+};
+
 /** A tool call's input for Peek, cut short. */
 const summarize = (input: unknown): string => {
   try {
@@ -401,6 +531,86 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       return child as unknown as SpawnedProcess;
     };
 
+    // The callbacks below run as SDK promises, outside this fiber.
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    /** Approvals waiting for Ben, by the SDK's tool-use id. */
+    const pendingApprovals = new Map<
+      string,
+      { readonly answer: Deferred.Deferred<ApprovalAnswer>; readonly signal: AbortSignal }
+    >();
+
+    const canUseToolEffect = Effect.fn("ClaudeDriver.canUseTool")(function* (
+      toolName: string,
+      toolInput: Record<string, unknown>,
+      callback: Parameters<CanUseTool>[2],
+    ) {
+      const dialog = dialogFor(toolName, toolInput);
+      if (dialog !== undefined) {
+        yield* emit(dialog.event);
+        return {
+          behavior: "deny",
+          message: dialog.message,
+          toolUseID: callback.toolUseID,
+        } satisfies PermissionResult;
+      }
+      const requestId = callback.toolUseID;
+      const answer = yield* Deferred.make<ApprovalAnswer>();
+      pendingApprovals.set(requestId, { answer, signal: callback.signal });
+      yield* emit({
+        type: "approval-requested",
+        request: {
+          requestId,
+          tool: toolName,
+          input: toolInput,
+          suggestions: callback.suggestions ?? [],
+          ...(callback.title === undefined ? {} : { title: callback.title }),
+          ...(callback.decisionReason === undefined ? {} : { reason: callback.decisionReason }),
+          ...(callback.blockedPath === undefined ? {} : { blockedPath: callback.blockedPath }),
+        },
+      });
+      // Claude withdraws a request by aborting its signal: on an interrupt, or when it closes.
+      const withdrawn = Effect.callback<"withdrawn">((resume) => {
+        const abort = () => resume(Effect.succeed("withdrawn"));
+        callback.signal.addEventListener("abort", abort, { once: true });
+        if (callback.signal.aborted) abort();
+        return Effect.sync(() => callback.signal.removeEventListener("abort", abort));
+      });
+      const settled = yield* Effect.raceFirst(Deferred.await(answer), withdrawn).pipe(
+        Effect.ensuring(Effect.sync(() => pendingApprovals.delete(requestId))),
+      );
+      if (settled === "withdrawn") {
+        yield* emit({ type: "approval-withdrawn", requestId });
+        return {
+          behavior: "deny",
+          message: "The request was withdrawn.",
+          interrupt: true,
+          toolUseID: requestId,
+        } satisfies PermissionResult;
+      }
+      return permissionResult({
+        toolName,
+        toolInput,
+        toolUseID: requestId,
+        suggestions: callback.suggestions,
+        answer: settled,
+      });
+    });
+
+    const canUseTool: CanUseTool = (toolName, toolInput, callback) =>
+      runPromise(canUseToolEffect(toolName, toolInput, callback));
+
+    // MCP elicitations are cancelled, never declined: Ben made no choice (t3code
+    // `ClaudeAdapterV2.ts:13817-13830`).
+    const onElicitation: OnElicitation = (request) =>
+      runPromise(
+        emit({
+          type: "dialog-cancelled",
+          method: "MCP elicitation",
+          title: `${request.serverName}: ${request.message}`,
+          ...(request.mode === "url" && request.url !== undefined ? { detail: request.url } : {}),
+        }).pipe(Effect.as({ action: "cancel" } satisfies ElicitationResult)),
+      );
+
     const sdkOptions: Options = {
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
@@ -411,6 +621,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       env: spec.env,
       plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }],
       ...(resume ? { resume: sessionRef } : { sessionId: sessionRef }),
+      canUseTool,
+      onElicitation,
       stderr: () => {},
       spawnClaudeCodeProcess,
       // No `supportedDialogKinds`, so Claude raises no dialog Headless (see the header). A
@@ -737,6 +949,24 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       events: Stream.fromQueue(out),
       exited,
       stop,
+      answerApproval: (requestId, answer) =>
+        Effect.suspend(() => {
+          const pending = pendingApprovals.get(requestId);
+          // A withdrawn request may still be in the map for a moment; it can no longer run.
+          return pending === undefined || pending.signal.aborted
+            ? Effect.succeed(false)
+            : Deferred.succeed(pending.answer, answer);
+        }),
+      applySettings: (settings) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (settings.model !== undefined) await running.setModel(settings.model);
+            if (settings.permissionMode !== undefined) {
+              await running.setPermissionMode(settings.permissionMode as SdkPermissionMode);
+            }
+          },
+          catch: (cause) => new DriverError({ operation: "apply settings", detail: String(cause) }),
+        }),
       pendingWork: Clock.currentTimeMillis.pipe(
         Effect.map((now) => backgroundTasks > 0 || (wakeupAt !== undefined && wakeupAt > now)),
       ),

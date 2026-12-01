@@ -1,5 +1,5 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `send`, `peek`, `budget`.
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `set`, `send`, `peek`, `budget`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
@@ -33,8 +33,10 @@ import {
   THREAD_LIST,
   THREAD_RENAME,
   THREAD_RESOLVE,
+  THREAD_SET,
   THREAD_SHOW,
   type ArchiveResult,
+  type SetResult,
   type ListResult,
   type ThreadDetail,
   type ThreadView,
@@ -301,6 +303,10 @@ const showCommand = Command.make("show", {
             `  cwd              ${thread.cwd}`,
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
+            ...thread.approvals.map(
+              (approval) =>
+                `    Approval ${approval.id} waits: ${approval.tool}${approval.title === null ? "" : ` (${approval.title})`}. \`regent approve ${approval.id}\` or \`regent deny ${approval.id}\`.`,
+            ),
             `  Inbox            ${thread.inboxCount}${thread.heldCount === 0 ? "" : ` (${thread.heldCount} held by the Wake budget)`}`,
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
             `  created          ${thread.createdAt}`,
@@ -401,6 +407,58 @@ const archiveCommand = Command.make("archive", {
   ),
 );
 
+const setCommand = Command.make("set", {
+  thread: threadArgument,
+  model: Flag.String("model").pipe(Flag.withDescription("The new model."), Flag.optional),
+  permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
+    Flag.withDescription("The new Permission mode. pi records it but does not enforce it."),
+    Flag.optional,
+  ),
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only Ben can run it.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.andThen(
+      refuseUnless(benOnly(process.env, "change a Thread's settings")),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const target = yield* resolveThread(daemon, flags.thread, flags.project);
+          const result = (yield* daemon.dispatch(
+            THREAD_SET,
+            {
+              ...Option.match(flags.model, {
+                onNone: () => ({}),
+                onSome: (model) => ({ model }),
+              }),
+              ...Option.match(flags.permissionMode, {
+                onNone: () => ({}),
+                onSome: (permissionMode) => ({ permissionMode }),
+              }),
+            },
+            target.id,
+          )) as SetResult;
+          if (flags.json) return yield* printJson(result);
+          const name = qualified(result.thread);
+          yield* Console.log(
+            result.changed.length === 0
+              ? `${name} already has those settings.`
+              : result.changed
+                  .map(
+                    (change) =>
+                      `${name}: ${change.setting === "model" ? "model" : "Permission mode"} ${change.from} -> ${change.to}.`,
+                  )
+                  .join("\n"),
+          );
+          if (result.note !== undefined) yield* Console.log(result.note);
+        }),
+      ),
+    ),
+  ),
+);
+
 const sendCommand = Command.make("send", {
   thread: threadArgument,
   text: Argument.String("text").pipe(Argument.withDescription("The Message.")),
@@ -489,6 +547,12 @@ const formatPeek = (event: Record<string, any>): string | undefined => {
       return `${time} Wake budget spent: ${event.count}`;
     case "wake-reset":
       return `${time} Wake budget reset`;
+    case "approval-requested":
+      return `${time} Approval ${event.approvalId} requested for ${event.tool}`;
+    case "approval-answered":
+      return `${time} Approval ${event.approvalId} ${event.decision === "allow" ? "approved" : "denied"}`;
+    case "approval-expired":
+      return `${time} Approval ${event.approvalId} expired: ${event.reason}`;
     default:
       return undefined;
   }
@@ -575,6 +639,7 @@ export const threadCommands = [
   showCommand,
   renameCommand,
   archiveCommand,
+  setCommand,
   sendCommand,
   peekCommand,
   budgetCommand,

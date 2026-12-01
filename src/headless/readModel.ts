@@ -106,10 +106,14 @@ export const make = (sql: SqlClient.SqlClient) => {
     `;
 
   /**
-   * Working while a turn is open or a delivery has not reached the Harness yet; cut off when the
-   * last turn was interrupted. Approvals arrive with #12.
+   * Blocked on an Approval while one waits for Ben (#12); working while a turn is open or a
+   * delivery has not reached the Harness yet; cut off when the last turn was interrupted.
    */
   const turnState = Effect.fn("readModel.turnState")(function* (threadId: string) {
+    const pending = yield* sql`
+      SELECT 1 FROM approvals WHERE thread_id = ${threadId} AND status = 'pending' LIMIT 1
+    `;
+    if (pending.length > 0) return "blocked-on-approval" as const;
     if ((yield* openTurn(threadId)) !== undefined) return "working" as const;
     if ((yield* unfinishedDeliveries(threadId)).length > 0) return "working" as const;
     const last = (yield* recentTurns(threadId, 1))[0];

@@ -296,6 +296,26 @@ describe("regent in an agent's shell", () => {
     expect(reset.stderr).toContain("Only Ben can reset a Wake budget.");
     expect(daemonsFor(stateDir)).toEqual([]);
   });
+
+  it("never answers an Approval or changes a Thread's settings", async () => {
+    const stateDir = newStateDir();
+    const agent = {
+      REGENT_STATE_DIR: stateDir,
+      REGENT_THREAD: "thread-1",
+      REGENT_TOKEN: "k",
+      CLAUDE_CODE_SESSION_ID: "s",
+    };
+    for (const [args, what] of [
+      [["approve", "abcd1234"], "answer an Approval"],
+      [["deny", "abcd1234", "no"], "answer an Approval"],
+      [["set", "lead", "--permission-mode", "bypassPermissions"], "change a Thread's settings"],
+    ] as const) {
+      const refused = await runCli([...args], agent);
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain(`Only Ben can ${what}.`);
+    }
+    expect(daemonsFor(stateDir)).toEqual([]);
+  });
 });
 
 describe("regent attention and inbox", () => {

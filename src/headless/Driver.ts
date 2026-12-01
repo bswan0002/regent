@@ -101,10 +101,27 @@ export type DriverEvent =
   /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
   | { readonly type: "session-changed"; readonly sessionRef: string }
   /**
-   * The Harness asked for a person (a pi extension dialog), and the Driver answered it cancelled
+   * The Harness asked for a person in a way that is not an Approval (a pi extension dialog,
+   * Claude's AskUserQuestion or ExitPlanMode, an MCP elicitation), and the Driver answered it
    * so a Headless run never hangs (amendment 9 of #1). Raises an Attention item.
    */
-  | { readonly type: "dialog-cancelled"; readonly method: string; readonly title: string }
+  | {
+      readonly type: "dialog-cancelled";
+      readonly method: string;
+      readonly title: string;
+      /** What it asked, such as the questions or the proposed plan, for Ben to read. */
+      readonly detail?: string;
+    }
+  /**
+   * A tool call outside the Thread's Permission mode waits for Ben (Claude `canUseTool`, #12).
+   * The Driver holds the call until `answerApproval`, or until the Harness withdraws it.
+   */
+  | { readonly type: "approval-requested"; readonly request: ApprovalRequest }
+  /**
+   * The Harness withdrew a pending request (the turn was interrupted, or the session closed), so
+   * an answer can no longer reach it.
+   */
+  | { readonly type: "approval-withdrawn"; readonly requestId: string }
   /** Live activity for Peek only. Not recorded. */
   | {
       readonly type: "activity";
@@ -113,6 +130,32 @@ export type DriverEvent =
         | { readonly kind: "tool-ended"; readonly tool: string; readonly isError: boolean }
         | { readonly kind: "text"; readonly text: string };
     };
+
+/** A tool call waiting for Ben's answer. */
+export interface ApprovalRequest {
+  /** The Harness's id for the call, unique within the process. */
+  readonly requestId: string;
+  readonly tool: string;
+  readonly input: unknown;
+  /** Permission updates that would stop Claude asking again this session. */
+  readonly suggestions: ReadonlyArray<unknown>;
+  /** Claude's own sentence for the request, such as "Claude wants to write foo.txt". */
+  readonly title?: string;
+  /** Why Claude asked. */
+  readonly reason?: string;
+  readonly blockedPath?: string;
+}
+
+/** Ben's answer to an Approval. `session` also allows the same call for the rest of the session. */
+export type ApprovalAnswer =
+  | { readonly decision: "allow"; readonly scope: "once" | "session" }
+  | { readonly decision: "deny"; readonly reason?: string };
+
+/** What `regent set` changes on a running process. */
+export interface LiveSettings {
+  readonly model?: string;
+  readonly permissionMode?: PermissionMode;
+}
 
 export interface ProcessExit {
   readonly code: number | undefined;
@@ -168,6 +211,16 @@ export interface HeadlessProcess {
   readonly exited: Effect.Effect<ProcessExit>;
   /** Asks the process to stop and resolves only once it has exited. */
   readonly stop: Effect.Effect<ProcessExit>;
+  /**
+   * Hands Ben's answer to a pending Approval to the Harness. `false`: the request is no longer
+   * pending (withdrawn, or never made). Only Harnesses that ask for Approvals have it.
+   */
+  readonly answerApproval?: (requestId: string, answer: ApprovalAnswer) => Effect.Effect<boolean>;
+  /**
+   * Applies new settings to the running session. A Driver without it gets them at its next
+   * launch, and the Supervisor restarts it when it is idle.
+   */
+  readonly applySettings?: (settings: LiveSettings) => Effect.Effect<void, DriverError>;
   /**
    * Whether work the Harness runs by itself is pending: background tasks or a scheduled wakeup
    * that would start a turn later. Idle teardown waits for it, up to a cap (amendment 12 of #1).
