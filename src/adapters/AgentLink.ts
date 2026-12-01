@@ -15,6 +15,7 @@
  * link itself routes `ben` to Ben's Inbox command, where t3code has a separate `send_to_user`
  * tool. A Thread named `ben` stays reachable as `project/ben`.
  */
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -109,7 +110,7 @@ export interface AgentLinkOptions {
   readonly socketPath: string;
   readonly threadId: string;
   readonly token: string;
-  readonly harness: "claude" | "pi";
+  readonly harness: HarnessName;
   /** The Harness session the Adapter runs in now, if it knows it. */
   readonly session: () => string | undefined;
   /** Overrides for tests that play an out-of-date Adapter. */

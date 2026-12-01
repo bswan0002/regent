@@ -26,7 +26,7 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-import type { Harness, PermissionMode } from "../threads/vocabulary.ts";
+import type { PermissionMode } from "../threads/vocabulary.ts";
 
 export class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
   operation: Schema.String,
@@ -285,5 +285,3 @@ export interface HeadlessDriver {
     spec: StartSpec,
   ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
 }
-
-export type HeadlessDrivers = Partial<Record<Harness, HeadlessDriver>>;

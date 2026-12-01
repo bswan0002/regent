@@ -42,7 +42,8 @@ import {
   type ThreadView,
 } from "../threads/ThreadsModule.ts";
 import { type AttachResult, THREAD_ATTACH } from "../attach/AttachModule.ts";
-import { Born, Harness, PermissionMode } from "../threads/vocabulary.ts";
+import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
+import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
 
@@ -168,8 +169,8 @@ const newCommand = Command.make("new", {
     Flag.withDescription("Thread name. Defaults to the Harness name plus a counter."),
     Flag.optional,
   ),
-  harness: Flag.Literals("harness", Harness.literals).pipe(
-    Flag.withDescription("Harness. Defaults to the Project's, else claude."),
+  harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
+    Flag.withDescription(`Harness. Defaults to the Project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(

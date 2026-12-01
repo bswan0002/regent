@@ -19,7 +19,9 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as Toml from "smol-toml";
-import { Harness, NAME_PATTERN, PermissionMode } from "../threads/vocabulary.ts";
+import { BuiltInHarnessName } from "../harness/builtIn.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import { NAME_PATTERN, PermissionMode } from "../threads/vocabulary.ts";
 
 /** Where Ben's config lives. One per user. */
 export const defaultConfigDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -70,7 +72,7 @@ const ProjectFile = Schema.Struct({
   layout: Schema.optionalKey(NonEmptyString),
   defaults: Schema.optionalKey(
     Schema.Struct({
-      harness: Schema.optionalKey(Harness),
+      harness: Schema.optionalKey(BuiltInHarnessName),
       model: Schema.optionalKey(NonEmptyString),
       permission_mode: Schema.optionalKey(PermissionMode),
     }),
@@ -88,7 +90,7 @@ export interface Project {
   /** The Layout script, absolute, or undefined for the default Layout (a new Rex tab). */
   readonly layout: string | undefined;
   readonly defaults: {
-    readonly harness: Harness | undefined;
+    readonly harness: HarnessName | undefined;
     readonly model: string | undefined;
     readonly permissionMode: PermissionMode | undefined;
   };

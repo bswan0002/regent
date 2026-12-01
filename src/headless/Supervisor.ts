@@ -32,12 +32,13 @@ import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import type { EngineHandle } from "../engine/Module.ts";
 import { launchEnv } from "./launchEnv.ts";
-import type { Born, Harness, PermissionMode } from "../threads/vocabulary.ts";
+import type { Born, PermissionMode } from "../threads/vocabulary.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import {
   type ApprovalAnswer,
   DriverError,
   type DriverEvent,
-  type HeadlessDrivers,
   type HeadlessProcess,
   type LiveSettings,
   lostReport,
@@ -128,7 +129,7 @@ interface Live {
 }
 
 interface ThreadRow {
-  readonly harness: Harness;
+  readonly harness: HarnessName;
   readonly model: string;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
@@ -140,7 +141,8 @@ interface ThreadRow {
 export interface SupervisorOptions {
   readonly sql: SqlClient.SqlClient;
   readonly engine: EngineHandle;
-  readonly drivers: HeadlessDrivers;
+  /** The Harnesses it runs, with their Drivers. */
+  readonly harnesses: HarnessRegistry;
   /** Where Claude Threads born `tui` run their first turn. */
   readonly hiddenTui: HiddenTui;
   readonly configDir: string;
@@ -151,7 +153,7 @@ export interface SupervisorOptions {
 const STOP_ALL_TIMEOUT = Duration.seconds(10);
 
 export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorOptions) {
-  const { sql, engine, drivers } = options;
+  const { sql, engine, harnesses } = options;
   // Pumps, exit watchers, and idle timers live here. It closes after the stop-all finalizer
   // below (finalizers run in reverse), so stopping processes can still report their exits.
   const fibers = yield* Scope.make();
@@ -454,7 +456,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (thread === undefined || thread.archived_at !== null) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
     }
-    const driver = drivers[thread.harness];
+    const driver = harnesses.driver(thread.harness);
     if (driver === undefined) {
       return yield* new DriverError({
         operation: "start",
@@ -610,7 +612,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     ) {
       return false;
     }
-    const driver = drivers[thread.harness];
+    const driver = harnesses.driver(thread.harness);
     if (driver === undefined) return false;
     const outcome = yield* birth.birth(
       driver,

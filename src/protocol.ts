@@ -20,7 +20,6 @@
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the checkout root once, at module load.
 import * as NodePath from "node:path";
-import { Harness } from "./threads/vocabulary.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
 
@@ -44,7 +43,8 @@ export const AdapterIdentity = Schema.Struct({
   threadId: Schema.String,
   token: Schema.String,
   session: Schema.String,
-  harness: Harness,
+  /** The Adapter's own Harness. Not checked against the registry: it only names the Adapter. */
+  harness: Schema.String,
 });
 export type AdapterIdentity = typeof AdapterIdentity.Type;
 

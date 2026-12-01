@@ -11,8 +11,7 @@ import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
 import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
 import { makeRexHiddenTui } from "../birth/HiddenTui.ts";
-import { makeClaudeDriver } from "../claude/ClaudeDriver.ts";
-import { makePiDriver } from "../pi/PiDriver.ts";
+import { loadHarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as AdapterHub from "../adapters/AdapterHub.ts";
 import { makeAdapterModule } from "../adapters/AdapterModule.ts";
 import { makeAttachModule } from "../attach/AttachModule.ts";
@@ -23,24 +22,24 @@ import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
 
-/** Domain modules the production Daemon runs, with the real Drivers. */
-const drivers = { claude: makeClaudeDriver(), pi: makePiDriver() };
+/** Domain modules the production Daemon runs, with every built-in Harness's real Driver. */
+const harnesses = await loadHarnessRegistry();
 /** Shared by Headless, which delivers through it, and Attach, where Adapters register. */
 const adapters = AdapterHub.make();
 
 const productionModules = [
-  makeThreadsModule({ configDir: defaultConfigDir() }),
+  makeThreadsModule({ configDir: defaultConfigDir(), harnesses }),
   makeAttentionModule({ configDir: defaultConfigDir() }),
   makeAdapterModule,
   makeHeadlessModule({
     configDir: defaultConfigDir(),
-    drivers,
+    harnesses,
     hiddenTui: makeRexHiddenTui(),
     adapters,
   }),
   makeAttachModule({
     configDir: defaultConfigDir(),
-    drivers,
+    harnesses,
     layout: makeRexLayout(),
     adapters,
   }),

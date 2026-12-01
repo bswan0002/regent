@@ -253,7 +253,10 @@ describe("regent --json failures", () => {
       error: { tag: "MissingArgument", message: "Missing required argument: thread" },
     });
     expect(missing.stderr).toContain("USAGE");
-    expect((await failure(["new", "--harness", "nope"], env)).json.error.tag).toBe("InvalidValue");
+    expect((await failure(["new", "--harness", "nope"], env)).json.error).toMatchObject({
+      tag: "InvalidValue",
+      message: expect.stringContaining('Expected: "claude" | "pi"'),
+    });
   });
 
   it("print connection failures as JSON", async () => {

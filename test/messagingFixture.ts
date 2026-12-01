@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
 import { makeAdapterModule } from "../src/adapters/AdapterModule.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
@@ -65,7 +66,11 @@ export const setupMessaging = Effect.gen(function* () {
     stateDir: yield* tempStateDir,
     modules: [
       makeThreadsModule({ configDir }),
-      makeHeadlessModule({ configDir, drivers: { pi: fake.driver }, hiddenTui: unusedHiddenTui }),
+      makeHeadlessModule({
+        configDir,
+        harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
+        hiddenTui: unusedHiddenTui,
+      }),
       makeAttentionModule({ configDir, notify: notifier.notify }),
       makeAdapterModule,
     ],

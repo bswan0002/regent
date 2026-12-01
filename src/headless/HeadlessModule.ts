@@ -127,10 +127,12 @@ import {
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
 import { claudeTurnOrigin, type TurnOrigin } from "../claude/turnOrigin.ts";
-import { type Harness, PermissionMode } from "../threads/vocabulary.ts";
+import { PermissionMode } from "../threads/vocabulary.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
-import { type HeadlessDrivers, lostReport } from "./Driver.ts";
+import { lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
 import * as Decisions from "./decisions.ts";
@@ -568,7 +570,8 @@ export const settingsContribution = (
 
 export interface HeadlessModuleOptions {
   readonly configDir: string;
-  readonly drivers: HeadlessDrivers;
+  /** The Harnesses it runs, with their Drivers. */
+  readonly harnesses: HarnessRegistry;
   /** The live Adapters of Attached Threads, which deliveries to them go through (#9). */
   readonly adapters?: AdapterHub.AdapterHub;
   /** Where Claude Threads born `tui` run their first turn (#11). */
@@ -599,7 +602,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const supervisor = yield* Supervisor.make({
     sql,
     engine,
-    drivers: options.drivers,
+    harnesses: options.harnesses,
     hiddenTui: options.hiddenTui,
     configDir: options.configDir,
     socketPath: yield* DaemonSocketPath,
@@ -777,7 +780,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     readonly released: ReadonlySet<string>;
     /** Ben released the Thread's held session in this same command (#14). */
     readonly sessionReleased: boolean;
-    readonly harness: Harness;
+    readonly harness: HarnessName;
   }): Effect.fn.Return<RoutedSend, SqlError> {
     const { commandId, threadId, messageId, sender, deliveryMode } = input;
     const queued = (fallback?: string): RoutedSend => ({
@@ -826,8 +829,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return queued(`no turn is running yet to ${deliveryMode}, so it waits for the next one`);
     }
     const holder = (yield* readModel.lease(threadId))?.holder_kind;
-    // Attached pi steers and stops turns through its Adapter (#1, stories 71-72).
-    const reachable = holder === "headless" || (holder === "attached" && input.harness === "pi");
+    // Some Adapters steer and stop turns while Attached (pi's: #1, stories 71-72).
+    const reachable =
+      holder === "headless" ||
+      (holder === "attached" &&
+        options.harnesses.get(input.harness)?.attachedAdapterSteers === true);
     if (!reachable) {
       return queued(
         holder === "attached"
@@ -1658,7 +1664,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           const deliveryMode = payload.deliveryMode ?? "queue";
-          if (options.drivers[thread.harness] === undefined) {
+          if (options.harnesses.driver(thread.harness) === undefined) {
             return yield* reject(
               `regent cannot run ${thread.harness} Threads Headless yet, so ${describe(thread)} cannot receive Messages.`,
             );

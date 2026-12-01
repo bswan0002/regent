@@ -34,6 +34,12 @@ import { SqlError } from "effect/sql/SqlError";
 import { resolveAttention } from "../attention/attention.ts";
 import { type ApprovalView, pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
+import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import {
+  type HarnessRegistry,
+  makeHarnessRegistry,
+  unknownHarness,
+} from "../harness/HarnessRegistry.ts";
 import { command, CommandRejected, type ModuleFactory, query } from "../engine/Module.ts";
 import {
   archiveContribution,
@@ -46,7 +52,6 @@ import {
   Born,
   DEFAULT_PERMISSION_MODE,
   didYouMean,
-  Harness,
   isThreadId,
   nameProblem,
   PermissionMode,
@@ -73,7 +78,7 @@ const Where = {
 const CreatePayload = Schema.Struct({
   ...Where,
   name: Schema.optionalKey(Schema.String),
-  harness: Schema.optionalKey(Harness),
+  harness: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(PermissionMode),
   born: Schema.optionalKey(Born),
@@ -107,7 +112,7 @@ const CreatedEvent = Schema.Struct({
   threadId: Schema.String,
   project: Schema.String,
   name: Schema.String,
-  harness: Harness,
+  harness: Schema.String,
   model: Schema.String,
   permissionMode: PermissionMode,
   cwd: Schema.String,
@@ -123,7 +128,7 @@ export interface ThreadView {
   readonly id: string;
   readonly name: string;
   readonly project: string;
-  readonly harness: Harness;
+  readonly harness: HarnessName;
   readonly model: string;
   readonly permissionMode: PermissionMode;
   readonly cwd: string;
@@ -237,7 +242,7 @@ interface ThreadRow {
   readonly thread_id: string;
   readonly project: string;
   readonly name: string;
-  readonly harness: Harness;
+  readonly harness: HarnessName;
   readonly model: string;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
@@ -249,6 +254,9 @@ interface ThreadRow {
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
+
+/** How a `born` mode reads in a sentence. */
+const bornLabel = (born: Born): string => (born === "headless" ? "Headless" : "in a TUI");
 
 const iso = (millis: number | null) =>
   millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -305,12 +313,15 @@ const isLiveNameConflict = (error: SqlError) =>
 
 export interface ThreadsModuleOptions {
   readonly configDir: string;
+  /** The Harnesses Threads may use. Defaults to the built-in ones; this module runs no Driver. */
+  readonly harnesses?: HarnessRegistry;
 }
 
 export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory = Effect.fn(
   "ThreadsModule.makeThreadsModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const harnesses = options.harnesses ?? makeHarnessRegistry();
 
   const loadConfig = Effect.sync(() => Config.load(options.configDir));
 
@@ -579,7 +590,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = yield* projectForNewThread(config, payload);
-          const harness = payload.harness ?? project.defaults.harness ?? "claude";
+          const harness = payload.harness ?? project.defaults.harness ?? harnesses.default.name;
+          const definition = harnesses.get(harness);
+          if (definition === undefined)
+            return yield* reject(unknownHarness(harness, harnesses.names));
           const model = payload.model ?? project.defaults.model;
           if (model === undefined || model.length === 0) {
             return yield* reject(
@@ -588,10 +602,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const permissionMode =
             payload.permissionMode ?? project.defaults.permissionMode ?? DEFAULT_PERMISSION_MODE;
-          // pi is always born in RPC mode (#1, story 32).
-          const born = payload.born ?? (harness === "claude" ? "tui" : "headless");
-          if (harness === "pi" && born === "tui") {
-            return yield* reject("pi Threads are always born Headless. Leave out --born tui.");
+          const born = payload.born ?? definition.born.default;
+          if (!definition.born.supported.includes(born)) {
+            const only = definition.born.supported.map(bornLabel).join(" or ");
+            return yield* reject(
+              `${harness} Threads are always born ${only}. Leave out --born ${born}.`,
+            );
           }
           const live = yield* liveInProject(project.name);
           const taken = new Set(live.map((row) => row.name));
@@ -694,12 +710,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             });
           }
           const updated = { ...row, model, permission_mode: permissionMode };
-          // pi has no permission prompts, so a new mode is only recorded and never restarts it.
+          // A Harness with no permission prompts only records a new mode, so it never restarts.
+          const enforces = harnesses.get(row.harness)?.enforcesPermissionModes !== false;
           const live = {
             ...(model === row.model ? {} : { model }),
-            ...(permissionMode === row.permission_mode || row.harness === "pi"
-              ? {}
-              : { permissionMode }),
+            ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
           };
           return {
             events:
@@ -710,9 +725,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             result: {
               thread: yield* viewOf(updated, settings),
               changed,
-              ...(row.harness === "pi" && payload.permissionMode !== undefined
+              ...(!enforces && payload.permissionMode !== undefined
                 ? {
-                    note: "pi records the Permission mode but does not enforce it: pi has no permission prompts.",
+                    note: `${row.harness} records the Permission mode but does not enforce it: ${row.harness} has no permission prompts.`,
                   }
                 : {}),
             } satisfies SetResult,

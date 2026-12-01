@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
@@ -38,7 +39,11 @@ const setup = (options: FakeDriverOptions = {}) =>
       stateDir: yield* tempStateDir,
       modules: [
         makeThreadsModule({ configDir }),
-        makeHeadlessModule({ configDir, drivers: { pi: fake.driver }, hiddenTui: unusedHiddenTui }),
+        makeHeadlessModule({
+          configDir,
+          harnesses: makeHarnessRegistry({ drivers: { pi: fake.driver } }),
+          hiddenTui: unusedHiddenTui,
+        }),
       ],
     });
     const client = yield* connect(daemon.socketPath);

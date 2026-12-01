@@ -404,6 +404,51 @@ const attach = Effect.gen(function* () {
   `;
 });
 
+/**
+ * The Harness registry (ADR-0010): the `harness` column loses its CHECK, so a new Harness needs
+ * no migration. The Daemon checks names against its registry instead. SQLite cannot drop a
+ * CHECK, so `threads` is rebuilt with the same columns, in the same order, and its index.
+ */
+const harnessRegistry = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE threads_v2 (
+      thread_id TEXT PRIMARY KEY,
+      project TEXT NOT NULL,
+      name TEXT NOT NULL,
+      harness TEXT NOT NULL,
+      model TEXT NOT NULL,
+      permission_mode TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      archived_at INTEGER,
+      session_ref TEXT,
+      born TEXT NOT NULL DEFAULT 'headless',
+      session_ending TEXT,
+      session_ending_generation TEXT,
+      session_held TEXT,
+      session_released TEXT,
+      session_seed TEXT
+    )
+  `;
+  yield* sql`
+    INSERT INTO threads_v2 (
+      thread_id, project, name, harness, model, permission_mode, cwd, created_at, archived_at,
+      session_ref, born, session_ending, session_ending_generation, session_held,
+      session_released, session_seed
+    )
+    SELECT thread_id, project, name, harness, model, permission_mode, cwd, created_at, archived_at,
+      session_ref, born, session_ending, session_ending_generation, session_held,
+      session_released, session_seed
+    FROM threads
+  `;
+  yield* sql`DROP TABLE threads`;
+  yield* sql`ALTER TABLE threads_v2 RENAME TO threads`;
+  yield* sql`
+    CREATE UNIQUE INDEX threads_live_name ON threads (project, name) WHERE archived_at IS NULL
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -415,4 +460,5 @@ export const migrations = {
   "8_session_changes": sessionChanges,
   "9_approvals": approvals,
   "10_attach": attach,
+  "11_harness_registry": harnessRegistry,
 };
