@@ -1,6 +1,16 @@
 /**
  * Stops the Daemon and waits for it to exit: `regent daemon stop`, and the CLI's restart of a
  * stale Daemon (see `ensureDaemon.ts`).
+ *
+ * The CLI asks the Daemon over its socket first. When it cannot (no socket, a refused handshake
+ * as from another protocol version, an answer it cannot read, or no answer in time), it falls
+ * back to SIGTERM on the pid in `daemon.json`, then waits for that pid to exit. Every path ends
+ * in a `StopOutcome` or a `DaemonStopFailed` that says why, so `regent daemon stop` never exits
+ * without a report (#87).
+ * Deviation from t3code, whose CLI stops its server through launchd or systemd
+ * (`apps/server/src/cli/service.ts`) and so has no signal fallback: regent's CLI starts the
+ * Daemon itself (see `ensureDaemon.ts`). The time limit on the exchange and the split between
+ * "never connected" and "no answer" follow t3code `apps/server/src/cli/runningServer.ts`.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- isRegentDaemon is a synchronous check that runs `ps` once, before any signal is sent.
 import * as NodeChildProcess from "node:child_process";
@@ -10,11 +20,36 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { STOP_GRACE } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
-import type { StatePaths } from "../paths.ts";
+import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { StopResult } from "../protocol.ts";
 import * as Connection from "./Connection.ts";
 
 const decodeStop = Schema.decodeUnknownEffect(StopResult);
+
+/** How long the Daemon has to take the connection and answer the stop request. */
+const ANSWER_TIMEOUT = Duration.seconds(5);
+
+/** What `stopDaemon` did. `killed`: the Daemon outlasted its grace period, so it got SIGKILL. */
+export type StopOutcome =
+  | { readonly _tag: "NotRunning" }
+  /** The Daemon took the stop request. */
+  | { readonly _tag: "Stopped"; readonly pid: number; readonly killed: boolean }
+  /** The CLI could not ask the Daemon to stop, for `reason`, so it sent SIGTERM to its pid. */
+  | {
+      readonly _tag: "Signalled";
+      readonly pid: number;
+      readonly reason: string;
+      readonly killed: boolean;
+    };
+
+/** The CLI could not stop the Daemon, or could not confirm that it stopped. */
+class DaemonStopFailed extends Schema.TaggedError<DaemonStopFailed>()("DaemonStopFailed", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return `Could not stop the regent Daemon: ${this.reason}.`;
+  }
+}
 
 const isAlive = (pid: number) => {
   try {
@@ -37,49 +72,124 @@ const isRegentDaemon = (pid: number) => {
   }
 };
 
-/** Waits for `pid` to exit, killing it if it outlasts the Daemon's own grace period. */
-const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
-  const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(STOP_GRACE) + 2_000;
+/** How long a pid may stay visible after SIGKILL before the CLI gives up on it. */
+const KILL_TIMEOUT = Duration.seconds(2);
+
+/**
+ * Sends `signal` to `pid`. Returns false when the pid has already exited (ESRCH), which can
+ * happen between any check and the signal.
+ */
+const sendSignal = Effect.fn("stopDaemon.sendSignal")(function* (
+  pid: number,
+  signal: NodeJS.Signals,
+) {
+  const sent = signalPid(pid, signal);
+  if (sent instanceof Error) {
+    return yield* new DaemonStopFailed({
+      reason: `${signal} to pid ${pid} failed: ${sent.message}`,
+    });
+  }
+  return sent;
+});
+
+/** `process.kill`, with ESRCH as false and any other failure returned rather than thrown. */
+const signalPid = (pid: number, signal: NodeJS.Signals): boolean | Error => {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH" ? false : (error as Error);
+  }
+};
+
+/** Polls until `pid` exits or `within` passes. Returns whether it exited. */
+const exitedWithin = Effect.fn("stopDaemon.exitedWithin")(function* (
+  pid: number,
+  within: Duration.Duration,
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
   while (isAlive(pid) && (yield* Clock.currentTimeMillis) < deadline) {
     yield* Effect.sleep("25 millis");
   }
-  if (isAlive(pid)) {
-    yield* Effect.sync(() => process.kill(pid, "SIGKILL"));
-    while (isAlive(pid)) yield* Effect.sleep("25 millis");
-  }
+  return !isAlive(pid);
 });
 
 /**
- * Asks the Daemon to stop over the socket. If that exchange fails with a Daemon listening, as
- * with one on another protocol version or one whose answers this client cannot read, the CLI
- * falls back to SIGTERM on the pid in `daemon.json`.
+ * Waits for `pid` to exit, killing it if it outlasts the Daemon's own grace period. Returns
+ * whether it had to kill it, and fails if the pid outlasts SIGKILL too.
  */
-const requestStop = Effect.fn("stopDaemon.requestStop")(function* (
-  paths: StatePaths,
-  options: Connection.ConnectOptions,
-) {
-  const stopped = yield* Effect.result(
-    Effect.gen(function* () {
-      const connection = yield* Connection.connect(paths.socket, options);
-      return (yield* decodeStop(yield* connection.call({ type: "stop" }))).pid;
-    }).pipe(Effect.scoped),
-  );
-  if (stopped._tag === "Success") return stopped.success;
-  const failure = stopped.failure;
-  if (failure._tag === "DaemonUnreachable") return undefined;
-  if (failure._tag === "SocketPathTooLong") return yield* failure;
-  const record = RuntimeRecord.read(paths.runtime);
-  if (record === undefined || !isRegentDaemon(record.pid)) return yield* failure;
-  yield* Effect.sync(() => process.kill(record.pid, "SIGTERM"));
-  return record.pid;
+const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
+  if (yield* exitedWithin(pid, Duration.sum(STOP_GRACE, Duration.seconds(2)))) return false;
+  if (!(yield* sendSignal(pid, "SIGKILL"))) return false;
+  if (yield* exitedWithin(pid, KILL_TIMEOUT)) return true;
+  return yield* new DaemonStopFailed({
+    reason: `pid ${pid} was still running ${Duration.format(KILL_TIMEOUT)} after SIGKILL`,
+  });
 });
 
-/** Stops the Daemon and returns its pid once it has exited, or undefined if none was running. */
+/** Asks the Daemon over its socket to stop, and returns the pid it reports. */
+const requestStop = Effect.fn("stopDaemon.requestStop")(
+  function* (paths: StatePaths, options: Connection.ConnectOptions) {
+    const connection = yield* Connection.connect(paths.socket, options);
+    return (yield* decodeStop(yield* connection.call({ type: "stop" }))).pid;
+  },
+  Effect.scoped,
+  Effect.timeout(ANSWER_TIMEOUT),
+);
+
+type RequestFailure = Effect.Error<ReturnType<typeof requestStop>>;
+
+/** Why the stop request failed, as the end of "could not ask the Daemon to stop: ...". */
+const describeFailure = (failure: Exclude<RequestFailure, { _tag: "SocketPathTooLong" }>) => {
+  switch (failure._tag) {
+    case "TimeoutError":
+      return `it did not answer within ${Duration.format(ANSWER_TIMEOUT)}`;
+    case "DaemonUnreachable":
+      return `nothing answers on ${failure.socketPath} (${failure.detail})`;
+    case "HandshakeRejected":
+      return `it refused the connection: ${failure.message}`;
+    case "CallFailed":
+      return `it refused the stop request: ${failure.message}`;
+    case "ConnectionLost":
+      return "it closed the connection before it answered";
+    case "SchemaError":
+      return "its answer could not be read, as from another version";
+  }
+};
+
+/** Stops the Daemon and waits for it to exit. */
 export const stopDaemon = Effect.fn("stopDaemon")(function* (
   paths: StatePaths,
   options: Connection.ConnectOptions,
-) {
-  const pid = yield* requestStop(paths, options);
-  if (pid !== undefined) yield* awaitExit(pid);
-  return pid;
+): Effect.fn.Return<StopOutcome, SocketPathTooLong | DaemonStopFailed> {
+  const requested = yield* Effect.result(requestStop(paths, options));
+  if (requested._tag === "Success") {
+    const pid = requested.success;
+    return { _tag: "Stopped", pid, killed: yield* awaitExit(pid) };
+  }
+  const failure = requested.failure;
+  if (failure._tag === "SocketPathTooLong") return yield* failure;
+  const reason = describeFailure(failure);
+  const record = RuntimeRecord.read(paths.runtime);
+  const pid =
+    record !== undefined && isAlive(record.pid) && isRegentDaemon(record.pid)
+      ? record.pid
+      : undefined;
+  if (pid === undefined) {
+    // No socket and no live Daemon on record: nothing runs.
+    if (failure._tag === "DaemonUnreachable") return { _tag: "NotRunning" };
+    return yield* new DaemonStopFailed({
+      reason: `could not ask it to stop (${reason}), and ${paths.runtime} names no running regent Daemon to signal`,
+    });
+  }
+  const signalled = yield* sendSignal(pid, "SIGTERM").pipe(
+    Effect.mapError(
+      (error) =>
+        new DaemonStopFailed({
+          reason: `could not ask it to stop (${reason}), and ${error.reason}`,
+        }),
+    ),
+  );
+  const killed = signalled ? yield* awaitExit(pid) : false;
+  return { _tag: "Signalled", pid, reason, killed };
 });

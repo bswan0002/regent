@@ -2,6 +2,13 @@
 
 Harness-agnostic agent orchestrator. Agents run as durable threads: headless by default, with handoff to the native Claude Code or pi TUI in a Rex tab and back. Worktrees come from wt (Worktrunk).
 
+## Two ways to hurt Ben's machine
+
+Adapted from t3code's AGENTS.md.
+
+1. **Killing by pattern.** Kill only a pid you captured when you spawned it. Never `pkill -f`, `pgrep | kill`, or `kill` a pid found by matching a name or path: Ben runs his own Daemons, Claude sessions, and Codex app-servers beside yours, and your own process has the worktree path in its argv.
+2. **Writing to the live install.** `~/.local/state/regent` is Ben's real Daemon state; `~/.codex/config.toml` and `~/.codex/hooks.json` are his Codex setup; his Rex sessions are his. Reading them is fine. Tests and experiments use their own state directory and scratch Rex sessions. A change to the live install is Ben's to make: report what's needed.
+
 ## Agent skills
 
 ### Issue tracker
@@ -18,4 +25,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created lazi
 
 ## Prior art
 
-Before you design or build a component, find its counterpart in t3code (github.com/pingdotgg/t3code; the commit studied so far is named in `docs/research/t3code-vs-regent.md`). Follow it, or record why regent deviates in the spec, the ticket, or an ADR. Copied t3code code keeps its MIT notice: see `THIRD_PARTY_NOTICES.md`.
+Before you design or build a component, find its counterpart in t3code (github.com/pingdotgg/t3code): read it in `.repos/t3code`, a read-only clone pinned to the commit `docs/research/t3code-vs-regent.md` studied. Follow it, or record why regent deviates in the spec, the ticket, or an ADR. `pnpm sync:repos` creates or updates the clone; run it first in a fresh worktree. Never edit or import from `.repos/`. Copied t3code code keeps its MIT notice: see `THIRD_PARTY_NOTICES.md`.

@@ -3,7 +3,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // Exported types are part of our contracts even before they have consumers.
   "rules": { "types": "off", "nsTypes": "off" },
-  // ensureDaemon spawns the Daemon by path; the pi Driver tests spawn these fixtures by path.
+  // ensureDaemon spawns the Daemon by path; tests spawn the fixtures by path.
   // Claude Code runs the channel server by path (plugins/regent/.mcp.json), and pi loads the
   // extension's default export by path (src/pi/launch.ts). A Layout runs the attached-run
   // wrapper by path (src/attach/AttachModule.ts). Codex runs its Adapter by path
@@ -14,7 +14,7 @@
     "src/adapters/claude/main.ts!",
     "src/adapters/pi/extension.ts!",
     "src/adapters/codex/main.ts!",
-    "test/fixtures/*.ts",
+    "test/fixtures/**/*.ts",
   ],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
