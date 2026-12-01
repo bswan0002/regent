@@ -317,7 +317,9 @@ const wakeBudget = Effect.gen(function* () {
  *   for `/clear` under that Lease generation, so the `SessionStart` that follows is its new one.
  * - `threads.session_held`: a session that could not be resumed but may still be live, so the
  *   Thread waits for Ben. `session_released`: the one Ben told regent to replace.
- * - `threads.session_seed`: the summary a replacement session's first prompt opens with.
+ * - `threads.session_seed`: the summary a replacement session's first prompt opens with. Since
+ *   #52 it also holds the context reminder a Codex Thread's next prompt opens with after its
+ *   Driver reports a compaction.
  */
 const sessionChanges = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

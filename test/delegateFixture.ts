@@ -7,6 +7,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -68,8 +69,11 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     }
     const pi = makeFakeDriver(options.pi);
     const claude = makeFakeDriver({ turnLedger: "hooks" });
+    const codex = makeFakeDriver();
     const notifier = makeFakeNotifier();
-    const harnesses = makeHarnessRegistry({ drivers: { pi: pi.driver, claude: claude.driver } });
+    const harnesses = makeHarnessRegistry({
+      drivers: { pi: pi.driver, claude: claude.driver, codex: codex.driver },
+    });
     const daemon = yield* bootDaemon({
       stateDir: options.dirs?.stateDir ?? (yield* tempStateDir),
       modules: [
@@ -168,6 +172,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     return {
       pi,
       claude,
+      codex,
       notifier,
       regent,
       dispatch,
@@ -182,18 +187,26 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
 
 export type DelegateFixture = Effect.Success<ReturnType<typeof setupDelegate>>;
 
-/** Runs the plugin's hook script as Claude Code would, with `env` as the session's env. */
+/**
+ * Runs the plugin's hook script as Claude Code would, with `env` as the session's env. Resolves
+ * with what it printed, which Claude Code reads as the hook's output.
+ */
 const runHook = (
   event: string,
   input: Record<string, unknown>,
   env: Readonly<Record<string, string>>,
-): Effect.Effect<number> =>
-  Effect.callback<number>((resume) => {
+): Effect.Effect<string> =>
+  Effect.callback<string>((resume) => {
     const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
       env: { PATH: TEST_PATH, ...env },
       stdio: ["pipe", "pipe", "inherit"],
     });
-    child.once("exit", (code) => resume(Effect.succeed(code ?? -1)));
+    let stdout = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.once("close", () => resume(Effect.succeed(stdout)));
     child.stdin.end(encodeJson(input));
   });
 
@@ -205,8 +218,25 @@ export const hooksOf = (process: FakeProcess) => {
       { session_id: process.sessionRef, hook_event_name: event, ...input },
       process.spec.env,
     );
+  /** The `additionalContext` a `SessionStart` hook printed for Claude Code, if any. */
+  const sessionStart = (source: string, sessionId = process.sessionRef) =>
+    runHook(
+      "SessionStart",
+      { session_id: sessionId, hook_event_name: "SessionStart", source },
+      process.spec.env,
+    ).pipe(
+      Effect.map((stdout) => {
+        if (stdout === "") return undefined;
+        const output = JSON.parse(stdout) as {
+          hookSpecificOutput: { hookEventName: string; additionalContext: string };
+        };
+        expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
+        return output.hookSpecificOutput.additionalContext;
+      }),
+    );
   return {
     fire,
+    sessionStart,
     prompt: (promptId: string, prompt: string) =>
       fire("UserPromptSubmit", { prompt_id: promptId, prompt }),
     stop: (promptId: string, text: string, backgroundTasks: ReadonlyArray<unknown> = []) =>

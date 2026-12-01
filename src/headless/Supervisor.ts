@@ -53,6 +53,8 @@ import * as ReadModel from "./readModel.ts";
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
+/** The Harness compacted its context: regent's context goes back with the next prompt. */
+export const HEADLESS_CONTEXT_COMPACTED = "headless.context-compacted";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
 /** The Daemon is stopping as planned: the Thread's running turn is about to be cut (#13). */
 export const HEADLESS_STOPPING = "headless.stopping";
@@ -99,6 +101,7 @@ interface Live {
   readonly exitReported: Deferred.Deferred<void>;
   turns: number;
   sessionChanges: number;
+  compactions: number;
   dialogs: number;
   openTurnId: string | undefined;
   /** The delivery whose prompt started the open turn. */
@@ -410,6 +413,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           threadId,
           { generation, sessionRef: event.sessionRef },
         );
+      case "context-compacted":
+        return yield* report(
+          `${generation}:compacted:${++entry.compactions}`,
+          HEADLESS_CONTEXT_COMPACTED,
+          threadId,
+          {},
+        );
       case "dialog-cancelled":
         return yield* report(
           `${generation}:dialog:${++entry.dialogs}`,
@@ -549,6 +559,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       exitReported: yield* Deferred.make<void>(),
       turns: 0,
       sessionChanges: 0,
+      compactions: 0,
       dialogs: 0,
       openTurnId: undefined,
       turnDeliveryId: undefined,
