@@ -2,6 +2,13 @@
 
 Harness-agnostic agent orchestrator. Agents run as durable threads: headless by default, with handoff to the native Claude Code or pi TUI in a Rex tab and back. Worktrees come from wt (Worktrunk).
 
+## Two ways to hurt Ben's machine
+
+Adapted from t3code's AGENTS.md.
+
+1. **Killing by pattern.** Kill only a pid you captured when you spawned it. Never `pkill -f`, `pgrep | kill`, or `kill` a pid found by matching a name or path: Ben runs his own Daemons, Claude sessions, and Codex app-servers beside yours, and your own process has the worktree path in its argv.
+2. **Writing to the live install.** `~/.local/state/regent` is Ben's real Daemon state; `~/.codex/config.toml` and `~/.codex/hooks.json` are his Codex setup; his Rex sessions are his. Reading them is fine. Tests and experiments use their own state directory and scratch Rex sessions. A change to the live install is Ben's to make: report what's needed.
+
 ## Agent skills
 
 ### Issue tracker
