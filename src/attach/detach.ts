@@ -44,7 +44,7 @@ export const detach = Effect.fn("detach")(function* (
     readonly afterCrash?: boolean;
     /**
      * Ben stopped the open turn before the TUI closed, as its transcript shows: a `SessionEnd`
-     * lost while the Daemon was down would have ended it so (`HeadlessModule` `decideHook`).
+     * lost while the Daemon was down would have ended it so (`../claude/turns.ts`).
      */
     readonly benStopped?: boolean;
   } = {},

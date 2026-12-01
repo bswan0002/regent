@@ -22,7 +22,7 @@
  * are delivered Headless, unless Ben stopped its last turn (amendment 11 of #1). pi reports Ben's stop itself. Claude
  * fires no hook for it, so its `SessionEnd` hook reads the transcript: a turn ending in Claude's
  * user-interrupt marker is closed there as Ben's stop, and one without it stays open for Detach
- * (`HeadlessModule` `decideHook`). After a Daemon crash, the Headless module's recovery command
+ * (`../claude/turns.ts`). After a Daemon crash, the Headless module's recovery command
  * keeps an Attach whose TUI still runs and Detaches the rest (#13).
  *
  * A Claude Thread with no session yet (`regent new --attach`) is born in the TUI: Attach picks

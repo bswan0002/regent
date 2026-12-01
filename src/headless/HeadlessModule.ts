@@ -27,20 +27,12 @@
  *   agent senders needs a Message from regent itself, which no ticket has built yet; an agent
  *   sees the failure in `regent_threads` no longer listing the Thread.
  * - Turn origin is `regent` for a turn started by a delivery and `harness` for one pi started
- *   by itself. `ben` arrives with Attach, where Ben types (#9, #10). In an Attached Claude TUI
- *   it is confirmed from the transcript when the turn ends (`benTurnEnded`).
- * - Esc in an Attached Claude TUI fires no hook, so the turn Ben stopped stays open (the Thread
- *   shows `working`) until his next prompt cuts it or `SessionEnd` reads Claude's marker. Waiting
- *   Messages stay in the Inbox meanwhile, as amendment 11 asks after Ben's stop.
+ *   by itself. `ben` arrives with Attach, where Ben types (#9, #10).
  *
- * Headless Claude Threads (ticket #5) record turns from the Adapter plugin's hooks, not from the
- * Driver (ADR-0007): `UserPromptSubmit` opens a turn keyed by `prompt_id`, `Stop` closes it with
- * `last_assistant_message`, and a turn still open at the next prompt or at `SessionEnd` was
- * interrupted. A hook proves it belongs to the Lease holder with the launch's token and the
- * holder's session id, so a nested `claude` that inherited the env cannot pass for the Thread
- * (amendment 4). The Driver's own turn end (the SDK `result`) cross-checks the hooks: it closes
- * a turn whose `Stop` was lost, records one no hook reported, and marks a turn failed when
- * Claude reported an API error as success (amendment 7).
+ * The Turn ledger (`TurnLedger.ts`) decides what each turn's start and end mean. A Headless
+ * process's Driver events are translated here; every other source of turns (Claude's hooks and
+ * SDK result, the Attached pi Adapter) is a translator the Daemon composition hands in
+ * (`turnTranslators`), so this module knows no Harness's reports.
  *
  * Delivery modes `steer` and `interrupt` (ticket #8) act on a busy Thread's running turn; an idle
  * Thread Wakes whatever the mode (`routeSend`). A steer is a delivery of kind `steer`: the
