@@ -29,7 +29,7 @@ import { migrations } from "./migrations.ts";
 
 const MIGRATIONS_TABLE = "regent_migrations";
 
-export const BUILD_MIGRATION_HEAD = Math.max(
+const BUILD_MIGRATION_HEAD = Math.max(
   ...Object.keys(migrations).map((key) => Number(key.split("_")[0])),
 );
 

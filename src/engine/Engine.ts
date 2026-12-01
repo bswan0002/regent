@@ -36,7 +36,7 @@ import {
 import type { CommandEnvelope } from "../protocol.ts";
 import * as Outbox from "./Outbox.ts";
 
-export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
+class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
   commandType: Schema.String,
 }) {
   override get message(): string {
@@ -44,7 +44,7 @@ export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("Unknow
   }
 }
 
-export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
+class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQuery", {
   name: Schema.String,
 }) {
   override get message(): string {
@@ -52,7 +52,7 @@ export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQue
   }
 }
 
-export class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("InvalidPayload", {
+class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("InvalidPayload", {
   target: Schema.String,
   issue: Schema.String,
 }) {
@@ -62,7 +62,7 @@ export class InvalidPayload extends Schema.TaggedError<InvalidPayload>()("Invali
 }
 
 /** A command id reused for a different command, Thread, or payload. */
-export class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()("CommandIdConflict", {
+class CommandIdConflict extends Schema.TaggedError<CommandIdConflict>()("CommandIdConflict", {
   commandId: Schema.String,
 }) {
   override get message(): string {

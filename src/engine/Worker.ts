@@ -21,9 +21,9 @@ import type { ClaimedEffect, FollowUp } from "./Module.ts";
 import type { OutboxRow } from "./Outbox.ts";
 
 export const EFFECT_FAILED_COMMAND = "effect.failed";
-export const DEFAULT_MAX_ATTEMPTS = 5;
+const DEFAULT_MAX_ATTEMPTS = 5;
 
-export const backoffMs = (attempt: number): number => Math.min(30_000, 100 * 2 ** Math.max(0, attempt - 1));
+const backoffMs = (attempt: number): number => Math.min(30_000, 100 * 2 ** Math.max(0, attempt - 1));
 
 export interface WorkerOptions {
   readonly workerId: string;

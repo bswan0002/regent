@@ -44,13 +44,13 @@ export const CommandEnvelope = Schema.Struct({
 });
 export type CommandEnvelope = typeof CommandEnvelope.Type;
 
-export const StatusCall = Schema.Struct({ type: Schema.Literal("status") });
-export const StopCall = Schema.Struct({ type: Schema.Literal("stop") });
-export const DispatchCall = Schema.Struct({
+const StatusCall = Schema.Struct({ type: Schema.Literal("status") });
+const StopCall = Schema.Struct({ type: Schema.Literal("stop") });
+const DispatchCall = Schema.Struct({
   type: Schema.Literal("dispatch"),
   command: CommandEnvelope,
 });
-export const QueryCall = Schema.Struct({
+const QueryCall = Schema.Struct({
   type: Schema.Literal("query"),
   name: Schema.String,
   input: Schema.optionalKey(Schema.Unknown),

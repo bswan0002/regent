@@ -117,7 +117,7 @@ const daemonCommand = Command.make("daemon").pipe(
   Command.withSubcommands([statusCommand, stopCommand]),
 );
 
-export const cli = Command.make("regent").pipe(
+const cli = Command.make("regent").pipe(
   Command.withDescription("Orchestrate coding agents as durable Threads."),
   Command.withSubcommands([daemonCommand]),
 );

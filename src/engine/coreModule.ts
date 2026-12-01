@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { command, type ModuleFactory } from "./Module.ts";
 import { EFFECT_FAILED_COMMAND } from "./Worker.ts";
 
-export const EffectFailedPayload = Schema.Struct({
+const EffectFailedPayload = Schema.Struct({
   effectId: Schema.String,
   effectType: Schema.String,
   error: Schema.String,

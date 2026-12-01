@@ -32,7 +32,7 @@ export const statePaths = (stateDir: string): StatePaths => ({
  * The longest Unix socket path, in bytes, the platform accepts: `sun_path` is 104 bytes on
  * macOS and the BSDs and 108 on Linux, including the terminating NUL.
  */
-export const MAX_SOCKET_PATH_BYTES = process.platform === "linux" ? 107 : 103;
+const MAX_SOCKET_PATH_BYTES = process.platform === "linux" ? 107 : 103;
 
 export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()("SocketPathTooLong", {
   socketPath: Schema.String,

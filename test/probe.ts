@@ -151,5 +151,3 @@ export const waitFor = (
 export const settle: Effect.Effect<void> = Effect.gen(function* () {
   for (let i = 0; i < 10; i++) yield* realPause;
 });
-
-export const seconds = (n: number) => Duration.seconds(n);
