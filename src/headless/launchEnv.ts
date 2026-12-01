@@ -1,6 +1,6 @@
 /**
- * The environment of a process regent launches for a Thread: a Headless process, or a birth's
- * hidden TUI. The Adapter plugin's hooks and channel are inert without it.
+ * The environment of a process regent launches for a Thread: a Headless process, a birth's
+ * hidden TUI, or an attached TUI. The Adapter plugin's hooks and channel are inert without it.
  *
  * t3code's counterpart is the Claude query env (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1789-1799`,
  * commit 73c1866): the scrubbed host env (`src/env.ts`) plus the thread id
@@ -10,6 +10,11 @@
  *
  * A Role's `[launch] env` (#64) goes over the host env and under regent's variables, which a
  * Role cannot name (`../harness/roleLaunch.ts`).
+ *
+ * The scrub drops the starting pane's identity, `REX_*` among it (#66, `../env.ts`). An attached
+ * TUI passes the pane variables of the pane regent opened for it as `ownPane`; they go over the
+ * host env and under the Role's env, so a Role that names a `REX_*` variable (Ben's explicit
+ * choice) still wins.
  */
 import { scrubbedEnv } from "../env.ts";
 import { REGENT_ROOT } from "../paths.ts";
@@ -23,8 +28,11 @@ export const launchEnv = (input: {
   readonly headless: boolean;
   /** The Role's `[launch] env`. */
   readonly roleEnv: Readonly<Record<string, string>>;
+  /** The pane variables of the pane an attached TUI runs in (`ownPaneEnv`). */
+  readonly ownPane?: Readonly<Record<string, string>>;
 }): Record<string, string> =>
   scrubbedEnv(process.env, {
+    ...input.ownPane,
     ...input.roleEnv,
     REGENT_THREAD: input.threadId,
     ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),

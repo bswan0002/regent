@@ -14,10 +14,11 @@ import { tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 /** Runs a command line to its exit, with no terminal. */
-const run = (argv: ReadonlyArray<string>, cwd: string) =>
+const run = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
   Effect.callback<number | null>((resume) => {
     const child = NodeChildProcess.spawn(argv[0]!, argv.slice(1), {
       cwd,
+      env,
       stdio: ["ignore", "ignore", "inherit"],
     });
     child.once("exit", (code) => resume(Effect.succeed(code)));
@@ -48,7 +49,16 @@ describe("the attached-run wrapper", () => {
       const launchFile = request.argv[2]!;
       expect(NodeFS.statSync(launchFile).mode & 0o777).toBe(0o600);
 
-      expect(yield* run(request.argv, request.cwd)).toBe(3);
+      // The env of the pane the Layout opened: its own REX_*, and a tmux pane as a Layout script
+      // in tmux would give. The Claude host-session variable is not the TUI's.
+      const blockEnv = {
+        ...process.env,
+        REX_BLOCK: "block:own",
+        REX_SERVER: "unix:///own.sock",
+        TMUX_PANE: "%9",
+        CLAUDECODE: "1",
+      };
+      expect(yield* run(request.argv, request.cwd, blockEnv)).toBe(3);
       // The launch file is single-use.
       expect(NodeFS.existsSync(launchFile)).toBe(false);
       const recorded = JSON.parse(NodeFS.readFileSync(envFile, "utf8"));
@@ -59,8 +69,12 @@ describe("the attached-run wrapper", () => {
         REGENT_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
         REGENT_ROOT: NodePath.resolve(import.meta.dirname, ".."),
         ROLE_VAR: "yes",
+        REX_BLOCK: "block:own",
+        REX_SERVER: "unix:///own.sock",
+        TMUX_PANE: "%9",
       });
       expect(recorded.env.REGENT_HEADLESS).toBeUndefined();
+      expect(recorded.env.CLAUDECODE).toBeUndefined();
       const detail = yield* eventually(
         regent.show(thread.id),
         (detail) => detail.mode === "headless",

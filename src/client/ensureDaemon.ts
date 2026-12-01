@@ -37,7 +37,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { ALREADY_RUNNING_EXIT_CODE } from "../daemon/OwnershipLock.ts";
-import { scrubbedEnv } from "../env.ts";
+import { daemonEnv } from "../env.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { compareBuilds, describeBuild } from "../buildIdentity.ts";
 import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
@@ -138,7 +138,7 @@ const spawnDaemon = (paths: StatePaths) =>
         detached: true,
         stdio: ["ignore", log, log],
         cwd: "/",
-        env: scrubbedEnv(process.env, { REGENT_STATE_DIR: paths.stateDir }),
+        env: daemonEnv(process.env, { REGENT_STATE_DIR: paths.stateDir }),
       });
       const spawned: { readonly pid: number | undefined; code: number | null | undefined } = {
         pid: child.pid,

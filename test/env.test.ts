@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { scrubbedEnv } from "../src/env.ts";
+import { daemonEnv, ownPaneEnv, scrubbedEnv } from "../src/env.ts";
 
 describe("scrubbedEnv", () => {
   it("removes the variables that tie a process to the Claude Code session that started it", () => {
@@ -42,5 +42,71 @@ describe("scrubbedEnv", () => {
       REGENT_HEADLESS: "1",
     });
     expect(base).toEqual({ CLAUDECODE: "1", HOME: "/home/me" });
+  });
+
+  it("removes the starting terminal pane's identity and the Rex server", () => {
+    const env = scrubbedEnv({
+      REX_BLOCK: "block:pane",
+      REX_SESSION: "session:pane",
+      REX_WINDOW: "window:pane",
+      REX_SERVER: "unix:///rex.sock",
+      TERM_SESSION_ID: "w0t0p0:x",
+      ITERM_SESSION_ID: "w0t0p0:x",
+      TMUX: "/tmp/tmux-501/default,1,0",
+      TMUX_PANE: "%1",
+      STY: "1.pts-0",
+      WINDOW: "0",
+      ZELLIJ: "0",
+      ZELLIJ_SESSION_NAME: "z",
+      ZELLIJ_PANE_ID: "1",
+      WEZTERM_PANE: "1",
+      WEZTERM_UNIX_SOCKET: "/tmp/wez",
+      KITTY_WINDOW_ID: "1",
+      KITTY_LISTEN_ON: "unix:/tmp/kitty",
+      ALACRITTY_SOCKET: "/tmp/alacritty",
+      ALACRITTY_WINDOW_ID: "1",
+      WT_SESSION: "guid",
+      TERM: "xterm-256color",
+      TERM_PROGRAM: "rex",
+      REX_BIN_DIR: "/Applications/Rex",
+      PATH: "/usr/bin",
+    });
+    expect(env).toEqual({
+      TERM: "xterm-256color",
+      TERM_PROGRAM: "rex",
+      REX_BIN_DIR: "/Applications/Rex",
+      PATH: "/usr/bin",
+    });
+  });
+});
+
+describe("daemonEnv", () => {
+  it("removes the pane's identity and Claude's session but keeps the Rex server", () => {
+    expect(
+      daemonEnv(
+        {
+          REX_BLOCK: "block:pane",
+          REX_SESSION: "session:pane",
+          REX_SERVER: "unix:///rex.sock",
+          TMUX_PANE: "%1",
+          CLAUDECODE: "1",
+          PATH: "/usr/bin",
+        },
+        { REGENT_STATE_DIR: "/state" },
+      ),
+    ).toEqual({ REX_SERVER: "unix:///rex.sock", PATH: "/usr/bin", REGENT_STATE_DIR: "/state" });
+  });
+});
+
+describe("ownPaneEnv", () => {
+  it("picks the pane variables and the Rex server, and nothing else", () => {
+    expect(
+      ownPaneEnv({
+        REX_BLOCK: "block:own",
+        REX_SERVER: "unix:///own",
+        TMUX_PANE: "%2",
+        PATH: "/bin",
+      }),
+    ).toEqual({ REX_BLOCK: "block:own", REX_SERVER: "unix:///own", TMUX_PANE: "%2" });
   });
 });
