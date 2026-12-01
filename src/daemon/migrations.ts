@@ -569,6 +569,21 @@ const cancelStop = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN pending_note TEXT`;
 });
 
+/**
+ * Isolated Workspaces (#53): where a Workspace is in its lifecycle, each Repo's checkout in it
+ * (JSON), and why it failed or was kept. Null state on Threads from before: their Workspaces are
+ * shared, and ready.
+ */
+const workspaces = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    ALTER TABLE threads ADD COLUMN workspace_state TEXT
+      CHECK (workspace_state IN ('creating', 'ready', 'failed', 'removing', 'removed', 'kept'))
+  `;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_checkouts TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_reason TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -585,4 +600,5 @@ export const migrations = {
   "13_roles": roles,
   "14_requests": requests,
   "15_cancel_stop": cancelStop,
+  "16_workspaces": workspaces,
 };

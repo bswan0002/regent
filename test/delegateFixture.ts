@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
 import { makeAdapterModule } from "../src/adapters/AdapterModule.ts";
@@ -17,6 +18,7 @@ import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
+import { makeWorkspacesModule } from "../src/workspaces/WorkspacesModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
@@ -41,15 +43,47 @@ export interface DelegateFixtureOptions {
   readonly config?: string;
   /** Options for the fake pi Driver. */
   readonly pi?: FakeDriverOptions;
-  /** Directories to reuse, for a second Daemon on the same files after a restart. */
+  /**
+   * Make alpha a git repo with one commit, or with `repos`, a multi-repo Project: each named
+   * directory under alpha is its own repo with one commit.
+   */
+  readonly git?: boolean | { readonly repos: ReadonlyArray<string> };
+  /** The Workspaces module's command timeout and extra command environment. */
+  readonly workspaces?: {
+    readonly timeoutMs?: number;
+    readonly commandEnv?: Record<string, string>;
+  };
+  /** Reuse these directories, to boot a second Daemon on the first one's database. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
 }
+
+/** Runs git in `cwd` and returns its trimmed stdout. */
+export const gitIn = (cwd: string, ...args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@t",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@t",
+    },
+  }).trim();
+
+const initRepo = (dir: string) => {
+  NodeFS.mkdirSync(dir, { recursive: true });
+  gitIn(dir, "init", "-q", "-b", "main");
+  NodeFS.writeFileSync(NodePath.join(dir, "README.md"), "hello\n");
+  gitIn(dir, "add", ".");
+  gitIn(dir, "commit", "-q", "-m", "init");
+};
 
 export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
   Effect.gen(function* () {
     const root = options.dirs?.root ?? (yield* tempStateDir);
     const configDir = NodePath.join(root, "config");
     const alpha = NodePath.join(root, "alpha");
+    const fresh = !NodeFS.existsSync(alpha);
     for (const dir of [
       alpha,
       NodePath.join(configDir, "projects"),
@@ -57,9 +91,14 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     ]) {
       NodeFS.mkdirSync(dir, { recursive: true });
     }
+    const repos = typeof options.git === "object" ? options.git.repos : undefined;
+    if (fresh && options.git !== undefined && options.git !== false) {
+      if (repos === undefined) initRepo(alpha);
+      else for (const repo of repos) initRepo(NodePath.join(alpha, repo));
+    }
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "alpha.toml"),
-      `root = "${alpha}"\n${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
+      `root = "${alpha}"\n${repos === undefined ? "" : `repos = [${repos.map((repo) => `"${repo}"`).join(", ")}]\n`}${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
     );
     if (options.config !== undefined) {
       NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), options.config);
@@ -82,6 +121,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
         makeAttentionModule({ configDir, notify: notifier.notify }),
         makeAdapterModule,
         makeRequestsModule({ configDir, harnesses }),
+        makeWorkspacesModule({ configDir, ...options.workspaces }),
       ],
     });
     const client = yield* connect(daemon.socketPath);
@@ -134,6 +174,15 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
         }),
       inbox: () =>
         query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages as Array<any>)),
+      /** Waits until the Thread's Workspace is no longer being created or removed. */
+      settled: (threadId: string) =>
+        client.subscribe("workspace.settled", { threadId }).pipe(
+          Stream.runHead,
+          Effect.map((first) => (first as any).value as any),
+        ),
+      /** Ben's `regent workspace rm`. */
+      removeWorkspace: (threadId: string, force = false) =>
+        dispatch("workspace.remove", { force }, threadId),
       attention: () =>
         query("attention.list", { all: true }).pipe(Effect.map((list) => list.items as Array<any>)),
     };

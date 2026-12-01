@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { APPROVAL_ANSWER } from "../src/approvals/ApprovalCommands.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
+import { WORKSPACE_REMOVE } from "../src/workspaces/workspaces.ts";
 import { BEN_ONLY_COMMANDS } from "../src/protocol.ts";
 import { THREAD_SET } from "../src/threads/ThreadsModule.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
@@ -328,8 +329,10 @@ describe("an Approval", () => {
 });
 
 describe("commands only Ben may send", () => {
-  it("name the Approval answer and regent set", () => {
-    expect([...BEN_ONLY_COMMANDS].toSorted()).toEqual([APPROVAL_ANSWER, THREAD_SET].toSorted());
+  it("name the Approval answer, regent set, and regent workspace rm", () => {
+    expect([...BEN_ONLY_COMMANDS].toSorted()).toEqual(
+      [APPROVAL_ANSWER, THREAD_SET, WORKSPACE_REMOVE].toSorted(),
+    );
   });
 });
 

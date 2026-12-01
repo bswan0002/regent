@@ -26,6 +26,7 @@ import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { makeRequestsModule } from "../src/requests/RequestsModule.ts";
+import { makeWorkspacesModule } from "../src/workspaces/WorkspacesModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 import { unusedHiddenTui } from "./fakeHiddenTui.ts";
@@ -224,6 +225,7 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           configDir,
           harnesses: makeHarnessRegistry({ drivers: { [harness]: driver } }),
         }),
+        makeWorkspacesModule({ configDir }),
       ],
     });
     const client = yield* connect(daemon.socketPath);

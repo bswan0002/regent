@@ -1,0 +1,127 @@
+/**
+ * The Workspace provider port (#53) behind its interface, with real git in temp repos: branch
+ * planning and re-running a creation, which the socket tests reach only through a crash.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Tests make real git repos in temp directories.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import type * as Config from "../src/config/Config.ts";
+import { createWorkspace, planWorkspace } from "../src/workspaces/providers.ts";
+import { resolveWorkspaceSettings } from "../src/workspaces/workspaceConfig.ts";
+import { gitIn } from "./delegateFixture.ts";
+import { tempStateDir } from "./harness.ts";
+
+const repoIn = (dir: string) => {
+  const repo = NodePath.join(dir, "app");
+  NodeFS.mkdirSync(repo);
+  gitIn(repo, "init", "-q", "-b", "main");
+  gitIn(repo, "commit", "-q", "--allow-empty", "-m", "init");
+  return NodeFS.realpathSync(repo);
+};
+
+const projectAt = (repo: string, workspace: Config.WorkspaceKeys = {}): Config.Project => ({
+  name: "app",
+  file: "/config/projects/app.toml",
+  root: repo,
+  repos: [repo],
+  rexSession: "app",
+  layout: undefined,
+  defaults: { harness: undefined, model: undefined, permissionMode: undefined },
+  defaultRole: undefined,
+  limits: {},
+  roleTables: {},
+  workspace,
+});
+
+const gitWorktree = { provider: "git-worktree", branchPrefix: "regent", base: undefined } as const;
+
+describe("planWorkspace", () => {
+  it.effect("skips names that nest under or contain an existing or claimed branch", () =>
+    Effect.gen(function* () {
+      const repo = repoIn(yield* tempStateDir);
+      gitIn(repo, "branch", "regent/impl/old");
+      const planned = planWorkspace({
+        project: projectAt(repo),
+        settings: gitWorktree,
+        thread: "impl",
+        creatorCheckouts: [repo],
+        claimedBranches: ["regent/impl-2"],
+      });
+      expect(planned).toMatchObject({
+        plan: {
+          branch: "regent/impl-3",
+          suggestedPath: `${repo}.regent-impl-3`,
+          bases: [gitIn(repo, "rev-parse", "HEAD")],
+        },
+      });
+    }),
+  );
+
+  it.effect("starts from the configured base, and refuses one that names no commit", () =>
+    Effect.gen(function* () {
+      const repo = repoIn(yield* tempStateDir);
+      const main = gitIn(repo, "rev-parse", "HEAD");
+      gitIn(repo, "checkout", "-q", "-b", "side");
+      gitIn(repo, "commit", "-q", "--allow-empty", "-m", "side");
+      const plan = (base: string) =>
+        planWorkspace({
+          project: projectAt(repo),
+          settings: { ...gitWorktree, base },
+          thread: "impl",
+          creatorCheckouts: [repo],
+          claimedBranches: [],
+        });
+      expect(plan("main")).toMatchObject({ plan: { bases: [main], base: "main" } });
+      expect(plan("nope")).toEqual({
+        problem: `The Workspace base "nope" names no commit in ${repo}.`,
+      });
+    }),
+  );
+});
+
+describe("createWorkspace", () => {
+  it.effect("adopts the worktree an earlier run of the same plan made", () =>
+    Effect.gen(function* () {
+      const repo = repoIn(yield* tempStateDir);
+      const planned = planWorkspace({
+        project: projectAt(repo),
+        settings: gitWorktree,
+        thread: "impl",
+        creatorCheckouts: [repo],
+        claimedBranches: [],
+      });
+      if (!("plan" in planned)) throw new Error(planned.problem);
+      const first = yield* createWorkspace(planned.plan);
+      const second = yield* createWorkspace(planned.plan);
+      expect(second).toEqual(first);
+      expect(gitIn(repo, "worktree", "list").split("\n")).toHaveLength(2);
+    }),
+  );
+});
+
+describe("resolveWorkspaceSettings", () => {
+  it.effect("lets Ben's Project file win over the repo's .regent.toml, key by key", () =>
+    Effect.gen(function* () {
+      const repo = repoIn(yield* tempStateDir);
+      NodeFS.writeFileSync(
+        NodePath.join(repo, ".regent.toml"),
+        'workspace_provider = "command"\n[workspace]\npreset = "wt"\nbranch_prefix = "agents"\nbase = "main"\n',
+      );
+      expect(resolveWorkspaceSettings(projectAt(repo))).toMatchObject({
+        settings: { provider: "command", preset: "wt", branchPrefix: "agents", base: "main" },
+      });
+      expect(
+        resolveWorkspaceSettings(
+          projectAt(repo, { provider: "git-worktree", branchPrefix: "mine" }),
+        ),
+      ).toEqual({ settings: { provider: "git-worktree", branchPrefix: "mine", base: "main" } });
+      expect(
+        resolveWorkspaceSettings(projectAt(repo, { provider: "command", create: "make-it" })),
+      ).toEqual({
+        problem: `/config/projects/app.toml: workspace: workspace_provider = "command" needs both create and remove in Ben's Project file, or preset = "wt"`,
+      });
+    }),
+  );
+});

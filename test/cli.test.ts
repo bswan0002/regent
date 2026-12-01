@@ -243,6 +243,13 @@ describe("regent --json failures", () => {
         message: expect.stringContaining("disabled by an invalid config file"),
       },
     });
+    expect((await failure(["workspace", "rm", "impl"], env, root)).json).toEqual({
+      error: {
+        tag: "CallFailed",
+        code: "rejected",
+        message: 'No Thread "impl" has an isolated Workspace.',
+      },
+    });
   });
 
   it("print parse errors as JSON, with the help on stderr", async () => {
@@ -300,7 +307,7 @@ describe("regent in an agent's shell", () => {
     expect(daemonsFor(stateDir)).toEqual([]);
   });
 
-  it("never answers an Approval or changes a Thread's settings", async () => {
+  it("never answers an Approval, changes a Thread's settings, or removes a Workspace", async () => {
     const stateDir = newStateDir();
     const agent = {
       REGENT_STATE_DIR: stateDir,
@@ -312,6 +319,7 @@ describe("regent in an agent's shell", () => {
       [["approve", "abcd1234"], "answer an Approval"],
       [["deny", "abcd1234", "no"], "answer an Approval"],
       [["set", "lead", "--permission-mode", "bypassPermissions"], "change a Thread's settings"],
+      [["workspace", "rm", "impl", "--force"], "remove a Workspace"],
     ] as const) {
       const refused = await runCli([...args], agent);
       expect(refused.code).toBe(1);
