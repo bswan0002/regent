@@ -21,12 +21,12 @@ regent delegate --isolation isolated "Add tests for the date parser in src/dates
 ```
 
 ```text
-Delegated Request … to demo/general-1 (…), from Role general: claude, model sonnet, Permission mode auto.
+Delegated Request request-… to demo/general-1 (…), from Role general: claude, model sonnet, Permission mode auto.
 Workspace: /Users/you/code/demo.regent-general-1 (isolated, branch regent/general-1).
 Its Reply comes to your Inbox (`regent inbox`). `regent requests` lists open Requests.
 ```
 
-Add `--role <name>` to start from another Role. For a read-only task, leave out `--isolation`: the Child works in the Project's directory. [Projects and Workspaces](../concepts/projects-and-workspaces.md) explains the difference.
+Add `--role <name>` to start from another Role. For a read-only task, leave out `--isolation`, and the Child works in the Project's directory. [Projects and Workspaces](../concepts/projects-and-workspaces.md) explains the difference.
 
 ## 3. Check on it
 
@@ -50,7 +50,7 @@ regent inbox
 
 ```text
 2026-12-01T14:32:10.000Z  from demo/general-1
-  Reply to Request … ("Add tests for the date parser in src/dates.ts. Commit them on your branch."):
+  Reply to Request request-… ("Add tests for the date parser in src/dates.ts. Commit them on your branch."):
 
   Added 14 tests in src/dates.test.ts and committed them on regent/general-1. All pass.
 ```
@@ -59,6 +59,6 @@ If it couldn't finish, the Inbox says that instead, with the reason. When you co
 
 ## 6. Follow up or finish
 
-- To ask for more, run `regent send general-1 "<text>"`. The Child still has the whole conversation.
+- To ask for more, run `regent send general-1 "<text>"`. The Child keeps everything from its earlier turns.
 - To review its work in person, run `regent attach general-1`.
 - When you've merged its branch, run `regent archive general-1`. regent removes the isolated Workspace if no work would be lost.

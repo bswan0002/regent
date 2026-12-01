@@ -19,7 +19,7 @@ Moving between them has three verbs:
 
 - **Attach** opens the Thread's TUI in Rex, arranged by its Layout. A Role's Layout wins over the Project's.
 - **Detach** happens when you close that TUI. The Thread goes back to Headless and keeps working.
-- **Peek** shows a Thread's live events (turns, Messages, and tool activity), usually while it runs Headless. It's read-only and never changes the Mode.
+- **Peek** is a read-only live view of a Thread's turns, Messages, and tool activity, usually a Headless one's.
 
 ## What you'll see
 

@@ -29,7 +29,7 @@ regent is for developers who run several coding agents at once, with Claude Code
 <figure class="mode-diagram">
 <svg viewBox="0 0 640 300" role="img" aria-labelledby="mode-diagram-title mode-diagram-desc" xmlns="http://www.w3.org/2000/svg">
   <title id="mode-diagram-title">A Thread moving between Headless and Attached</title>
-  <desc id="mode-diagram-desc">regent attach moves a Headless Thread into its TUI in Rex, which makes it Attached. Closing the TUI Detaches it back to Headless. Peek is a read-only view of a Thread's live activity, usually a Headless one.</desc>
+  <desc id="mode-diagram-desc">regent attach moves a Headless Thread into its TUI in Rex, and the Thread is then Attached. Closing the TUI Detaches it back to Headless. Peek is a read-only view of a Thread's live activity, usually a Headless one.</desc>
   <defs>
     <marker id="mode-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="md-arrowhead" />

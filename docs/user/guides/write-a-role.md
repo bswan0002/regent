@@ -27,7 +27,7 @@ The file name is the Role's name. The fields in this example do the following:
 - `overridable = ["model"]` lets an agent that Delegates pick a cheaper or stronger model. It can't change anything else.
 - `instructions` reach the Thread ahead of its first Message.
 
-Leave out a field to take it from the Thread that creates the new one, then the Project's defaults. [Config files](../reference/config.md#roles-name-toml) gives each field's default.
+[Config files](../reference/config.md#roles-name-toml) gives what each field falls back to when you leave it out.
 
 ## 2. Check it
 
@@ -38,6 +38,11 @@ regent roles
 ```
 
 ```text
+Roles in Project demo:
+
+general (default): The Creator's Harness, model, and Permission mode, in the Creator's Workspace. The default Role.
+  …
+
 reviewer: Reviews a change and reports problems. Edits nothing.
   harness          claude                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
   model            opus                                                                                        global (/Users/you/.config/regent/roles/reviewer.toml)
@@ -78,4 +83,4 @@ regent delegate --role reviewer "Review the changes on branch fix-login against 
 regent new --role reviewer --model sonnet "Review the last three commits"
 ```
 
-Your flags override any field. To make it the Role a Delegate starts from when it names none, set `default_role = "reviewer"` in the Project's file.
+Your flags override any field. To make Delegates that name no Role start from this one, set `default_role = "reviewer"` in the Project's file.

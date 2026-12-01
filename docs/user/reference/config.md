@@ -1,6 +1,6 @@
 # Config files
 
-regent reads TOML files from its config directory, `~/.config/regent`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error, so a typo never does nothing silently.
+regent reads TOML files from its config directory, `~/.config/regent`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error.
 
 | File                                          | What it holds                     | What a mistake in it stops              |
 | --------------------------------------------- | --------------------------------- | --------------------------------------- |
@@ -105,14 +105,14 @@ The built-in `general` Role sets `isolation = "shared"` and lets an agent overri
 
 ## `.regent.toml`
 
-A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create` or `remove`, so cloning a repository never makes regent run its code.
+A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create` or `remove`.
 
 ## Which value wins
 
 When two places set the same thing, the first one in each list wins.
 
 - **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it, the Project's `[defaults]`, regent's default.
-- **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`, the built-in `general`. A `[launch]` table replaces the global one whole instead of key by key.
+- **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
 - **Delegation limits**: the Project file, `config.toml`, regent's default.
 - **Workspace settings**: the Project file, the repository's `.regent.toml`, regent's default.
 
@@ -120,7 +120,7 @@ An agent's Child never gets a broader Permission mode than the agent has, whatev
 
 ## Environment variables
 
-| Variable            | Default                                                | What it sets                                         |
-| ------------------- | ------------------------------------------------------ | ---------------------------------------------------- |
-| `REGENT_CONFIG_DIR` | `$XDG_CONFIG_HOME/regent`, else `~/.config/regent`     | The config directory                                 |
-| `REGENT_STATE_DIR`  | `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the Daemon keeps its database, log, and socket |
+| Variable            | Default                                                | What it sets                     |
+| ------------------- | ------------------------------------------------------ | -------------------------------- |
+| `REGENT_CONFIG_DIR` | `$XDG_CONFIG_HOME/regent`, else `~/.config/regent`     | The config directory             |
+| `REGENT_STATE_DIR`  | `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the Daemon keeps its state |
