@@ -10,15 +10,17 @@
  * - `wait-for-steer`: the turn waits for a steer, reads it, and replies `echo: <steer>`.
  * - `approve`: asks a command Approval and replies `approval: <decision>`. An interrupt
  *   withdraws it (`serverRequest/resolved`).
+ * - `approve-in-tui`: asks a command Approval that another client (an attached TUI) answers
+ *   50 ms later (`serverRequest/resolved`), and replies `approved in the TUI`.
  * - `elicit`: asks an MCP elicitation and replies `elicitation: <action>`.
- * - `ask-input`: asks `request_user_input` and replies `input: <answers as JSON>`.
+ * - `ben-esc`: the turn ends `interrupted` with no `turn/interrupt`: Ben's Esc in a TUI.
  * - `fail`: the turn fails with `model overloaded`.
  * - `then-ben` / `then-self`: replies, then a turn starts that regent did not ask for: one Ben
  *   typed in a TUI (its input carries the TUI's client id), or Codex's own (no input of a client).
  * - anything else: replies `echo: <prompt>`.
  * Queued prompts (`thread/queue/add`) start by themselves when a turn ends. `thread/resume` of
  * `missing` fails as an unknown thread and of `locked` as another writer's.
- * argv and every request received are appended to `$FAKE_CODEX_LOG` as JSON lines.
+ * argv, every request received, and every request sent (`asked`) are appended to `$FAKE_CODEX_LOG` as JSON lines.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A plain Node script that stands in for Codex; it has no Effect runtime.
 // @effect-diagnostics globalTimers:off -- A plain Node script that stands in for Codex; it has no Effect runtime.
@@ -83,6 +85,7 @@ const askServer = (method: string, params: Record<string, unknown>) =>
     const id = nextServerRequest++;
     answers.set(id, resolve);
     send({ id, method, params });
+    log({ asked: method, id });
   });
 
 const runTurn = (text: string, clientId: string | null) => {
@@ -130,6 +133,26 @@ const runTurn = (text: string, clientId: string | null) => {
     };
     return;
   }
+  if (text === "approve-in-tui") {
+    const id = nextServerRequest;
+    void askServer("item/commandExecution/requestApproval", {
+      threadId,
+      turnId,
+      itemId: `cmd-${turnId}`,
+      command: "rm -rf build",
+      cwd: process.cwd(),
+    });
+    setTimeout(() => {
+      answers.delete(id);
+      notify("serverRequest/resolved", { threadId, requestId: id });
+      finish(turnId, "completed", "approved in the TUI");
+    }, 50);
+    return;
+  }
+  if (text === "ben-esc") {
+    setTimeout(() => finish(turnId, "interrupted"), 5);
+    return;
+  }
   if (text === "elicit") {
     void askServer("mcpServer/elicitation/request", {
       threadId,
@@ -138,24 +161,6 @@ const runTurn = (text: string, clientId: string | null) => {
       mode: "form",
       message: "Which page?",
     }).then((answer) => finish(turnId, "completed", `elicitation: ${String(answer["action"])}`));
-    return;
-  }
-  if (text === "ask-input") {
-    void askServer("item/tool/requestUserInput", {
-      threadId,
-      turnId,
-      itemId: `input-${turnId}`,
-      questions: [
-        {
-          id: "branch",
-          header: "Branch",
-          question: "Which branch?",
-          isOther: false,
-          isSecret: false,
-          options: null,
-        },
-      ],
-    }).then((answer) => finish(turnId, "completed", `input: ${JSON.stringify(answer["answers"])}`));
     return;
   }
   if (text === "then-ben" || text === "then-self") {
@@ -214,6 +219,8 @@ const handle = (method: string, params: Record<string, any>): unknown => {
       queue.push({ id, text: params.input[0].text, clientId: params.clientUserMessageId });
       return { queuedSubmission: { id } };
     }
+    case "thread/name/set":
+      return {};
     case "thread/queue/list":
       return { data: queue.map((entry) => ({ id: entry.id })), nextCursor: null };
     case "thread/queue/delete": {

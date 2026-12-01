@@ -15,7 +15,7 @@ import { openAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
-import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
+import type { RequestPart, RequestRow } from "../requests/requests.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import * as ReadModel from "./readModel.ts";
 import { type DeliveryKind, TURN_ENDED_EVENT } from "./readModel.ts";
@@ -61,6 +61,17 @@ export type ResumeCause = "daemon-crash" | "process-exit" | "daemon-stop";
 
 /** The Headless process has exited for an Attach: the yield reports it to the Attach module. */
 export const ATTACH_HANDED_OFF = "attach.handed-off";
+/**
+ * A shared Attach (Codex, ADR-0012): the Headless process runs, and serves the TUI at its
+ * endpoint. The serve effect reports it to the Attach module.
+ */
+export const ATTACH_SERVED = "attach.served";
+/** An Attach is given up before its TUI ran, or after it was seen gone: it Detaches. */
+export const ATTACH_ABORT = "attach.abort";
+/** Starts the Thread's Headless process if none runs, for a TUI to join (Codex, #60). */
+export const HEADLESS_SERVE_EFFECT = "headless.serve";
+/** The TUI that shared the Thread's Headless process left it (Codex, #60). */
+export const HEADLESS_TUI_LEFT_EFFECT = "headless.tui-left";
 
 export const HEADLESS_DELIVER_EFFECT = "headless.deliver";
 export const HEADLESS_STEER_EFFECT = "headless.steer";
@@ -122,6 +133,17 @@ export interface AttachmentRow {
   /** The live Adapter's connection id, while one is registered. */
   readonly adapter: string | null;
   readonly created_at: number;
+  /**
+   * 1: the TUI joins the running Headless process (Codex, ADR-0012). The Thread stays Headless
+   * for delivery and its Lease, so `attachment` leaves such a row out; `anyAttachment` has it.
+   */
+  readonly shared: number;
+  /** A shared Attach's endpoint, once the Headless process serves it. */
+  readonly endpoint: string | null;
+  /** A shared Attach's wrapper token hash, and its TUI's pid and start time. */
+  readonly token_hash: string | null;
+  readonly pid: number | null;
+  readonly process_start: string | null;
 }
 
 export interface Planned {
@@ -160,7 +182,17 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 
+  /**
+   * The Thread's Attach that took its session from Headless. A shared one (Codex) leaves the
+   * Thread Headless, so it is not here.
+   */
   const attachment = (threadId: string) =>
+    sql<AttachmentRow>`
+      SELECT * FROM attachments WHERE thread_id = ${threadId} AND shared = 0
+    `.pipe(Effect.map((rows) => rows[0]));
+
+  /** The Thread's Attach, shared or not. */
+  const anyAttachment = (threadId: string) =>
     sql<AttachmentRow>`SELECT * FROM attachments WHERE thread_id = ${threadId}`.pipe(
       Effect.map((rows) => rows[0]),
     );
@@ -203,19 +235,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
         : yield* sql<RequestRow>`
             SELECT * FROM requests WHERE ${sql.in("request_id", requestIds)}
           `;
-    // A Question names the Request its asker serves, which it is about (#51).
-    const withConcerns = yield* Effect.forEach(requests, (request) =>
-      request.kind !== "question"
-        ? Effect.succeed(request)
-        : questionConcerns(sql, request).pipe(
-            Effect.map((concerns) => (concerns === undefined ? request : { ...request, concerns })),
-          ),
-    );
     return formatPrompt(
       messages,
       senders,
       recipient?.project ?? "",
-      new Map(withConcerns.map((request) => [request.request_id, request] as const)),
+      new Map(requests.map((request) => [request.request_id, request] as const)),
     );
   });
 
@@ -660,6 +684,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     readModel,
     threadById,
     attachment,
+    anyAttachment,
     inboxHold,
     inboxHeld,
     anyDelivered,

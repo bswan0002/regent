@@ -5,8 +5,6 @@
  * MIT, see THIRD_PARTY_NOTICES.md. Kept: in-order claims per Thread, settlement guarded by
  * `claim_owner`, cancellation signals armed at claim, and the process-loss reconcile.
  * Dropped: title-generation slots and restart-continuation exclusions, which regent lacks.
- * Deviation: a timer (an effect enqueued with `delayMs`, not yet tried) does not hold back the
- * Thread's effects that are due before it (#51), so in-order claims hold among due effects only.
  */
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -101,9 +99,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
     const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
 
     // A row is claimable only when no earlier pending row and no running row exist for its
-    // Thread, so retry backoff holds back the Thread's later effects. A timer (an effect enqueued
-    // with `delayMs` and not yet tried) holds back only effects due after it, so a Question's
-    // timer never delays the Thread's deliveries (#51).
+    // Thread, so retry backoff holds back the Thread's later effects.
     const claimable = (availableBefore: number | undefined) => sql`
       ${availableBefore === undefined ? sql`1 = 1` : sql`candidate.available_at <= ${availableBefore}`}
       AND candidate.status = 'pending'
@@ -112,10 +108,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         WHERE active.thread_id IS candidate.thread_id
           AND (
             active.status = 'running'
-            OR (
-              active.status = 'pending' AND active.rowid < candidate.rowid
-              AND NOT (active.attempt_count = 0 AND active.available_at > candidate.available_at)
-            )
+            OR (active.status = 'pending' AND active.rowid < candidate.rowid)
           )
       )
     `;

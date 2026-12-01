@@ -9,10 +9,7 @@
  * - `implicitReply` is the one rule every turn end shares (pi's Driver ledger, an Attached pi's
  *   Adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
  *   message is the Reply when the Thread serves exactly one open Request and nothing holds it.
- * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the Delegates it was
- *   to answer, cancels the Questions it asked, and sends Ben to the Questions it was asked.
- * - `questionUnanswered` opens a Question's `question-unanswered` Attention item (#51).
- * - `questionConcerns` finds the Request a Question is about, for its envelope.
+ * - `failRequestsTo` ends the open Requests a Thread can no longer answer (it was archived).
  * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
  *   requester's Thread through the same effect.
  *
@@ -106,7 +103,7 @@ export const openRequest = (input: {
  * Ends an open Request, and delivers the ending to its requester: to Ben's Inbox in this same
  * command, or to the requester's Thread through an effect, which never spends its Wake budget.
  */
-export const endRequest = Effect.fn("requests.endRequest")(function* (
+const endRequest = Effect.fn("requests.endRequest")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
@@ -128,18 +125,6 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     { causeKeys: [stalledCause(request.request_id)] },
     `The Request ended: ${input.state}.`,
   );
-  // An unanswered Question's Attention item goes when the Question ends (#44, story 77).
-  const resolved =
-    request.kind === "question"
-      ? [
-          ...stalledResolved,
-          ...(yield* resolveAttention(
-            sql,
-            { causeKeys: [questionCause(request.request_id)] },
-            `The Question ${input.state === "replied" ? "was answered" : `was ${input.state}`}.`,
-          )),
-        ]
-      : stalledResolved;
   const ended: NewEvent = {
     type: REQUEST_ENDED,
     payload: {
@@ -152,7 +137,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   };
   if (request.requester !== "ben") {
     return {
-      events: [ended, ...resolved],
+      events: [ended, ...stalledResolved],
       effects: [sendEffect(request.request_id, "ending", request.requester)],
     } satisfies Planned;
   }
@@ -162,7 +147,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     readonly name: string;
   }>`SELECT thread_id, project, name FROM threads WHERE thread_id = ${request.responder}`)[0];
   if (responder === undefined) {
-    return { events: [ended, ...resolved], effects: [] } satisfies Planned;
+    return { events: [ended, ...stalledResolved], effects: [] } satisfies Planned;
   }
   const received = yield* benReceives(sql, commandId, now, {
     messageId: `reply:${request.request_id}`,
@@ -174,7 +159,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
         : `could not finish your Request ${request.request_id}`,
   });
   return {
-    events: [ended, ...resolved, ...received.events],
+    events: [ended, ...stalledResolved, ...received.events],
     effects: [...received.effects],
   } satisfies Planned;
 });
@@ -193,8 +178,7 @@ const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
 
 /**
  * The open Requests the Thread serves when a turn ends: those whose Message it has received, or
- * that a delivery this turn read carries. A Question is never served this way: only
- * `regent_answer` or `regent answer` ends it, so a Parent's final message never answers one.
+ * that a delivery this turn read carries.
  */
 const servedRequests = (
   sql: SqlClient.SqlClient,
@@ -204,7 +188,7 @@ const servedRequests = (
   sql<RequestRow>`
     SELECT r.* FROM requests r
     JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
-    WHERE r.responder = ${threadId} AND r.state = 'open' AND r.kind = 'delegate'
+    WHERE r.responder = ${threadId} AND r.state = 'open'
       AND (m.status = 'delivered' OR (m.status = 'delivering' AND ${
         deliveryIds.length === 0 ? sql`0 = 1` : sql.in("m.delivery_id", deliveryIds)
       }))
@@ -265,117 +249,41 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
 });
 
 /**
- * Ends what an archived Thread leaves open (#44, stories 35 and 72):
- * - each Delegate Request it was to answer fails, with the reason and its last assistant message;
- * - each Question it asked is cancelled, since nobody waits for the answer any more;
- * - each Question it was asked stays open for Ben, who gets its `question-unanswered` item now.
+ * Ends every open Request the Thread is the responder of as failed, for a Thread that can no
+ * longer answer them: archived. The failure carries the reason and its last assistant message.
  */
-export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(function* (
+export const failRequestsTo = Effect.fn("requests.failRequestsTo")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
   threadId: string,
   reason: string,
 ) {
-  const planned: Planned = { events: [], effects: [] };
-  const add = (part: {
-    readonly events: ReadonlyArray<NewEvent>;
-    readonly effects: ReadonlyArray<NewEffect>;
-  }) => {
-    planned.events.push(...part.events);
-    planned.effects.push(...part.effects);
-  };
   const open = yield* sql<RequestRow>`
-    SELECT * FROM requests
-    WHERE (responder = ${threadId} OR (requester = ${threadId} AND kind = 'question'))
-      AND state = 'open'
-    ORDER BY rowid
+    SELECT * FROM requests WHERE responder = ${threadId} AND state = 'open' ORDER BY rowid
   `;
-  const failing = open.filter((request) => request.kind === "delegate");
-  if (failing.length > 0) {
-    const last = (yield* sql<{ readonly final_text: string | null }>`
-      SELECT final_text FROM turns
-      WHERE thread_id = ${threadId} AND final_text IS NOT NULL AND final_text <> ''
-      ORDER BY started_at DESC, rowid DESC LIMIT 1
-    `)[0]?.final_text;
-    const outcome =
-      last === undefined || last === null
-        ? reason
-        : `${reason}\n\nIts last assistant message:\n\n${last}`;
-    for (const request of failing) {
-      add(
-        yield* endRequest(sql, commandId, now, {
-          request,
-          state: "failed",
-          outcome,
-          endedBy: "regent",
-        }),
-      );
-    }
-  }
-  for (const question of open.filter((request) => request.kind === "question")) {
-    if (question.requester === threadId) {
-      add(
-        yield* endRequest(sql, commandId, now, {
-          request: question,
-          state: "cancelled",
-          outcome: "The Thread that asked it was archived.",
-          endedBy: "regent",
-        }),
-      );
-    } else {
-      add(yield* questionUnanswered(sql, commandId, now, question, "its Parent was archived"));
-    }
+  if (open.length === 0) return NOTHING();
+  const last = (yield* sql<{ readonly final_text: string | null }>`
+    SELECT final_text FROM turns
+    WHERE thread_id = ${threadId} AND final_text IS NOT NULL AND final_text <> ''
+    ORDER BY started_at DESC, rowid DESC LIMIT 1
+  `)[0]?.final_text;
+  const outcome =
+    last === undefined || last === null
+      ? reason
+      : `${reason}\n\nIts last assistant message:\n\n${last}`;
+  const planned: Planned = { events: [], effects: [] };
+  for (const request of open) {
+    const ended = yield* endRequest(sql, commandId, now, {
+      request,
+      state: "failed",
+      outcome,
+      endedBy: "regent",
+    });
+    planned.events.push(...ended.events);
+    planned.effects.push(...ended.effects);
   }
   return planned;
-});
-
-/**
- * The Request a Question is about: the one its asker serves, else the last it was sent before
- * asking. Undefined when it serves none.
- */
-export const questionConcerns = (sql: SqlClient.SqlClient, question: RequestRow) =>
-  sql<{ readonly request_id: string; readonly task: string }>`
-    SELECT request_id, task FROM requests
-    WHERE responder = ${question.requester} AND kind = 'delegate'
-      AND created_at <= ${question.created_at}
-    ORDER BY state = 'open' DESC, rowid DESC LIMIT 1
-  `.pipe(Effect.map((rows) => rows[0]));
-
-/** The cause key of a Question's `question-unanswered` Attention item. */
-const questionCause = (requestId: string) => `question-unanswered:${requestId}`;
-
-/**
- * Opens a Question's `question-unanswered` Attention item, once (#44, story 72): after
- * `question_attention_after_seconds`, or at once when its Parent cannot be Woken for it (`why`).
- */
-export const questionUnanswered = Effect.fn("requests.questionUnanswered")(function* (
-  sql: SqlClient.SqlClient,
-  commandId: string,
-  now: number,
-  question: RequestRow,
-  why: string,
-) {
-  const names = yield* sql<{
-    readonly thread_id: string;
-    readonly project: string;
-    readonly name: string;
-  }>`
-    SELECT thread_id, project, name FROM threads
-    WHERE thread_id IN (${question.requester}, ${question.responder})
-  `;
-  const label = (id: string) => {
-    if (id === "ben") return "you";
-    const row = names.find((candidate) => candidate.thread_id === id);
-    return row === undefined ? id : `${row.project}/${row.name}`;
-  };
-  return yield* openAttention(sql, commandId, now, {
-    kind: "question-unanswered",
-    threadId: question.requester,
-    causeKey: questionCause(question.request_id),
-    summary: `${label(question.requester)} asked ${label(question.responder)} a Question (${question.request_id}) that is still unanswered, because ${why}: ${firstLine(question.task)}`,
-    hint: `Read it with \`regent requests\`, and answer it with \`regent answer ${question.request_id} "..."\`.`,
-  });
 });
 
 /**

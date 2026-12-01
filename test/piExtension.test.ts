@@ -60,8 +60,6 @@ describe("the pi Adapter extension", () => {
         ["regent_delegate", "direct"],
         ["regent_roles", "direct"],
         ["regent_request", "direct"],
-        ["regent_ask", "direct"],
-        ["regent_answer", "direct"],
       ]);
       yield* pi.emit("session_start");
       expect(pi.notices).toEqual([]);

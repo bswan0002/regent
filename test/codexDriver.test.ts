@@ -13,7 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { CODEX_MCP_SERVER, makeCodexDriver } from "../src/codex/CodexDriver.ts";
 import { codexPolicy, parseCodexModel } from "../src/codex/policy.ts";
-import { ASK_REDIRECT, type DriverEvent } from "../src/headless/Driver.ts";
+import type { DriverEvent } from "../src/headless/Driver.ts";
 import type { PermissionMode } from "../src/threads/vocabulary.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -34,7 +34,6 @@ const start = (
     readonly mustResume?: boolean;
     readonly permissionMode?: PermissionMode;
     readonly launchArgs?: ReadonlyArray<string>;
-    readonly hasParent?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -46,13 +45,13 @@ const start = (
     });
     const spawned = yield* driver.start({
       threadId: "thread-1",
+      label: "alpha/one",
       cwd: dir,
       model: "gpt-6-luna@low",
       permissionMode: options.permissionMode ?? "auto",
       sessionRef: options.sessionRef,
       mustResume: options.mustResume ?? false,
       launchArgs: options.launchArgs ?? [],
-      ...(options.hasParent === undefined ? {} : { hasParent: options.hasParent }),
       env: {
         ...(process.env as Record<string, string>),
         FAKE_CODEX_LOG: logFile,
@@ -90,6 +89,20 @@ const untilEvents = (
     while (events.filter(check).length < count) {
       if ((yield* Clock.currentTimeMillis) > deadline) {
         return yield* Effect.die(new Error("the awaited events never arrived"));
+      }
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
+      yield* Effect.sleep("5 millis");
+    }
+  });
+
+/** Waits until the fake app-server has sent a request with `method`. */
+const untilAsked = (logged: () => ReadonlyArray<Record<string, any>>, method: string) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- the fake app-server is a real subprocess that only writes a log file.
+    while (!logged().some((entry) => entry.asked === method)) {
+      if ((yield* Clock.currentTimeMillis) > deadline) {
+        return yield* Effect.die(new Error(`the fake app-server never asked ${method}`));
       }
       // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
       yield* Effect.sleep("5 millis");
@@ -434,33 +447,6 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("answers request_user_input empty and reports it, for a Thread with no Parent", () =>
-    Effect.gen(function* () {
-      const { spawned, events } = yield* start();
-      yield* spawned.prompt("ask-input");
-      yield* untilTurnEnds(events);
-      expect(turnEvents(events).at(-1)).toMatchObject({ finalText: "input: {}" });
-      expect(events).toContainEqual({
-        type: "dialog-cancelled",
-        method: "item/tool/requestUserInput",
-        title: "Codex asked for input",
-        detail: "Which branch?",
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  it.live("redirects a Child's request_user_input to regent_ask, with no Attention item", () =>
-    Effect.gen(function* () {
-      const { spawned, events } = yield* start({ hasParent: true });
-      yield* spawned.prompt("ask-input");
-      yield* untilTurnEnds(events);
-      expect(turnEvents(events).at(-1)).toMatchObject({
-        finalText: `input: {"branch":{"answers":["${ASK_REDIRECT}"]}}`,
-      });
-      expect(events.some((event) => event.type === "dialog-cancelled")).toBe(false);
-    }).pipe(Effect.scoped),
-  );
-
   it.live("stops the app-server, resolves once it has exited, and removes its socket", () =>
     Effect.gen(function* () {
       const { spawned, pump, logged } = yield* start();
@@ -481,6 +467,121 @@ describe("the Codex Driver", () => {
       process.kill(spawned.pid, "SIGKILL");
       const exit = yield* spawned.exited;
       expect(exit.detail).toMatch(/exited/);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the Codex Driver with a TUI attached (#60)", () => {
+  it("opens the TUI as a second client of the app-server, with the Thread's model", () => {
+    const driver = makeCodexDriver({ command: "/bin/codex" });
+    expect(driver.attachSharesProcess).toBe(true);
+    expect(
+      driver.attachCommand!({
+        cwd: "/work",
+        model: "gpt-6-luna@low",
+        permissionMode: "auto",
+        sessionRef: "019a-thread",
+        launchArgs: ["--enable", "x"],
+        endpoint: "unix:///tmp/rgnt-x/s.sock",
+      }),
+    ).toEqual({
+      command: "/bin/codex",
+      args: [
+        "resume",
+        "019a-thread",
+        "--remote",
+        "unix:///tmp/rgnt-x/s.sock",
+        "-C",
+        "/work",
+        "-m",
+        "gpt-6-luna",
+        "-c",
+        "model_reasoning_effort=low",
+        "-c",
+        "check_for_update_on_startup=false",
+      ],
+    });
+  });
+
+  it.live("names the thread, which persists a new one so a TUI can resume it", () =>
+    Effect.gen(function* () {
+      const { spawned, requests } = yield* start();
+      expect(requests("thread/name/set")).toEqual([
+        { threadId: spawned.sessionRef, name: "regent alpha/one" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("gives the TUI its endpoint: the app-server's socket", () =>
+    Effect.gen(function* () {
+      const { spawned, logged } = yield* start();
+      expect(spawned.attachEndpoint).toBe((logged()[0]!.argv as Array<string>)[2]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("leaves an Approval to the TUI, which answers it, and reports nothing", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start({ permissionMode: "manual" });
+      yield* spawned.setTuiAttached!(true);
+      yield* spawned.prompt("approve-in-tui");
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).map((event) => event.type)).toEqual(["turn-started", "turn-ended"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports an Approval the TUI left unanswered once the TUI leaves", () =>
+    Effect.gen(function* () {
+      const { spawned, events, logged } = yield* start({ permissionMode: "manual" });
+      yield* spawned.setTuiAttached!(true);
+      yield* spawned.prompt("approve");
+      yield* untilAsked(logged, "item/commandExecution/requestApproval");
+      // A round trip on the same socket: the request reached the Driver before its reply.
+      yield* spawned.pendingWork!;
+
+      yield* spawned.setTuiAttached!(false);
+      yield* untilEvents(events, (event) => event.type === "approval-requested");
+      const requested = events.find((event) => event.type === "approval-requested") as Extract<
+        DriverEvent,
+        { type: "approval-requested" }
+      >;
+      expect(
+        yield* spawned.answerApproval!(requested.request.requestId, { decision: "deny" }),
+      ).toBe(true);
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({ finalText: "approval: decline" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("leaves a dialog to the TUI, and cancels it once the TUI leaves", () =>
+    Effect.gen(function* () {
+      const { spawned, events, logged } = yield* start();
+      yield* spawned.setTuiAttached!(true);
+      yield* spawned.prompt("elicit");
+      yield* untilAsked(logged, "mcpServer/elicitation/request");
+      // A round trip on the same socket: the request reached the Driver before its reply.
+      yield* spawned.pendingWork!;
+
+      yield* spawned.setTuiAttached!(false);
+      yield* untilTurnEnds(events);
+      expect(turnEvents(events).at(-1)).toMatchObject({ finalText: "elicitation: cancel" });
+      expect(events.some((event) => event.type === "dialog-cancelled")).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports a turn interrupted without regent asking, with a TUI on it, as Ben's stop", () =>
+    Effect.gen(function* () {
+      const { spawned, events } = yield* start();
+      yield* spawned.setTuiAttached!(true);
+      yield* spawned.prompt("ben-esc");
+      yield* untilTurnEnds(events);
+      yield* spawned.prompt("hang");
+      yield* untilEvents(events, (event) => event.type === "turn-started", 2);
+      yield* spawned.interrupt;
+      yield* untilTurnEnds(events, 2);
+      const ends = turnEvents(events).filter((event) => event.type === "turn-ended");
+      expect(ends[0]).toMatchObject({ outcome: "interrupted", byBen: true });
+      expect(ends[1]).toMatchObject({ outcome: "interrupted" });
+      expect(ends[1]).not.toHaveProperty("byBen");
     }).pipe(Effect.scoped),
   );
 });

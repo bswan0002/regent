@@ -37,8 +37,6 @@ const StartPayload = Schema.Struct({
   hang: Schema.optionalKey(Schema.Boolean),
   /** The command also cancels the Thread's unsettled effects. */
   cancelOthers: Schema.optionalKey(Schema.Boolean),
-  /** The effect is a timer: it runs no sooner than this. */
-  delayMs: Schema.optionalKey(Schema.Number),
 });
 const EffectPayload = Schema.Struct({
   key: Schema.String,
@@ -110,7 +108,6 @@ export const makeProbe = () => {
                       failTimes: payload.failTimes ?? 0,
                       ...(payload.hang === undefined ? {} : { hang: payload.hang }),
                     },
-                    ...(payload.delayMs === undefined ? {} : { delayMs: payload.delayMs }),
                   },
                 ],
                 ...(payload.cancelOthers === true

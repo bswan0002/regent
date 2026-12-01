@@ -89,13 +89,7 @@ export type AttentionKind =
    * idle with nothing holding its Reply (#49). Resolved when the Request ends or the responder
    * starts a turn.
    */
-  | "request-stalled"
-  /**
-   * A Child's Question (#51) is unanswered after `question_attention_after_seconds`, or at once
-   * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
-   * or a parentless Thread asked Ben. Resolved when the Question ends.
-   */
-  | "question-unanswered";
+  | "request-stalled";
 
 export interface AttentionItemView {
   readonly id: string;

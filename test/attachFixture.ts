@@ -21,6 +21,7 @@ import { LaunchFile, makeAttachModule, type WrapperLaunch } from "../src/attach/
 import type { LayoutExecutor, LayoutRequest } from "../src/attach/Layout.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
+import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
@@ -35,6 +36,7 @@ import { eventually, waitFor } from "./probe.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
+const CODEX_MODEL = "gpt-6-luna@low";
 const decodeLaunchFile = Schema.decodeUnknownSync(Schema.fromJsonString(LaunchFile));
 
 export interface FakeLayout {
@@ -157,8 +159,11 @@ const nextId = () => `attach-cmd-${++counter}`;
 export interface AttachSetupOptions extends FakeDriverOptions {
   /** Directories from an earlier Daemon, for restart tests. Fresh ones by default. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
-  /** The Project's Harness. Defaults to pi. Claude's Turn ledger comes from hooks. */
-  readonly harness?: "pi" | "claude";
+  /**
+   * The Project's Harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's TUI
+   * shares the Headless process (#60), with the real Codex Driver's command line.
+   */
+  readonly harness?: "pi" | "claude" | "codex";
   /**
    * The TUI command line the Driver gives Attach. Defaults to a `pi` the tests never run, or
    * the real Claude Driver's.
@@ -177,16 +182,18 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
     NodeFS.mkdirSync(alpha, { recursive: true });
     NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
     const harness = options.harness ?? "pi";
-    const model = harness === "claude" ? CLAUDE_MODEL : MODEL;
+    const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "alpha.toml"),
       `root = "${alpha}"\nrex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
     );
     const fake = makeFakeDriver({
       ...(harness === "claude" ? { turnLedger: "hooks" as const } : {}),
+      ...(harness === "codex" ? { sharesProcess: true } : {}),
       ...options,
     });
     const claude = makeClaudeDriver({ claudePath: "claude" });
+    const codex = makeCodexDriver({ command: "codex" });
     const driver: HeadlessDriver = {
       ...fake.driver,
       ...(harness === "claude" ? { attachCreatesSession: claude.attachCreatesSession! } : {}),
@@ -194,10 +201,12 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
         options.tui ??
         (harness === "claude"
           ? claude.attachCommand!
-          : (spec) => ({
-              command: "pi",
-              args: ["--session", spec.sessionRef, "--model", spec.model, ...spec.launchArgs],
-            })),
+          : harness === "codex"
+            ? codex.attachCommand!
+            : (spec) => ({
+                command: "pi",
+                args: ["--session", spec.sessionRef, "--model", spec.model, ...spec.launchArgs],
+              })),
     };
     const layout = makeFakeLayout();
     const notifier = makeFakeNotifier();

@@ -256,30 +256,6 @@ describe("engine retries and cancellation", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("runs a timer when it is due, without holding back the Thread's later effects", () =>
-    Effect.gen(function* () {
-      const { probe, client } = yield* bootWithProbe;
-      yield* client.dispatch({
-        commandId: "c-1",
-        type: "probe.start",
-        threadId: "t-1",
-        payload: { key: "timer", delayMs: 600_000 },
-      });
-      yield* client.dispatch({
-        commandId: "c-2",
-        type: "probe.start",
-        threadId: "t-1",
-        payload: { key: "after" },
-      });
-      yield* waitFor(() => probe.calls.length === 1);
-      expect(probe.calls.map((call) => call.key)).toEqual(["after"]);
-
-      yield* TestClock.adjust("10 minutes");
-      yield* waitFor(() => probe.calls.length === 2);
-      expect(probe.calls.map((call) => call.key)).toEqual(["after", "timer"]);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect(
     "cancels a Thread's unsettled effects in the command's transaction, and no other Thread's",
     () =>

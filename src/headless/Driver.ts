@@ -62,6 +62,8 @@ export const lostReport = (lost: SessionLost) => ({
 
 export interface StartSpec {
   readonly threadId: string;
+  /** The Thread as Ben names it (`project/name`), for a Harness that labels its sessions. */
+  readonly label?: string;
   readonly cwd: string;
   readonly model: string;
   readonly permissionMode: PermissionMode;
@@ -79,18 +81,7 @@ export interface StartSpec {
    * was validated. The Driver maps them onto its launch.
    */
   readonly launchArgs: ReadonlyArray<string>;
-  /**
-   * The Thread has a Parent, so a native question the Harness asks while Headless is redirected
-   * to `regent_ask` instead of becoming an Attention item (#51). Absent: no Parent.
-   */
-  readonly hasParent?: boolean;
 }
-
-/**
- * What a Headless Child is told when it asks a native question (Claude's AskUserQuestion, Codex's
- * `request_user_input`): its Parent answers Questions through `regent_ask` (#44, story 73).
- */
-export const ASK_REDIRECT = "Use regent_ask; nobody is at this terminal.";
 
 /** How a turn ended. A turn regent or Ben cut short is `interrupted`, never `failed`. */
 export type TurnOutcome = "completed" | "interrupted" | "failed";
@@ -110,6 +101,11 @@ export type DriverEvent =
       readonly promptRefs?: ReadonlyArray<string>;
       /** Why a turn failed, when it did. */
       readonly detail?: string;
+      /**
+       * Ben stopped the turn (Esc) in a TUI that shares the process (Codex, ADR-0012): it ended
+       * interrupted, and regent did not ask. Holds the Inbox until he next speaks (amendment 11).
+       */
+      readonly byBen?: boolean;
     }
   /** The Harness read a steer into the running turn: pi echoed it, Claude started it. */
   | { readonly type: "steer-read"; readonly ref: string }
@@ -246,6 +242,17 @@ export interface HeadlessProcess {
    * that would start a turn later. Idle teardown waits for it, up to a cap (amendment 12 of #1).
    */
   readonly pendingWork?: Effect.Effect<boolean>;
+  /**
+   * Where a TUI joins this process as a second client (Codex's `unix://` app-server socket),
+   * for a Driver whose TUI shares the process (`attachSharesProcess`).
+   */
+  readonly attachEndpoint?: string;
+  /**
+   * A TUI joined the process (`true`) or left it (`false`), for a Driver whose TUI shares the
+   * process. While one is attached, the Driver leaves Approvals and dialogs to Ben in the TUI and
+   * reports none; when it leaves, the ones still pending are handled as Headless.
+   */
+  readonly setTuiAttached?: (attached: boolean) => Effect.Effect<void>;
 }
 
 /** A session's birth in a hidden TUI (#11): what the TUI runs its first turn on. */
@@ -286,6 +293,11 @@ export interface AttachSpec {
   readonly newSession?: boolean;
   /** The Role's `[launch] args` (#64). The wrapper sets its `[launch] env`. */
   readonly launchArgs: ReadonlyArray<string>;
+  /**
+   * The running Headless process's `attachEndpoint`, which the TUI joins, for a Driver whose
+   * TUI shares the process (`attachSharesProcess`).
+   */
+  readonly endpoint?: string;
 }
 
 /** A command line, run as is: no shell. */
@@ -306,6 +318,12 @@ export interface HeadlessDriver {
    * with no session yet can be Attached, and is born in the TUI (#10, `regent new --attach`).
    */
   readonly attachCreatesSession?: boolean;
+  /**
+   * The TUI joins the running Headless process as a second client, instead of taking its
+   * session over (Codex, ADR-0012). Attach then starts the process if none runs, hands the TUI
+   * its `attachEndpoint`, and never stops it: no Lease handoff, and Detach is the TUI exiting.
+   */
+  readonly attachSharesProcess?: boolean;
   /** The process lives until `stop`, its own exit, or the scope closing. */
   readonly start: (
     spec: StartSpec,

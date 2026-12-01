@@ -18,11 +18,15 @@ export const ATTACH_ENDED = "attach.ended";
 /** The Thread's live Adapter changed: a connection id, or null when none is registered. */
 export const ATTACH_ADAPTER = "attach.adapter";
 
-/** How a Detach went, for the wrapper's last words and the tests. */
-export type DetachOutcome = "continued" | "idle" | "held";
+/**
+ * How a Detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
+ * Headless process it shared (Codex), which runs on.
+ */
+export type DetachOutcome = "continued" | "idle" | "held" | "shared";
 
 /**
- * Detach: the TUI is gone (or never started). Releases the Lease and decides by the Turn
+ * Detach: the TUI is gone (or never started). A TUI that shared the Headless process (Codex)
+ * only leaves it. Otherwise, releases the Lease and decides by the Turn
  * ledger (#1, "Attach / Detach"): a turn still open died mid-turn and resumes Headless with a
  * Continuation; otherwise the Thread is idle and its waiting Messages go out Headless, unless
  * Ben stopped its last turn. `afterCrash`: the Daemon ended meanwhile, so deliveries scheduled
@@ -45,6 +49,21 @@ export const detach = Effect.fn("detach")(function* (
   const { readModel } = decisions;
   const threadId = row.thread_id;
   const events: Array<NewEvent> = [{ type: ATTACH_ENDED, payload: { detail } }];
+  // The TUI was a second client of the Headless process (Codex, ADR-0012), which keeps the
+  // Lease, its turn, and its deliveries: only what the TUI never answered goes back to regent.
+  if (row.shared === 1) {
+    return {
+      events,
+      effects: [
+        {
+          id: `effect:tui-left:${commandId}`,
+          type: Decisions.HEADLESS_TUI_LEFT_EFFECT,
+          payload: {},
+        },
+      ],
+      result: { outcome: "shared" satisfies DetachOutcome },
+    } satisfies Decision;
+  }
   const lease = yield* readModel.lease(threadId);
   if (lease?.generation === row.attach_id) {
     events.push({

@@ -33,6 +33,11 @@
  *   stops the turn's background terminals with `thread/backgroundTerminals/clean`, the method
  *   behind the TUI's `/stop`: Codex leaves an interrupted command running (Codex spike, Q1 #1d).
  *   If any is left, the interrupt fails, and the Supervisor kills the app-server instead.
+ * - Each start names the thread `regent <project>/<name>` (`thread/name/set`), which also
+ *   persists a new thread's rollout, so a TUI can resume it before its first turn.
+ * - Attach (#60) opens `codex resume <id> --remote <socket>` on the running app-server
+ *   (`attachEndpoint`), a second client of it: t3code has no TUI. A turn that ends
+ *   `interrupted` without regent asking was Ben's Esc in that TUI (`turn-ended.byBen`).
  * - Headless only answers what Ben can answer later: MCP elicitations and `request_user_input`
  *   are cancelled and reported, as the pi Driver cancels extension dialogs.
  * - regent's instructions go as `developerInstructions`, which persist with the thread, in
@@ -53,7 +58,6 @@ import { agentInstructions } from "../adapters/AgentLink.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
-  ASK_REDIRECT,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -73,7 +77,7 @@ import type {
 import { type AppServer, startAppServer } from "./appServer/transport.ts";
 import { CODEX_ADAPTER } from "./doctor.ts";
 import { CODEX_HARNESS } from "./harness.ts";
-import { buildAppServerArgs } from "./launch.ts";
+import { buildAppServerArgs, buildAttachArgs } from "./launch.ts";
 import { codexPolicy, parseCodexModel } from "./policy.ts";
 
 /** The name of regent's MCP server in the thread's config. */
@@ -252,6 +256,11 @@ const threadConfig = (
 
 export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDriver => ({
   turnLedger: "driver",
+  attachSharesProcess: true,
+  attachCommand: (spec) => ({
+    command: options.command ?? "codex",
+    args: buildAttachArgs(spec),
+  }),
   start: Effect.fn("CodexDriver.start")(function* (spec) {
     const { model, effort } = parseCodexModel(spec.model);
     const policy = codexPolicy(spec.permissionMode);
@@ -285,6 +294,12 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     let unannounced = false;
     /** The paths each file-change item touches, for its Approval. */
     const fileChanges = new Map<string, ReadonlyArray<string>>();
+    /**
+     * A TUI shares the process (#60). Its Approvals and dialogs are Ben's to answer there: every
+     * client gets the request (Codex spike, Q4 #4), so the Driver reports none and waits for
+     * `serverRequest/resolved`.
+     */
+    let tuiAttached = false;
     /** Approvals waiting for Ben, by request id. */
     const approvals = new Map<string, Deferred.Deferred<ApprovalAnswer>>();
 
@@ -384,6 +399,8 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
                 ? "failed"
                 : "completed";
           const detail = stringField(field(turn, "error"), "message");
+          // Interrupted without regent asking, while a TUI is on the process: Ben's Esc there.
+          const byBen = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
           interruptRequested = false;
           turnStarted = yield* Deferred.make<void>();
@@ -393,9 +410,62 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             finalText,
             promptRefs: turnRefs,
             ...(outcome === "failed" && detail !== undefined ? { detail } : {}),
+            ...(byBen ? { byBen } : {}),
           });
         }
       }
+    });
+
+    /** Server requests waiting for a person, each with its Headless handling. */
+    const waiting = new Map<
+      string,
+      { announced: boolean; readonly goHeadless: Effect.Effect<void> }
+    >();
+
+    /** Waits for a person's answer: Ben's through regent when Headless, or in the TUI. */
+    const awaitPerson = Effect.fn("CodexDriver.awaitPerson")(function* <A>(
+      requestId: string,
+      reply: Deferred.Deferred<A>,
+      goHeadless: Effect.Effect<void>,
+      onWithdrawn: Effect.Effect<void>,
+    ) {
+      const entry = {
+        announced: false,
+        goHeadless: Effect.suspend(() => {
+          entry.announced = true;
+          return goHeadless;
+        }),
+      };
+      waiting.set(requestId, entry);
+      if (!tuiAttached) yield* entry.goHeadless;
+      // Answered elsewhere (the TUI), or settled by Codex at the turn's end
+      // (`serverRequest/resolved`): the protocol interrupts this handler.
+      return yield* Deferred.await(reply).pipe(
+        Effect.onInterrupt(() => (entry.announced ? onWithdrawn : Effect.void)),
+        Effect.ensuring(Effect.sync(() => waiting.delete(requestId))),
+      );
+    });
+
+    /** A dialog Headless cannot show: cancelled and reported, unless the TUI shows it. */
+    const cancelDialog = Effect.fn("CodexDriver.cancelDialog")(function* (
+      request: CodexAppServerIncomingRequest,
+      report: Extract<DriverEvent, { readonly type: "dialog-cancelled" }>,
+      cancelled: unknown,
+    ) {
+      const reply = yield* Deferred.make<unknown>();
+      return yield* awaitPerson(
+        String(request.id),
+        reply,
+        Effect.gen(function* () {
+          yield* Effect.logWarning("Cancelled a dialog in a Headless Codex Thread", {
+            threadId: spec.threadId,
+            method: request.method,
+          });
+          yield* emit(report);
+          yield* Deferred.succeed(reply, cancelled);
+        }),
+        Effect.void,
+      );
     });
 
     const onRequest = Effect.fn("CodexDriver.onRequest")(function* (
@@ -405,53 +475,42 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       if (approval !== undefined) {
         const answer = yield* Deferred.make<ApprovalAnswer>();
         approvals.set(approval.requestId, answer);
-        yield* emit({ type: "approval-requested", request: approval });
-        // Codex withdrew it (`serverRequest/resolved` at the turn's end): the protocol
-        // interrupts this handler.
-        const answered = yield* Deferred.await(answer).pipe(
-          Effect.onInterrupt(() =>
-            emit({ type: "approval-withdrawn", requestId: approval.requestId }),
-          ),
-          Effect.ensuring(Effect.sync(() => approvals.delete(approval.requestId))),
-        );
+        const answered = yield* awaitPerson(
+          approval.requestId,
+          answer,
+          emit({ type: "approval-requested", request: approval }),
+          emit({ type: "approval-withdrawn", requestId: approval.requestId }),
+        ).pipe(Effect.ensuring(Effect.sync(() => approvals.delete(approval.requestId))));
         return approvalReply(request, answered);
       }
       switch (request.method) {
-        case "mcpServer/elicitation/request": {
-          yield* Effect.logWarning("Cancelled an MCP elicitation in a Headless Codex Thread", {
-            threadId: spec.threadId,
-          });
-          yield* emit({
-            type: "dialog-cancelled",
-            method: request.method,
-            title: `${stringField(request.params, "serverName") ?? "An MCP server"} asked: ${
-              stringField(request.params, "message") ?? stringField(request.params, "title") ?? ""
-            }`,
-          });
-          return { action: "cancel", content: null, _meta: null };
-        }
+        case "mcpServer/elicitation/request":
+          return yield* cancelDialog(
+            request,
+            {
+              type: "dialog-cancelled",
+              method: request.method,
+              title: `${stringField(request.params, "serverName") ?? "An MCP server"} asked: ${
+                stringField(request.params, "message") ?? stringField(request.params, "title") ?? ""
+              }`,
+            },
+            { action: "cancel", content: null, _meta: null },
+          );
         case "item/tool/requestUserInput": {
           const questions = field(request.params, "questions");
-          // A Child asks its Parent instead, with regent_ask (#51): each question's answer
-          // says so, since the response carries no other text for the model.
-          if (spec.hasParent === true) {
-            const ids = Array.isArray(questions)
-              ? questions.flatMap((question) => stringField(question, "id") ?? [])
-              : [];
-            return {
-              answers: Object.fromEntries(ids.map((id) => [id, { answers: [ASK_REDIRECT] }])),
-            };
-          }
           const asked = Array.isArray(questions)
             ? questions.map((question) => stringField(question, "question") ?? "").join("\n")
             : "";
-          yield* emit({
-            type: "dialog-cancelled",
-            method: request.method,
-            title: "Codex asked for input",
-            ...(asked === "" ? {} : { detail: asked }),
-          });
-          return { answers: {} };
+          return yield* cancelDialog(
+            request,
+            {
+              type: "dialog-cancelled",
+              method: request.method,
+              title: "Codex asked for input",
+              ...(asked === "" ? {} : { detail: asked }),
+            },
+            { answers: {} },
+          );
         }
         default:
           return yield* CodexError.CodexAppServerRequestError.methodNotFound(request.method);
@@ -526,6 +585,21 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       });
     }
     const codexThread = threadId;
+    // Names the thread in Codex's own session list. It also makes Codex write a new thread's
+    // rollout, which it otherwise does at the first turn: until then, `codex resume` cannot
+    // open it, and an Attach before the first Message would fail (#60).
+    if (spec.label !== undefined) {
+      yield* server
+        .request("thread/name/set", { threadId: codexThread, name: `regent ${spec.label}` })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not name the Codex thread", {
+              threadId: spec.threadId,
+              cause: error.message,
+            }),
+          ),
+        );
+    }
 
     const started = processStart(server.pid);
     if (started === undefined) {
@@ -608,6 +682,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       pid: server.pid,
       processStart: started,
       sessionRef: codexThread,
+      attachEndpoint: `unix://${server.socketPath}`,
       prompt: (text) =>
         deliverInput(text, ref()).pipe(Effect.mapError(toDriverError("deliver a prompt"))),
       steer: (text) => {
@@ -667,6 +742,14 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         Effect.suspend(() => {
           const pending = approvals.get(requestId);
           return pending === undefined ? Effect.succeed(false) : Deferred.succeed(pending, answer);
+        }),
+      setTuiAttached: (attached) =>
+        Effect.suspend(() => {
+          tuiAttached = attached;
+          if (attached) return Effect.void;
+          // The TUI left: what it never answered goes to Ben through regent, as Headless.
+          const unannounced = [...waiting.values()].filter((entry) => !entry.announced);
+          return Effect.forEach(unannounced, (entry) => entry.goHeadless, { discard: true });
         }),
       // Background terminals, and input in Codex's queue, whoever queued it.
       pendingWork: Effect.gen(function* () {

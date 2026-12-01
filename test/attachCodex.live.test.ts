@@ -1,0 +1,177 @@
+/**
+ * The opt-in contract check for Codex Attach and Detach (#60, ADR-0012): the real CLI, Daemon,
+ * Rex, and Codex CLI, on `gpt-6-luna@low`. Never run by default; run it with
+ * `REGENT_LIVE=1 pnpm vp test run test/attachCodex.live.test.ts`.
+ *
+ * - `regent new --attach` starts the Thread's app-server and opens `codex resume --remote` on it
+ *   in the Project's Rex session.
+ * - A Message sent with `regent send` runs Headless on the shared app-server, and its turn shows
+ *   in the TUI.
+ * - A prompt typed in the TUI counts as Ben's; his Esc records an interrupted turn.
+ * - `/quit` Detaches it; the app-server keeps running, and the next Message runs Headless on it.
+ * - The Daemon, its app-server, and the Rex session it used are stopped afterwards.
+ *
+ * The Workspace is one fixed folder, `~/Dev/.regent-live-codex` (or `$REGENT_LIVE_CODEX_WORKSPACE`),
+ * emptied before each run and kept after it. Codex asks to trust each new folder, and only Ben
+ * may answer that: he trusts this one once, by opening `codex` in it, so runs never add trust
+ * entries to `~/.codex/config.toml`. The test is skipped while the folder does not exist, and
+ * fails rather than answer a trust dialog. A launch may also ask to review Ben's changed hooks
+ * (Codex spike, Q2 #9); the test answers "Continue without trusting", so it writes no hook trust.
+ */
+import { afterAll, describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics nodeBuiltinImport:off -- Drives real processes and a real Rex session.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { runCli } from "./cliProcess.ts";
+
+const WORKSPACE =
+  process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
+  NodePath.join(NodeOS.homedir(), "Dev", ".regent-live-codex");
+const LIVE = process.env["REGENT_LIVE"] === "1" && NodeFS.existsSync(WORKSPACE);
+const MODEL = "gpt-6-luna@low";
+const POLL = { timeout: 120_000, interval: 500 };
+
+const made: Array<string> = [];
+const mkdir = (parent: string, prefix: string) => {
+  const dir = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(parent, prefix)));
+  made.push(dir);
+  return dir;
+};
+
+const rex = (...args: Array<string>) =>
+  NodeChildProcess.execFileSync("rex", args, { encoding: "utf8" });
+
+/** Types a line into a Rex block, as Ben does. A block id names its session too. */
+const type = (block: string, text: string) => {
+  rex("send", "-s", block, "-b", block, text);
+  // A paste and its Enter in one write read as a multi-line paste.
+  NodeChildProcess.execFileSync("sleep", ["0.5"]);
+  rex("send-key", "-s", block, "-b", block, "Enter");
+};
+
+const screen = (block: string) => rex("capture", "-s", block, "-b", block, "--trim");
+
+/** Whether a process with this pid runs. */
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
+  const stateDir = mkdir(NodeOS.tmpdir(), "rgx-");
+  const configDir = mkdir(NodeOS.tmpdir(), "rgxc-");
+  const rexSession = `regent-codex-live-${process.pid}`;
+  const env = { REGENT_STATE_DIR: stateDir, REGENT_CONFIG_DIR: configDir };
+  const regent = async (...args: Array<string>) => {
+    const run = await runCli([...args, "--json"], env);
+    expect(run.stderr).toBe("");
+    return JSON.parse(run.stdout);
+  };
+  const show = (ref: string) => regent("show", ref);
+  let appServer: number | undefined;
+
+  afterAll(async () => {
+    await runCli(["daemon", "stop"], env);
+    try {
+      rex("kill", rexSession);
+    } catch {
+      // Already gone.
+    }
+    try {
+      if (appServer !== undefined && alive(appServer)) process.kill(-appServer, "SIGKILL");
+    } catch {
+      // Not a group leader, or already gone.
+    }
+    for (const dir of made) NodeFS.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Waits for the TUI's composer, answering the hooks review on the way. */
+  const tuiReady = async (block: string) => {
+    await expect
+      .poll(() => {
+        const text = screen(block);
+        if (text.includes("Continue without trusting")) {
+          rex("send", "-s", block, "-b", block, "3");
+          return false;
+        }
+        if (text.includes("Trust this folder?")) {
+          throw new Error(
+            `Codex does not trust ${WORKSPACE}: open \`codex\` there once and trust it.`,
+          );
+        }
+        return text.includes("? for shortcuts");
+      }, POLL)
+      .toBe(true);
+  };
+
+  it("joins the running app-server, shares its turns, and Detaches leaving it running", async () => {
+    const workspace = NodeFS.realpathSync(WORKSPACE);
+    for (const entry of NodeFS.readdirSync(workspace)) {
+      NodeFS.rmSync(NodePath.join(workspace, entry), { recursive: true, force: true });
+    }
+    NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(configDir, "projects", "live.toml"),
+      `root = "${workspace}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${MODEL}"\n`,
+    );
+    rex("new", rexSession, "--cwd", workspace);
+
+    const created = await regent("new", "--project", "live", "--attach");
+    expect(created.attach).toMatchObject({ outcome: "attaching" });
+    const ref = `live/${created.name}`;
+    await expect.poll(async () => (await show(ref)).attach?.status, POLL).toBe("running");
+    const attached = await show(ref);
+    expect(attached.attach).toMatchObject({ shared: true });
+    expect(attached.lease).toMatchObject({ holder: "headless" });
+    appServer = attached.lease.pid as number;
+    const block: string = attached.attach.block;
+    await tuiReady(block);
+
+    // A Message runs Headless on the shared app-server, and its turn shows in the TUI.
+    const sent = await regent("send", ref, "Reply with just: PONG-HEADLESS");
+    expect(sent.outcome).toBe("woke");
+    await expect.poll(async () => (await show(ref)).recentTurns[0]?.status, POLL).toBe("completed");
+    expect((await show(ref)).recentTurns[0]).toMatchObject({ origin: "regent" });
+    await expect.poll(() => screen(block).includes("PONG-HEADLESS"), POLL).toBe(true);
+
+    // Ben types in the TUI.
+    type(block, "Reply with just: TYPED-IN-TUI");
+    await expect.poll(async () => (await show(ref)).recentTurns.length, POLL).toBe(2);
+    await expect.poll(async () => (await show(ref)).recentTurns[0].status, POLL).toBe("completed");
+    const typed = await show(ref);
+    expect(typed.recentTurns[0]).toMatchObject({ origin: "ben" });
+    expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
+
+    // Ben's Esc stops his turn.
+    type(block, "Count from 1 to 2000, one number per line, in plain text. Do not use any tools.");
+    await expect.poll(async () => (await show(ref)).recentTurns.length, POLL).toBe(3);
+    await expect.poll(async () => (await show(ref)).turnState, POLL).toBe("working");
+    rex("send-key", "-s", block, "-b", block, "Escape");
+    await expect
+      .poll(async () => (await show(ref)).recentTurns[0].status, POLL)
+      .toBe("interrupted");
+    expect((await show(ref)).recentTurns[0]).toMatchObject({ origin: "ben" });
+
+    // /quit Detaches it; the app-server keeps running and its Lease.
+    type(block, "/quit");
+    await expect.poll(async () => (await show(ref)).mode, POLL).toBe("headless");
+    const detached = await show(ref);
+    expect(detached.lease).toMatchObject({ holder: "headless", pid: appServer });
+    expect(alive(appServer)).toBe(true);
+
+    // The next Message runs Headless on the same app-server and session.
+    await regent("send", ref, "What did you reply to the first message? Reply with just that.");
+    await expect.poll(async () => (await show(ref)).recentTurns.length, POLL).toBe(4);
+    await expect.poll(async () => (await show(ref)).recentTurns[0].status, POLL).toBe("completed");
+    const resumed = await show(ref);
+    expect(resumed.session.current).toBe(attached.session.current);
+    expect(resumed.lease).toMatchObject({ pid: appServer });
+    expect(resumed.recentTurns[0].finalText).toContain("PONG-HEADLESS");
+  }, 600_000);
+});

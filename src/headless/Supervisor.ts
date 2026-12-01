@@ -14,6 +14,9 @@
  *   (`PSM:1785-1813`, `ClaudeAdapterV2.ts:15576-15609`; amendment 12).
  * - The idle timer re-checks the database for a delivery the worker has not run yet, because
  *   deliveries are outbox effects here, not calls into the manager.
+ * - A Codex TUI can join a process as a second client (`serve`, #60, ADR-0012). t3code has no
+ *   TUI. While one is on it, the process is never stopped for idleness or new settings;
+ *   `tuiLeft` lifts that.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -131,6 +134,11 @@ interface Live {
    * finds it idle restarts it, so the new launch gets them.
    */
   staleSettings: boolean;
+  /**
+   * A TUI shares this process (Codex, #60): it is never stopped for idleness or new settings
+   * while the TUI is on it.
+   */
+  tuiAttached: boolean;
 }
 
 interface ThreadRow {
@@ -143,7 +151,8 @@ interface ThreadRow {
   readonly archived_at: number | null;
   /** The Role's `[launch]` table, as JSON. */
   readonly launch: string | null;
-  readonly parent: string | null;
+  readonly project: string;
+  readonly name: string;
 }
 
 export interface SupervisorOptions {
@@ -173,7 +182,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const live = new Map<string, Live>();
   const threadRow = (threadId: string) =>
     sql<ThreadRow>`
-      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at, launch, parent
+      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at, launch,
+        project, name
       FROM threads WHERE thread_id = ${threadId}
     `.pipe(
       Effect.orDie,
@@ -211,6 +221,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     return Duration.seconds("problem" in settings ? 120 : settings.headlessIdleTimeoutSeconds);
   });
 
+  /** No turn, no prompt on its way, and no TUI on it: the process may be stopped. */
+  const isQuiet = (entry: Live) =>
+    !entry.tuiAttached && entry.openTurnId === undefined && entry.pendingDeliveryId === undefined;
+
   const cancelIdle = (entry: Live) =>
     Effect.suspend(() => {
       const timer = entry.idleTimer;
@@ -237,6 +251,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           Effect.gen(function* () {
             if (live.get(entry.threadId) !== entry) return;
             if (entry.openTurnId !== undefined || entry.pendingDeliveryId !== undefined) return;
+            // An attached TUI runs on this process; its Detach arms the timer again.
+            if (entry.tuiAttached) return;
             // A delivery the worker has not run yet keeps the process warm for it.
             if ((yield* readModel.unfinishedDeliveries(entry.threadId)).length > 0) return;
             entry.idleTimer = undefined;
@@ -401,6 +417,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           turnId,
           outcome: event.outcome,
           ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
+          ...(event.byBen === true ? { byBen: true } : {}),
         });
       }
       case "session-changed":
@@ -502,6 +519,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const spawned = yield* driver
       .start({
         threadId,
+        label: `${thread.project}/${thread.name}`,
         cwd: thread.cwd,
         model: thread.model,
         permissionMode: thread.permission_mode,
@@ -509,7 +527,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         mustResume,
         env,
         launchArgs: role.args,
-        hasParent: thread.parent !== null,
       })
       .pipe(
         Scope.provide(scope),
@@ -577,6 +594,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       stopping: false,
       shuttingDown: false,
       staleSettings: false,
+      tuiAttached: false,
     };
     live.set(threadId, entry);
 
@@ -740,11 +758,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }
     // An idle process launched with settings `regent set` has since changed starts again.
     const current = live.get(threadId);
-    if (
-      current?.staleSettings === true &&
-      current.openTurnId === undefined &&
-      current.pendingDeliveryId === undefined
-    ) {
+    if (current?.staleSettings === true && isQuiet(current)) {
       yield* stopEntry(current);
     }
     const entry = live.get(threadId) ?? (yield* start(threadId));
@@ -892,9 +906,53 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             });
           }
           entry.staleSettings = true;
-          if (entry.openTurnId === undefined && entry.pendingDeliveryId === undefined) {
+          if (isQuiet(entry)) {
             yield* stopEntry(entry);
           }
+        }),
+      ),
+    /**
+     * For a TUI that joins the process (Codex, #60): starts the Thread's process if none runs,
+     * marks a TUI attached to it, and returns the endpoint the TUI joins.
+     */
+    serve: (threadId: string): Effect.Effect<string, DriverError | SessionLost> =>
+      lock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const existing = live.get(threadId);
+          const entry = existing ?? (yield* start(threadId));
+          const endpoint = entry.process.attachEndpoint;
+          if (endpoint === undefined || entry.process.setTuiAttached === undefined) {
+            if (existing === undefined) yield* stopEntry(entry);
+            return yield* new DriverError({
+              operation: "serve a TUI",
+              detail: "its Harness's process takes no second client",
+            });
+          }
+          yield* cancelIdle(entry);
+          entry.tuiAttached = true;
+          yield* entry.process.setTuiAttached(true);
+          return endpoint;
+        }),
+      ),
+    /**
+     * The TUI left the Thread's process (Codex, #60): what it never answered goes to Ben through
+     * regent, and an idle process may time out again.
+     */
+    tuiLeft: (threadId: string): Effect.Effect<void> =>
+      lock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const entry = live.get(threadId);
+          if (entry === undefined || !entry.tuiAttached) return;
+          entry.tuiAttached = false;
+          if (entry.process.setTuiAttached !== undefined) {
+            yield* entry.process.setTuiAttached(false);
+          }
+          if (!isQuiet(entry)) return;
+          // `regent set` changed what this process was launched with while the TUI was on it.
+          if (entry.staleSettings) return yield* stopEntry(entry);
+          yield* armIdle(entry);
         }),
       ),
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */

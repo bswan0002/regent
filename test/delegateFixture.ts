@@ -40,13 +40,11 @@ export interface DelegateFixtureOptions {
   readonly config?: string;
   /** Options for the fake pi Driver. */
   readonly pi?: FakeDriverOptions;
-  /** Directories to reuse, for a second Daemon on the same files after a restart. */
-  readonly dirs?: { readonly root: string; readonly stateDir: string };
 }
 
 export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
   Effect.gen(function* () {
-    const root = options.dirs?.root ?? (yield* tempStateDir);
+    const root = yield* tempStateDir;
     const configDir = NodePath.join(root, "config");
     const alpha = NodePath.join(root, "alpha");
     for (const dir of [
@@ -71,7 +69,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     const notifier = makeFakeNotifier();
     const harnesses = makeHarnessRegistry({ drivers: { pi: pi.driver, claude: claude.driver } });
     const daemon = yield* bootDaemon({
-      stateDir: options.dirs?.stateDir ?? (yield* tempStateDir),
+      stateDir: yield* tempStateDir,
       modules: [
         makeThreadsModule({ configDir, harnesses }),
         makeHeadlessModule({ configDir, harnesses, hiddenTui: unusedHiddenTui }),
@@ -118,16 +116,6 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       requests: (all = false) =>
         query("request.list", { all }).pipe(Effect.map((list) => list.requests as Array<any>)),
       request: (requestId: string) => query("request.get", { requestId }),
-      /** As `regent answer` does: find the Question, then answer it on the Thread that asked. */
-      answer: (questionId: string, answer: string) =>
-        Effect.gen(function* () {
-          const question = yield* query("request.get", { requestId: questionId });
-          return (yield* dispatch(
-            "question.answer",
-            { questionId, answer },
-            question.requesterId ?? undefined,
-          )) as any;
-        }),
       inbox: () =>
         query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages as Array<any>)),
       attention: () =>
