@@ -356,6 +356,8 @@ const SessionChangedPayload = Schema.Struct({
 const TurnStartedPayload = Schema.Struct({
   turnId: Schema.String,
   deliveryId: Schema.optionalKey(Schema.String),
+  /** Ben typed it, in a TUI that shares the Headless process (Codex, ADR-0012). */
+  byBen: Schema.optionalKey(Schema.Boolean),
 });
 const TurnEndedPayload = Schema.Struct({
   turnId: Schema.String,
@@ -1144,6 +1146,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       }),
       yield* deliverWhenIdle(commandId, threadId, closing, requeued),
     );
+  });
+
+  /** Ben spoke to the Thread: its Wake budget resets, and an Inbox it held is released (#7). */
+  const benSpoke = Effect.fn("HeadlessModule.benSpoke")(function* (threadId: string) {
+    const spoke = yield* WakeBudget.benSpokeTo(sql, threadId, "Ben spoke to the Thread.");
+    const held = yield* decisions.inboxHeld(threadId);
+    return [
+      ...(held ? [{ type: INBOX_RELEASED, payload: {} } satisfies NewEvent] : []),
+      ...spoke.events,
+    ];
   });
 
   /**
@@ -2232,7 +2244,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const fromDelivery =
             delivery !== undefined &&
             (delivery.status === "scheduled" || delivery.status === "sent");
-          const origin = fromDelivery ? yield* deliveryOrigin(delivery.delivery_id) : "harness";
+          const origin = fromDelivery
+            ? yield* deliveryOrigin(delivery.delivery_id)
+            : payload.byBen === true
+              ? "ben"
+              : "harness";
           return {
             events: [
               {
@@ -2243,6 +2259,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   deliveryId: fromDelivery ? payload.deliveryId : null,
                 },
               },
+              // A turn Ben typed resets the Wake budget and releases what it held (#7).
+              ...(origin === "ben" ? yield* benSpoke(threadId) : []),
               // A Continuation's turn spends a Wake (#7).
               ...(origin === "continuation"
                 ? yield* wakeSpendForContinuation(payload.turnId, payload.deliveryId)

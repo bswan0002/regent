@@ -378,6 +378,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         return yield* report(`${turnId}:started`, TURN_STARTED, threadId, {
           turnId,
           ...(deliveryId === undefined ? {} : { deliveryId }),
+          ...(event.byBen === true && deliveryId === undefined ? { byBen: true } : {}),
         });
       }
       case "turn-ended": {

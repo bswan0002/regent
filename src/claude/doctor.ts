@@ -335,12 +335,21 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
   return { id: "channel", status: "ok", summary: `Channel server entry in ${mcpPath} resolves.` };
 };
 
+/** Claude Code's managed settings file, where the channel allowlist lives. */
+const managedSettingsPath = (host: DoctorHost): string =>
+  NodePath.join(
+    host.systemRoot,
+    host.platform === "darwin"
+      ? "Library/Application Support/ClaudeCode/managed-settings.json"
+      : "etc/claude-code/managed-settings.json",
+  );
+
 /**
  * Claude Code loads a plugin's channel only when managed settings enable channels and allow
  * the plugin. Only an administrator can write that file, so doctor prints the command.
  */
 const allowlistCheck = (host: DoctorHost, marketplace: string): Check => {
-  const path = host.managedSettingsPath;
+  const path = managedSettingsPath(host);
   const file = readJson(path);
   const wanted = { marketplace, plugin: PLUGIN };
   if (file._tag === "Invalid") {

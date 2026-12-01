@@ -265,7 +265,7 @@ describe("config", () => {
       Effect.gen(function* () {
         const { fixture, regent } = yield* setup;
         const file = NodePath.join(fixture.configDir, "projects", "beta.toml");
-        fixture.writeProject("beta", `root = "${fixture.beta}"\n[defaults]\nharness = "codex"\n`);
+        fixture.writeProject("beta", `root = "${fixture.beta}"\n[defaults]\nharness = "gemini"\n`);
 
         const good = yield* regent.create({ cwd: fixture.alpha });
         const bad = yield* regent.create({ cwd: fixture.outside, project: "beta" });

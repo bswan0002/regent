@@ -24,6 +24,11 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   "CLAUDE_PID",
   "CLAUDE_AGENT_SDK_VERSION",
   "CLAUDE_CODE_ENTRYPOINT",
+  // A Codex session's own ids (Codex spike, Q1 #1i). regent's own deviation: a Codex launched
+  // from that session's shell would otherwise read as part of it.
+  "CODEX_THREAD_ID",
+  "CODEX_SESSION_ID",
+  "CODEX_TOOL_CALL_ID",
 ];
 
 /** The `REX_*` that Rex sets for each block it opens: the block, and the server it lives on. */

@@ -6,12 +6,14 @@
   // ensureDaemon spawns the Daemon by path; the pi Driver tests spawn these fixtures by path.
   // Claude Code runs the channel server by path (plugins/regent/.mcp.json), and pi loads the
   // extension's default export by path (src/pi/launch.ts). A Layout runs the attached-run
-  // wrapper by path (src/attach/AttachModule.ts).
+  // wrapper by path (src/attach/AttachModule.ts). Codex runs its Adapter by path
+  // (src/codex/CodexDriver.ts).
   "entry": [
     "src/attach/wrapperMain.ts!",
     "src/daemon/main.ts!",
     "src/adapters/claude/main.ts!",
     "src/adapters/pi/extension.ts!",
+    "src/adapters/codex/main.ts!",
     "test/fixtures/*.ts",
   ],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
@@ -20,5 +22,9 @@
   // The Adapter plugin's hook script runs under the system perl, as Claude Code runs it. Rex is
   // a system tool regent requires (ADR-0001); the live birth test calls it.
   "ignoreBinaries": ["perl", "rex"],
-  "ignoreIssues": { "src/sqlite/NodeSqliteClient.ts": ["exports"] },
+  "ignoreIssues": {
+    "src/sqlite/NodeSqliteClient.ts": ["exports"],
+    "src/codex/appServer/errors.ts": ["exports"],
+    "src/codex/appServer/protocol.ts": ["exports"],
+  },
 }

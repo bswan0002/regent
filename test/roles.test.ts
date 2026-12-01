@@ -217,6 +217,9 @@ describe("regent roles", () => {
       writeRole("claude-resume", `harness = "claude"\n[launch]\nargs = ["--resume", "abc"]\n`);
       writeRole("claude-mode", `harness = "claude"\n[launch]\nargs = ["--permission-mode=plan"]\n`);
       writeRole("claude-remote", `harness = "claude"\n[launch]\nargs = ["--remote"]\n`);
+      writeRole("codex-listen", `harness = "codex"\n[launch]\nargs = ["--listen=stdio://"]\n`);
+      writeRole("codex-cd", `harness = "codex"\n[launch]\nargs = ["-c", "a=1", "-C", "/tmp"]\n`);
+      writeRole("codex-ok", `harness = "codex"\n[launch]\nargs = ["-c", "a=1", "-c", "b=2"]\n`);
       const problems = Object.fromEntries(
         (yield* roles()).problems.map((problem: any) => [problem.role, problem]),
       );
@@ -226,6 +229,8 @@ describe("regent roles", () => {
         ["claude-resume", "--resume", "claude"],
         ["claude-mode", "--permission-mode", "claude"],
         ["claude-remote", "--remote", "claude"],
+        ["codex-listen", "--listen", "codex"],
+        ["codex-cd", "-C", "codex"],
       ] as const) {
         expect(problems[role]).toMatchObject({
           file: roleFile(role),
@@ -233,6 +238,8 @@ describe("regent roles", () => {
           problem: expect.stringContaining(`"${flag}" is set by regent on ${harness} launches`),
         });
       }
+      // Codex's own overrides pass, and repeat.
+      expect(problems["codex-ok"]).toBeUndefined();
     }),
   );
 

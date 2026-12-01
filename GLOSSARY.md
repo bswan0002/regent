@@ -17,11 +17,11 @@ A named preset that a **Thread** starts from: its **Harness** and launch setting
 _Avoid_: Profile, agent type, persona
 
 **Harness**:
-The agent program a **Thread** runs in, such as Claude Code or pi.
+The agent program a **Thread** runs in, such as Claude Code, pi, or Codex.
 _Avoid_: Provider, backend, runtime
 
 **Harness session**:
-The harness's own conversation, identified by a Claude session id or a pi session file, that a **Thread** continues across **Modes**.
+The harness's own conversation, identified by a Claude session id, a pi session file, or a Codex thread id, that a **Thread** continues across **Modes**.
 _Avoid_: Transcript (that is its stored form)
 
 **Lost session**:
@@ -80,7 +80,7 @@ The **Daemon**'s record of which turns each **Thread** has started and finished.
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
 
 **Born**:
-How a **Thread**'s **Harness session** is created: in a **hidden TUI** that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi). A Thread with no session yet is unborn; its first **Message** births it.
+How a **Thread**'s **Harness session** is created: in a **hidden TUI** that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi and Codex). A Thread with no session yet is unborn; its first **Message** births it.
 
 **Hidden TUI**:
 A **Harness**'s own TUI running in a detached Rex session that Ben never sees, used for a **Thread**'s birth. It holds the **Lease** while it runs, and is always killed afterwards.
@@ -91,7 +91,7 @@ The exclusive claim one process holds on a **Harness session**, so that no two p
 _Avoid_: Lock
 
 **Adapter**:
-The regent component loaded inside an **Attached** harness that delivers messages and exposes regent's tools: a channel in Claude Code, an extension in pi.
+The regent component loaded inside an **Attached** harness that delivers messages and exposes regent's tools: a channel in Claude Code, an extension in pi, an MCP server in Codex.
 _Avoid_: Plugin, bridge, relay
 
 **Driver**:
@@ -156,7 +156,7 @@ The set of actions a **Thread** may take without asking. A new Thread's is never
 _Avoid_: Policy, trust level
 
 **Approval**:
-A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals. An Approval that can no longer be answered (its turn ended, its process exited, or the Daemon restarted) expires: the action did not run, and regent does not continue the Thread on its own until Ben next speaks to it. Dialogs a Harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog) are not Approvals; Headless, they are answered at once and become **Attention items**.
+A pending request from a **Headless** **Thread** to act outside its **Permission mode**. The Thread is blocked until Ben answers it. Agents never answer Approvals. An Approval that can no longer be answered (its turn ended, its process exited, or the Daemon restarted) expires: the action did not run, and regent does not continue the Thread on its own until Ben next speaks to it. Dialogs a Harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog, Codex's `request_user_input`) are not Approvals; Headless, they are answered at once and become **Attention items**.
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
