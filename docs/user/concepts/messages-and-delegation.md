@@ -24,7 +24,7 @@ To Delegate is to create a new Thread with only its task, and send it that task 
 
 - The Child starts from a [Role](./roles.md), which sets its Harness, model, and Permission mode.
 - The Child shares its Parent's Workspace or gets an isolated one. See [Projects and Workspaces](./projects-and-workspaces.md).
-- A Child's Permission mode is never broader than its creator's.
+- An agent's Child never gets a broader Permission mode than the agent has. Your own Delegates aren't capped, even with `--parent`.
 - Stopping a Parent stops every Child below it.
 - Without `--parent`, your Child has no Parent, and its Reply comes to your Inbox.
 
@@ -34,7 +34,7 @@ A Child that needs information asks a Question. Its Parent or you can answer, an
 
 ## The Wake budget stops runaway loops
 
-Threads that message each other could keep each other busy forever. The Wake budget limits how many times Messages from other Threads can Wake a Thread before you next speak to it. Replies don't count.
+Threads that message each other can keep each other busy without end. The Wake budget limits how many times Messages from other Threads can Wake a Thread before you next speak to it. Replies don't count.
 
 When the budget runs out, new Messages wait in the Thread's Inbox, and you get an Attention item. The budget refills when you speak to the Thread or to a Thread above it, by a Message or by typing in its TUI. Set its size with `wake_budget` in the [config file](../reference/config.md).
 

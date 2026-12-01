@@ -10,7 +10,7 @@ A Project with a mistake in its file is disabled, and other Projects keep workin
 
 ## regent finds the Project from where you are
 
-Commands that act on a Thread take `--project`. Without it, regent uses the Project whose directory holds your current directory. That means the Project's root or any of its Repos. When Projects nest, the deepest one wins. Outside every Project, a Thread name still works if exactly one live Thread in any Project has it.
+Commands that act on a Thread take `--project`. Without it, regent uses the Project whose root or Repo holds your current directory. When Projects nest, the deepest one wins. Outside every Project, a Thread name still works if exactly one live Thread in any Project has it.
 
 An isolated Workspace sits beside the Repo, not inside it. Run a command from there with `--project`. Agents never need the flag, because each one acts in its own Thread's Project.
 
@@ -18,18 +18,18 @@ An isolated Workspace sits beside the Repo, not inside it. Run a command from th
 
 A Thread you create with `regent new` runs in the Project's directory. A Child created by Delegate gets one of two Workspaces:
 
-- **Shared:** its Parent's Workspace. Parent and Child see each other's changes as they happen.
-- **Isolated:** a new Workspace on a branch of its own, so its edits can't collide with anyone else's.
+- **Shared**. Its Parent's Workspace. Parent and Child see each other's changes as they happen.
+- **Isolated**. A new Workspace on a branch of its own, so its edits can't collide with anyone else's.
 
 `regent delegate --isolation` chooses, and otherwise the Child's Role does. The built-in `general` Role shares.
 
 The Project's Workspace provider decides how an isolated Workspace is made. Set it with `workspace_provider` in the Project file, or in a Repo's `.regent.toml`:
 
-| Provider                     | What an isolated Workspace is                                                                               |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `git-worktree` (the default) | A git worktree of each Repo, on a new branch from the Creator's latest commit, or from the Project's `base` |
-| `command`                    | Whatever your own `create` and `remove` commands make. `preset = "wt"` uses Worktrunk (`wt`)                |
-| `shared`                     | No isolation: every Child shares the Workspace                                                              |
+| Provider                     | What an isolated Workspace is                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `git-worktree` (the default) | A git worktree of each Repo, on a new branch from the latest commit of the Thread that created it, or from the Project's `base` |
+| `command`                    | Whatever your own `create` and `remove` commands make. `preset = "wt"` uses Worktrunk (`wt`)                                    |
+| `shared`                     | No isolation: every Child shares the Workspace                                                                                  |
 
 ## What you'll see
 

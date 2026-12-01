@@ -19,7 +19,7 @@ Each field is optional:
 | `overridable`     | Which of these fields an agent may change when it Delegates with this Role                |
 | `[launch]`        | Extra arguments and environment for the Harness itself                                    |
 
-A field the Role leaves out comes from the Thread that creates the new one, then from the Project's defaults, then from regent's own.
+When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it. Then the Project's defaults apply, then regent's own.
 
 Flags on `regent new` and `regent delegate` override the Role's fields. An agent that Delegates may change only the fields the Role lists as `overridable`. You may change any of them.
 
@@ -29,8 +29,8 @@ regent ships one Role, `general`. A Thread made from it uses its creator's Harne
 
 ## Role files come from two places
 
-- **Global:** one file per Role, at `roles/<name>.toml` in regent's config directory (`~/.config/regent` by default). Every Project sees it.
-- **Project:** a `[roles.<name>]` table in the Project's file. It overrides the global Role of the same name key by key, or defines a Role only that Project has.
+- **Global**. One file per Role, at `roles/<name>.toml` in regent's config directory (`~/.config/regent` by default). Every Project sees it.
+- **Project**. A `[roles.<name>]` table in the Project's file. It overrides the global Role of the same name key by key, or defines a Role only that Project has.
 
 When both set a field, the Project's value wins. `[launch]` is the exception to key-by-key merging: a Project that sets it replaces the global table whole. A global `general.toml` replaces the built-in `general`.
 
