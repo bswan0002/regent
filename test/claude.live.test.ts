@@ -36,6 +36,25 @@ import {
 
 const CLAUDE = { harness: "claude", model: CLAUDE_MODEL } as const;
 
+/**
+ * Each query source's tool names, sorted: the union over its `api-request` rows of the tools in
+ * the `api-request-shape` row its `shapeHash` names.
+ */
+const toolsByQuerySource = (rows: ReadonlyArray<Record<string, any>>) => {
+  const shapes = new Map<string, ReadonlyArray<string>>(
+    rows
+      .filter((row) => row.type === "api-request-shape")
+      .map((row) => [row.shapeHash, row.shape.tools.map((tool: { name: string }) => tool.name)]),
+  );
+  const bySource = new Map<string, Set<string>>();
+  for (const row of rows.filter((row) => row.type === "api-request")) {
+    const names = bySource.get(row.querySource) ?? new Set<string>();
+    for (const name of shapes.get(row.shapeHash) ?? []) names.add(name);
+    bySource.set(row.querySource, names);
+  }
+  return new Map([...bySource].map(([source, names]) => [source, [...names].sort()]));
+};
+
 const sleepTurn = (seconds: number) =>
   `Run the shell command \`sleep ${seconds}\` with your Bash tool, in the foreground (not in the background), then reply with just: slept`;
 
@@ -122,9 +141,11 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         new Set(["repl_main_thread", "sdk"]),
       );
       expect(new Set(requests.map((row) => row.shapeHash)).size).toBe(1);
-      const shape = rows.find((row) => row.type === "api-request-shape");
-      const tools = shape!.shape.tools.map((tool: { name: string }) => tool.name);
-      expect(tools).toEqual(expect.arrayContaining(["Artifact", "SendFeedback"]));
+      // The hidden TUI and the Headless turns send one tool set. Which optional tools a Claude
+      // Code release ships varies, so compare the sets rather than naming tools (#153).
+      const tools = toolsByQuerySource(rows);
+      expect(tools.get("repl_main_thread")!.length).toBeGreaterThan(0);
+      expect(tools.get("sdk")).toEqual(tools.get("repl_main_thread"));
     },
     SCENARIO_TIMEOUT,
   );
