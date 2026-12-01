@@ -140,7 +140,7 @@ const headless = Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX messages_by_thread ON messages (thread_id, status)`;
-  // One prompt carrying a batch of Messages. Unfinished while `scheduled` or `sent`.
+  // One prompt carrying Messages delivered together. Unfinished while `scheduled` or `sent`.
   yield* sql`
     CREATE TABLE deliveries (
       delivery_id TEXT PRIMARY KEY,
@@ -600,6 +600,25 @@ const sharedAttach = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN process_start TEXT`;
 });
 
+/**
+ * Batches (#146): the Requests one sender sends in one call, sharing one Wake policy. A Batch is
+ * fixed when it is sent; its endings are recorded on its Requests.
+ */
+const batches = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE batches (
+      batch_id TEXT PRIMARY KEY,
+      -- A Thread id, or 'ben'.
+      requester TEXT NOT NULL,
+      wake_policy TEXT NOT NULL CHECK (wake_policy IN ('each', 'all')),
+      created_at INTEGER NOT NULL
+    )
+  `;
+  yield* sql`ALTER TABLE requests ADD COLUMN batch_id TEXT REFERENCES batches (batch_id)`;
+  yield* sql`CREATE INDEX requests_by_batch ON requests (batch_id)`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -618,4 +637,5 @@ export const migrations = {
   "15_cancel_stop": cancelStop,
   "16_workspaces": workspaces,
   "17_shared_attach": sharedAttach,
+  "18_batches": batches,
 };

@@ -36,11 +36,11 @@
  *
  * Prior art, t3code at commit 73c1866: `OrchestratorMcpService` serves `delegate_task` and
  * `task_status` from one projection of tasks; regent's Request record plays that part.
- * `planDelegatedCompletionDelivery` (`Orchestrator.ts:15559-15760`) batches completions into one
+ * `planDelegatedCompletionDelivery` (`Orchestrator.ts:15559-15760`) folds completions into one
  * queued wake while that wake has not started, and steers into a live run. Deviations:
  * - t3code folds a completion into the parent's already-queued wake run; regent's Inbox holds
- *   endings as Messages, and one effect per arrival delivers whatever waits, which batches the
- *   same way without editing a delivery that may already be on its way.
+ *   endings as Messages, and one effect per arrival delivers whatever waits, which delivers them
+ *   together the same way without editing a delivery that may already be on its way.
  * - t3code has no Attention model; its `request-stalled` counterpart is none. The check follows
  *   the quiescence rule (`delegatedTaskProgress`) for what holds a Reply.
  * - t3code's child asks through the Harness's own question tool, and
@@ -82,6 +82,7 @@ import {
   stalledRequests,
   REQUEST_DELIVER,
   REQUEST_ENDED,
+  BATCH_OPENED,
   REQUEST_OPENED,
   REQUEST_SEND_EFFECT,
   type RequestKind,
@@ -509,6 +510,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             requester: threadId,
             responder,
             task: text,
+            batch_id: null,
             state: "open",
             outcome: null,
             ended_by: null,
@@ -619,6 +621,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ),
     },
     projectors: {
+      [BATCH_OPENED]: (event) => {
+        const p = event.payload as { batchId: string; requester: string; wake: string };
+        return sql`
+          INSERT INTO batches (batch_id, requester, wake_policy, created_at)
+          VALUES (${p.batchId}, ${p.requester}, ${p.wake}, ${event.occurredAt})
+        `.pipe(Effect.asVoid);
+      },
       [REQUEST_OPENED]: (event) => {
         const p = event.payload as {
           requestId: string;
@@ -626,11 +635,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           requester: string;
           responder: string;
           task: string;
+          batchId?: string;
         };
         return sql`
-          INSERT INTO requests (request_id, kind, requester, responder, task, state, created_at)
+          INSERT INTO requests (
+            request_id, kind, requester, responder, task, state, batch_id, created_at
+          )
           VALUES (${p.requestId}, ${p.kind}, ${p.requester}, ${p.responder}, ${p.task}, 'open',
-            ${event.occurredAt})
+            ${p.batchId ?? null}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       },
       [REQUEST_ENDED]: (event) => {

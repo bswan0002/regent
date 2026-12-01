@@ -209,6 +209,60 @@ describe("regent Thread commands", () => {
   });
 });
 
+describe("regent delegate with several targets", () => {
+  it("sends several tasks, or a --targets file, as targets, and checks them first", async () => {
+    const root = newStateDir();
+    const project = NodePath.join(root, "proj");
+    NodeFS.mkdirSync(project, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(root, "config", "projects"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "config", "projects", "demo.toml"),
+      `root = "${project}"\n[defaults]\nmodel = "opus"\n`,
+    );
+    const env = {
+      REGENT_STATE_DIR: NodePath.join(root, "state"),
+      REGENT_CONFIG_DIR: NodePath.join(root, "config"),
+    };
+    stateDirs.unshift(env.REGENT_STATE_DIR);
+    const fail = async (args: ReadonlyArray<string>) => {
+      const run = await runCli(["delegate", ...args, "--json"], env, project);
+      expect(run.code).toBe(1);
+      return (JSON.parse(run.stdout) as { error: { message: string } }).error.message;
+    };
+
+    // Refused before the Daemon is asked.
+    expect(await fail([])).toBe("Give a task, or --targets.");
+    const bad = NodePath.join(root, "bad.json");
+    NodeFS.writeFileSync(bad, "[{");
+    expect(await fail(["--targets", bad])).toContain(`--targets ${bad} is not JSON`);
+    const targets = NodePath.join(root, "targets.json");
+    NodeFS.writeFileSync(
+      targets,
+      JSON.stringify([{ task: "One." }, { overrides: { colour: "red" } }]),
+    );
+    expect(await fail(["--targets", targets])).toBe(
+      "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, born, layout (if the Role allows them).",
+    );
+
+    // The Daemon names the target that fails a check, so each task reached it as a target.
+    expect(await fail(["--name", "x", "One.", "Two."])).toBe(
+      "name names one Child. Give each target its own name instead.",
+    );
+    expect(await fail(["One.", "Two.", "--role", "nobody"])).toMatch(/^targets\[0\]: No Role/);
+    NodeFS.writeFileSync(
+      targets,
+      JSON.stringify([{ task: "One." }, { task: "Two.", name: "two", role: "nobody" }]),
+    );
+    expect(await fail(["--targets", targets])).toMatch(/^targets\[1\] \("two"\): No Role/);
+    expect(await fail(["--targets", targets, "One.", "Two."])).toBe(
+      "Give the targets either as tasks or in --targets, not both.",
+    );
+    expect(await fail(["--targets", targets, "--wake", "all"])).toBe(
+      "wake: all is not available yet. Use wake: each.",
+    );
+  });
+});
+
 describe("regent --json failures", () => {
   /** Runs a failing command with `--json`: one JSON object on stdout, exit code 1. */
   const failure = async (

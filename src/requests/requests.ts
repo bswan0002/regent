@@ -32,7 +32,7 @@
  *   same parent/child edge; regent reads the Thread's open outgoing Requests, Questions included.
  * - A turn Ben started never counts as the Reply (#44, story 32). t3code has no such origin.
  * - Delivery is a plain queued Message to the requester (#48). #49 refines it into t3code's
- *   `planDelegatedCompletionDelivery` (steer or queue, batching, the 16 KB cap).
+ *   `planDelegatedCompletionDelivery` (steer or queue, endings delivered together, the 16 KB cap).
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -43,6 +43,7 @@ import { MESSAGE_FAILED } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 
 export const REQUEST_OPENED = "request.opened";
+export const BATCH_OPENED = "batch.opened";
 export const REQUEST_ENDED = "request.ended";
 /** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
 export const REQUEST_DELIVER = "request.deliver";
@@ -65,6 +66,8 @@ export interface RequestRow {
   readonly outcome: string | null;
   readonly ended_by: string | null;
   readonly reply_turn_id: string | null;
+  /** The Batch it was sent in, if any. */
+  readonly batch_id: string | null;
   readonly created_at: number;
   readonly ended_at: number | null;
 }
@@ -106,6 +109,8 @@ export const openRequest = (
     readonly requester: string;
     readonly responder: string;
     readonly task: string;
+    /** The Batch it is sent in, which `openBatch` opened in the same command. */
+    readonly batchId?: string;
   },
   options: { readonly deferSend?: boolean } = {},
 ): Planned => ({
@@ -113,6 +118,16 @@ export const openRequest = (
   effects:
     options.deferSend === true ? [] : [sendEffect(input.requestId, "request", input.responder)],
 });
+
+/**
+ * Records a Batch: the Requests its sender sends in this same command, each opened with its id,
+ * sharing one Wake policy. No Request joins it later.
+ */
+export const openBatch = (input: {
+  readonly batchId: string;
+  readonly requester: string;
+  readonly wake: "each" | "all";
+}): Planned => ({ events: [{ type: BATCH_OPENED, payload: input }], effects: [] });
 
 /** Sends an open Request that `openRequest` recorded with `deferSend` to its responder. */
 export const sendRequest = (request: RequestRow): Planned => ({

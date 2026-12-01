@@ -2,8 +2,9 @@
  * The Inbox (#97): routing and delivery of Messages to a Thread. Callers state intent (send this
  * Message in this Delivery mode, compose one, deliver what waited, put a delivery back, Ben
  * spoke, hold) and the Inbox decides each Message outcome and the deliveries: steer-or-queue,
- * batching, the Wake budget gate, the on-hold gates, and the idle check. A prompt's text, with
- * the 16 KB cap on inlined endings, is `promptFor`'s (`./envelope.ts`).
+ * which waiting Messages are delivered together, the Wake budget gate, the on-hold gates, and
+ * the idle check. A prompt's text, with the 16 KB inline budget its endings share, is
+ * `promptFor`'s (`./envelope.ts`).
  *
  * It reads read models and returns events and effects; it never writes. The deciders of the
  * Headless, Requests, and Attach modules and the Turn ledger call it and commit what it returns

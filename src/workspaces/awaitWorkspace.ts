@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { CallError, DaemonClient } from "../client/DaemonClient.ts";
-import type { DelegateResult } from "../threads/operations.ts";
+import type { DelegatedChild, DelegateResult } from "../threads/operations.ts";
 import { WorkspaceSettled } from "./operations.ts";
 
 /** The Workspace could not be made, so the Delegate failed and no live Thread was left. */
@@ -44,35 +44,60 @@ export const settledWorkspace = (subscribe: Subscribe, threadId: string) =>
     ),
   );
 
-/** The Delegate result with its Workspace made, or `WorkspaceFailed`. */
-export const finishDelegate = (
+/** One Child of a Delegate with its Workspace made, or `WorkspaceFailed`. */
+const finishChild = (
   subscribe: Subscribe,
-  result: DelegateResult,
-): Effect.Effect<DelegateResult, CallError | WorkspaceFailed> =>
-  result.workspace.state !== "creating"
-    ? Effect.succeed(result)
-    : settledWorkspace(subscribe, result.thread.id).pipe(
+  child: DelegatedChild,
+): Effect.Effect<DelegatedChild, CallError | WorkspaceFailed> =>
+  child.workspace.state !== "creating"
+    ? Effect.succeed(child)
+    : settledWorkspace(subscribe, child.thread.id).pipe(
         Effect.flatMap((status) =>
           status.state === "failed"
             ? Effect.fail(new WorkspaceFailed({ reason: status.reason ?? "It failed." }))
             : status.state !== "ready"
               ? Effect.fail(
                   new WorkspaceFailed({
-                    reason: `${result.thread.project}/${result.thread.name} was archived before its Workspace was ready, so it will not do the task.`,
+                    reason: `${child.thread.project}/${child.thread.name} was archived before its Workspace was ready, so it will not do the task.`,
                   }),
                 )
               : Effect.succeed({
-                  ...result,
+                  ...child,
                   thread: {
-                    ...result.thread,
+                    ...child.thread,
                     cwd: status.path,
                     workspace: {
-                      ...result.thread.workspace,
+                      ...child.thread.workspace,
                       path: status.path,
                       state: status.state,
                     },
                   },
-                  workspace: { ...result.workspace, path: status.path, state: status.state },
-                } satisfies DelegateResult),
+                  workspace: { ...child.workspace, path: status.path, state: status.state },
+                } satisfies DelegatedChild),
         ),
       );
+
+/**
+ * The Delegate result with every Child's Workspace made, or `WorkspaceFailed`. In a Batch, a
+ * failed Workspace names its Child; the Batch's other Children were started all the same.
+ */
+export const finishDelegate = (
+  subscribe: Subscribe,
+  result: DelegateResult,
+): Effect.Effect<DelegateResult, CallError | WorkspaceFailed> =>
+  !("children" in result)
+    ? finishChild(subscribe, result).pipe(Effect.map((child) => ({ ...result, ...child })))
+    : Effect.forEach(
+        result.children,
+        (child) =>
+          finishChild(subscribe, child).pipe(
+            Effect.mapError((error) =>
+              error._tag === "WorkspaceFailed"
+                ? new WorkspaceFailed({
+                    reason: `The Workspace of ${child.thread.project}/${child.thread.name} could not be made, so it will not do its task: ${error.reason}`,
+                  })
+                : error,
+            ),
+          ),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((children) => ({ ...result, children })));

@@ -107,7 +107,7 @@ describe("the Wake budget", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a batch of queued Messages delivered as one prompt spends one Wake", () =>
+  it.effect("queued Messages delivered together in one prompt spend one Wake", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA } = yield* pair;
       yield* processB.startTurn;
@@ -122,7 +122,7 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a batch of only Ben's Messages spends nothing", () =>
+  it.effect("Messages delivered together that are all Ben's spend nothing", () =>
     Effect.gen(function* () {
       const { regent, b, processB } = yield* pair;
       yield* processB.startTurn;
@@ -136,7 +136,7 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("with one Wake left, a batch goes out whole and later Messages are held", () =>
+  it.effect("with one Wake left, Messages waiting go out together and later ones are held", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, finishTurn } = yield* pair;
       yield* fromA("first");
@@ -313,7 +313,7 @@ describe("allot", () => {
     budget_spent: paid,
   });
 
-  it("delivers a batch whole for one Wake, marking each unsolicited Message paid", () => {
+  it("delivers Messages together for one Wake, marking each unsolicited one paid", () => {
     expect(
       allot(
         [
@@ -328,7 +328,7 @@ describe("allot", () => {
     ).toEqual({ deliver: ["1", "2", "3", "4", "5"], spend: ["1", "4", "5"], hold: [] });
   });
 
-  it("spends nothing on a batch of ben's and already-paid Messages", () => {
+  it("spends nothing on ben's and already-paid Messages delivered together", () => {
     expect(allot([message("1", "ben"), message("2", "t1", 1)], 0)).toEqual({
       deliver: ["1", "2"],
       spend: [],

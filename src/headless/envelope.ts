@@ -8,8 +8,8 @@
  * the Harness still parses it. Deviations:
  * - The note names the sender by Thread name and Project, any Delivery mode other than `queue`
  *   (#1, "Adapters"), and how to answer (`regent_send`), where t3code names the thread id.
- * - Several Messages delivered together (story 76; t3code has no batching) are numbered, and each
- *   names its sender, `ben` included.
+ * - Several Messages delivered together (story 76; t3code runs each on its own) are numbered, and
+ *   each names its sender, `ben` included.
  * - One Message from Ben has no note, as t3code leaves text a person typed: it reads as if he
  *   typed it, and its turn counts as Ben speaking.
  * - A Question (#51) tells the Parent how to answer it, and its answer names who answered.
@@ -19,8 +19,10 @@
  *   even after its own session was cleared. Ben's Request gets a note too: it is not his typing.
  * - The endings of one prompt are inlined up to 16 KB in total (#49), as t3code's
  *   `delegatedCompletionWakeDetail` (`Orchestrator.ts:995-1020`) inlines results up to
- *   `DELEGATED_RESULT_INLINE_BYTES`. t3code drops a result that does not fit for a pointer to
- *   `task_status`; regent keeps the part that fits and adds a pointer to `regent_request`.
+ *   `DELEGATED_RESULT_INLINE_BYTES`. t3code spends that budget in arrival order and drops a
+ *   result that does not fit for a pointer to `task_status`; regent splits it fairly between
+ *   the endings (#145), so one long Reply cannot crowd out the rest, and keeps the part of each
+ *   that fits, with a pointer to `regent_request`.
  */
 
 import { firstLine } from "../requests/requests.ts";
@@ -36,21 +38,41 @@ const prefixWithin = (text: string, bytes: number): string =>
   decoder.decode(encoder.encode(text).subarray(0, bytes)).replace(/\uFFFD$/u, "");
 
 /**
- * The body of each Message as the prompt inlines it: a Request ending's body counts against the
- * prompt's inline cap, and the part past it is cut, with a pointer to the full text.
+ * How many bytes of each ending the prompt inlines, by the ending's place in the prompt: each is
+ * first allowed an equal share of the budget, and what a shorter one leaves unused goes to the
+ * longer ones (#145).
+ */
+const allowances = (sizes: ReadonlyMap<number, number>): ReadonlyMap<number, number> => {
+  let left = INLINE_ENDING_BYTES;
+  const shortestFirst = [...sizes].sort(([, a], [, b]) => a - b);
+  return new Map(
+    shortestFirst.map(([place, size], rank) => {
+      const allowance = Math.min(size, Math.floor(left / (shortestFirst.length - rank)));
+      left -= allowance;
+      return [place, allowance];
+    }),
+  );
+};
+
+/**
+ * The body of each Message as the prompt inlines it: the Request endings share the prompt's
+ * inline budget, and the part of one past its allowance is cut, with a pointer to the full text.
  */
 const capEndings = (messages: ReadonlyArray<EnvelopeMessage>): ReadonlyArray<EnvelopeMessage> => {
-  let left = INLINE_ENDING_BYTES;
-  return messages.map((message) => {
-    if (message.request_part !== "ending" || message.request_id == null) return message;
-    const size = encoder.encode(message.body).length;
-    if (size <= left) {
-      left -= size;
-      return message;
-    }
-    const kept = prefixWithin(message.body, left);
-    left = 0;
-    const body = `${kept}\n\n[regent: Truncated: this is ${size} bytes, and one delivery inlines at most ${INLINE_ENDING_BYTES} bytes of Request outcomes. Read the rest with regent_request with request_id ${message.request_id}.]`;
+  const sizes = new Map(
+    messages.flatMap((message, place) =>
+      message.request_part === "ending" && message.request_id != null
+        ? [[place, encoder.encode(message.body).length] as const]
+        : [],
+    ),
+  );
+  const allowed = allowances(sizes);
+  const shared = sizes.size > 1 ? `, shared by the ${sizes.size} in it` : "";
+  return messages.map((message, place) => {
+    const size = sizes.get(place);
+    const allowance = allowed.get(place);
+    if (size === undefined || allowance === undefined || size <= allowance) return message;
+    const body = `${prefixWithin(message.body, allowance)}\n\n[regent: Truncated: this is ${size} bytes, and one delivery inlines at most ${INLINE_ENDING_BYTES} bytes of Request outcomes${shared}. Read the rest with regent_request with request_id ${message.request_id}.]`;
     return { ...message, body };
   });
 };
