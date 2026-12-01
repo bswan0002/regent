@@ -187,8 +187,10 @@ describe("regent tui", () => {
       yield* waitFor(() => childProcess.prompts.length === 1);
       yield* piTurn(childProcess, "hi");
       // Its Reply to Ben opens a message-to-ben item.
-      yield* waitFor(() => tui.frame().includes("Attention: 1 open"));
-      expect(tui.row("general-1")).toMatch(/\s!1$/);
+      // The footer and the Thread's mark can land in separate frames, so wait for both.
+      yield* waitFor(
+        () => tui.frame().includes("Attention: 1 open") && /\s!1$/.test(tui.row("general-1") ?? ""),
+      );
     }).pipe(Effect.scoped),
   );
 });

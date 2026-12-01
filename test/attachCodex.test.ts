@@ -146,8 +146,9 @@ describe("Attach for Codex", () => {
       // Detached, it times out as any idle Headless process.
       yield* wrapper.exited(0);
       yield* waitFor(() => process.tui.length === 2);
+      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
       yield* TestClock.adjust("10 minutes");
-      yield* waitFor(() => process.exited);
+      yield* waitFor(() => process.exited, { advance: "10 seconds" });
       yield* eventually(regent.show(thread.id), (detail) => detail.lease === null);
     }).pipe(Effect.scoped),
   );
