@@ -1,4 +1,15 @@
-/** Thread and Project vocabulary shared by config, the Threads module, and the CLI. */
+/**
+ * Thread and Project vocabulary shared by config, the Threads module, and the CLI: the
+ * Harness and Permission mode schemas, Thread name rules, and "did you mean" suggestions.
+ *
+ * t3code's counterparts are its provider instance ids (`packages/contracts/src/providerInstance.ts`)
+ * and `RuntimeMode` (`packages/contracts/src/providerPolicy.ts:25-32`, commit 73c1866).
+ * Deviations: regent has exactly two Harnesses, so a closed literal set replaces t3code's
+ * configurable providers; and a Permission mode is Claude Code's own mode, passed through
+ * unchanged, where t3code maps four provider-neutral modes. The default is `manual`, not
+ * t3code's `full-access`, because #1 has Headless Threads ask Ben through Approvals. t3code
+ * has no Thread names, so the name rules and suggestions follow #1's "Thread record".
+ */
 import * as Schema from "effect/Schema";
 
 export const Harness = Schema.Literals(["claude", "pi"]);

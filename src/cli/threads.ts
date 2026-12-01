@@ -4,7 +4,10 @@
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
  * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
  * it, so the CLI never reads config. `--json` prints the Daemon's result, as t3code's thread
- * CLI does (`apps/server/src/cli/thread.ts:905-908,1020-1068`).
+ * CLI does (`apps/server/src/cli/thread.ts:905-908,1020-1068`, commit 73c1866).
+ *
+ * Deviation: t3code's thread CLI calls one tool per command. `rename` and `archive` here first
+ * resolve the Thread with a query, because an engine command is addressed by Thread id.
  */
 import * as NodeCrypto from "node:crypto";
 import { Argument, Command, Flag } from "effect/cli";
@@ -26,13 +29,7 @@ import {
   type ThreadView,
 } from "../threads/ThreadsModule.ts";
 import { Harness, PermissionMode } from "../threads/vocabulary.ts";
-
-export const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Print JSON instead of human-readable output."),
-  Flag.withDefault(false),
-);
-
-export const printJson = (value: unknown) => Console.log(JSON.stringify(value));
+import { jsonFlag, printJson } from "./output.ts";
 
 const projectFlag = Flag.String("project").pipe(
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
@@ -49,16 +46,17 @@ const scopeOf = (project: Option.Option<string>) => ({
   ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
 });
 
-const withDaemon = <A, E>(
-  use: (daemon: {
-    readonly query: (name: string, input: unknown) => Effect.Effect<unknown, unknown>;
-    readonly dispatch: (
-      type: string,
-      payload: unknown,
-      threadId?: string,
-    ) => Effect.Effect<unknown, unknown>;
-  }) => Effect.Effect<A, E>,
-) =>
+interface DaemonClient {
+  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, unknown>;
+  /** Dispatches with a fresh command id and returns the command's result. */
+  readonly dispatch: (
+    type: string,
+    payload: unknown,
+    threadId?: string,
+  ) => Effect.Effect<unknown, unknown>;
+}
+
+const withDaemon = <A, E>(use: (daemon: DaemonClient) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const connection = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
     return yield* use({
@@ -230,11 +228,7 @@ const showCommand = Command.make("show", {
   ),
 );
 
-const resolveThread = (
-  daemon: { readonly query: (name: string, input: unknown) => Effect.Effect<unknown, unknown> },
-  ref: string,
-  project: Option.Option<string>,
-) =>
+const resolveThread = (daemon: DaemonClient, ref: string, project: Option.Option<string>) =>
   daemon
     .query(THREAD_RESOLVE, { ...scopeOf(project), ref })
     .pipe(Effect.map((view) => view as ThreadView));

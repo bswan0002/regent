@@ -263,6 +263,30 @@ describe("config", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("inside a disabled Project's directory, commands stay scoped to it and fail", () =>
+    Effect.gen(function* () {
+      const { fixture, regent } = yield* setup;
+      yield* regent.create({ cwd: fixture.alpha });
+      yield* regent.create({ cwd: fixture.beta, name: "dev" });
+      fixture.writeProject("beta", `root = "${fixture.beta}"\nrex_session = 3\n`);
+
+      const created = (yield* regent.create({ cwd: fixture.beta })) as any;
+      const list = (yield* regent.query("thread.list", { cwd: fixture.beta })) as any;
+      const shown = (yield* regent.query("thread.show", { ref: "dev", cwd: fixture.beta })) as any;
+      const other = (yield* regent.query("thread.show", {
+        ref: "claude-1",
+        cwd: fixture.beta,
+      })) as any;
+
+      expect(created.error.message).toContain('Project "beta" is disabled');
+      expect(created.error.message).toContain("beta.toml: rex_session: ");
+      expect(list.project).toBe("beta");
+      expect(names(list)).toEqual(["beta/dev"]);
+      expect(shown.name).toBe("dev");
+      expect(other.error.message).toBe('No live Thread named "claude-1" in Project "beta".');
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reports TOML syntax errors with line and column, and unknown keys by name", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
@@ -319,6 +343,7 @@ describe("Thread addressing", () => {
       expect(yield* show({ ref: "dev", cwd: fixture.alpha, project: "beta" })).toBe(b.id);
       expect(yield* show({ ref: "beta/dev", cwd: fixture.alpha })).toBe(b.id);
       expect(yield* show({ ref: b.id, cwd: fixture.alpha })).toBe(b.id);
+      expect(yield* show({ ref: b.id.toUpperCase(), cwd: fixture.alpha })).toBe(b.id);
     }).pipe(Effect.scoped),
   );
 

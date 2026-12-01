@@ -89,12 +89,18 @@ export interface Project {
   };
 }
 
+/** A Project file too broken to use. Its `root` is kept when readable, so its directory still names it. */
+export interface DisabledProject extends ConfigProblem {
+  readonly project: string;
+  readonly root: string | undefined;
+}
+
 export interface LoadedConfig {
   readonly configDir: string;
   readonly settings: DaemonSettings | ConfigProblem;
   readonly projects: ReadonlyArray<Project>;
   /** One per disabled Project file. */
-  readonly projectProblems: ReadonlyArray<ConfigProblem & { readonly project: string }>;
+  readonly projectProblems: ReadonlyArray<DisabledProject>;
 }
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
@@ -173,36 +179,52 @@ const realDirectory = (path: string): string | undefined => {
   }
 };
 
-const loadProject = (name: string, file: string): Project | ConfigProblem => {
+/** The `root` of a Project file that failed to decode, if it still names a directory. */
+const salvageRoot = (value: unknown): string | undefined => {
+  if (typeof value !== "object" || value === null || !("root" in value)) return undefined;
+  if (typeof value.root !== "string") return undefined;
+  const path = expandHome(value.root);
+  return NodePath.isAbsolute(path) ? realDirectory(path) : undefined;
+};
+
+const loadProject = (name: string, file: string): Project | DisabledProject => {
+  const disabled = (problem: ConfigProblem, root?: string): DisabledProject => ({
+    ...problem,
+    project: name,
+    root,
+  });
   if (!NAME_PATTERN.test(name)) {
-    return {
+    return disabled({
       file,
       problem: `"${name}" is not a valid Project name. Name the file with letters, digits, ".", "_", and "-", starting with a letter or digit.`,
-    };
+    });
   }
   const parsed = readToml(file);
-  if (!parsed.ok) return parsed.problem;
+  if (!parsed.ok) return disabled(parsed.problem);
   const decoded = decode(ProjectFile, file, parsed.value);
-  if (!decoded.ok) return decoded.problem;
+  if (!decoded.ok) return disabled(decoded.problem, salvageRoot(parsed.value));
   const value = decoded.value;
   const rootPath = expandHome(value.root);
   if (!NodePath.isAbsolute(rootPath)) {
-    return {
+    return disabled({
       file,
       key: "root",
       problem: `must be an absolute path or start with ~/, got "${value.root}"`,
-    };
+    });
   }
   const root = realDirectory(rootPath);
   if (root === undefined) {
-    return { file, key: "root", problem: `${rootPath} is not an existing directory` };
+    return disabled({ file, key: "root", problem: `${rootPath} is not an existing directory` });
   }
   const repos: Array<string> = [];
   for (const [index, repo] of (value.repos ?? ["."]).entries()) {
     const path = NodePath.resolve(root, expandHome(repo));
     const real = realDirectory(path);
     if (real === undefined) {
-      return { file, key: `repos.${index}`, problem: `${path} is not an existing directory` };
+      return disabled(
+        { file, key: `repos.${index}`, problem: `${path} is not an existing directory` },
+        root,
+      );
     }
     repos.push(real);
   }
@@ -220,7 +242,8 @@ const loadProject = (name: string, file: string): Project | ConfigProblem => {
   };
 };
 
-const isProblem = (value: Project | ConfigProblem): value is ConfigProblem => "problem" in value;
+const isDisabled = (value: Project | DisabledProject): value is DisabledProject =>
+  "problem" in value;
 
 /** Reads every config file. Never fails: problems are returned for the caller to scope. */
 export const load = (configDir: string): LoadedConfig => {
@@ -232,11 +255,10 @@ export const load = (configDir: string): LoadedConfig => {
     // No Projects declared yet.
   }
   const projects: Array<Project> = [];
-  const projectProblems: Array<ConfigProblem & { readonly project: string }> = [];
+  const projectProblems: Array<DisabledProject> = [];
   for (const entry of entries.toSorted()) {
-    const name = entry.slice(0, -".toml".length);
-    const loaded = loadProject(name, NodePath.join(projectsDir, entry));
-    if (isProblem(loaded)) projectProblems.push({ ...loaded, project: name });
+    const loaded = loadProject(entry.slice(0, -".toml".length), NodePath.join(projectsDir, entry));
+    if (isDisabled(loaded)) projectProblems.push(loaded);
     else projects.push(loaded);
   }
   return { configDir, settings: loadSettings(configDir), projects, projectProblems };
@@ -253,19 +275,31 @@ const contains = (root: string, candidate: string) => {
 };
 
 /**
- * The Project whose directory holds `cwd`; the deepest root wins. Follows t3code
- * `apps/server/src/cli/thread.ts:358-425` `resolveProject`, comparing real paths. A Repo
- * outside the root also counts, so a multi-repo Project is found from any of its Repos.
+ * The name of the Project whose directory holds `cwd`; the deepest root wins. Follows t3code
+ * `apps/server/src/cli/thread.ts:358-425` `resolveProject` (commit 73c1866), comparing real
+ * paths. A Repo outside the root also counts, so a multi-repo Project is found from any of
+ * its Repos. A disabled Project still claims its directory, so a command run there is
+ * scoped to it and refused, never widened to every Project.
+ *
+ * Deviation: t3code also maps a path inside a git worktree to the repository's other
+ * checkouts. regent's Threads run in the Project's own directory until Workspace providers
+ * arrive, so that waits for them.
  */
-export const projectAt = (config: LoadedConfig, cwd: string): Project | undefined => {
+export const projectNameAt = (config: LoadedConfig, cwd: string): string | undefined => {
   const target = realDirectory(cwd) ?? NodePath.resolve(cwd);
-  let best: { readonly project: Project; readonly depth: number } | undefined;
-  for (const project of config.projects) {
-    for (const directory of [project.root, ...project.repos]) {
-      if (contains(directory, target) && (best === undefined || directory.length > best.depth)) {
-        best = { project, depth: directory.length };
-      }
+  const claims = [
+    ...config.projects.flatMap((project) =>
+      [project.root, ...project.repos].map((directory) => ({ name: project.name, directory })),
+    ),
+    ...config.projectProblems.flatMap((problem) =>
+      problem.root === undefined ? [] : [{ name: problem.project, directory: problem.root }],
+    ),
+  ];
+  let best: { readonly name: string; readonly depth: number } | undefined;
+  for (const { name, directory } of claims) {
+    if (contains(directory, target) && (best === undefined || directory.length > best.depth)) {
+      best = { name, depth: directory.length };
     }
   }
-  return best?.project;
+  return best?.name;
 };

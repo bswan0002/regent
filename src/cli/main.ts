@@ -17,7 +17,8 @@ import { STOP_GRACE } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
 import { BUILD_VERSION, StatusResult, StopResult } from "../protocol.ts";
-import { jsonFlag, printJson, threadCommands } from "./threads.ts";
+import { jsonFlag, printJson } from "./output.ts";
+import { threadCommands } from "./threads.ts";
 
 const isAlive = (pid: number) => {
   try {

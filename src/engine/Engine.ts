@@ -15,6 +15,10 @@
  *   (amendment 14 of #1).
  * - A command that cancels its Thread's unsettled effects spares the effects it enqueues
  *   itself, so one decision can both supersede old work and start new work.
+ * - A projector may fail with `CommandRejected`. The transaction rolls back and the rejection
+ *   is recorded like a decider's, so a unique index losing a race between two Threads' locks
+ *   (Thread names, ticket #3) is a refusal, not an internal error. t3code's projectors cannot
+ *   refuse a command.
  */
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
