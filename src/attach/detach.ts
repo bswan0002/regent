@@ -33,7 +33,14 @@ export const detach = Effect.fn("detach")(function* (
   commandId: string,
   row: Decisions.AttachmentRow,
   detail: string,
-  options: { readonly afterCrash?: boolean } = {},
+  options: {
+    readonly afterCrash?: boolean;
+    /**
+     * Ben stopped the open turn before the TUI closed, as its transcript shows: a `SessionEnd`
+     * lost while the Daemon was down would have ended it so (`HeadlessModule` `decideHook`).
+     */
+    readonly benStopped?: boolean;
+  } = {},
 ) {
   const { readModel } = decisions;
   const threadId = row.thread_id;
@@ -51,6 +58,18 @@ export const detach = Effect.fn("detach")(function* (
       : yield* decisions.requeueAccepted(threadId);
   events.push(...requeued.events);
   const open = yield* readModel.openTurn(threadId);
+  if (open !== undefined && options.benStopped === true) {
+    // Ben's stop holds the Inbox (amendment 11 of #1), so nothing goes out.
+    const held = yield* decisions.inboxHeld(threadId);
+    return {
+      events: [
+        ...events,
+        ...(yield* decisions.cutOpenTurn(threadId, "Ben stopped it")),
+        ...(held ? [] : [{ type: Decisions.INBOX_HELD, payload: {} }]),
+      ],
+      result: { outcome: "held" satisfies DetachOutcome },
+    } satisfies Decision;
+  }
   const continued =
     open !== undefined
       ? yield* decisions.continuation(

@@ -52,7 +52,7 @@ import {
   type ProcessExit,
   SessionLost,
 } from "../headless/Driver.ts";
-import { transcriptTip } from "../headless/transcriptTip.ts";
+import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { buildPiAttachLaunch, buildPiRpcLaunch } from "./launch.ts";
 import {
@@ -151,6 +151,15 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
           (entry["message"] as { readonly role?: unknown } | undefined)?.role === "user",
       ),
     ),
+  // Esc ends the turn with an assistant message pi records as `aborted`.
+  endedByBen: (spec) =>
+    Effect.sync(() => {
+      const last = lastEntry(spec.sessionRef, (entry) => entry["type"] === "message");
+      const message = last?.["message"] as
+        | { readonly role?: unknown; readonly stopReason?: unknown }
+        | undefined;
+      return message?.role === "assistant" && message.stopReason === "aborted";
+    }),
   start: Effect.fn("PiDriver.start")(function* (spec) {
     if (spec.sessionRef !== undefined && spec.mustResume) {
       const file = spec.sessionRef;

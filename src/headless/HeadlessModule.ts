@@ -149,6 +149,7 @@ import {
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "../claude/hooks.ts";
 import { claudeTurnOrigin, type TurnOrigin } from "../claude/turnOrigin.ts";
+import { scrubbedEnv } from "../env.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -327,6 +328,8 @@ const ExitedPayload = Schema.Struct({
 const RecoverPayload = Schema.Struct({
   /** The Thread's Attached TUI is still running, so it stays Attached. */
   attachedAlive: Schema.Boolean,
+  /** The dead TUI's transcript ends in Ben's stop of its open turn. */
+  benStopped: Schema.optionalKey(Schema.Boolean),
 });
 const SessionLostPayload = Schema.Struct({
   deliveryId: Schema.String,
@@ -2264,7 +2267,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               attached.status === "running"
                 ? "the TUI exited while the Daemon was down"
                 : "the Daemon stopped before the TUI started",
-              { afterCrash: true },
+              { afterCrash: true, benStopped: payload.benStopped === true },
             );
             return combine({ events }, orphaned, detached);
           }
@@ -2753,6 +2756,29 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           (threadId) => !stillHeld.has(threadId),
         ),
       );
+      // A TUI that closed while the Daemon was down lost its `SessionEnd` hook, which would
+      // have said whether Ben stopped its open turn; its transcript still does.
+      const deadTuis = yield* sql<{
+        readonly thread_id: string;
+        readonly harness: HarnessName;
+        readonly cwd: string;
+        readonly session_ref: string | null;
+      }>`
+        SELECT t.thread_id, t.harness, t.cwd, t.session_ref FROM attachments a
+        JOIN threads t ON t.thread_id = a.thread_id
+        WHERE a.status = 'running'
+          AND EXISTS (SELECT 1 FROM turns WHERE thread_id = a.thread_id AND status = 'open')
+      `;
+      const benStopped = new Set<string>();
+      for (const row of deadTuis) {
+        const endedByBen = options.harnesses.driver(row.harness)?.endedByBen;
+        if (attachedAlive.has(row.thread_id) || row.session_ref === null) continue;
+        if (endedByBen === undefined) continue;
+        const env = scrubbedEnv(process.env, {});
+        if (yield* endedByBen({ cwd: row.cwd, sessionRef: row.session_ref, env })) {
+          benStopped.add(row.thread_id);
+        }
+      }
       const bootId = SecureRandom.uuidV4Unsafe();
       for (const threadId of threads) {
         yield* engine
@@ -2760,7 +2786,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             commandId: `recover:${bootId}:${threadId}`,
             type: HEADLESS_RECOVER,
             threadId,
-            payload: { attachedAlive: attachedAlive.has(threadId) },
+            payload: {
+              attachedAlive: attachedAlive.has(threadId),
+              ...(benStopped.has(threadId) ? { benStopped: true } : {}),
+            },
           })
           .pipe(
             Effect.catchCause((cause) =>

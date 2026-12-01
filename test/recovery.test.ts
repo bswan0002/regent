@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
+import { claudeSession, startChannel } from "./claudeSession.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
@@ -407,6 +408,107 @@ describe("the transcript-tip check on resume", () => {
 
       yield* waitFor(() => daemon.fake.prompts.length === 2);
       expect(yield* daemon.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an Attached Claude TUI across a Daemon crash", () => {
+  /**
+   * A Claude Thread Attached in a TUI whose turn Ben started. `tuiAlive`: the wrapper reports
+   * a TUI that is running; otherwise one whose pid was reused, as a TUI that closed while the
+   * Daemon was down leaves it.
+   */
+  const attachedClaude = (tuiAlive: boolean) =>
+    Effect.gen(function* () {
+      const transcripts = yield* tempStateDir;
+      const session = (env: Readonly<Record<string, string>>, sessionId: string) =>
+        claudeSession({ env, sessionId, dir: transcripts });
+      const daemons = yield* restartable({
+        harness: "claude",
+        transcriptOf: (sessionRef) => session({}, sessionRef).transcriptPath(),
+      });
+      const { first } = daemons;
+      // A first Headless turn, reported by the session's hooks.
+      const thread = yield* first.regent.create();
+      yield* first.regent.send(thread.id, "First task.");
+      yield* waitFor(() => first.fake.processes.length === 1);
+      const headless = first.fake.latest;
+      const hooks = session(headless.spec.env, headless.sessionRef);
+      yield* headless.startTurn;
+      yield* hooks.prompt("p1", "[regent: from ben]\nFirst task.", undefined);
+      yield* hooks.stop("p1", "Did it.");
+      yield* headless.result({
+        outcome: "completed",
+        finalText: "Did it.",
+        promptRefs: headless.promptRefs,
+      });
+      yield* headless.handled;
+      yield* first.regent.attach(thread.id);
+      yield* waitFor(() => first.layout.opens.length === 1);
+      const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
+      yield* wrapper.ready();
+      if (tuiAlive) yield* wrapper.started;
+      else yield* wrapper.startedAs(process.pid, "Thu Jan  1 00:00:00 1970");
+      const sessionId = (yield* first.regent.show(thread.id)).session.current as string;
+      const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
+      const tui = session(env, sessionId);
+      yield* tui.prompt("p2", "Refactor the parser.");
+      yield* eventually(first.regent.show(thread.id), (detail) => detail.turnState === "working");
+      return { daemons, thread, tui, env };
+    });
+
+  it.effect("stays Attached when the TUI still runs, and its channel reconnects", () =>
+    Effect.gen(function* () {
+      const { daemons, thread, tui, env } = yield* attachedClaude(true);
+      const channel = yield* startChannel(env);
+      yield* eventually(
+        daemons.first.regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
+
+      const next = yield* daemons.crash();
+
+      expect((yield* next.regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      // The channel server reconnects to the new Daemon by itself, with backoff.
+      yield* eventually(next.regent.show(thread.id), (detail) => detail.attach?.adapter === true);
+      // The turn Ben started before the crash ends, as its Stop hook reports.
+      yield* tui.stop("p2", "Refactored.");
+      expect(yield* next.regent.send(thread.id, "Next step.")).toMatchObject({ outcome: "woke" });
+      yield* waitFor(() => channel.pushes.length === 1);
+      expect(channel.pushes[0]!.content).toContain("Next step.");
+      expect(next.fake.processes).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resumes Headless with a Continuation when the TUI closed mid-turn meanwhile", () =>
+    Effect.gen(function* () {
+      const { daemons, thread } = yield* attachedClaude(false);
+
+      const next = yield* daemons.crash();
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.prompts[0]).toMatch(/Continue where you left off/);
+      const detail = yield* next.regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "interrupted" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the Thread idle, its Inbox held, when Ben pressed Esc before it closed", () =>
+    Effect.gen(function* () {
+      const { daemons, thread, tui } = yield* attachedClaude(false);
+      // Esc writes Claude's marker and fires no hook; the SessionEnd that follows is lost.
+      yield* tui.escape("p2");
+
+      const next = yield* daemons.crash();
+
+      const detail = yield* next.regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
+      expect(detail.attach).toBeNull();
+      expect(detail.turnState).toBe("cut-off");
+      // Ben stopped it, so regent does not continue it (amendment 11 of #1).
+      yield* settle;
+      expect(next.fake.processes).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

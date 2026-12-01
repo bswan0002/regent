@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/ClaudeDriver.ts";
+import { transcriptFacts } from "../src/claude/transcript.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import {
   type ApprovalAnswer,
@@ -111,6 +112,11 @@ export interface FakeDriverOptions {
    * `killSurvivors` ends the ones still running.
    */
   readonly realProcesses?: boolean;
+  /**
+   * Where each session's Claude transcript is, for `endedByBen`, which then reads it as the
+   * Claude Driver does. Absent, the Driver has no `endedByBen`.
+   */
+  readonly transcriptOf?: (sessionRef: string) => string;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -156,6 +162,14 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         };
       }),
     transcriptTip: (spec) => Effect.sync(() => tips.get(spec.sessionRef)),
+    ...(options.transcriptOf === undefined
+      ? {}
+      : {
+          endedByBen: (spec: { readonly sessionRef: string }) =>
+            Effect.sync(
+              () => transcriptFacts(options.transcriptOf!(spec.sessionRef)).userInterrupted,
+            ),
+        }),
     start: (spec) =>
       Effect.gen(function* () {
         if (options.holdStarts === true) {

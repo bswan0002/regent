@@ -18,14 +18,13 @@ import * as NodeFS from "node:fs";
 const TAIL_BYTES = [2 * 1024 * 1024, 32 * 1024 * 1024];
 
 /**
- * The newest entry's time, in epoch milliseconds, among those `isConversation` accepts (the
- * Driver passes its Harness's test for a prompt).
- * Undefined when the file cannot be read or has no such entry in its tail.
+ * The last entry `matches` accepts, read from the transcript's tail. Undefined when the file
+ * cannot be read or has no such entry in its tail.
  */
-export const transcriptTip = (
+export const lastEntry = (
   path: string,
-  isConversation: (entry: Record<string, unknown>) => boolean,
-): number | undefined => {
+  matches: (entry: Record<string, unknown>) => boolean,
+): Record<string, unknown> | undefined => {
   let handle: number | undefined;
   try {
     handle = NodeFS.openSync(path, "r");
@@ -38,8 +37,8 @@ export const transcriptTip = (
       // A cut tail starts mid-line.
       if (start > 0) lines.shift();
       for (const line of lines.reverse()) {
-        const at = entryTime(line, isConversation);
-        if (at !== undefined) return at;
+        const entry = parse(line);
+        if (entry !== undefined && matches(entry)) return entry;
       }
       if (start === 0) return undefined;
     }
@@ -51,20 +50,32 @@ export const transcriptTip = (
   }
 };
 
-const entryTime = (
-  line: string,
-  isConversation: (entry: Record<string, unknown>) => boolean,
+/**
+ * The newest entry's time, in epoch milliseconds, among those `isPrompt` accepts (the Driver
+ * passes its Harness's test for a prompt). Undefined when there is none.
+ */
+export const transcriptTip = (
+  path: string,
+  isPrompt: (entry: Record<string, unknown>) => boolean,
 ): number | undefined => {
+  const entry = lastEntry(
+    path,
+    (candidate) =>
+      isPrompt(candidate) &&
+      typeof candidate["timestamp"] === "string" &&
+      !Number.isNaN(Date.parse(candidate["timestamp"])),
+  );
+  return entry === undefined ? undefined : Date.parse(entry["timestamp"] as string);
+};
+
+const parse = (line: string): Record<string, unknown> | undefined => {
   if (line.trim() === "") return undefined;
-  let entry: unknown;
   try {
-    entry = JSON.parse(line);
+    const value: unknown = JSON.parse(line);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
   } catch {
     return undefined;
   }
-  if (typeof entry !== "object" || entry === null) return undefined;
-  const record = entry as Record<string, unknown>;
-  if (!isConversation(record) || typeof record["timestamp"] !== "string") return undefined;
-  const at = Date.parse(record["timestamp"]);
-  return Number.isNaN(at) ? undefined : at;
 };
