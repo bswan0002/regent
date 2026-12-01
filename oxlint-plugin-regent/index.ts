@@ -10,6 +10,7 @@
  * - It is a folder in the one regent package, not a workspace package with its own package.json,
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
+ * - It adds one rule of its own, `no-ben-in-copy` (#140): copy never names Ben.
  * - It ports 13 of t3code's 37 rules. The rest are left out. Most check code regent lacks:
  *   - React: `no-hookless-use-function`, `no-manual-memo`, `no-unreasoned-state-sync`,
  *     `require-disposable-render`.
@@ -29,6 +30,7 @@
 import { definePlugin } from "@oxlint/plugins";
 
 import namespaceNodeImports from "./rules/namespace-node-imports.ts";
+import noBenInCopy from "./rules/no-ben-in-copy.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
 import noGlobalProcessRuntime from "./rules/no-global-process-runtime.ts";
 import noInlineSchemaCompile from "./rules/no-inline-schema-compile.ts";
@@ -48,6 +50,7 @@ export default definePlugin({
   },
   rules: {
     "namespace-node-imports": namespaceNodeImports,
+    "no-ben-in-copy": noBenInCopy,
     "no-em-dash-copy": noEmDashCopy,
     "no-global-process-runtime": noGlobalProcessRuntime,
     "no-inline-schema-compile": noInlineSchemaCompile,

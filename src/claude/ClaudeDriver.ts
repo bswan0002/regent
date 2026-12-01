@@ -274,18 +274,18 @@ export const permissionResult = (input: {
     behavior: "deny",
     message:
       reason === undefined || reason === ""
-        ? "Ben declined this tool call."
-        : `Ben declined this tool call and said:\n${reason}`,
+        ? "The human declined this tool call."
+        : `The human declined this tool call and said:\n${reason}`,
     toolUseID: input.toolUseID,
   };
 };
 
 /** What a Headless Thread tells Claude when it asks a question no one is there to answer. */
 export const ASK_DENIED =
-  "No one is watching this regent Thread, so regent cannot ask Ben this now. It raised an Attention item showing him your question. If you can go on without the answer, do; otherwise end your turn and say what you need. Ben answers with a Message.";
+  "No one is watching this regent Thread, so regent cannot ask the human this now. It raised an Attention item showing the human your question. If you can go on without the answer, do; otherwise end your turn and say what you need. The human answers with a Message.";
 /** What a Headless Thread tells Claude when it proposes a plan. */
 export const PLAN_DENIED =
-  "regent showed your plan to Ben in an Attention item. Stop here and wait for his feedback or go-ahead, which comes as a Message.";
+  "regent showed your plan to the human in an Attention item. Stop here and wait for the human's feedback or go-ahead, which comes as a Message.";
 
 const MAX_DIALOG_DETAIL_CHARS = 2_000;
 

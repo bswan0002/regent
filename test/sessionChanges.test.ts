@@ -42,7 +42,7 @@ describe("a lost session", () => {
       const [prompt] = second.prompts;
       expect(prompt).toContain(`Your previous session (${first.sessionRef}) could not be resumed`);
       expect(prompt).toContain("its transcript is missing");
-      expect(prompt).toContain("Message from ben:\nStart.");
+      expect(prompt).toContain("Message from the human:\nStart.");
       expect(prompt).toContain("Your final reply in that turn:\nStarted the migration.");
       // The seed's record comes before the Message it carries.
       expect(prompt!.indexOf("</regent-record>")).toBeLessThan(prompt!.indexOf("Carry on."));

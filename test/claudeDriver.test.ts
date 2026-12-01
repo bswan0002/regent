@@ -777,12 +777,12 @@ describe("Ben's answer as a permission result", () => {
       permissionResult({ ...base, suggestions: [], answer: { decision: "deny", reason: "No." } }),
     ).toEqual({
       behavior: "deny",
-      message: "Ben declined this tool call and said:\nNo.",
+      message: "The human declined this tool call and said:\nNo.",
       toolUseID: "toolu_1",
     });
     expect(
       permissionResult({ ...base, suggestions: [], answer: { decision: "deny" } }),
-    ).toMatchObject({ message: "Ben declined this tool call." });
+    ).toMatchObject({ message: "The human declined this tool call." });
   });
 });
 

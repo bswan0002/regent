@@ -241,14 +241,14 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const request = served[0]!;
     const requester =
       request.requester === "ben"
-        ? "Ben"
+        ? "the human"
         : yield* sql<{ readonly name: string }>`
             SELECT name FROM threads WHERE thread_id = ${request.requester}
           `.pipe(Effect.map((rows) => `"${rows[0]?.name ?? request.requester}"`));
     const continued = yield* inbox.continueWith(
       commandId,
       threadId,
-      `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. Ben's turns in his TUI were not your Reply.]`,
+      `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. The human's turns in their TUI were not your Reply.]`,
       { free: true, attach: "headless" },
     );
     return {

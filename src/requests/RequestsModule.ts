@@ -321,7 +321,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               return yield* reject(
                 by === threadId
                   ? "A Thread cannot stop itself with regent_stop: end your turn instead."
-                  : `Only Ben or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
+                  : `Only the human or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
               );
             }
             const { cascade, decision } = yield* decideStop(

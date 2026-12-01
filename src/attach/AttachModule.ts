@@ -271,7 +271,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         commandId,
         row.thread_id,
         row.cut_turn_id,
-        "Ben attached to this session, so regent stopped your Headless turn at a tool boundary to hand it to his TUI.",
+        "The human attached to this session, so regent stopped your Headless turn at a tool boundary to hand it to their TUI.",
         { attach: "live" },
       );
       const marked: NewEvent = { type: ATTACH_CONTINUED, payload: {} };

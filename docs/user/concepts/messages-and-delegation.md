@@ -4,7 +4,7 @@ Threads talk to each other, and to you, with Messages. A Thread can hand work to
 
 ## A Message wakes an idle Thread
 
-A Message is anything one Thread sends another. You send as `ben`. When a Message reaches an idle Thread, the Thread Wakes: it starts a turn on that Message. Until a Thread receives a Message, the Message waits in that Thread's Inbox.
+A Message is anything one Thread sends another. Agents send to you as `human`. When a Message reaches an idle Thread, the Thread Wakes: it starts a turn on that Message. Until a Thread receives a Message, the Message waits in that Thread's Inbox.
 
 A busy Thread gets a Message by its delivery mode, which you pick with `regent send --mode`:
 

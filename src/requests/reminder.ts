@@ -88,7 +88,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
       row.project === thread.project ? `"${row.name}"` : `"${row.project}/${row.name}"`,
     ]),
   );
-  const who = (id: string) => (id === "ben" ? "Ben" : `Thread ${names.get(id) ?? id}`);
+  const who = (id: string) => (id === "ben" ? "the human" : `Thread ${names.get(id) ?? id}`);
 
   const parts = [OPENING[input.kind]];
   if (role !== undefined) parts.push(role);

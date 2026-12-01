@@ -97,7 +97,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   const inCascade = new Set(order.map((thread) => thread.thread_id));
   const quiet = new Set([...inCascade, by]);
   const names = yield* threadLabels(sql, [by]);
-  const byLabel = by === "ben" ? "Ben" : (names.get(by) ?? by);
+  const byLabel = by === "ben" ? "the human" : (names.get(by) ?? by);
   const trimmed = reason?.trim() ?? "";
   const why = trimmed === "" ? "." : `: ${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."}`;
   const events: Array<NewEvent> = [];
@@ -196,7 +196,7 @@ const noteFor = Effect.fn("stop.noteFor")(function* (
     ...input.served.map((request) => request.requester),
     ...input.sent.map((request) => request.responder),
   ]);
-  const name = (id: string) => (id === "ben" ? "Ben" : (names.get(id) ?? id));
+  const name = (id: string) => (id === "ben" ? "the human" : (names.get(id) ?? id));
   const lines = [
     `[regent: ${input.byLabel} stopped you${input.stoppedWith}${input.why}`,
     ...input.served.map(

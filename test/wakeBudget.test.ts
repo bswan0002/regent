@@ -209,7 +209,8 @@ describe("the Wake budget", () => {
     Effect.gen(function* () {
       const { regent, b, processB, fromA, dispatch } = yield* pair;
       yield* dispatch("thread.stop", {}, b.id);
-      const stopped = /^Queued: .*the Thread was stopped, so Messages wait until Ben next speaks/;
+      const stopped =
+        /^Queued: .*the Thread was stopped, so Messages wait until the human next speaks/;
       expect((yield* fromA("one")).text).toMatch(stopped);
 
       expect(yield* dispatch("wake.budget.reset", {}, b.id)).toEqual({ left: 2, released: 0 });
@@ -241,7 +242,7 @@ describe("the Wake budget", () => {
           payload: {},
         });
         expect(reply).toMatchObject({
-          error: { code: "rejected", message: expect.stringContaining("Only Ben") },
+          error: { code: "rejected", message: expect.stringContaining("Only the human") },
         });
       }
       expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 0, heldCount: 1 });

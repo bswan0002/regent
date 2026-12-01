@@ -113,7 +113,8 @@ describe("stop", () => {
           });
         }
         expect(yield* regent.request(leaf.requestId)).toMatchObject({
-          outcome: "Cancelled: Ben stopped alpha/leaf (with alpha/lead, above it): Plans changed.",
+          outcome:
+            "Cancelled: the human stopped alpha/leaf (with alpha/lead, above it): Plans changed.",
         });
         // Everyone in the subtree stopped with it, so no one is told by a Wake.
         expect(lead.process.prompts).toHaveLength(1);
@@ -143,7 +144,7 @@ describe("stop", () => {
       expect(sent).toMatchObject({ outcome: "woke" });
       yield* waitFor(() => mid.process.prompts.length === 2);
       expect(mid.process.prompts[1]).toBe(
-        `[regent: Ben stopped you with alpha/lead, above you: Plans changed. Request ${mid.requestId} from alpha/lead ("Plan the release.") was cancelled: do not continue it. Your Request ${(yield* fixture.regent.requests(true)).find((r) => r.responder === "alpha/leaf")!.id} to alpha/leaf ("Write the changelog.") was cancelled with it.]\n\nWhat were you doing?`,
+        `[regent: the human stopped you with alpha/lead, above you: Plans changed. Request ${mid.requestId} from alpha/lead ("Plan the release.") was cancelled: do not continue it. Your Request ${(yield* fixture.regent.requests(true)).find((r) => r.responder === "alpha/leaf")!.id} to alpha/leaf ("Write the changelog.") was cancelled with it.]\n\nWhat were you doing?`,
       );
       // Only once.
       yield* piTurn(mid.process, "I was planning.");
@@ -197,7 +198,7 @@ describe("stop", () => {
       const sibling = yield* other.link.stop({ thread: "leaf" });
       expect(sibling.isError).toBe(true);
       expect(sibling.text).toBe(
-        "Only Ben or a Thread above alpha/leaf in its Parent chain may stop it, and you are not above it.",
+        "Only the human or a Thread above alpha/leaf in its Parent chain may stop it, and you are not above it.",
       );
       const upward = yield* leaf.link.stop({ thread: "mid" });
       expect(upward.isError).toBe(true);
@@ -386,7 +387,7 @@ describe("a dead responder fails its Request", () => {
       yield* fixture.regent.send(child.thread.id, "Carry on.");
       yield* waitFor(() => lead.process.prompts.length === 2);
       expect(lead.process.prompts[1]).toContain("failed");
-      expect(lead.process.prompts[1]).toContain("is on hold until Ben replaces the session");
+      expect(lead.process.prompts[1]).toContain("is on hold until its session is replaced");
       expect(lead.process.prompts[1]).toContain("Half done.");
       expect((yield* fixture.regent.request(child.requestId)).state).toBe("failed");
     }).pipe(Effect.scoped),
@@ -418,7 +419,7 @@ describe("a stop across a Daemon crash", () => {
       const parent = next.fake.processes.findLast((p) => p.spec.threadId === lead.id)!;
       yield* waitFor(() => parent.prompts.length === 1);
       expect(parent.prompts[0]).toContain("was cancelled.");
-      expect(parent.prompts[0]).toContain("Cancelled: Ben stopped alpha/");
+      expect(parent.prompts[0]).toContain("Cancelled: the human stopped alpha/");
       yield* settle;
       expect(parent.prompts).toHaveLength(1);
       expect(next.fake.processes.filter((p) => p.spec.threadId === result.thread.id)).toHaveLength(

@@ -184,7 +184,7 @@ describe("steer", () => {
       );
       yield* waitFor(() => process.steers.length === 1);
       expect(process.steers[0]!.text).toMatch(
-        /\[1\] From ben:\nQueued first\.\n\n\[2\] From ben:\nSteered second\./,
+        /\[1\] From the human:\nQueued first\.\n\n\[2\] From the human:\nSteered second\./,
       );
       yield* process.readSteer(process.steers[0]!.ref);
       yield* eventually(regent.messages(thread.id), (messages) =>
@@ -211,7 +211,7 @@ describe("interrupt", () => {
       yield* process.endTurn("interrupted");
       yield* waitFor(() => fake.prompts.length === 2);
       expect(fake.prompts[1]).toMatch(
-        /\[1\] From ben:\nEarlier\.\n\n\[2\] From ben:\nStop and do this\./,
+        /\[1\] From the human:\nEarlier\.\n\n\[2\] From the human:\nStop and do this\./,
       );
       expect(fake.processes).toHaveLength(1);
       const detail = yield* eventually(regent.show(thread.id), (detail) =>

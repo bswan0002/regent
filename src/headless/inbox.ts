@@ -111,10 +111,10 @@ export interface Unfinished {
 
 const holdFallback = (hold: InboxHoldReason) =>
   hold === "crash-loop"
-    ? "the Thread kept losing its process, so regent stopped it, and Messages wait until Ben next speaks to it"
+    ? "the Thread kept losing its process, so regent stopped it, and Messages wait until the human next speaks to it"
     : hold === "stopped"
-      ? "the Thread was stopped, so Messages wait until Ben next speaks to it"
-      : "Ben stopped the Thread's last turn, so Messages wait until he next speaks to it";
+      ? "the Thread was stopped, so Messages wait until the human next speaks to it"
+      : "the human stopped the Thread's last turn, so Messages wait until the human next speaks to it";
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
@@ -346,7 +346,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       // may: his interrupt cancels the Approval, as his acting on it.
       const waiting = (yield* pendingApprovals(sql, threadId)).length > 0;
       if (waiting && input.reset === undefined) {
-        return waits("the Thread waits for Ben's Approval, which only Ben may interrupt");
+        return waits(
+          "the Thread waits for the human's Approval, which only the human may interrupt",
+        );
       }
       return {
         outcome: "interrupt-requested",
