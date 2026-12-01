@@ -32,11 +32,14 @@ import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { REGENT_ROOT, statePaths } from "../paths.ts";
 import { BUILD_VERSION } from "../protocol.ts";
+import { compareVersions, parseVersion } from "../version.ts";
+import { describeWtGitProblem, WT_GIT_FIX } from "../workspaces/wtGit.ts";
+import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
 import {
   type Check,
-  compareVersions,
   describeRunFailure,
   type DoctorHost,
+  findOnPath,
   runCommand,
 } from "./probe.ts";
 
@@ -113,6 +116,55 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
     status: "ok",
     summary: `Rex ${version}, server reachable.`,
   } satisfies Check;
+});
+
+/**
+ * The git first on PATH (#82). Isolated Workspaces need git; the wt preset needs git
+ * 2.43 or newer, so an older one warns only when a Project uses the preset.
+ */
+const gitCheck = Effect.fn("doctor.gitCheck")(function* (
+  host: DoctorHost,
+  projects: ReadonlyArray<Config.Project>,
+) {
+  const wtProjects = projects
+    .filter((project) => {
+      const resolved = resolveWorkspaceSettings(project);
+      return (
+        "settings" in resolved &&
+        resolved.settings.provider === "command" &&
+        resolved.settings.preset === "wt"
+      );
+    })
+    .map((project) => project.name);
+  const run = yield* runCommand(host, "git", ["--version"]);
+  if (run._tag === "Missing") {
+    return {
+      id: "git",
+      status: "warn",
+      summary: "git is not on PATH, so no Delegate can get an isolated Workspace.",
+      fix: "Install git, for example `brew install git`, and put it on PATH.",
+    } satisfies Check;
+  }
+  const version = run._tag === "Ran" && run.code === 0 ? parseVersion(run.output) : undefined;
+  if (version === undefined) {
+    return {
+      id: "git",
+      status: "warn",
+      summary: describeRunFailure("git --version", run),
+      fix: "Run `git --version` to see what is wrong.",
+    } satisfies Check;
+  }
+  const path = findOnPath("git", host.env) ?? "git";
+  const problem = describeWtGitProblem(version, path);
+  if (problem !== undefined && wtProjects.length > 0) {
+    return {
+      id: "git",
+      status: "warn",
+      summary: `${problem} The wt preset fails for ${wtProjects.join(", ")}.`,
+      fix: WT_GIT_FIX,
+    } satisfies Check;
+  }
+  return { id: "git", status: "ok", summary: `git ${version} (${path}).` } satisfies Check;
 });
 
 const checkLogFix = (host: DoctorHost) =>
@@ -201,21 +253,23 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   host: DoctorHost,
   harnesses: ReadonlyArray<HarnessDefinition> = BUILT_IN_HARNESSES,
 ) {
-  const [harnessChecks, rex, daemon] = yield* Effect.all(
+  const projects = Config.load(host.configDir).projects;
+  const [harnessChecks, rex, git, daemon] = yield* Effect.all(
     [
       Effect.forEach(harnesses, (harness) => harness.doctor.checks(host), {
         concurrency: "unbounded",
       }),
       rexCheck(host),
+      gitCheck(host, projects),
       daemonCheck(host),
     ],
     { concurrency: "unbounded" },
   );
-  const projects = Config.load(host.configDir).projects;
   const checks: ReadonlyArray<Check> = [
     nodeCheck(host),
     ...harnessChecks.flat(),
     rex,
+    git,
     daemon,
     ...harnesses.flatMap((harness) => harness.doctor.projectChecks?.(host, projects) ?? []),
   ];

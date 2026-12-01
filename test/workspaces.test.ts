@@ -6,6 +6,7 @@
  * verdicts, `regent workspace rm`, and a Daemon restart mid-creation.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Tests write scripts and inspect real git checkouts.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -63,6 +64,19 @@ const script = (dir: string, name: string, body: string) => {
   NodeFS.writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   return path;
 };
+
+/** The git first on the test's PATH, which a fake git runs for everything but `--version`. */
+const REAL_GIT = NodeChildProcess.execFileSync("sh", ["-c", "command -v git"], {
+  encoding: "utf8",
+}).trim();
+
+/** Puts a git on `bin` that reports `version` and runs the real git otherwise. */
+const fakeGit = (bin: string, version: string) =>
+  script(
+    bin,
+    "git",
+    `if [ "$1" = --version ]; then echo "git version ${version}"; else exec "${REAL_GIT}" "$@"; fi`,
+  );
 
 describe("git-worktree", () => {
   it.effect(
@@ -537,6 +551,8 @@ describe("the wt preset", () => {
             "fi",
           ].join("\n"),
         );
+        // wt needs git 2.43 or newer, whatever git this machine has first on PATH.
+        fakeGit(bin, "2.47.1");
         const fixture = yield* setupDelegate({
           git: true,
           project: '[workspace]\npreset = "wt"\n',
@@ -563,6 +579,27 @@ describe("the wt preset", () => {
         expect(NodeFS.existsSync(path)).toBe(false);
         expect(branches(fixture.alpha)).toEqual(["main"]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails a create with a git older than 2.43 first on PATH, naming its version", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      script(bin, "wt", 'echo "$@" >> "$(dirname "$0")/wt.log"; exit 1');
+      const git = fakeGit(bin, "2.39.5 (Apple Git-154)");
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: '[workspace]\npreset = "wt"\n',
+        workspaces: { commandEnv: { PATH: `${bin}:${TEST_PATH}` } },
+      });
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+      expect(settled.state).toBe("failed");
+      expect(settled.reason).toContain(
+        `git 2.39.5 (${git}) is first on PATH, and wt needs git 2.43 or newer.`,
+      );
+      expect(settled.reason).toContain("Homebrew's git first on PATH");
+      expect(NodeFS.existsSync(NodePath.join(bin, "wt.log"))).toBe(false);
+      expect(branches(fixture.alpha)).toEqual(["main"]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("refuses an isolated Delegate in a multi-repo Project", () =>
