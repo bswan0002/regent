@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { setupAttach } from "./attachFixture.ts";
+import type { FakeProcess } from "./fakeDriver.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { rejected } from "./harness.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
@@ -162,10 +163,16 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #122: the process crashes before the turn reaches the tool boundary the Attach waits for.
-  it.effect("gives the TUI the one Continuation for a turn cut by a crash during the handoff", () =>
+  /**
+   * #122: a pi Thread's process crashes mid-turn while its Attach yields it. Its TUI gets one
+   * Continuation for the cut turn, the crash's, and no Headless process starts.
+   */
+  const crashDuringHandoff = (
+    crash: (process: FakeProcess) => Effect.Effect<void>,
+    options: { readonly holdInterrupts?: boolean } = {},
+  ) =>
     Effect.gen(function* () {
-      const { fake, layout, regent, wrapperFor, loadExtension } = yield* setupAttach();
+      const { fake, layout, regent, wrapperFor, loadExtension } = yield* setupAttach(options);
       const thread = yield* regent.create();
       yield* regent.send(thread.id, "Long task.");
       yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
@@ -182,8 +189,8 @@ describe("Attach", () => {
         seen.some((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
       );
 
-      yield* process.exit(1);
-      // The Continuation waits for the TUI: it goes out through no Headless process.
+      yield* crash(process);
+      // The Continuation waits for the TUI.
       const crashed = yield* eventually(
         regent.messages(thread.id),
         (messages) => messages.length === 2,
@@ -193,8 +200,11 @@ describe("Attach", () => {
         "queued",
         "pending",
       ]);
-      // The handoff goes on at once: no boundary is coming.
-      yield* waitFor(() => layout.opens.length === 1);
+      // With no clock advance, a handoff that waits out a timeout fails here.
+      yield* waitFor(
+        () => layout.opens.length === 1,
+        options.holdInterrupts === true ? { advance: "5 seconds" } : {},
+      );
       const wrapper = wrapperFor(layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
       yield* wrapper.started;
@@ -207,14 +217,30 @@ describe("Attach", () => {
       yield* pi.settles();
       yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
       yield* settle;
-      // One Continuation for the cut turn, and nothing regent sent is left to go out later.
+      // Nothing regent sent is left to go out later.
       expect(pi.sent).toHaveLength(1);
       expect((yield* regent.messages(thread.id)).map((message) => message[2])).toEqual([
         "delivered",
         "delivered",
       ]);
       expect(fake.processes).toHaveLength(1);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped);
+
+  it.effect("hands the TUI the Continuation of a crash before the tool boundary", () =>
+    crashDuringHandoff((process) => process.exit(1)),
+  );
+
+  it.effect("hands the TUI the Continuation of a crash before the interrupt is answered", () =>
+    crashDuringHandoff(
+      (process) =>
+        Effect.gen(function* () {
+          yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+          yield* waitFor(() => process.interrupts === 1);
+          yield* process.exit(1);
+        }),
+      // The interrupt is never answered: the handoff goes on once its wait times out.
+      { holdInterrupts: true },
+    ),
   );
 
   it.effect("gives up an Attach whose TUI never starts, and the Thread stays Headless", () =>

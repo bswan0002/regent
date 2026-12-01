@@ -89,6 +89,13 @@ export interface Staged {
   readonly attach?: "headless" | "live";
 }
 
+/** How `continueWith` queues a Continuation. */
+export interface ContinueOptions {
+  /** Spends no Wake: a planned restart's (prior-art comment on #1, section 18). */
+  readonly free?: boolean;
+  readonly attach?: Staged["attach"];
+}
+
 /** What a send or a composed Message did at once, and the events and effects that do it. */
 export interface Sent extends Planned {
   readonly outcome: SendOutcome;
@@ -693,9 +700,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     commandId: string,
     threadId: string,
     body: string,
-    options: { readonly free: boolean; readonly attach?: Staged["attach"] },
+    options: ContinueOptions,
   ) {
-    const { free } = options;
+    const free = options.free === true;
     const messageId = `continuation:${commandId}`;
     const queued = (outcome: "woke" | "held" | "queued"): NewEvent => ({
       type: MESSAGE_QUEUED,
