@@ -48,8 +48,12 @@ The **Mode** in which the harness's native TUI runs in a Rex tab with an **Adapt
 _Avoid_: Interactive, foreground
 
 **Attach**:
-Moving a **Thread** from **Headless** to **Attached**.
+Moving a **Thread** from **Headless** to **Attached**, at the request of Ben, an agent Attaching its own descendant, or **Following**. Who asked is recorded: only Ben's Attach makes the TUI his.
 _Avoid_: Open, take over
+
+**Following**:
+A **Child** whose **Role** keeps it **Attached** while its **Parent** is Attached and **Headless** while its Parent is Headless, until Ben Attaches it or types in it himself.
+_Avoid_: Auto-attach, companion, mirror
 
 **Peek**:
 A read-only live view of a **Thread**, usually a **Headless** one. It sends no **Messages**, takes no **Lease**, and does not change the **Mode**.
@@ -194,5 +198,9 @@ _Avoid_: Worktree strategy
 ## Rex
 
 **Layout**:
-How Rex arranges an **Attached** thread and anything opened beside it (splits, sizes, side panes, floating panes), either declared in config or handled by a user's Rex script.
-_Avoid_: Workspace, arrangement, template
+The command that places a **Thread**'s TUI in Rex when it is **Attached**, told the Thread, its **Origin**, and its **Parent**. Rex does the placing; regent's only built-in Layout opens a new tab beside the Origin.
+_Avoid_: Workspace, arrangement, template, preset
+
+**Origin**:
+The Rex block an **Attach** was asked from: where Ben ran the command or clicked, the agent's own block, or the **Parent**'s block for a **Following** **Child**.
+_Avoid_: Anchor, caller, source
