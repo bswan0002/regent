@@ -78,6 +78,7 @@ describe("the command catalogue", () => {
       expect(benOnly.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
         "thread.set",
+        "wake.budget.reset",
         "workspace.remove",
       ]);
     }).pipe(Effect.scoped),
