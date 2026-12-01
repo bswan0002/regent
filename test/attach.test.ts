@@ -58,6 +58,39 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("gives the wrapper the TUI's command line and env with the Role's [launch]", () =>
+    Effect.gen(function* () {
+      const { fake, layout, regent, wrapperFor } = yield* setupAttach({
+        projectToml: `[roles.launcher.launch]\nargs = ["--thinking", "high"]\nenv = { ROLE_VAR = "yes" }\n`,
+      });
+      const thread = yield* regent.create(undefined, undefined, "launcher");
+      yield* regent.send(thread.id, "First task.");
+      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
+      const process = fake.latest;
+      yield* process.startTurn;
+      yield* process.endTurn("completed", "Did it.");
+      yield* process.handled;
+
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => process.stopRequested);
+      yield* process.exit(0);
+      yield* waitFor(() => layout.opens.length === 1);
+      expect(yield* wrapperFor(layout.opens[0]!.request).ready()).toEqual({
+        command: "pi",
+        args: [
+          "--session",
+          process.sessionRef,
+          "--model",
+          process.spec.model,
+          "--thinking",
+          "high",
+        ],
+        cwd: expect.any(String),
+        env: { ROLE_VAR: "yes" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("interrupts a mid-turn Thread at its next tool boundary and continues in the TUI", () =>
     Effect.gen(function* () {
       // As pi's abort does, the interrupt resolves once the turn has ended.

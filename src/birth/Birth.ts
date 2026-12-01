@@ -32,6 +32,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { EngineHandle, StoredEvent } from "../engine/Module.ts";
 import { DriverError, type HeadlessDriver } from "../headless/Driver.ts";
+import type { RoleLaunchSettings } from "../harness/roleLaunch.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { hashToken, newToken } from "../headless/launchToken.ts";
 import {
@@ -69,6 +70,8 @@ export interface BirthThread {
   readonly cwd: string;
   readonly model: string;
   readonly permissionMode: PermissionMode;
+  /** The Role's `[launch]` table (#64). */
+  readonly launch: RoleLaunchSettings;
 }
 
 export interface BirthOptions {
@@ -141,7 +144,13 @@ export const makeBirth = (options: BirthOptions) => {
     // that does.
     const sessionId = SecureRandom.uuidV4Unsafe();
     const token = newToken();
-    const env = launchEnv({ threadId, socketPath: options.socketPath, token, headless: false });
+    const env = launchEnv({
+      threadId,
+      socketPath: options.socketPath,
+      token,
+      headless: false,
+      roleEnv: thread.launch.env,
+    });
     if (driver.birthCommand === undefined) {
       return yield* failed("its Harness has no hidden TUI to be born in");
     }
@@ -152,6 +161,7 @@ export const makeBirth = (options: BirthOptions) => {
       permissionMode: thread.permissionMode,
       prompt,
       env,
+      launchArgs: thread.launch.args,
     });
 
     let leased = false;

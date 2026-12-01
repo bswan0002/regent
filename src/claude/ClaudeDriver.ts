@@ -105,6 +105,7 @@ import {
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { transcriptTip } from "../headless/transcriptTip.ts";
+import { sdkLaunchOptions } from "./launchArgs.ts";
 import { transcriptFacts } from "./transcript.ts";
 
 /** The Adapter plugin, loaded into every session the Driver starts. */
@@ -444,6 +445,8 @@ export const birthArgv = (input: {
   // The Adapter's hooks report the birth turn, as they do for the Driver's own sessions.
   "--plugin-dir",
   input.pluginDir,
+  // The Role's `[launch] args` (#64), checked against `CLAUDE_ROLE_LAUNCH`.
+  ...input.spec.launchArgs,
   // After `--`, so a first Message that starts with "-" is never read as a flag.
   "--",
   input.spec.prompt,
@@ -472,6 +475,7 @@ const attachArgv = (input: { readonly spec: AttachSpec }): ReadonlyArray<string>
   input.spec.permissionMode,
   "--channels",
   ADAPTER_CHANNEL,
+  ...input.spec.launchArgs,
 ];
 
 const noClaude = (operation: string) =>
@@ -671,15 +675,24 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         }).pipe(Effect.as({ action: "cancel" } satisfies ElicitationResult)),
       );
 
+    const role = sdkLaunchOptions(spec.launchArgs);
     const sdkOptions: Options = {
-      systemPrompt: { type: "preset", preset: "claude_code" },
+      systemPrompt: {
+        type: "preset",
+        preset: "claude_code",
+        ...(role.appendSystemPrompt === undefined ? {} : { append: role.appendSystemPrompt }),
+      },
       settingSources: ["user", "project", "local"],
       permissionMode: spec.permissionMode as SdkPermissionMode,
       cwd: spec.cwd,
       pathToClaudeCodeExecutable: claudePath,
       model: spec.model,
       env: spec.env,
-      plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }],
+      plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }, ...role.plugins],
+      ...(role.additionalDirectories.length === 0
+        ? {}
+        : { additionalDirectories: role.additionalDirectories }),
+      ...(Object.keys(role.extraArgs).length === 0 ? {} : { extraArgs: role.extraArgs }),
       ...(resume ? { resume: sessionRef } : { sessionId: sessionRef }),
       canUseTool,
       onElicitation,

@@ -140,6 +140,7 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
     socketPath: launch.socketPath,
     token: launch.token,
     headless: false,
+    roleEnv: tui.env,
   });
   const child = yield* runChild(tui, env);
   yield* dispatch(ATTACH_STARTED, {

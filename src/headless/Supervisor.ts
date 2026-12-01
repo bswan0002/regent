@@ -32,6 +32,7 @@ import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import type { EngineHandle } from "../engine/Module.ts";
 import { launchEnv } from "./launchEnv.ts";
+import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import type { Born, PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -140,6 +141,8 @@ interface ThreadRow {
   readonly session_ref: string | null;
   readonly born: Born;
   readonly archived_at: number | null;
+  /** The Role's `[launch]` table, as JSON. */
+  readonly launch: string | null;
 }
 
 export interface SupervisorOptions {
@@ -169,7 +172,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const live = new Map<string, Live>();
   const threadRow = (threadId: string) =>
     sql<ThreadRow>`
-      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at
+      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at, launch
       FROM threads WHERE thread_id = ${threadId}
     `.pipe(
       Effect.orDie,
@@ -480,7 +483,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // The launch's credential: its hooks and Adapter prove with it that they belong to this
     // Lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
-    const env = launchEnv({ threadId, socketPath: options.socketPath, token, headless: true });
+    const role = roleLaunchSettings(thread.launch);
+    const env = launchEnv({
+      threadId,
+      socketPath: options.socketPath,
+      token,
+      headless: true,
+      roleEnv: role.env,
+    });
     // Read before the process writes, for the divergence check (amendment 5 of #1).
     const tipAt =
       mustResume && thread.session_ref !== null && driver.transcriptTip !== undefined
@@ -496,6 +506,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         sessionRef: thread.session_ref ?? undefined,
         mustResume,
         env,
+        launchArgs: role.args,
       })
       .pipe(
         Scope.provide(scope),
@@ -682,6 +693,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         cwd: thread.cwd,
         model: thread.model,
         permissionMode: thread.permission_mode,
+        launch: roleLaunchSettings(thread.launch),
       },
       prompt,
     );

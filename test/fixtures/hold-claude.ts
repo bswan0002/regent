@@ -40,6 +40,7 @@ await Effect.runPromise(
         permissionMode: "manual",
         sessionRef: undefined,
         mustResume: false,
+        launchArgs: [],
         env,
       });
       process.stdout.write(`${process_.pid}\n`);

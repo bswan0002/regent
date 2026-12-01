@@ -1,3 +1,5 @@
+import { makeRoleLaunch } from "../harness/roleLaunch.ts";
+
 /**
  * The `pi --mode rpc` command line.
  *
@@ -7,14 +9,16 @@
  * - regent runs Ben's own `pi` launcher with his packages (#1, story 35), so there are no
  *   generated extensions, MCP credentials, or tool restrictions to append. The one extension
  *   added is regent's own Adapter, from the repo path (`src/adapters/pi/extension.ts`, #6).
- * - No user launch args yet: Projects have no pi arguments, so t3code's reserved-flag check
- *   has nothing to check. It returns when Roles carry launch settings (step 4).
+ * - A Role's `[launch] args` (#64) follow regent's own flags and precede the Adapter's `-e`.
+ *   They are checked when the Role is validated (`PI_ROLE_LAUNCH`), not here.
  * - `--model` is passed on every launch, as #1 asks of Claude, so a resumed session never
  *   runs on whatever model pi last used.
  */
 export const buildPiRpcLaunch = (input: {
   readonly sessionPath: string | undefined;
   readonly model: string;
+  /** The Role's `[launch] args`. */
+  readonly launchArgs: ReadonlyArray<string>;
   /** The Adapter extension, loaded with `-e`. */
   readonly extensionPath?: string;
 }): ReadonlyArray<string> => [
@@ -23,6 +27,7 @@ export const buildPiRpcLaunch = (input: {
   ...(input.sessionPath === undefined ? [] : ["--session", input.sessionPath]),
   "--model",
   input.model,
+  ...input.launchArgs,
   ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];
 
@@ -33,12 +38,48 @@ export const buildPiRpcLaunch = (input: {
 export const buildPiAttachLaunch = (input: {
   readonly sessionPath: string;
   readonly model: string;
+  /** The Role's `[launch] args`. */
+  readonly launchArgs: ReadonlyArray<string>;
   readonly extensionPath: string;
 }): ReadonlyArray<string> => [
   "--session",
   input.sessionPath,
   "--model",
   input.model,
+  ...input.launchArgs,
   "-e",
   input.extensionPath,
 ];
+
+/**
+ * A pi Role's `[launch]` table. The reserved flags are t3code's (`RESERVED_PI_LAUNCH_ARGUMENTS`,
+ * `mcpInjection.ts:15-33`, commit 73c1866), plus `--model`, which regent sets on every launch,
+ * `--provider`, which would change how pi reads it, and `--no-extensions`, which would unload
+ * regent's Adapter. t3code lets a launch set both: its pi settings have no model of their own.
+ */
+export const PI_ROLE_LAUNCH = makeRoleLaunch({
+  harness: "pi",
+  reserved: [
+    "--continue",
+    "-c",
+    "--export",
+    "--fork",
+    "--help",
+    "-h",
+    "--list-models",
+    "--mode",
+    "--model",
+    "--provider",
+    "--no-extensions",
+    "-ne",
+    "--no-session",
+    "--print",
+    "-p",
+    "--resume",
+    "-r",
+    "--session",
+    "--session-id",
+    "--version",
+    "-v",
+  ],
+});

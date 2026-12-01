@@ -26,7 +26,7 @@ const isAlive = (pid: number) => {
   }
 };
 
-const start = (sessionRef?: string) =>
+const start = (sessionRef?: string, launchArgs: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const dir = yield* tempStateDir;
     const logFile = NodePath.join(dir, "pi.log");
@@ -38,6 +38,7 @@ const start = (sessionRef?: string) =>
       permissionMode: "auto",
       sessionRef,
       mustResume: false,
+      launchArgs,
       env: {
         ...(process.env as Record<string, string>),
         FAKE_PI_LOG: logFile,
@@ -140,6 +141,41 @@ describe("the pi Driver", () => {
         "/fake-pi/sessions/existing.jsonl",
         "--model",
         "openai-codex/gpt-6.2-sol",
+        "-e",
+        PI_ADAPTER_EXTENSION,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("passes a Role's [launch] args after regent's flags and before its Adapter", () =>
+    Effect.gen(function* () {
+      const { logged } = yield* start("/fake-pi/sessions/existing.jsonl", ["--thinking", "high"]);
+      expect(logged()[0]!.argv).toEqual([
+        "--mode",
+        "rpc",
+        "--session",
+        "/fake-pi/sessions/existing.jsonl",
+        "--model",
+        "openai-codex/gpt-6.2-sol",
+        "--thinking",
+        "high",
+        "-e",
+        PI_ADAPTER_EXTENSION,
+      ]);
+      const attach = makePiDriver({ command: FAKE_PI }).attachCommand!({
+        cwd: "/w",
+        model: "m",
+        permissionMode: "auto",
+        sessionRef: "/s.jsonl",
+        launchArgs: ["--thinking", "high"],
+      });
+      expect(attach.args).toEqual([
+        "--session",
+        "/s.jsonl",
+        "--model",
+        "m",
+        "--thinking",
+        "high",
         "-e",
         PI_ADAPTER_EXTENSION,
       ]);
@@ -300,6 +336,7 @@ describe("the pi Driver and lost sessions (#14)", () => {
       permissionMode: "auto",
       sessionRef,
       mustResume: true,
+      launchArgs: [],
       env: { ...(process.env as Record<string, string>), REGENT_THREAD: "thread-1" },
     });
 

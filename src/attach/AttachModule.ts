@@ -62,6 +62,7 @@ import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
 import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken, newToken } from "../headless/launchToken.ts";
+import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
@@ -127,6 +128,8 @@ export interface WrapperLaunch {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
+  /** The Role's `[launch] env` (#64), which the wrapper sets under regent's variables. */
+  readonly env: Readonly<Record<string, string>>;
 }
 
 const WrapperReport = {
@@ -207,7 +210,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       readonly cwd: string;
       readonly model: string;
       readonly permission_mode: PermissionMode;
-    }>`SELECT cwd, model, permission_mode FROM threads WHERE thread_id = ${threadId}`.pipe(
+      readonly launch: string | null;
+    }>`SELECT cwd, model, permission_mode, launch FROM threads WHERE thread_id = ${threadId}`.pipe(
       Effect.map((rows) => rows[0]!),
     );
 
@@ -498,12 +502,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
               LIMIT 1
             `).length === 0;
+          const role = roleLaunchSettings(settings.launch);
           const launch = driver?.attachCommand?.({
             cwd: settings.cwd,
             model: settings.model,
             permissionMode: settings.permission_mode,
             sessionRef: thread.session_ref!,
             ...(newSession ? { newSession } : {}),
+            launchArgs: role.args,
           });
           if (launch === undefined) return yield* reject(`regent cannot Attach ${thread.harness}.`);
           return {
@@ -519,6 +525,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               command: launch.command,
               args: launch.args,
               cwd: settings.cwd,
+              env: role.env,
             } satisfies WrapperLaunch,
           } satisfies Decision;
         }),

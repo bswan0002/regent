@@ -1,6 +1,7 @@
 /** Claude Code's entry in the Harness registry (ADR-0010). */
-import { type HarnessDefinition, RoleLaunch } from "../harness/HarnessDefinition.ts";
+import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { claudeChecks, claudeTrustChecks } from "./doctor.ts";
+import { CLAUDE_ROLE_LAUNCH } from "./launchArgs.ts";
 
 export const CLAUDE_HARNESS: HarnessDefinition = {
   name: "claude",
@@ -13,6 +14,6 @@ export const CLAUDE_HARNESS: HarnessDefinition = {
   steersWhileAttached: false,
   subagentTool: "Agent",
   contextReinjection: "hook",
-  roleLaunch: RoleLaunch,
+  roleLaunch: CLAUDE_ROLE_LAUNCH,
   doctor: { checks: claudeChecks, projectChecks: claudeTrustChecks },
 };

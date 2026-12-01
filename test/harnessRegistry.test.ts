@@ -11,7 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
-import { type HarnessDefinition, RoleLaunch } from "../src/harness/HarnessDefinition.ts";
+import type { HarnessDefinition } from "../src/harness/HarnessDefinition.ts";
+import { makeRoleLaunch } from "../src/harness/roleLaunch.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../src/headless/HeadlessModule.ts";
 import { makeThreadsModule } from "../src/threads/ThreadsModule.ts";
@@ -65,7 +66,7 @@ const FAKE_HARNESS: HarnessDefinition = {
   steersWhileAttached: false,
   subagentTool: undefined,
   contextReinjection: "driver",
-  roleLaunch: RoleLaunch,
+  roleLaunch: makeRoleLaunch({ harness: "fake", reserved: [] }),
   doctor: { checks: () => Effect.succeed([]) },
 };
 

@@ -25,7 +25,7 @@ const run = (argv: ReadonlyArray<string>, cwd: string) =>
   });
 
 describe("the attached-run wrapper", () => {
-  it.effect("runs the TUI with regent's launch env and Detaches the Thread on its exit", () =>
+  it.effect("runs the TUI with regent's and the Role's launch env and Detaches on its exit", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const envFile = NodePath.join(dir, "tui-env.json");
@@ -38,6 +38,8 @@ describe("the attached-run wrapper", () => {
             spec.sessionRef,
           ],
         }),
+        // The Thread starts from general, which the Project file gives a [launch] env.
+        projectToml: `[roles.general.launch]\nenv = { ROLE_VAR = "yes" }\n`,
       });
       const { thread, process: headless } = yield* idleThread;
       yield* regent.attach(thread.id);
@@ -56,6 +58,7 @@ describe("the attached-run wrapper", () => {
         REGENT_SOCKET: socketPath,
         REGENT_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
         REGENT_ROOT: NodePath.resolve(import.meta.dirname, ".."),
+        ROLE_VAR: "yes",
       });
       expect(recorded.env.REGENT_HEADLESS).toBeUndefined();
       const detail = yield* eventually(
