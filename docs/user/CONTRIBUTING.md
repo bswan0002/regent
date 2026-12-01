@@ -28,3 +28,7 @@ pnpm docs:dev       # live-reloading dev server while you write
 ```
 
 A new page needs a sidebar entry in `.vitepress/config.ts`.
+
+## The CLI reference
+
+`reference/cli/` is generated from `regent --help` and every subcommand's `--help`. Don't edit it: change the command's description or flags in `src/cli/`, then run `pnpm docs:cli` and commit the pages it writes. CI's `Check` fails while they differ from the CLI.
