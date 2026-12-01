@@ -69,6 +69,7 @@ import {
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
+import { contextReminder, type HarnessReminderKind } from "./reminder.ts";
 import {
   endRequest,
   firstLine,
@@ -98,6 +99,11 @@ const QUESTION_TIMER_EFFECT = "question.timer";
 export const REQUEST_GET = "request.get";
 /** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
 export const REQUEST_LIST = "request.list";
+/**
+ * The context reminder an Adapter injects after its Harness compacts or starts a new session
+ * (`reminder.ts`): pi's extension asks for it. `text` is null when there is nothing to keep.
+ */
+export const REQUEST_CONTEXT = "request.context";
 
 /** Delivers every Request ending waiting in a Thread's Inbox: steered, prompted, or left. */
 const REQUEST_ENDINGS_DELIVER = "request.endings.deliver";
@@ -123,6 +129,13 @@ const GetInput = Schema.Struct({
   /** An agent asking: it sees only Requests it sent or serves. Absent: Ben. */
   from: Schema.optionalKey(AgentCredentials),
 });
+const ContextInput = Schema.Struct({
+  from: AgentCredentials,
+  kind: Schema.Literals(["compact", "clear"]) satisfies Schema.Codec<HarnessReminderKind>,
+});
+export interface ContextResult {
+  readonly text: string | null;
+}
 const ListInput = Schema.Struct({
   from: Schema.optionalKey(AgentCredentials),
   /** Ended Requests too. */
@@ -615,6 +628,20 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             );
           }
           return (yield* views([request]))[0]!;
+        }),
+      ),
+      [REQUEST_CONTEXT]: query(ContextInput, (input) =>
+        Effect.gen(function* () {
+          const thread = yield* authenticateAgent(sql, input.from);
+          // Only a Harness whose registry entry puts the context back through its Adapter.
+          if (options.harnesses.get(thread.harness)?.contextReinjection !== "adapter") {
+            return { text: null } satisfies ContextResult;
+          }
+          const text = yield* contextReminder(sql, options.harnesses, {
+            threadId: thread.thread_id,
+            kind: input.kind,
+          });
+          return { text: text ?? null } satisfies ContextResult;
         }),
       ),
       [REQUEST_LIST]: query(ListInput, (input) =>

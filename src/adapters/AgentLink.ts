@@ -18,6 +18,7 @@
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type { HarnessReminderKind } from "../requests/reminder.ts";
 import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Scope from "effect/Scope";
@@ -49,6 +50,8 @@ import {
   type AskResult,
   QUESTION_ANSWER,
   QUESTION_ASK,
+  type ContextResult,
+  REQUEST_CONTEXT,
   REQUEST_GET,
   REQUEST_LIST,
   type RequestListResult,
@@ -331,6 +334,11 @@ export interface AgentLink {
   readonly ask: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_answer`: takes the tool call's arguments as the Harness passed them. */
   readonly answer: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /**
+   * The context reminder to inject after the Harness compacted (`compact`) or started a new
+   * session (`clear`), or undefined when there is nothing to keep or the Daemon cannot say.
+   */
+  readonly contextReminder: (kind: HarnessReminderKind) => Effect.Effect<string | undefined>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -702,6 +710,19 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return ok(`Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`);
   });
 
+  const contextReminder = Effect.fn("AgentLink.contextReminder")(function* (
+    kind: HarnessReminderKind,
+  ) {
+    const from = credentials();
+    if (from === undefined) return undefined;
+    const got = yield* call({ type: "query", name: REQUEST_CONTEXT, input: { from, kind } });
+    if (!got.ok) {
+      yield* Effect.logWarning("regent could not fetch the context reminder", { reason: got.text });
+      return undefined;
+    }
+    return (got.value as ContextResult).text ?? undefined;
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -779,6 +800,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     request,
     ask,
     answer,
+    contextReminder,
     report,
     listen,
     close: drop,

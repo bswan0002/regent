@@ -121,6 +121,11 @@ export type DriverEvent =
   /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
   | { readonly type: "session-changed"; readonly sessionRef: string }
   /**
+   * The Harness compacted the session's context. Only a Harness whose registry entry puts the
+   * context back through its Driver (`contextReinjection: "driver"`, Codex) reports it.
+   */
+  | { readonly type: "context-compacted" }
+  /**
    * The Harness asked for a person in a way that is not an Approval (a pi extension dialog,
    * Claude's AskUserQuestion or ExitPlanMode, an MCP elicitation), and the Driver answered it
    * so a Headless run never hangs (amendment 9 of #1). Raises an Attention item.

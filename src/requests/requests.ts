@@ -196,7 +196,7 @@ const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
  * that a delivery this turn read carries. A Question is never served this way: only
  * `regent_answer` or `regent answer` ends it, so a Parent's final message never answers one.
  */
-const servedRequests = (
+export const servedRequests = (
   sql: SqlClient.SqlClient,
   threadId: string,
   deliveryIds: ReadonlyArray<string>,
@@ -230,7 +230,7 @@ export interface EndingTurn {
  * The implicit Reply (#44, "Requests"; ADR-0006's amendment): the ending turn's final message
  * becomes the Reply when all of these hold:
  * - the Thread serves exactly one open Request;
- * - the turn completed (not interrupted, failed, or cut off);
+ * - the turn completed (not interrupted, failed, or cut off) with a final message;
  * - Ben did not start it;
  * - the Thread has no open outgoing Requests (Delegates or Questions);
  * - no background subagent or background task the Thread started is pending.
@@ -246,6 +246,9 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
   if (turn.outcome !== "completed" || turn.origin === "ben" || turn.backgroundPending) {
     return NOTHING();
   }
+  // A turn that said nothing is no answer: a `/compact` or other local command runs as a turn
+  // that completes without an assistant message (#44, story 49).
+  if (turn.finalText === null || turn.finalText.trim() === "") return NOTHING();
   const served = yield* servedRequests(sql, threadId, turn.deliveryIds);
   if (served.length !== 1) return NOTHING();
   if ((yield* openOutgoing(sql, threadId)).length > 0) return NOTHING();

@@ -448,7 +448,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           } satisfies Decision;
         }),
       ),
-      [ATTACH_HANDED_OFF]: command(HandedOffPayload, ({ commandId, threadId, payload }) =>
+      [ATTACH_HANDED_OFF]: command(HandedOffPayload, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -459,6 +459,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             return yield* detach(
               decisions,
               commandId,
+              now,
               row,
               `the Headless process (pid ${lease.pid}) did not exit, so the TUI was not opened`,
             );
@@ -548,22 +549,22 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return { events: [...events, ...live.events], effects: live.effects };
         }),
       ),
-      [ATTACH_EXITED]: command(ExitedPayload, ({ commandId, threadId, payload }) =>
+      [ATTACH_EXITED]: command(ExitedPayload, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const { row } = yield* wrapperAttachment(threadId, payload);
           const how =
             payload.signal != null
               ? `was killed by ${payload.signal}`
               : `exited with code ${payload.code ?? "unknown"}`;
-          return yield* detach(decisions, commandId, row, `the TUI ${how}`);
+          return yield* detach(decisions, commandId, now, row, `the TUI ${how}`);
         }),
       ),
-      [ATTACH_ABORT]: command(AbortPayload, ({ commandId, threadId, payload }) =>
+      [ATTACH_ABORT]: command(AbortPayload, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
-          return yield* detach(decisions, commandId, row, payload.reason);
+          return yield* detach(decisions, commandId, now, row, payload.reason);
         }),
       ),
       [ADAPTER_LIVE]: command(AdapterPayload, ({ commandId, threadId, payload }) =>

@@ -162,6 +162,7 @@ import { isSameProcess } from "./processIdentity.ts";
 import { hashToken } from "./launchToken.ts";
 import * as Decisions from "./decisions.ts";
 import * as Requests from "../requests/requests.ts";
+import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import {
   CONTINUATION_COUNTED,
   DELIVERY_CANCELLED,
@@ -268,6 +269,11 @@ const SESSION_HELD = "session.held";
 const SESSION_RELEASED = "session.released";
 /** The lost session is superseded; the next start opens a new one, seeded. */
 const SESSION_REPLACED = "session.replaced";
+/**
+ * The Harness compacted its context, and its Driver puts regent's back (the registry's `driver`
+ * method, Codex): the next prompt opens with the context reminder.
+ */
+const CONTEXT_OWED = "context.owed";
 
 export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
 export type DeliveryMode = typeof DeliveryMode.Type;
@@ -1068,11 +1074,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     ]
       .sort((a, b) => a.at - b.at)
       .slice(-SEED_ENTRIES);
+    // The Request it serves, Role instructions included, survives the lost session too (#44).
+    const reminder = yield* contextReminder(sql, options.harnesses, {
+      threadId: thread.thread_id,
+      kind: "reseed",
+    });
     return [
       `[regent] Your previous session (${lost.sessionRef}) could not be resumed: ${lost.detail}. This is a new session for the same Thread, ${describe(thread)}. Below is regent's record of the Thread so far, oldest first: the Messages you received and the final reply of each of your turns${entries.length === SEED_ENTRIES ? `, the last ${SEED_ENTRIES} of them` : ""}. Your tool results and working notes are not in it. Pick up from where it ends.`,
       "<regent-record>",
       entries.length === 0 ? "(nothing recorded yet)" : entries.map((e) => e.text).join("\n\n"),
       "</regent-record>",
+      ...(reminder === undefined ? [] : ["", reminder]),
     ].join("\n");
   });
 
@@ -1195,6 +1207,31 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
+   * What a `SessionStart` hook prints for Claude Code after compaction or `/clear`: the context
+   * reminder as `additionalContext` (#44, "Context after compaction and `/clear`"). The hook
+   * script prints the result's `hookOutput`, and a replayed hook gets the same one.
+   */
+  const sessionStartOutput = Effect.fn("HeadlessModule.sessionStartOutput")(function* (
+    thread: ThreadRow,
+    kind: HarnessReminderKind,
+  ) {
+    // Only a Harness whose registry entry puts the context back through a hook.
+    if (options.harnesses.get(thread.harness)?.contextReinjection !== "hook") return {};
+    const reminder = yield* contextReminder(sql, options.harnesses, {
+      threadId: thread.thread_id,
+      kind,
+    });
+    if (reminder === undefined) return {};
+    return {
+      result: {
+        hookOutput: {
+          hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: reminder },
+        },
+      },
+    };
+  });
+
+  /**
    * Records a Claude hook event in the Turn ledger. Only the Lease holder's launch may: its
    * token must match the Lease, and its session must be the Thread's. Anything else (a stale
    * launch, a nested `claude` that inherited the env, a duplicate) is refused or does nothing.
@@ -1239,6 +1276,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             },
             { type: SESSION_STARTED_EVENT, payload: { sessionId, source } },
           ],
+          ...(yield* sessionStartOutput(thread, "clear")),
         };
       }
       if (sessionId !== thread.session_ref) {
@@ -1263,9 +1301,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             events: [
               {
                 type: SESSION_STARTED_EVENT,
-                payload: { sessionId, source: hookString(input, "source") ?? null },
+                payload: { sessionId, source: source ?? null },
               },
             ],
+            // `/compact` keeps the session, so its SessionStart lands here.
+            ...(source === "compact" ? yield* sessionStartOutput(thread, "compact") : {}),
           };
         case "UserPromptSubmit": {
           if (promptId === undefined) return {};
@@ -1799,7 +1839,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         if (delivery === undefined || delivery.status !== "scheduled") return;
         const messages = yield* deliveringOf(payload.deliveryId);
         if (messages.length === 0) return;
-        // A replacement session's first prompt opens with its seed (#14).
+        // A replacement session's first prompt opens with its seed (#14), and the first prompt
+        // after a Driver-reported compaction with the context reminder (`CONTEXT_OWED`).
         const thread = yield* threadById(threadId);
         const seed = thread?.session_seed ?? null;
         const messagesPrompt = yield* promptFor(threadId, messages);
@@ -2143,6 +2184,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             };
           }),
       ),
+      [Supervisor.HEADLESS_CONTEXT_COMPACTED]: command(Schema.Struct({}), ({ threadId }) =>
+        Effect.gen(function* () {
+          const thread = threadId === undefined ? undefined : yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          if (options.harnesses.get(thread.harness)?.contextReinjection !== "driver") return {};
+          const reminder = yield* contextReminder(sql, options.harnesses, {
+            threadId: thread.thread_id,
+            kind: "compact",
+          });
+          if (reminder === undefined) return {};
+          return { events: [{ type: CONTEXT_OWED, payload: { text: reminder } }] };
+        }),
+      ),
       [Supervisor.HEADLESS_DIALOG_CANCELLED]: command(
         DialogCancelledPayload,
         ({ commandId, threadId, payload }, { now }) =>
@@ -2426,6 +2480,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             const detached = yield* detach(
               decisions,
               commandId,
+              now,
               attached,
               attached.status === "running"
                 ? "the TUI exited while the Daemon was down"
@@ -2698,6 +2753,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               WHERE thread_id = ${event.threadId!}
             `;
       }),
+      // The next prompt opens with it, as with a replacement session's seed, and the turn it
+      // starts clears it. A second compaction before then replaces the first's reminder; a
+      // replacement session's seed, which carries its own, stays.
+      [CONTEXT_OWED]: (event) =>
+        sql`
+          UPDATE threads SET session_seed = ${(event.payload as { text: string }).text}
+          WHERE thread_id = ${event.threadId!}
+            AND (session_seed IS NULL OR session_seed LIKE '<regent-context>%')
+        `.pipe(Effect.asVoid),
       [SESSION_UNBORN]: (event) =>
         sql`
           UPDATE threads SET session_ref = NULL, session_left_at = NULL
