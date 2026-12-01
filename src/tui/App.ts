@@ -257,7 +257,7 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
     h(Text, {}, " "),
     h(
       Text,
-      {},
+      { wrap: "truncate-end" },
       h(
         Text,
         attentionCount > 0 ? { color: "yellow", bold: true } : {},

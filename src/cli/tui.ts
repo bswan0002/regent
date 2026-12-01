@@ -12,12 +12,26 @@ import { render } from "ink";
 import { createElement } from "react";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
+import { defaultConfigDir } from "../config/Config.ts";
 import { defaultStateDir, REGENT_ROOT, statePaths } from "../paths.ts";
 import { FLEET } from "../threads/ThreadsModule.ts";
 import { App } from "../tui/App.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { peekInRex } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
+
+/**
+ * This regent, as the Peek split runs it. Rex starts a split's command in a login shell's
+ * environment, not this one's, so the state and config directories are passed on: Peek must
+ * reach this TUI's Daemon, not start one of its own.
+ */
+const regentCommand = (env: NodeJS.ProcessEnv) => [
+  "/usr/bin/env",
+  `REGENT_STATE_DIR=${defaultStateDir(env)}`,
+  `REGENT_CONFIG_DIR=${defaultConfigDir(env)}`,
+  process.execPath,
+  NodePath.join(REGENT_ROOT, "bin", "regent.ts"),
+];
 
 /** The Rex block this shell runs in, which the Peek split goes beside. */
 const rexBlock = (env: NodeJS.ProcessEnv) => env["REX_BLOCK"];
@@ -40,7 +54,7 @@ export const tuiCommand = Command.make("tui", { json: jsonFlag }).pipe(
       const peek = peekInRex({
         rex: makeRexLayout(),
         anchor: rexBlock(process.env),
-        regent: [process.execPath, NodePath.join(REGENT_ROOT, "bin", "regent.ts")],
+        regent: regentCommand(process.env),
         cwd: process.cwd(),
       });
       const instance = render(
