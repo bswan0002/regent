@@ -4,17 +4,16 @@
  * records the channel notifications Claude Code would read.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real hook script and channel server as processes, and writes transcripts as Claude Code does.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { runHookScript } from "./hookScript.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const HOOK_SCRIPT = NodePath.resolve(import.meta.dirname, "../plugins/regent/hooks/regent-hook.pl");
 const CHANNEL_SERVER = NodePath.resolve(import.meta.dirname, "../src/adapters/claude/main.ts");
 
 const baseEnv = (): Record<string, string> => {
@@ -32,19 +31,12 @@ const runHook = (
   input: Record<string, unknown>,
   env: Readonly<Record<string, string>>,
 ): Effect.Effect<number> =>
-  Effect.callback<number>((resume) => {
-    const child = NodeChildProcess.spawn("perl", [HOOK_SCRIPT, event], {
-      env: { ...baseEnv(), ...env },
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
-    child.once("exit", (code) => {
+  runHookScript(event, encodeJson(input), { ...baseEnv(), ...env }).pipe(
+    Effect.map(({ code, stdout }) => {
       if (stdout !== "") throw new Error(`the hook wrote to stdout: ${stdout}`);
-      resume(Effect.succeed(code ?? -1));
-    });
-    child.stdin.end(encodeJson(input));
-  });
+      return code;
+    }),
+  );
 
 export interface ChannelPush {
   readonly content: string;

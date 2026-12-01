@@ -11,3 +11,11 @@ Implicit Replies, nudges, the Wake budget, and Continuations all need to know wh
 ## Amendment: birth runs the first Message, not a bootstrap turn (ticket #11)
 
 A hidden-TUI birth runs the Thread's first Message as the TUI's first turn, on the Thread's real model. It does not run a separate bootstrap turn. The turn spike showed that the snapshot comes from whichever request is first, and that the first Message makes the creation turn do useful work (candidate decision 7). Birth therefore waits for a Thread's first Message: a Thread created without one stays unborn until it gets one. `tui` is Claude's default in this step; it becomes a Role option with Roles. The birth's turn is recorded by the same hooks, under a `birth` Lease. A birth also falls back to Headless, with an Attention item, when Rex cannot open a terminal.
+
+## Amendment: the hook waits 1 s for the Daemon's answer, and tests wait longer (ticket #81)
+
+The hook waits for the Daemon's answer only so that hook events reach the Daemon in the order Claude fired them, and so that `SessionStart` can print the context the answer carries. Claude Code blocks the turn while the hook runs. The wait stays 1 s in production: the Daemon answers a healthy hook in about a millisecond (the turn spike measured 0–1.3 ms), and a call the hook stops waiting for still runs and commits, because the Daemon does not cancel a call when its client closes. A longer wait would buy nothing on a healthy Daemon and would hold every turn on a wedged one.
+
+Until #81 the wait was shorter than it looked. The deadline counted whole seconds (Perl's `time`), so a welcome that arrived just after a second ticked over left no time for the result. Under load the hook then gave up after a few milliseconds. It now uses a monotonic clock with fractions of a second.
+
+Tests set `REGENT_HOOK_TIMEOUT` (seconds) to wait almost as long as a test may run. A test reads a hook's effect once the hook exits, so the hook's exit must mean the Daemon committed the event, however slow a loaded machine makes the Daemon. Only tests set it.
