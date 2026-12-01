@@ -31,7 +31,7 @@ regent workspace rm [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
-| `--force` |  | Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--force` |  | Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

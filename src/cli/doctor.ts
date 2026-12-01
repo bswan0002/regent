@@ -8,10 +8,12 @@ import { type Check, currentHost, type Report, runDoctor } from "../doctor/docto
 import { defaultStateDir } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
 
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 const LABEL: Record<Check["status"], string> = { ok: "ok  ", warn: "warn", fail: "FAIL" };
 
-/** One line per check, with its fix indented below it. */
-const formatReport = (report: Report): string => {
+/** One line per check, with its fix indented below it. Warnings alone still pass. */
+export const formatReport = (report: Report): string => {
   const lines: Array<string> = [];
   for (const check of report.checks) {
     lines.push(`${LABEL[check.status]}  ${check.id}: ${check.summary}`);
@@ -27,9 +29,11 @@ const formatReport = (report: Report): string => {
   const warned = report.checks.filter((check) => check.status === "warn").length;
   lines.push(
     "",
-    failed === 0 && warned === 0
-      ? "All checks passed."
-      : `${failed} failed, ${warned} warning${warned === 1 ? "" : "s"}.`,
+    failed > 0
+      ? `${failed} failed, ${plural(warned, "warning")}.`
+      : warned > 0
+        ? `All checks passed, with ${plural(warned, "warning")}.`
+        : "All checks passed.",
   );
   return lines.join("\n");
 };

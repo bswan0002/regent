@@ -2,7 +2,7 @@
 
 # regent send
 
-Send a Thread a Message as ben, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread, never as ben.
+Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.
 
 ```sh
 regent send [flags] <thread> <text>
@@ -21,6 +21,6 @@ regent send [flags] <thread> <text>
 | --- | --- | --- |
 | `--mode` | `queue \| steer \| interrupt` | Delivery mode for a busy Thread. queue (the default) delivers at its next turn; steer delivers into the running turn; interrupt stops the running turn, then delivers. |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

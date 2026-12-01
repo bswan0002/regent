@@ -20,7 +20,7 @@ const allFlag = (description: string) =>
   Flag.Boolean("all").pipe(Flag.withDescription(description), Flag.withDefault(false));
 
 const attentionCommand = Command.make("attention", {
-  all: allFlag("Include resolved items."),
+  all: allFlag("Include resolved items. Off by default."),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -46,12 +46,10 @@ const attentionCommand = Command.make("attention", {
 );
 
 const inboxCommand = Command.make("inbox", {
-  all: allFlag("Include Messages you already read."),
+  all: allFlag("Include Messages you already read. Off by default."),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription(
-    "Read the Messages Threads sent you (ben), oldest first, and mark them read.",
-  ),
+  Command.withDescription("Read the Messages Threads sent you, oldest first, and mark them read."),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
       const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });

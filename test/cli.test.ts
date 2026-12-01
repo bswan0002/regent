@@ -306,14 +306,14 @@ describe("regent in an agent's shell", () => {
     expect(send.code).toBe(1);
     expect(JSON.parse(send.stdout).error).toMatchObject({
       tag: "AgentShellRefused",
-      message: expect.stringContaining("will not act as ben"),
+      message: expect.stringContaining("will not act for the human"),
     });
     const reset = await runCli(["budget", "lead", "--reset"], {
       ...agent,
       CLAUDE_CODE_SESSION_ID: "s",
     });
     expect(reset.code).toBe(1);
-    expect(reset.stderr).toContain("Only Ben can reset a Wake budget.");
+    expect(reset.stderr).toContain("Only the human can reset a Wake budget, from their own shell.");
     expect(daemonsFor(stateDir)).toEqual([]);
   });
 
@@ -333,7 +333,7 @@ describe("regent in an agent's shell", () => {
     ] as const) {
       const refused = await runCli([...args], agent);
       expect(refused.code).toBe(1);
-      expect(refused.stderr).toContain(`Only Ben can ${what}.`);
+      expect(refused.stderr).toContain(`Only the human can ${what}, from their own shell.`);
     }
     expect(daemonsFor(stateDir)).toEqual([]);
   });

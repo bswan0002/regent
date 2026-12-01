@@ -1234,10 +1234,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                         "session-diverged",
                       ],
                     },
-                    "Ben sent the Thread a Message.",
+                    "You sent the Thread a Message.",
                   )),
                   // Ben has seen the expired Approval, so Continuation may run again.
-                  ...(yield* acknowledgeExpired(sql, threadId, "Ben sent the Thread a Message.")),
+                  ...(yield* acknowledgeExpired(sql, threadId, "You sent the Thread a Message.")),
                 ]
               : [];
           return {
@@ -1504,7 +1504,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (thread.archived_at !== null) {
             return yield* reject(`Thread ${describe(thread)} is archived.`);
           }
-          const reset = yield* inbox.resetBudget(threadId, "Ben reset the Wake budget.");
+          const reset = yield* inbox.resetBudget(threadId, "You reset the Wake budget.");
           const next =
             (yield* readModel.openTurn(threadId)) !== undefined
               ? { events: [], effects: [] }

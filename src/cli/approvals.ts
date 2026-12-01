@@ -42,13 +42,15 @@ const answer = Effect.fn("cli/approvals.answer")(function* (
 const approveCommand = Command.make("approve", {
   id: idArgument,
   session: Flag.Boolean("session").pipe(
-    Flag.withDescription("Also allow the same call for the rest of the Thread's session."),
+    Flag.withDescription(
+      "Also allow the same call for the rest of the Thread's session. Off by default.",
+    ),
     Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Approve a pending Approval: the Thread's tool call runs. Only Ben can run it.",
+    "Approve a pending Approval: the Thread's tool call runs. Only you can run it, not an agent.",
   ),
   Command.withHandler(({ id, session, json }) =>
     Effect.gen(function* () {
@@ -74,7 +76,7 @@ const denyCommand = Command.make("deny", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only Ben can run it.",
+    "Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.",
   ),
   Command.withHandler(({ id, reason, json }) =>
     Effect.gen(function* () {

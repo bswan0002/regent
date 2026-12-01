@@ -2,7 +2,7 @@
 
 # regent deny
 
-Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only Ben can run it.
+Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
 
 ```sh
 regent deny [flags] <id> [<reason>]
@@ -19,6 +19,6 @@ regent deny [flags] <id> [<reason>]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

@@ -171,7 +171,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           const resolved = yield* resolveAttention(
             sql,
             { causeKeys: unread.map(benMessageCause) },
-            "Ben read the Message.",
+            "You read the Message.",
           );
           return {
             events: [{ type: BEN_MESSAGES_READ, payload: { messageIds: unread } }, ...resolved],

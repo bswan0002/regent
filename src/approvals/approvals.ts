@@ -297,7 +297,12 @@ const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
  * process, which withdraws the call; the withdrawal then finds nothing to expire.
  */
 export const supersedeApprovals = (sql: SqlClient.SqlClient, threadId: string) =>
-  settleQuietly(sql, threadId, APPROVAL_SUPERSEDED, "Ben attached, so the TUI asks him instead.");
+  settleQuietly(
+    sql,
+    threadId,
+    APPROVAL_SUPERSEDED,
+    "The Thread was Attached, so its TUI asks instead.",
+  );
 
 /**
  * Ben acted on the Thread in a way that drops its pending Approvals (archive, or an interrupt):

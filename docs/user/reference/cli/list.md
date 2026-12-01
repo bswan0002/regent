@@ -13,8 +13,8 @@ regent list [flags]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
-| `--all` |  | List every Project's Threads, even inside a Project's directory. |
-| `--archived` |  | Include archived Threads. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--all` |  | List every Project's Threads, even inside a Project's directory. Off by default. |
+| `--archived` |  | Include archived Threads. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

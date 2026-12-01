@@ -2,7 +2,7 @@
 
 # regent inbox
 
-Read the Messages Threads sent you (ben), oldest first, and mark them read.
+Read the Messages Threads sent you, oldest first, and mark them read.
 
 ```sh
 regent inbox [flags]
@@ -12,7 +12,7 @@ regent inbox [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--all` |  | Include Messages you already read. |
-| `--json` |  | Print JSON instead of human-readable output. |
+| `--all` |  | Include Messages you already read. Off by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

@@ -45,7 +45,7 @@ export type ShellIdentity =
   | { readonly kind: "refused"; readonly reason: string };
 
 const IN_AGENT_SHELL =
-  "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act as ben from it.";
+  "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
 
 export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   const threadId = env.REGENT_THREAD ?? "";
@@ -63,4 +63,16 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
 
 /** Why a command only Ben may run is refused here, or undefined in Ben's own shell. */
 export const benOnly = (env: ShellEnv, what: string): string | undefined =>
-  shellIdentity(env).kind === "ben" ? undefined : `${IN_AGENT_SHELL} Only Ben can ${what}.`;
+  shellIdentity(env).kind === "ben"
+    ? undefined
+    : `${IN_AGENT_SHELL} Only the human can ${what}, from their own shell.`;
+
+/**
+ * How human-readable output names a sender, requester, or turn origin. `ben` is "you" in Ben's
+ * shell, and "the human" in an agent's, which must not read "you" as itself. Other ids print as
+ * given; `--json` keeps `ben`.
+ */
+export const partyName = (env: ShellEnv): ((id: string | undefined) => string) => {
+  const human = shellIdentity(env).kind === "ben" ? "you" : "the human";
+  return (id) => (id === "ben" ? human : String(id));
+};
