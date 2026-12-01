@@ -96,7 +96,7 @@ describe("Attach for Codex", () => {
       yield* process.handled;
       const detail = yield* eventually(
         regent.show(thread.id),
-        (detail) => detail.recentTurns.length === 2 && detail.recentTurns[0].status !== "open",
+        (detail) => detail.recentTurns.length === 2 && detail.recentTurns[0]!.status !== "open",
       );
       expect(detail.recentTurns[0]).toMatchObject({ status: "completed", origin: "regent" });
       expect(fake.processes).toHaveLength(1);

@@ -1,7 +1,8 @@
 /**
  * The test world: the production Daemon composition on fake ports, booted on a temporary state
  * directory and driven over its socket. Scenario helpers and socket-level tests build on it.
- * Results are `any` because the wire is untyped until the command catalogue (#99) types it.
+ * Operations are named by their catalogue name (`catalogue.ts`) or given as declared operations;
+ * results are typed by their Schemas.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The world writes real config and Project files.
 import * as NodeFS from "node:fs";
@@ -22,12 +23,21 @@ import type { HarnessDefinition, HarnessName } from "../src/harness/HarnessDefin
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makePiHarness } from "../src/pi/harness.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
+import { type DeliveryMode, messagePayload } from "../src/headless/operations.ts";
+import type {
+  CommandOperation,
+  InputOf,
+  PayloadOf,
+  QueryOperation,
+  StreamOperation,
+} from "../src/engine/Operation.ts";
 import type { Versions } from "../src/protocol.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { type FakeHiddenTuiOptions, makeFakeHiddenTui } from "./fakeHiddenTui.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
-import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { catalogue } from "./catalogue.ts";
+import { bootDaemon, connect, isRejection, type Rejection, tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
 
 export type FakeDriver = ReturnType<typeof makeFakeDriver>;
@@ -105,9 +115,20 @@ let counter = 0;
 /** A command id no other command in the test run has. */
 export const nextCommandId = () => `cmd-${++counter}`;
 
-/** A dispatch reply's result, or the reply itself when it is a rejection. */
-const resultOf = (reply: unknown): unknown =>
-  "error" in (reply as object) ? reply : (reply as { result: unknown }).result;
+type Commands = typeof catalogue.commands;
+type Queries = typeof catalogue.queries;
+type Streams = typeof catalogue.streams;
+// `Extract`, not an intersection with the base type, whose `any` result would swallow the real one.
+type CommandOf<N> = Extract<N extends keyof Commands ? Commands[N] : N, CommandOperation>;
+type QueryOf<N> = Extract<N extends keyof Queries ? Queries[N] : N, QueryOperation>;
+type StreamOf<N> = Extract<N extends keyof Streams ? Streams[N] : N, StreamOperation>;
+
+const commandOf = <N extends keyof Commands | CommandOperation>(named: N) =>
+  (typeof named === "string" ? catalogue.commands[named as keyof Commands] : named) as CommandOf<N>;
+const queryOf = <N extends keyof Queries | QueryOperation>(named: N) =>
+  (typeof named === "string" ? catalogue.queries[named as keyof Queries] : named) as QueryOf<N>;
+const streamOf = <N extends keyof Streams | StreamOperation>(named: N) =>
+  (typeof named === "string" ? catalogue.streams[named as keyof Streams] : named) as StreamOf<N>;
 
 export const makeWorld = (options: WorldOptions = {}) =>
   Effect.gen(function* () {
@@ -189,54 +210,69 @@ export const makeWorld = (options: WorldOptions = {}) =>
     const daemon = yield* bootDaemon({ stateDir, modules, ...versions });
     const client = yield* connect(daemon.socketPath, options.versions);
 
+    const addressed = (threadId?: string, commandId = nextCommandId()) => ({
+      commandId,
+      ...(threadId === undefined ? {} : { threadId }),
+    });
     /** A dispatch's whole reply: its result and whether it replayed, or the error frame. */
-    const dispatchReply = (
-      type: string,
-      payload: unknown,
+    const dispatchReply = <N extends keyof Commands | CommandOperation>(
+      named: N,
+      payload: PayloadOf<CommandOf<N>>,
       threadId?: string,
-      commandId = nextCommandId(),
-    ) =>
-      client.dispatch({
-        commandId,
-        type,
-        ...(threadId === undefined ? {} : { threadId }),
-        payload,
-      });
+      commandId?: string,
+    ) => client.tryDispatch(commandOf(named), payload, addressed(threadId, commandId));
+    /** A dispatch's result. A rejection fails with `CallFailed`; `tryDispatch` returns it. */
+    const dispatch = <N extends keyof Commands | CommandOperation>(
+      named: N,
+      payload: PayloadOf<CommandOf<N>>,
+      threadId?: string,
+      commandId?: string,
+    ) => client.dispatch(commandOf(named), payload, addressed(threadId, commandId));
     /** A dispatch's result, or the error frame when it was rejected. */
-    const dispatch = (type: string, payload: unknown, threadId?: string, commandId?: string) =>
-      dispatchReply(type, payload, threadId, commandId).pipe(
-        Effect.map((reply) => resultOf(reply) as any),
+    const tryDispatch = <N extends keyof Commands | CommandOperation>(
+      named: N,
+      payload: PayloadOf<CommandOf<N>>,
+      threadId?: string,
+      commandId?: string,
+    ) =>
+      dispatchReply(named, payload, threadId, commandId).pipe(
+        Effect.map((reply) => (isRejection(reply) ? reply : reply.result)),
       );
-    const query = (name: string, input: unknown) =>
-      client.call({ type: "query", name, input }).pipe(Effect.map((value) => value as any));
+    const query = <N extends keyof Queries | QueryOperation>(
+      named: N,
+      input: InputOf<QueryOf<N>>,
+    ) => client.query(queryOf(named), input);
     /** A query that returns the error frame instead of failing, for asserting rejections. */
-    const tryQuery = (name: string, input: unknown) =>
-      query(name, input).pipe(
+    const tryQuery = <N extends keyof Queries | QueryOperation>(
+      named: N,
+      input: InputOf<QueryOf<N>>,
+    ) =>
+      query(named, input).pipe(
         Effect.catchTags({
-          CallFailed: (failed) => Effect.succeed({ error: failed.error } as any),
+          CallFailed: (failed) => Effect.succeed<Rejection>({ error: failed.error }),
         }),
       );
+    const subscribe = <N extends keyof Streams | StreamOperation>(
+      named: N,
+      input: InputOf<StreamOf<N>>,
+    ) => client.subscribe(streamOf(named), input);
 
     const regent = {
       /** A Message from Ben. */
-      send: (threadId: string, body: string, deliveryMode?: string) =>
-        dispatch(
-          "message.send",
-          { body, ...(deliveryMode === undefined ? {} : { deliveryMode }) },
-          threadId,
-        ),
+      send: (threadId: string, body: string, deliveryMode?: DeliveryMode) =>
+        dispatch("message.send", messagePayload({ body, mode: deliveryMode }), threadId),
       archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
       show: (threadId: string) => query("thread.show", { ref: threadId }),
-      peek: (threadId: string) => client.subscribe("thread.peek", { threadId }),
+      peek: (threadId: string) => subscribe("thread.peek", { threadId }),
       attention: (all = false) =>
-        query("attention.list", { all }).pipe(Effect.map((list) => list.items as Array<any>)),
+        query("attention.list", { all }).pipe(Effect.map((list) => list.items)),
       /** Each recent Message as [body, outcome, status], oldest first. */
       messages: (threadId: string) =>
         query("thread.show", { ref: threadId }).pipe(
           Effect.map((detail) =>
             [...detail.recentMessages]
               .reverse()
-              .map((message: any) => [message.body, message.outcome, message.status]),
+              .map((message) => [message.body, message.outcome, message.status]),
           ),
         ),
     };
@@ -300,9 +336,10 @@ export const makeWorld = (options: WorldOptions = {}) =>
       client,
       dispatchReply,
       dispatch,
+      tryDispatch,
       query,
       tryQuery,
-      subscribe: client.subscribe,
+      subscribe,
       regent,
       processOf,
       wake,

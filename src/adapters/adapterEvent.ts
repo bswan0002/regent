@@ -3,6 +3,7 @@
  * so far; the Daemon translates its reports for the Turn ledger in `pi/attachedTurns.ts`.
  */
 import * as Schema from "effect/Schema";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { AgentCredentials } from "./agentIdentity.ts";
 
 export const ADAPTER_EVENT = "adapter.event";
@@ -41,3 +42,8 @@ export const AdapterEventPayload = Schema.Struct({
   ]),
 });
 export type AdapterEvent = typeof AdapterEventPayload.Type.event;
+
+export const AdapterEventReport = commandOperation(ADAPTER_EVENT, {
+  payload: AdapterEventPayload,
+  result: NoResult,
+});

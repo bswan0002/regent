@@ -25,42 +25,40 @@ import type { HarnessReminderKind } from "../requests/reminder.ts";
 import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { BEN_RECEIVE, type BenReceiveResult } from "../attention/AttentionModule.ts";
+import { BenReceive } from "../attention/operations.ts";
 import * as Connection from "../client/Connection.ts";
-import type { DispatchResult } from "../engine/Engine.ts";
-import { ADAPTER_DELIVERIES } from "../attach/AttachModule.ts";
-import { ADAPTER_EVENT, type AdapterEvent } from "./adapterEvent.ts";
-import { DeliveryMode, MESSAGE_SEND, type SendResult } from "../headless/HeadlessModule.ts";
+import * as DaemonClient from "../client/DaemonClient.ts";
+import { AdapterDeliveries } from "../attach/operations.ts";
+import type { Dropped } from "../engine/boundedFeed.ts";
+import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
+import {
+  DeliveryMode,
+  MessageSend,
+  messagePayload,
+  type SendResult,
+} from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
-  type DelegateResult,
-  ROLE_LIST,
-  type RoleListResult,
-  THREAD_DELEGATE,
-  THREAD_LIST,
-  THREAD_RESOLVE,
-  type ListResult,
-  type ThreadView,
-} from "../threads/ThreadsModule.ts";
+  delegatePayload,
+  RoleList,
+  ThreadDelegate,
+  ThreadList,
+  ThreadResolve,
+} from "../threads/operations.ts";
 import {
-  type AnswerResult,
-  type AskResult,
-  type CancelResult,
-  REQUEST_CANCEL,
-  type StopResult,
-  THREAD_STOP,
-  QUESTION_ANSWER,
-  QUESTION_ASK,
-  type ContextResult,
-  REQUEST_CONTEXT,
-  REQUEST_GET,
-  REQUEST_LIST,
-  type RequestListResult,
+  QuestionAnswer,
+  QuestionAsk,
+  RequestCancel,
+  RequestContext,
+  RequestGet,
+  RequestList,
   type RequestView,
-} from "../requests/RequestsModule.ts";
+  type StoppedThread,
+  ThreadStop,
+} from "../requests/operations.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
-import type { StoppedThread } from "../requests/stop.ts";
 import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
 import { ageOf } from "../fleet/age.ts";
 
@@ -413,13 +411,15 @@ export interface AgentLink {
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
    * #1). It stops when a newer Adapter for the Thread takes over.
    */
-  readonly listen: (onFrame: (frame: AdapterFrame) => void) => Effect.Effect<void>;
+  readonly listen: (onFrame: (frame: AdapterFrame | Dropped) => void) => Effect.Effect<void>;
   /** Closes the connection. */
   readonly close: Effect.Effect<void>;
 }
 
 const LISTEN_BACKOFF_START_MS = 500;
 const LISTEN_BACKOFF_MAX_MS = 30_000;
+
+const isDeliveryMode = Schema.is(DeliveryMode);
 
 const ok = (text: string): ToolReply => ({ text, isError: false });
 const failed = (text: string): ToolReply => ({ text, isError: true });
@@ -441,7 +441,7 @@ const describeOutcome = (target: string, sent: SendResult): string => {
 
 export const make = (options: AgentLinkOptions): AgentLink => {
   let current:
-    | { readonly connection: Connection.Connection; readonly scope: Scope.Closeable }
+    | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
   let inert: string | undefined;
   let project: string | undefined;
@@ -455,8 +455,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   /** The live connection, opening one if needed; or why there is none. */
   const connection = Effect.gen(function* () {
     if (inert !== undefined) return { state: "inert" as const, reason: inert };
-    if (current !== undefined)
-      return { state: "connected" as const, connection: current.connection };
+    if (current !== undefined) return { state: "connected" as const, daemon: current.daemon };
     const session = options.session();
     if (session === undefined) {
       return {
@@ -477,8 +476,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       },
     }).pipe(Scope.provide(scope), Effect.result);
     if (opened._tag === "Success") {
-      current = { connection: opened.success, scope };
-      return { state: "connected" as const, connection: opened.success };
+      const daemon = DaemonClient.make(opened.success);
+      current = { daemon, scope };
+      return { state: "connected" as const, daemon };
     }
     yield* Scope.close(scope, Exit.void);
     const error = opened.failure;
@@ -489,15 +489,15 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { state: "unreachable" as const, reason: error.message };
   });
 
-  /** Runs a call on the connection; a lost connection is dropped, to reopen next time. */
-  const call = Effect.fn("AgentLink.call")(function* (
-    frame: Parameters<Connection.Connection["call"]>[0],
+  /** Runs a call on the Daemon; a lost connection is dropped, to reopen next time. */
+  const call = Effect.fn("AgentLink.call")(function* <A>(
+    use: (daemon: DaemonClient.DaemonClient) => Effect.Effect<A, DaemonClient.CallError>,
   ) {
     const link = yield* connection;
     if (link.state !== "connected") {
       return { ok: false as const, text: unavailable(link) };
     }
-    const result = yield* link.connection.call(frame).pipe(Effect.result);
+    const result = yield* use(link.daemon).pipe(Effect.result);
     if (result._tag === "Success") return { ok: true as const, value: result.success };
     if (result.failure._tag === "ConnectionLost") yield* drop;
     return { ok: false as const, text: result.failure.message };
@@ -517,13 +517,11 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   const ownProject = Effect.gen(function* () {
     if (project !== undefined) return { ok: true as const, value: project };
-    const resolved = yield* call({
-      type: "query",
-      name: THREAD_RESOLVE,
-      input: { ref: options.threadId },
-    });
+    const resolved = yield* call((daemon) =>
+      daemon.query(ThreadResolve, { ref: options.threadId }),
+    );
     if (!resolved.ok) return resolved;
-    project = (resolved.value as ThreadView).project;
+    project = resolved.value.project;
     return { ok: true as const, value: project };
   });
 
@@ -534,51 +532,40 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     if (input.body.length === 0) return failed("The Message is empty.");
     const mode = input.mode;
-    if (mode !== undefined && !(DeliveryMode.literals as ReadonlyArray<string>).includes(mode)) {
+    if (mode !== undefined && !isDeliveryMode(mode)) {
       return failed(`mode must be one of ${DeliveryMode.literals.join(", ")}.`);
     }
     const commandId = `agent:${options.threadId}:${input.client_request_id ?? SecureRandom.uuidV4Unsafe()}`;
     if (input.to === "ben") {
-      const sent = yield* call({
-        type: "dispatch",
-        command: {
-          commandId,
-          type: BEN_RECEIVE,
-          threadId: options.threadId,
-          payload: { from, body: input.body },
-        },
-      });
+      const sent = yield* call((daemon) =>
+        daemon.dispatch(
+          BenReceive,
+          { from, body: input.body },
+          { commandId, threadId: options.threadId },
+        ),
+      );
       if (!sent.ok) return failed(sent.text);
-      const result = (sent.value as DispatchResult).result as BenReceiveResult;
+      const result = sent.value;
       return ok(
         `Delivered to Ben's Inbox (${result.messageId}). He is notified now and reads it with \`regent inbox\`.`,
       );
     }
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const resolved = yield* call({
-      type: "query",
-      name: THREAD_RESOLVE,
-      input: { project: scope.value, ref: input.to },
-    });
+    const resolved = yield* call((daemon) =>
+      daemon.query(ThreadResolve, { project: scope.value, ref: input.to }),
+    );
     if (!resolved.ok) return failed(resolved.text);
-    const target = resolved.value as ThreadView;
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
+    const target = resolved.value;
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(MessageSend, messagePayload({ body: input.body, mode, from }), {
         commandId,
-        type: MESSAGE_SEND,
         threadId: target.id,
-        payload: {
-          body: input.body,
-          from,
-          ...(mode === undefined ? {} : { deliveryMode: mode }),
-        },
-      },
-    });
+      }),
+    );
     if (!sent.ok) return failed(sent.text);
     const label = target.project === scope.value ? target.name : `${target.project}/${target.name}`;
-    return ok(describeOutcome(label, (sent.value as DispatchResult).result as SendResult));
+    return ok(describeOutcome(label, sent.value));
   });
 
   const delegate = Effect.fn("AgentLink.delegate")(function* (
@@ -593,20 +580,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const raw = args["overrides"];
     const given = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-    const overrides = Object.fromEntries(
-      (
-        [
-          ["harness", "harness"],
-          ["model", "model"],
-          ["permission_mode", "permissionMode"],
-          ["born", "born"],
-          ["layout", "layout"],
-        ] as const
-      ).flatMap(([key, field]) => {
-        const value = text(given[key]);
-        return value === undefined ? [] : [[field, value]];
-      }),
-    );
     const unknown = Object.keys(given).filter(
       (key) => !["harness", "model", "permission_mode", "born", "layout"].includes(key),
     );
@@ -615,27 +588,32 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         `regent_delegate cannot override ${unknown.join(", ")}. Overridable fields: harness, model, permission_mode, born, layout (if the Role allows them).`,
       );
     }
-    const optional = (key: string, value: string | undefined) =>
-      value === undefined ? {} : { [key]: value };
     const clientRequestId = text(args["client_request_id"]);
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
-        commandId: `agent:${options.threadId}:delegate:${clientRequestId ?? SecureRandom.uuidV4Unsafe()}`,
-        type: THREAD_DELEGATE,
-        threadId: options.threadId,
-        payload: {
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        ThreadDelegate,
+        delegatePayload({
           task,
           from,
-          ...optional("role", text(args["role"])),
-          ...optional("name", text(args["name"])),
-          ...optional("isolation", text(args["isolation"])),
-          ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
+          role: text(args["role"]),
+          name: text(args["name"]),
+          isolation: text(args["isolation"]),
+          overrides: {
+            harness: text(given["harness"]),
+            model: text(given["model"]),
+            permissionMode: text(given["permission_mode"]),
+            born: text(given["born"]),
+            layout: text(given["layout"]),
+          },
+        }),
+        {
+          commandId: `agent:${options.threadId}:delegate:${clientRequestId ?? SecureRandom.uuidV4Unsafe()}`,
+          threadId: options.threadId,
         },
-      },
-    });
+      ),
+    );
     if (!sent.ok) return failed(sent.text);
-    const started = (sent.value as DispatchResult).result as DelegateResult;
+    const started = sent.value;
     // An isolated Workspace is made after the Delegate commits: wait for it, or for why it failed.
     const link = yield* connection;
     if (started.workspace.state === "creating" && link.state !== "connected") {
@@ -643,7 +621,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     }
     const finished = yield* (
       link.state === "connected"
-        ? finishDelegate(link.connection.subscribe, started)
+        ? finishDelegate(link.daemon.subscribe, started)
         : Effect.succeed(started)
     ).pipe(Effect.result);
     if (finished._tag === "Failure") {
@@ -675,11 +653,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const roles = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const listed = yield* call({ type: "query", name: ROLE_LIST, input: { project: scope.value } });
+    const listed = yield* call((daemon) => daemon.query(RoleList, { project: scope.value }));
     if (!listed.ok) return failed(listed.text);
-    const list = listed.value as RoleListResult;
-    const field = (role: RoleListResult["roles"][number], key: string) =>
-      (role.fields as Record<string, { readonly value: unknown } | undefined>)[key]?.value;
+    const list = listed.value;
+    const field = (role: (typeof list.roles)[number], key: string) => role.fields[key]?.value;
     return ok(
       [
         `Roles in Project ${scope.value} (default: ${list.defaultRole}):`,
@@ -687,8 +664,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           const description = field(role, "description");
           const harness = field(role, "harness") ?? "yours";
           const isolation = field(role, "isolation") ?? "shared";
-          const overridable = field(role, "overridable") as ReadonlyArray<string> | undefined;
-          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} Harness ${String(harness)}, isolation ${String(isolation)}, overridable: ${overridable === undefined || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
+          const overridable = field(role, "overridable");
+          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} Harness ${String(harness)}, isolation ${String(isolation)}, overridable: ${!Array.isArray(overridable) || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
         }),
         ...list.problems.map(
           (problem) => `- ${problem.role}: disabled (${problem.file}: ${problem.problem})`,
@@ -713,13 +690,13 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const requestId = args["request_id"];
     if (typeof requestId === "string" && requestId !== "") {
-      const got = yield* call({ type: "query", name: REQUEST_GET, input: { requestId, from } });
+      const got = yield* call((daemon) => daemon.query(RequestGet, { requestId, from }));
       if (!got.ok) return failed(got.text);
-      return ok(describeRequest(got.value as RequestView));
+      return ok(describeRequest(got.value));
     }
-    const listed = yield* call({ type: "query", name: REQUEST_LIST, input: { from } });
+    const listed = yield* call((daemon) => daemon.query(RequestList, { from }));
     if (!listed.ok) return failed(listed.text);
-    const list = (listed.value as RequestListResult).requests;
+    const list = listed.value.requests;
     if (list.length === 0) return ok("You have no open outgoing Requests.");
     return ok(
       [
@@ -740,17 +717,18 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const clientRequestId = args["client_request_id"];
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
-        commandId: `agent:${options.threadId}:ask:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
-        type: QUESTION_ASK,
-        threadId: options.threadId,
-        payload: { question, from },
-      },
-    });
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        QuestionAsk,
+        { question, from },
+        {
+          commandId: `agent:${options.threadId}:ask:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
+          threadId: options.threadId,
+        },
+      ),
+    );
     if (!sent.ok) return failed(sent.text);
-    const result = (sent.value as DispatchResult).result as AskResult;
+    const result = sent.value;
     return ok(
       [
         "status: asked",
@@ -769,27 +747,22 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     }
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
-    const got = yield* call({
-      type: "query",
-      name: REQUEST_GET,
-      input: { requestId: questionId, from },
-    });
+    const got = yield* call((daemon) => daemon.query(RequestGet, { requestId: questionId, from }));
     if (!got.ok) return failed(got.text);
-    const question = got.value as RequestView;
+    const question = got.value;
     if (question.kind !== "question" || question.requesterId === null) {
       return failed(`${questionId} is not a Question.`);
     }
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
-        commandId: `agent:${options.threadId}:answer:${questionId}`,
-        type: QUESTION_ANSWER,
-        threadId: question.requesterId,
-        payload: { questionId, answer: text, from },
-      },
-    });
+    const requesterId = question.requesterId;
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        QuestionAnswer,
+        { questionId, answer: text, from },
+        { commandId: `agent:${options.threadId}:answer:${questionId}`, threadId: requesterId },
+      ),
+    );
     if (!sent.ok) return failed(sent.text);
-    const result = (sent.value as DispatchResult).result as AnswerResult;
+    const result = sent.value;
     return ok(`Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`);
   });
 
@@ -798,12 +771,12 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   ) {
     const from = credentials();
     if (from === undefined) return undefined;
-    const got = yield* call({ type: "query", name: REQUEST_CONTEXT, input: { from, kind } });
+    const got = yield* call((daemon) => daemon.query(RequestContext, { from, kind }));
     if (!got.ok) {
       yield* Effect.logWarning("regent could not fetch the context reminder", { reason: got.text });
       return undefined;
     }
-    return (got.value as ContextResult).text ?? undefined;
+    return got.value.text ?? undefined;
   });
 
   const nonEmpty = (value: unknown) =>
@@ -822,17 +795,18 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const reason = nonEmpty(args["reason"]);
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
-        commandId: `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
-        type: REQUEST_CANCEL,
-        threadId: options.threadId,
-        payload: { requestId, from, ...(reason === undefined ? {} : { reason }) },
-      },
-    });
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        RequestCancel,
+        { requestId, from, ...(reason === undefined ? {} : { reason }) },
+        {
+          commandId: `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+          threadId: options.threadId,
+        },
+      ),
+    );
     if (!sent.ok) return failed(sent.text);
-    const result = (sent.value as DispatchResult).result as CancelResult;
+    const result = sent.value;
     return ok(
       [
         `status: ${result.status}`,
@@ -852,25 +826,24 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const resolved = yield* call({
-      type: "query",
-      name: THREAD_RESOLVE,
-      input: { project: scope.value, ref },
-    });
+    const resolved = yield* call((daemon) =>
+      daemon.query(ThreadResolve, { project: scope.value, ref }),
+    );
     if (!resolved.ok) return failed(resolved.text);
-    const target = resolved.value as ThreadView;
+    const target = resolved.value;
     const reason = nonEmpty(args["reason"]);
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
-        commandId: `agent:${options.threadId}:stop:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
-        type: THREAD_STOP,
-        threadId: target.id,
-        payload: { from, ...(reason === undefined ? {} : { reason }) },
-      },
-    });
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        ThreadStop,
+        { from, ...(reason === undefined ? {} : { reason }) },
+        {
+          commandId: `agent:${options.threadId}:stop:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+          threadId: target.id,
+        },
+      ),
+    );
     if (!sent.ok) return failed(sent.text);
-    const result = (sent.value as DispatchResult).result as StopResult;
+    const result = sent.value;
     return ok(
       [
         ...stoppedLine(result.stopped),
@@ -882,13 +855,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const listed = yield* call({
-      type: "query",
-      name: THREAD_LIST,
-      input: { project: scope.value },
-    });
+    const listed = yield* call((daemon) => daemon.query(ThreadList, { project: scope.value }));
     if (!listed.ok) return failed(listed.text);
-    const list = listed.value as ListResult;
+    const list = listed.value;
     const names = new Map(list.threads.map((thread) => [thread.id, thread.name]));
     const now = yield* Clock.currentTimeMillis;
     return ok(
@@ -918,15 +887,16 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const current = credentials();
     const from = current === undefined || session === undefined ? current : { ...current, session };
     if (from === undefined) return;
-    const sent = yield* call({
-      type: "dispatch",
-      command: {
-        commandId: `adapter-event:${options.threadId}:${SecureRandom.uuidV4Unsafe()}`,
-        type: ADAPTER_EVENT,
-        threadId: options.threadId,
-        payload: { from, event },
-      },
-    });
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        AdapterEventReport,
+        { from, event },
+        {
+          commandId: `adapter-event:${options.threadId}:${SecureRandom.uuidV4Unsafe()}`,
+          threadId: options.threadId,
+        },
+      ),
+    );
     if (!sent.ok) {
       yield* Effect.logWarning("regent: an Adapter report was not recorded", {
         event: event.type,
@@ -935,15 +905,17 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     }
   });
 
-  const listen = Effect.fn("AgentLink.listen")(function* (onFrame: (frame: AdapterFrame) => void) {
+  const listen = Effect.fn("AgentLink.listen")(function* (
+    onFrame: (frame: AdapterFrame | Dropped) => void,
+  ) {
     let backoff = LISTEN_BACKOFF_START_MS;
     while (true) {
       const link = yield* connection;
       const from = credentials();
       if (link.state === "inert") return;
       if (link.state === "connected" && from !== undefined) {
-        const ended = yield* link.connection.subscribe(ADAPTER_DELIVERIES, { from }).pipe(
-          Stream.runForEach((frame) => Effect.sync(() => onFrame(frame as AdapterFrame))),
+        const ended = yield* link.daemon.subscribe(AdapterDeliveries, { from }).pipe(
+          Stream.runForEach((frame) => Effect.sync(() => onFrame(frame))),
           Effect.result,
         );
         // Ended cleanly: a newer Adapter for the Thread took over.

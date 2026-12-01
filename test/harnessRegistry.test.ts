@@ -18,6 +18,7 @@ import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { Born, NAME_PATTERN } from "../src/threads/vocabulary.ts";
 import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
+import { rejected } from "./harness.ts";
 
 const decodes = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
   Schema.decodeUnknownExit(schema)(value)._tag === "Success";
@@ -157,7 +158,7 @@ describe("a Harness only the registry knows", () => {
 
       const thread = (yield* create({ harness: "fake" })) as { id: string; name: string };
       expect(thread).toMatchObject({ name: "fake-1", harness: "fake" });
-      expect((yield* list) as any).toMatchObject({
+      expect(yield* list).toMatchObject({
         threads: [{ name: "fake-1", harness: "fake" }],
       });
 
@@ -171,7 +172,7 @@ describe("a Harness only the registry knows", () => {
   it.effect("keeps to the born modes its definition supports", () =>
     Effect.gen(function* () {
       const { create } = yield* setup;
-      expect(yield* create({ harness: "fake", born: "tui" })).toMatchObject({
+      expect(yield* rejected(create({ harness: "fake", born: "tui" }))).toMatchObject({
         error: { message: "fake Threads are always born Headless. Leave out --born tui." },
       });
     }).pipe(Effect.scoped),
@@ -182,7 +183,7 @@ describe("an unknown Harness", () => {
   it.effect("is refused on the socket, naming the Harnesses regent knows", () =>
     Effect.gen(function* () {
       const { create } = yield* setup;
-      expect(yield* create({ harness: "gemini" })).toMatchObject({
+      expect(yield* rejected(create({ harness: "gemini" }))).toMatchObject({
         error: { message: 'Unknown Harness "gemini". regent knows: claude, pi, codex, fake.' },
       });
     }).pipe(Effect.scoped),
@@ -195,7 +196,7 @@ describe("an unknown Harness", () => {
         NodePath.join(fixture.configDir, "projects", "beta.toml"),
         `root = "${NodePath.dirname(fixture.alpha)}"\n[defaults]\nharness = "gemini"\n`,
       );
-      expect(((yield* list) as any).problems).toEqual([
+      expect((yield* list).problems).toEqual([
         expect.stringContaining(
           'defaults.harness: Expected a Harness regent knows (claude, pi, codex), got "gemini"',
         ),

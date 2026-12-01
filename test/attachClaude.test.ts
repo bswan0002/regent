@@ -12,6 +12,7 @@ import { setupAttach } from "./attachFixture.ts";
 import { claudeSession, startChannel } from "./claudeSession.ts";
 import { tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
 
 const setupClaude = (options: Parameters<typeof setupAttach>[0] = {}) =>
   Effect.gen(function* () {
@@ -131,14 +132,16 @@ describe("Attach for Claude", () => {
         yield* headlessSession(process).prompt("p1", "[regent: from ben]\nLong task.", undefined);
         yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
 
-        const seen: Array<any> = [];
+        const seen: Array<PeekEvent> = [];
         yield* regent.peek(thread.id).pipe(
           Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
           Effect.forkScoped,
         );
         yield* waitFor(() => seen.length > 0);
         const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
-        yield* waitFor(() => seen.some((event) => event.kind === "awaiting-tool-boundary"));
+        yield* waitFor(() =>
+          seen.some((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
+        );
         expect(process.interrupts).toBe(0);
         expect(layout.opens).toHaveLength(0);
 
@@ -184,7 +187,7 @@ describe("Attach for Claude", () => {
         regent.show(thread.id),
         (detail) => detail.approvals.length === 1,
       );
-      const approvalId = asked.approvals[0].id as string;
+      const approvalId = asked.approvals[0]!.id;
 
       const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
       // The call waits on Ben, so it reaches no tool boundary: the interrupt comes at once, and
@@ -200,7 +203,7 @@ describe("Attach for Claude", () => {
         status: "superseded",
       });
       const attention = (yield* regent.query("attention.list", { all: false })).items;
-      expect(attention.filter((item: any) => item.kind === "approval-pending")).toEqual([]);
+      expect(attention.filter((item) => item.kind === "approval-pending")).toEqual([]);
       // The TUI asks Ben natively now, and the cut turn is continued there.
       yield* waitFor(() => channel.pushes.length === 1);
       expect(channel.pushes[0]!.content).toMatch(/Continue where you left off/);
@@ -230,7 +233,7 @@ describe("Attach for Claude", () => {
       yield* session.prompt("p1", channelPrompt(channel.pushes[0]!), "peer");
       yield* session.stop("p1", "Done.");
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "First task." && m[2] === "delivered"),
+        messages.some((m) => m[0] === "First task." && m[2] === "delivered"),
       );
 
       // Detached, it resumes that session Headless.
@@ -250,7 +253,7 @@ describe("Attach for Claude", () => {
       yield* session.prompt("p2", "Work on it.");
       yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
 
-      for (const mode of ["steer", "interrupt"]) {
+      for (const mode of ["steer", "interrupt"] as const) {
         expect(yield* regent.send(thread.id, `By ${mode}.`, mode)).toMatchObject({
           outcome: "queued",
           fallback: `regent cannot ${mode} an Attached claude TUI`,
@@ -318,7 +321,7 @@ describe("/clear in an Attached Claude TUI", () => {
       yield* waitFor(() => channel.pushes.length === 1);
       yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
       yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m: any) => m[0] === "After the clear." && m[2] === "delivered"),
+        messages.some((m) => m[0] === "After the clear." && m[2] === "delivered"),
       );
       yield* session.stop("p2", "Done.");
 
@@ -364,14 +367,16 @@ describe("turns in an Attached Claude TUI", () => {
     yield* process.startTurn;
     yield* headlessSession(process).prompt("p1", "[regent: from ben]\nLong task.", undefined);
     yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
-    const seen: Array<any> = [];
+    const seen: Array<PeekEvent> = [];
     yield* regent.peek(thread.id).pipe(
       Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
       Effect.forkScoped,
     );
     yield* waitFor(() => seen.length > 0);
     const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
-    yield* waitFor(() => seen.some((event) => event.kind === "awaiting-tool-boundary"));
+    yield* waitFor(() =>
+      seen.some((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
+    );
     yield* process.activity({ kind: "tool-ended", tool: "Bash", isError: false });
     const { channel, session } = yield* Fiber.join(fiber);
     yield* waitFor(() => channel.pushes.length === 1);

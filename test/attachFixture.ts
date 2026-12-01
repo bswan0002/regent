@@ -14,10 +14,13 @@ import {
   type PiExtensionApi,
   type PiTool,
 } from "../src/adapters/pi/extension.ts";
-import { LaunchFile, type WrapperLaunch } from "../src/attach/AttachModule.ts";
+import { LaunchFile } from "../src/attach/AttachModule.ts";
 import type { LayoutRequest } from "../src/attach/Layout.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
+import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { ThreadStop } from "../src/requests/operations.ts";
+import type { ThreadDelegate } from "../src/threads/operations.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
@@ -170,17 +173,17 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
           ...(name === undefined ? {} : { name }),
           ...(role === undefined ? {} : { role }),
           ...(harness === "claude" ? { born: born ?? "headless" } : {}),
-        }).pipe(Effect.map((view) => view as { id: string })),
+        }),
       send: world.regent.send,
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
       /** Ben's own Delegate (#48), under `parentId` when given. */
-      delegate: (payload: Record<string, unknown>, parentId?: string) =>
+      delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "cwd">, parentId?: string) =>
         dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId),
       query,
       peek: world.regent.peek,
       archive: world.regent.archive,
       /** Ben's `regent stop` (#50). */
-      stop: (threadId: string, payload: Record<string, unknown> = {}) =>
+      stop: (threadId: string, payload: PayloadOf<typeof ThreadStop> = {}) =>
         dispatch("thread.stop", payload, threadId),
       show,
       /** Open Attention items. */
@@ -203,26 +206,39 @@ export const setupAttach = (options: AttachSetupOptions = {}) =>
     /** Plays the wrapper the Layout was asked to run: its launch file, then its reports. */
     const wrapperFor = (request: LayoutRequest) => {
       const launch = decodeLaunchFile(NodeFS.readFileSync(request.argv[2]!, "utf8"));
-      const reportWith = (send: typeof world.dispatchReply) => (type: string, payload: object) =>
-        send(
-          type,
-          { attachId: launch.attachId, token: launch.token, ...payload },
-          launch.threadId,
-          `${type}:${launch.attachId}:${nextCommandId()}`,
-        );
-      const report = reportWith(world.dispatchReply);
+      const proof = { attachId: launch.attachId, token: launch.token };
+      const commandId = (type: string) => `${type}:${launch.attachId}:${nextCommandId()}`;
       const me = { pid: process.pid, processStart: processStart(process.pid)! };
       return {
         launch,
         ready: (block = "block:test") =>
-          reportWith(world.dispatch)("attach.wrapper-ready", { ...me, block }).pipe(
-            Effect.map((result) => result as WrapperLaunch),
+          world.dispatch(
+            "attach.wrapper-ready",
+            { ...proof, ...me, block },
+            launch.threadId,
+            commandId("attach.wrapper-ready"),
           ),
-        started: report("attach.started", me),
+        started: world.dispatchReply(
+          "attach.started",
+          { ...proof, ...me },
+          launch.threadId,
+          commandId("attach.started"),
+        ),
         /** Reports a TUI pid of its own choosing, such as one that is not running. */
         startedAs: (pid: number, start: string) =>
-          report("attach.started", { pid, processStart: start }),
-        exited: (code = 0) => report("attach.exited", { code, signal: null }),
+          world.dispatchReply(
+            "attach.started",
+            { ...proof, pid, processStart: start },
+            launch.threadId,
+            commandId("attach.started"),
+          ),
+        exited: (code = 0) =>
+          world.dispatchReply(
+            "attach.exited",
+            { ...proof, code, signal: null },
+            launch.threadId,
+            commandId("attach.exited"),
+          ),
         /** The env the wrapper gives the TUI, as the pi extension reads it. */
         env: {
           REGENT_THREAD: launch.threadId,

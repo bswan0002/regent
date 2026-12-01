@@ -1,0 +1,40 @@
+/** The Approval operations that clients call (`engine/Operation.ts`). */
+import * as Schema from "effect/Schema";
+import { commandOperation, queryOperation } from "../engine/Operation.ts";
+import { ApprovalView } from "./approvals.ts";
+
+/**
+ * Ben answers an Approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
+ * addressed to the Approval's Thread, so it is decided under that Thread's lock, in order with
+ * the turn end or exit that would expire it.
+ */
+export const APPROVAL_ANSWER = "approval.answer";
+/** One Approval by id, for the CLI to find its Thread. */
+export const APPROVAL_GET = "approval.get";
+
+const ApprovalAnswerResult = Schema.Struct({
+  approvalId: Schema.String,
+  /** The Thread as `project/name`. */
+  thread: Schema.String,
+  call: Schema.String,
+  decision: Schema.Literals(["allow", "deny"]),
+});
+export type ApprovalAnswerResult = typeof ApprovalAnswerResult.Type;
+
+export const ApprovalAnswer = commandOperation(APPROVAL_ANSWER, {
+  payload: Schema.Struct({
+    approvalId: Schema.String,
+    decision: Schema.Literals(["allow", "deny"]),
+    /** For `allow`: `session` allows the same call for the rest of the session. */
+    scope: Schema.optionalKey(Schema.Literals(["once", "session"])),
+    /** For `deny`: told to the agent. */
+    reason: Schema.optionalKey(Schema.String),
+  }),
+  result: ApprovalAnswerResult,
+  benOnly: true,
+});
+
+export const ApprovalGet = queryOperation(APPROVAL_GET, {
+  input: Schema.Struct({ approvalId: Schema.String }),
+  result: ApprovalView,
+});

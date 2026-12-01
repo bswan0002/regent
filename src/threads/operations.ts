@@ -1,0 +1,441 @@
+/**
+ * The Threads module's operations that clients call (`engine/Operation.ts`), and the Thread
+ * views they return. The Delegate payload is built here once (`delegatePayload`), so the CLI and
+ * the agent tools cannot drift.
+ */
+import * as Schema from "effect/Schema";
+import { AgentCredentials } from "../adapters/agentIdentity.ts";
+import { ApprovalView } from "../approvals/approvals.ts";
+import { AttentionItemView } from "../attention/attention.ts";
+import { Dropped } from "../engine/boundedFeed.ts";
+import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
+import { TurnState } from "../headless/operations.ts";
+import { Isolation } from "../roles/Roles.ts";
+import { WorkspaceState } from "../workspaces/workspaces.ts";
+import { Born, PermissionMode } from "./vocabulary.ts";
+
+export const THREAD_CREATE = "thread.create";
+export const THREAD_RENAME = "thread.rename";
+export const THREAD_ARCHIVE = "thread.archive";
+export const THREAD_LIST = "thread.list";
+/** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
+export const FLEET = "fleet";
+export const THREAD_SHOW = "thread.show";
+export const THREAD_RESOLVE = "thread.resolve";
+/** `regent set`: change a Thread's model or Permission mode. */
+export const THREAD_SET = "thread.set";
+/** `regent roles`: the Roles a Project can use, with where each field came from. */
+export const ROLE_LIST = "role.list";
+/**
+ * `regent_delegate` and `regent delegate` (#48): create a Child from a Role and send it a
+ * Request, in one command. Addressed to the Parent's Thread, or to none for Ben's own Delegate.
+ */
+export const THREAD_DELEGATE = "thread.delegate";
+
+/** Where a command was run, so a Thread or Project can be found from it. */
+const Where = {
+  /** The client's working directory. Inside a Project's directory it picks that Project. */
+  cwd: Schema.optionalKey(Schema.String),
+  /** A Project name. Overrides `cwd`. */
+  project: Schema.optionalKey(Schema.String),
+};
+
+export const ServedRequest = Schema.Struct({
+  id: Schema.String,
+  /** `ben`, or the requesting Thread's name (`project/name` in another Project). */
+  requester: Schema.String,
+  firstLine: Schema.String,
+  openedAt: Schema.String,
+});
+export type ServedRequest = typeof ServedRequest.Type;
+
+const threadViewFields = {
+  id: Schema.String,
+  name: Schema.String,
+  project: Schema.String,
+  harness: Schema.String,
+  model: Schema.String,
+  permissionMode: PermissionMode,
+  cwd: Schema.String,
+  /** The Role it was created from, or null for a Thread from before Roles. */
+  role: Schema.NullOr(Schema.String),
+  /** Its Role's Layout script, which Attach opens it in, or null for the Project's Layout. */
+  layout: Schema.NullOr(Schema.String),
+  /** Its Parent's id, or null for a Thread with no Parent. */
+  parent: Schema.NullOr(Schema.String),
+  /** The Thread that created it, or `ben`; null for a Thread from before Delegate. */
+  creator: Schema.NullOr(Schema.String),
+  /** Its Workspace: its cwd, and how it was made. */
+  workspace: Schema.Struct({
+    path: Schema.String,
+    provider: Schema.String,
+    branch: Schema.NullOr(Schema.String),
+    /** Where an isolated Workspace is in its life; `ready` for a shared one. */
+    state: WorkspaceState,
+    /** Why it failed or was kept. */
+    reason: Schema.NullOr(Schema.String),
+  }),
+  /** Attached from the moment an Attach starts handing it over until it Detaches (#9). */
+  mode: Schema.Literals(["headless", "attached"]),
+  turnState: TurnState,
+  /**
+   * A tool call waits for Ben's Approval (#12). A Parent sees its Child as blocked on it in
+   * `regent_threads`, and is not Woken for it (#51).
+   */
+  blockedOnApproval: Schema.Boolean,
+  /** Messages the Thread has not received yet, held ones included. */
+  inboxCount: Schema.Number,
+  /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
+  heldCount: Schema.Number,
+  /** The Request it serves, from the turn that delivered it until it ends (#44). */
+  servedRequest: Schema.NullOr(ServedRequest),
+  /** Its open Attention items. */
+  attentionCount: Schema.Number,
+  /** Unsolicited Messages that may still Wake the Thread before Ben next speaks to it. */
+  wakeBudgetLeft: Schema.Number,
+  /** The configured Wake budget. */
+  wakeBudget: Schema.Number,
+  createdAt: Schema.String,
+  archivedAt: Schema.NullOr(Schema.String),
+};
+
+/** What `list` prints for each Thread, and the head of what `show` prints. */
+export const ThreadView = Schema.Struct(threadViewFields);
+export type ThreadView = typeof ThreadView.Type;
+
+const TurnView = Schema.Struct({
+  id: Schema.String,
+  /** Who started it: `regent` (a delivery), `ben`, or `harness` (the Harness by itself). */
+  origin: Schema.Literals(["ben", "regent", "continuation", "subagent", "harness"]),
+  status: Schema.Literals(["open", "completed", "interrupted", "failed"]),
+  startedAt: Schema.String,
+  endedAt: Schema.NullOr(Schema.String),
+  finalText: Schema.NullOr(Schema.String),
+});
+export type TurnView = typeof TurnView.Type;
+
+const MessageView = Schema.Struct({
+  id: Schema.String,
+  /** `ben`, or the sending Thread as `project/name`. */
+  sender: Schema.String,
+  /** The sending Thread's id, or null for `ben`. */
+  senderThreadId: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  deliveryMode: Schema.String,
+  /** What the send reported at once (`woke`, `queued`, `held`, ...), or a later change. */
+  outcome: Schema.String,
+  /**
+   * Where it is now: `pending`, `held`, or `delivering` (in the Inbox), `delivered`, or
+   * `failed`.
+   */
+  status: Schema.Literals(["pending", "held", "delivering", "delivered", "failed"]),
+  createdAt: Schema.String,
+  deliveredAt: Schema.NullOr(Schema.String),
+  failure: Schema.NullOr(Schema.String),
+});
+export type MessageView = typeof MessageView.Type;
+
+export const ThreadDetail = Schema.Struct({
+  ...threadViewFields,
+  /** Approvals that wait for Ben, oldest first. */
+  approvals: Schema.Array(ApprovalView),
+  session: Schema.Struct({
+    /** The pi session file or Claude session id, once the first Headless start learned it. */
+    current: Schema.NullOr(Schema.String),
+    superseded: Schema.Array(Schema.String),
+    /**
+     * The session could not be resumed but may still be live, so the Thread waits for Ben to
+     * message it (#14). Absent otherwise.
+     */
+    held: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  lease: Schema.NullOr(
+    Schema.Struct({
+      holder: Schema.String,
+      pid: Schema.Number,
+      processStart: Schema.String,
+      since: Schema.String,
+    }),
+  ),
+  /** The Attach in progress or in place (#9), or null while Headless. */
+  attach: Schema.NullOr(
+    Schema.Struct({
+      /** `handoff`: stopping the Headless process. `opening`: the Layout is opening the TUI. */
+      status: Schema.Literals(["handoff", "opening", "running"]),
+      /** The Rex block the TUI runs in, once known. */
+      block: Schema.NullOr(Schema.String),
+      /** Whether the TUI's Adapter is connected, so Messages reach it. */
+      adapter: Schema.Boolean,
+      /**
+       * The TUI is a second client of the Headless process (Codex, ADR-0012), which keeps the
+       * Lease and delivers Messages: it has no Adapter of its own.
+       */
+      shared: Schema.Boolean,
+    }),
+  ),
+  /** Newest first. */
+  recentTurns: Schema.Array(TurnView),
+  /** Newest first. */
+  recentMessages: Schema.Array(MessageView),
+});
+export type ThreadDetail = typeof ThreadDetail.Type;
+
+/** What `thread.create` returns: the new Thread, and whether its mode was stepped down. */
+export const CreateResult = Schema.Struct({
+  ...threadViewFields,
+  /** The Role's (or a default) mode, broader than the Creator's, that the Thread did not get. */
+  steppedDownFrom: Schema.optionalKey(PermissionMode),
+});
+export type CreateResult = typeof CreateResult.Type;
+
+export const ThreadCreate = commandOperation(THREAD_CREATE, {
+  payload: Schema.Struct({
+    ...Where,
+    name: Schema.optionalKey(Schema.String),
+    harness: Schema.optionalKey(Schema.String),
+    model: Schema.optionalKey(Schema.String),
+    permissionMode: Schema.optionalKey(PermissionMode),
+    born: Schema.optionalKey(Born),
+    /** The Role to start from. Defaults to `general`. */
+    role: Schema.optionalKey(Schema.String),
+    /**
+     * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
+     * Role's `overridable` list limits the fields above. Absent: Ben, uncapped.
+     */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: CreateResult,
+});
+
+/** The Workspace a Delegate's Child works in. */
+const DelegateWorkspace = Schema.Struct({
+  /** For an isolated Workspace still `creating`, the planned or suggested path. */
+  path: Schema.String,
+  isolation: Schema.Literals(["shared", "isolated"]),
+  provider: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  /** `creating` until the provider has made it: clients wait on `workspace.settled`. */
+  state: WorkspaceState,
+  /** For an isolated Workspace: what it starts from, and that uncommitted edits stay out. */
+  note: Schema.optionalKey(Schema.String),
+});
+export type DelegateWorkspace = typeof DelegateWorkspace.Type;
+
+/** What `thread.delegate` returns at once (#44, story 2). */
+export const DelegateResult = Schema.Struct({
+  status: Schema.Literal("started"),
+  /** The Child. */
+  thread: CreateResult,
+  requestId: Schema.String,
+  workspace: DelegateWorkspace,
+  next: Schema.String,
+});
+export type DelegateResult = typeof DelegateResult.Type;
+
+const DelegateOverrides = Schema.Struct({
+  harness: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String),
+  permissionMode: Schema.optionalKey(PermissionMode),
+  born: Schema.optionalKey(Born),
+  layout: Schema.optionalKey(Schema.String),
+});
+
+export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
+  payload: Schema.Struct({
+    ...Where,
+    task: Schema.String,
+    role: Schema.optionalKey(Schema.String),
+    name: Schema.optionalKey(Schema.String),
+    isolation: Schema.optionalKey(Isolation),
+    /** Role fields to override: an agent only those its Role's `overridable` lists. */
+    overrides: Schema.optionalKey(DelegateOverrides),
+    /** The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: DelegateResult,
+});
+
+type DelegatePayload = (typeof ThreadDelegate.payload)["Encoded"];
+
+/**
+ * A Delegate's payload, as the CLI and the agent tools build it. Fields left undefined are left
+ * out; the Daemon checks the values, so a bad isolation or Permission mode reads as its error.
+ */
+export const delegatePayload = (input: {
+  readonly task: string;
+  readonly where?: { readonly cwd?: string; readonly project?: string };
+  readonly role?: string | undefined;
+  readonly name?: string | undefined;
+  readonly isolation?: string | undefined;
+  readonly overrides?: {
+    readonly [K in keyof typeof DelegateOverrides.Encoded]?: string | undefined;
+  };
+  readonly from?: AgentCredentials | undefined;
+}): DelegatePayload => {
+  const optional = <K extends string>(key: K, value: string | undefined) =>
+    value === undefined ? {} : ({ [key]: value } as { [P in K]: string });
+  const overrides = Object.fromEntries(
+    Object.entries(input.overrides ?? {}).filter(([, value]) => value !== undefined),
+  );
+  // The Daemon decodes these, so a value outside a field's literals fails as `invalid_payload`.
+  return {
+    ...input.where,
+    task: input.task,
+    ...optional("role", input.role),
+    ...optional("name", input.name),
+    ...optional("isolation", input.isolation),
+    ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
+    ...(input.from === undefined ? {} : { from: input.from }),
+  } as DelegatePayload;
+};
+
+export const ThreadRename = commandOperation(THREAD_RENAME, {
+  payload: Schema.Struct({ name: Schema.String }),
+  result: Schema.Struct({ ...threadViewFields, previousName: Schema.String }),
+});
+
+export const SetResult = Schema.Struct({
+  thread: ThreadView,
+  /** What changed, from what. */
+  changed: Schema.Array(
+    Schema.Struct({
+      setting: Schema.Literals(["model", "permissionMode"]),
+      from: Schema.String,
+      to: Schema.String,
+    }),
+  ),
+  /** Set for a pi Thread's Permission mode, which pi records but does not enforce. */
+  note: Schema.optionalKey(Schema.String),
+});
+export type SetResult = typeof SetResult.Type;
+
+/** Only Ben may set them, so an agent cannot widen its own mode. */
+export const ThreadSet = commandOperation(THREAD_SET, {
+  payload: Schema.Struct({
+    model: Schema.optionalKey(Schema.String),
+    permissionMode: Schema.optionalKey(PermissionMode),
+  }),
+  result: SetResult,
+  benOnly: true,
+});
+
+const FailedMessage = Schema.Struct({
+  messageId: Schema.String,
+  sender: Schema.String,
+  body: Schema.String,
+});
+
+export const ArchiveResult = Schema.Struct({
+  /** Every Thread archived. */
+  archived: Schema.Array(ThreadView),
+  /** Messages that were waiting in the Inbox and will not be delivered. */
+  failedMessages: Schema.Array(FailedMessage),
+});
+export type ArchiveResult = typeof ArchiveResult.Type;
+
+export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
+  payload: Schema.Struct({}),
+  result: ArchiveResult,
+});
+
+const ListResult = Schema.Struct({
+  /** The Project listed, or null for every Project. */
+  project: Schema.NullOr(Schema.String),
+  threads: Schema.Array(ThreadView),
+  /** Config problems that disabled a Project, as "file: key: problem". */
+  problems: Schema.Array(Schema.String),
+});
+export type ListResult = typeof ListResult.Type;
+
+export const ThreadList = queryOperation(THREAD_LIST, {
+  input: Schema.Struct({
+    ...Where,
+    /** Every Project, even when `cwd` is inside one. */
+    all: Schema.optionalKey(Schema.Boolean),
+    /** Include archived Threads. */
+    archived: Schema.optionalKey(Schema.Boolean),
+  }),
+  result: ListResult,
+});
+
+const RefInput = Schema.Struct({ ...Where, ref: Schema.String });
+
+export const ThreadResolve = queryOperation(THREAD_RESOLVE, {
+  input: RefInput,
+  result: ThreadView,
+});
+
+export const ThreadShow = queryOperation(THREAD_SHOW, { input: RefInput, result: ThreadDetail });
+
+const RoleListing = Schema.Struct({
+  name: Schema.String,
+  /** Whether it is the Project's `default_role` (or `general` when the Project names none). */
+  default: Schema.Boolean,
+  /** Only the fields its layers set, each with its source. */
+  fields: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      value: Schema.Unknown,
+      source: Schema.Literals(["built-in", "global", "project"]),
+      /** The file that set it; absent for `built-in`. */
+      file: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+
+export const RoleListResult = Schema.Struct({
+  defaultRole: Schema.String,
+  roles: Schema.Array(RoleListing),
+  /** Roles a bad layer disabled. */
+  problems: Schema.Array(
+    Schema.Struct({
+      role: Schema.String,
+      file: Schema.String,
+      key: Schema.optionalKey(Schema.String),
+      problem: Schema.String,
+    }),
+  ),
+  /** The Project whose Roles these are, or null for global Roles only. */
+  project: Schema.NullOr(Schema.String),
+  /**
+   * Set when the Project's file is invalid: the Project is disabled, so only global Roles are
+   * listed, as "file: key: problem".
+   */
+  projectProblem: Schema.optionalKey(Schema.String),
+});
+export type RoleListResult = typeof RoleListResult.Type;
+
+export const RoleList = queryOperation(ROLE_LIST, {
+  input: Schema.Struct(Where),
+  result: RoleListResult,
+});
+
+/**
+ * One `fleet` event: the whole fleet, then what changed since the last event (Threads added or
+ * changed, in fleet order, and the ids of those that left it; `attention` is the whole open
+ * list, present only when it changed), or a marker that the reader fell behind, followed by a
+ * fresh snapshot.
+ */
+const FleetEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    threads: Schema.Array(ThreadView),
+    attention: Schema.Array(AttentionItemView),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("update"),
+    threads: Schema.Array(ThreadView),
+    removed: Schema.Array(Schema.String),
+    attention: Schema.optionalKey(Schema.Array(AttentionItemView)),
+  }),
+  Dropped,
+]);
+export type FleetEvent = typeof FleetEvent.Type;
+
+export const Fleet = streamOperation(FLEET, {
+  input: Schema.Struct({
+    /** Include archived Threads. */
+    archived: Schema.optionalKey(Schema.Boolean),
+  }),
+  event: FleetEvent,
+});

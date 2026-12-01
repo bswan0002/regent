@@ -13,6 +13,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 
@@ -23,102 +24,105 @@ export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
 /**
  * The kinds raised so far.
  */
-export type AttentionKind =
+const AttentionKind = Schema.Literals([
   /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
-  | "message-to-ben"
+  "message-to-ben",
   /** An Adapter's versions do not match the Daemon's, so it went inert. */
-  | "adapter-mismatch"
+  "adapter-mismatch",
   /** A delivery failed after every retry. Resolved when a later delivery reaches the Harness. */
-  | "headless-failure"
+  "headless-failure",
   /**
    * An effect failed after every retry. Resolved when the Thread's next Headless process starts,
    * or, for an effect with no Thread, when the Daemon next starts.
    */
-  | "effect-failed"
+  "effect-failed",
   /**
    * A Headless Harness asked for a person in a way that is not an Approval (a pi extension
    * dialog, Claude's AskUserQuestion or ExitPlanMode, an MCP elicitation), and regent answered it
    * so the run never hangs. Resolved when Ben next messages the Thread.
    */
-  | "dialog-cancelled"
+  "dialog-cancelled",
   /**
    * A tool call waits for Ben's Approval (#12). Resolved when he answers it, or when it expires,
    * is superseded by Attach, or its Thread is archived.
    */
-  | "approval-pending"
+  "approval-pending",
   /**
    * An Approval expired before its tool call could run, so the Thread will not continue on its
    * own. Resolved when Ben next messages the Thread, or archives it.
    */
-  | "approval-expired"
+  "approval-expired",
   /**
    * A Thread's Wake budget is spent, so Messages from other Threads wait in its Inbox (#7).
    * Resolved when Ben speaks to the Thread or resets its budget.
    */
-  | "wake-budget-spent"
+  "wake-budget-spent",
   /**
    * A Thread's hidden-TUI birth could not run (Claude's trust dialog, or no terminal), so it
    * was born Headless (#11). Resolved when Ben next messages the Thread, which shows he has
    * seen it.
    */
-  | "birth-fallback"
+  "birth-fallback",
   /**
    * A Thread's session could not be resumed, so regent gave it a new session seeded with a
    * summary of its own record (#14). Resolved when Ben next messages the Thread.
    */
-  | "lost-session"
+  "lost-session",
   /**
    * A Thread's session could not be resumed, but it may still be live (its Lease holder may be
    * running, or its file changed recently), so the Thread waits instead of forking it (#14).
    * Resolved when Ben messages the Thread, which tells regent to replace the session.
    */
-  | "session-held"
+  "session-held",
   /**
    * A Thread lost its process mid-turn more than the crash-loop cap allows (amendment 10 of #1),
    * so regent stopped continuing it. Resolved when Ben next messages the Thread.
    */
-  | "crash-loop"
+  "crash-loop",
   /**
    * A Thread's session has transcript entries newer than regent's last hold on it, so something
    * regent did not run wrote to it (amendment 5 of #1). Resolved when Ben next messages the
    * Thread.
    */
-  | "session-diverged"
+  "session-diverged",
   /**
    * A Request has been open longer than `request_attention_after_seconds`, and its responder is
    * idle with nothing holding its Reply (#49). Resolved when the Request ends or the responder
    * starts a turn.
    */
-  | "request-stalled"
+  "request-stalled",
   /**
    * A Child's Question (#51) is unanswered after `question_attention_after_seconds`, or at once
    * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
    * or a parentless Thread asked Ben. Resolved when the Question ends.
    */
-  | "question-unanswered"
+  "question-unanswered",
   /**
 
    * Archiving a Thread kept its isolated Workspace, because it has uncommitted files or its branch
    * is neither merged nor pushed, or because removing it failed (#53). Resolved when `regent
    * workspace rm` removes it.
    */
-  | "workspace-kept";
+  "workspace-kept",
+]);
+export type AttentionKind = typeof AttentionKind.Type;
 
-export interface AttentionItemView {
-  readonly id: string;
-  readonly kind: AttentionKind;
+export const AttentionItemView = Schema.Struct({
+  id: Schema.String,
+  kind: AttentionKind,
   /** The Thread it concerns, or null. */
-  readonly threadId: string | null;
+  threadId: Schema.NullOr(Schema.String),
   /** The Thread as `project/name`, when there is one. */
-  readonly thread: string | null;
-  readonly summary: string;
+  thread: Schema.NullOr(Schema.String),
+  summary: Schema.String,
   /** How Ben resolves it. */
-  readonly hint: string;
-  readonly createdAt: string;
-  readonly resolvedAt: string | null;
+  hint: Schema.String,
+  createdAt: Schema.String,
+  resolvedAt: Schema.NullOr(Schema.String),
   /** What resolved it, once resolved. */
-  readonly resolution: string | null;
-}
+  resolution: Schema.NullOr(Schema.String),
+});
+export type AttentionItemView = typeof AttentionItemView.Type;
 
 export interface AttentionRow {
   readonly item_id: string;

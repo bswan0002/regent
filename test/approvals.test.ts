@@ -9,17 +9,19 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { APPROVAL_ANSWER } from "../src/approvals/ApprovalCommands.ts";
+import { APPROVAL_ANSWER, type ApprovalAnswer } from "../src/approvals/operations.ts";
 import { WORKSPACE_REMOVE } from "../src/workspaces/workspaces.ts";
-import { BEN_ONLY_COMMANDS } from "../src/protocol.ts";
-import { THREAD_SET } from "../src/threads/ThreadsModule.ts";
+import { THREAD_SET, type ThreadSet } from "../src/threads/operations.ts";
+import { type PayloadOf, queryOperation } from "../src/engine/Operation.ts";
+import { catalogue } from "./catalogue.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
 import { command, type ModuleFactory, query } from "../src/engine/Module.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
-import { connect, tempStateDir } from "./harness.ts";
+import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
+import type { AttentionItemView } from "../src/attention/attention.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
 
@@ -27,6 +29,11 @@ const TEST_PATH = process.env["PATH"] ?? "";
  * Plays Attach's decider (#10), which supersedes a pending Approval in its own transaction, and
  * reads whether Continuation is blocked, as crash recovery's (#13) will.
  */
+const ContinuationBlocked = queryOperation("probe.continuation-blocked", {
+  input: Schema.Struct({ threadId: Schema.String }),
+  result: Schema.Boolean,
+});
+
 const attachProbe: ModuleFactory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return {
@@ -37,9 +44,8 @@ const attachProbe: ModuleFactory = Effect.gen(function* () {
       ),
     },
     queries: {
-      "probe.continuation-blocked": query(
-        Schema.Struct({ threadId: Schema.String }),
-        ({ threadId }) => continuationBlocked(sql, threadId),
+      "probe.continuation-blocked": query(ContinuationBlocked, ({ threadId }) =>
+        continuationBlocked(sql, threadId),
       ),
     },
   };
@@ -62,29 +68,19 @@ const setup = (
     const { dispatch, query: query_, notifier } = world;
     const alpha = world.dir("alpha");
     const regent = {
-      create: () =>
-        dispatch("thread.create", { cwd: alpha, born: "headless" }).pipe(
-          Effect.map((view) => view as { id: string; name: string }),
-        ),
+      create: () => dispatch("thread.create", { cwd: alpha, born: "headless" }),
       send: (threadId: string, body: string) => world.regent.send(threadId, body),
       show: world.regent.show,
       attention: world.regent.attention,
       /** As `regent approve` and `regent deny` do: find the Thread, then answer on it. */
-      answer: (approvalId: string, payload: Record<string, unknown>) =>
+      answer: (approvalId: string, payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId">) =>
         Effect.gen(function* () {
           const approval = yield* query_("approval.get", { approvalId });
-          return yield* dispatch(
-            "approval.answer",
-            { approvalId, ...payload },
-            approval.threadId as string,
-          );
+          return yield* dispatch("approval.answer", { approvalId, ...payload }, approval.threadId);
         }),
-      set: (threadId: string, payload: Record<string, unknown>) =>
+      set: (threadId: string, payload: PayloadOf<typeof ThreadSet>) =>
         dispatch("thread.set", payload, threadId),
-      continuationBlocked: (threadId: string) =>
-        query_("probe.continuation-blocked", { threadId }).pipe(
-          Effect.map((blocked) => blocked as boolean),
-        ),
+      continuationBlocked: (threadId: string) => query_(ContinuationBlocked, { threadId }),
     };
     /** Wakes the Thread, so it has a process. */
     const wake = (threadId: string) => world.wake(fake, threadId, "Write the file.");
@@ -100,15 +96,19 @@ const setup = (
           title: "Claude wants to write out.txt",
         });
         const detail = yield* eventually(regent.show(threadId), (detail) =>
-          detail.approvals.some((approval: any) => approval.input.file_path === "/tmp/out.txt"),
+          detail.approvals.some(
+            // A tool call's input is the Harness's own, so the view keeps it unknown.
+            (approval) => (approval.input as { file_path?: unknown }).file_path === "/tmp/out.txt",
+          ),
         );
-        return { process, approvalId: detail.approvals.at(-1).id as string };
+        return { process, approvalId: detail.approvals.at(-1)!.id };
       });
     return {
       fake,
       notifier,
       regent,
       dispatch,
+      tryDispatch: world.tryDispatch,
       wake,
       requestApproval,
       socketPath: world.socketPath,
@@ -130,7 +130,7 @@ const hook = (process: FakeProcess, event: string, input: Record<string, unknown
     process.spec.env,
   );
 
-const openItems = (items: ReadonlyArray<any>, kind: string) =>
+const openItems = (items: ReadonlyArray<AttentionItemView>, kind: string) =>
   items.filter((item) => item.kind === kind);
 
 describe("an Approval", () => {
@@ -212,12 +212,16 @@ describe("an Approval", () => {
       const thread = yield* fixture.regent.create();
       const { approvalId } = yield* fixture.requestApproval(thread.id);
       expect(
-        yield* fixture.dispatch("approval.answer", { approvalId, decision: "allow" }, "other"),
+        yield* rejected(
+          fixture.dispatch("approval.answer", { approvalId, decision: "allow" }, "other"),
+        ),
       ).toMatchObject({
         error: { code: "rejected", message: expect.stringContaining("No Approval") },
       });
       yield* fixture.regent.answer(approvalId, { decision: "deny" });
-      expect(yield* fixture.regent.answer(approvalId, { decision: "allow" })).toMatchObject({
+      expect(
+        yield* rejected(fixture.regent.answer(approvalId, { decision: "allow" })),
+      ).toMatchObject({
         error: { code: "rejected", message: `Approval ${approvalId} is already denied.` },
       });
     }).pipe(Effect.scoped),
@@ -230,7 +234,7 @@ describe("an Approval", () => {
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       for (const client of ["adapter", "hook"] as const) {
         const agent = yield* connect(fixture.socketPath, { client });
-        const reply = yield* agent.dispatch({
+        const reply = yield* agent.send({
           commandId: nextCommandId(),
           type: "approval.answer",
           threadId: thread.id,
@@ -250,8 +254,8 @@ describe("an Approval", () => {
       const fixture = yield* setup();
       const thread = yield* fixture.regent.create();
       yield* fixture.wake(thread.id);
-      const reply = yield* fixture.dispatch(
-        "approval.request",
+      const reply = yield* fixture.tryDispatch(
+        looseCommand("approval.request"),
         {
           generation: "not-the-holder",
           requestId: "toolu_x",
@@ -269,7 +273,8 @@ describe("an Approval", () => {
 
 describe("commands only Ben may send", () => {
   it("name the Approval answer, regent set, and regent workspace rm", () => {
-    expect([...BEN_ONLY_COMMANDS].toSorted()).toEqual(
+    const benOnly = catalogue.operations.filter((op) => op.kind === "command" && op.benOnly);
+    expect(benOnly.map((op) => op.name).toSorted()).toEqual(
       [APPROVAL_ANSWER, THREAD_SET, WORKSPACE_REMOVE].toSorted(),
     );
   });
@@ -291,7 +296,7 @@ describe("an interrupt to a Thread blocked on an Approval", () => {
           deliveryMode: "interrupt",
           from: {
             threadId: other.id,
-            token: otherProcess.spec.env["REGENT_TOKEN"],
+            token: otherProcess.spec.env["REGENT_TOKEN"]!,
             session: otherProcess.sessionRef,
           },
         },
@@ -348,7 +353,9 @@ describe("an Approval that can no longer be answered", () => {
         summary: expect.stringContaining("its turn ended"),
       });
       expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(true);
-      expect(yield* fixture.regent.answer(approvalId, { decision: "allow" })).toMatchObject({
+      expect(
+        yield* rejected(fixture.regent.answer(approvalId, { decision: "allow" })),
+      ).toMatchObject({
         error: { message: expect.stringContaining("expired") },
       });
 
@@ -369,7 +376,7 @@ describe("an Approval that can no longer be answered", () => {
         fixture.regent.attention(),
         (items) => openItems(items, "approval-expired").length === 1,
       );
-      expect(items[0].summary).toContain("Claude withdrew the request");
+      expect(items[0]!.summary).toContain("Claude withdrew the request");
       expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(true);
     }).pipe(Effect.scoped),
   );
@@ -384,7 +391,7 @@ describe("an Approval that can no longer be answered", () => {
         fixture.regent.attention(),
         (items) => openItems(items, "approval-expired").length === 1,
       );
-      expect(items[0].summary).toContain("its Headless process exited");
+      expect(items[0]!.summary).toContain("its Headless process exited");
       expect((yield* fixture.regent.show(thread.id)).turnState).not.toBe("blocked-on-approval");
     }).pipe(Effect.scoped),
   );
@@ -417,7 +424,7 @@ describe("an Approval that can no longer be answered", () => {
         fixture.regent.attention(),
         (items) => openItems(items, "approval-expired").length === 1,
       );
-      expect(items[0].summary).toContain("gone before your answer reached it");
+      expect(items[0]!.summary).toContain("gone before your answer reached it");
       expect(process.answers).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -446,7 +453,11 @@ describe("an Approval that can no longer be answered", () => {
       const thread = yield* fixture.regent.create();
       yield* fixture.requestApproval(thread.id);
       // What recovery dispatches for a Thread whose process the crash took.
-      yield* fixture.dispatch("headless.recover", { attachedAlive: false }, thread.id);
+      yield* fixture.dispatch(
+        looseCommand("headless.recover"),
+        { attachedAlive: false },
+        thread.id,
+      );
       const items = yield* fixture.regent.attention();
       expect(openItems(items, "approval-expired")[0]).toMatchObject({
         summary: expect.stringContaining("the Daemon restarted"),
@@ -472,13 +483,15 @@ describe("an Approval that can no longer be answered", () => {
       const fixture = yield* setup();
       const thread = yield* fixture.regent.create();
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
-      yield* fixture.dispatch("probe.attach", {}, thread.id);
+      yield* fixture.dispatch(looseCommand("probe.attach"), {}, thread.id);
       yield* process.withdrawApproval("toolu_1");
       yield* process.exit(0);
       yield* eventually(fixture.regent.show(thread.id), (detail) => detail.lease === null);
       expect(yield* fixture.regent.attention()).toEqual([]);
       expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
-      expect(yield* fixture.regent.answer(approvalId, { decision: "allow" })).toMatchObject({
+      expect(
+        yield* rejected(fixture.regent.answer(approvalId, { decision: "allow" })),
+      ).toMatchObject({
         error: { message: expect.stringContaining("superseded") },
       });
     }).pipe(Effect.scoped),
@@ -553,7 +566,7 @@ describe("regent set", () => {
       });
       // Nothing changes when nothing differs.
       expect((yield* fixture.regent.set(thread.id, { model: "model-b" })).changed).toEqual([]);
-      expect(yield* fixture.regent.set(thread.id, {})).toMatchObject({
+      expect(yield* rejected(fixture.regent.set(thread.id, {}))).toMatchObject({
         error: { code: "rejected" },
       });
     }).pipe(Effect.scoped),
@@ -564,7 +577,7 @@ describe("regent set", () => {
       const fixture = yield* setup();
       const thread = yield* fixture.regent.create();
       const agent = yield* connect(fixture.socketPath, { client: "adapter" });
-      const reply = yield* agent.dispatch({
+      const reply = yield* agent.send({
         commandId: nextCommandId(),
         type: "thread.set",
         threadId: thread.id,

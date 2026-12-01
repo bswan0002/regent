@@ -125,8 +125,9 @@ import {
   type StoredEvent,
   stream,
 } from "../engine/Module.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
-import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
@@ -188,13 +189,20 @@ import {
 
 export type { MessageOutcome, SendOutcome } from "./decisions.ts";
 import * as Supervisor from "./Supervisor.ts";
+import {
+  type DeliveryMode,
+  MESSAGE_SEND,
+  MessageSend,
+  type PeekEvent,
+  THREAD_PEEK,
+  ThreadPeek,
+  WAKE_BUDGET_RESET,
+  WakeBudgetReset,
+} from "./operations.ts";
 import * as TurnLedger from "./TurnLedger.ts";
 import { cutOpenTurn, type TurnSource } from "./TurnLedger.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
-export const MESSAGE_SEND = "message.send";
-/** `regent budget --reset`: Ben resets a Thread's Wake budget (ticket #7). */
-export const WAKE_BUDGET_RESET = "wake.budget.reset";
 /** A session file written this recently may have a live writer, so it is never replaced (#14). */
 const RECENT_SESSION_WRITE_MS = 5 * 60_000;
 /** The seed's record of the Thread: at most this many entries, newest kept. */
@@ -210,7 +218,6 @@ const SEED_ENTRY_CHARS = 2_000;
 const CRASHED_HOLDER_WRITE_GRACE_MS = 5_000;
 /** Wall time, not the Daemon clock: the OS reaps the process on its own schedule. */
 const ORPHAN_EXIT_WAIT_MS = 5_000;
-export const THREAD_PEEK = "thread.peek";
 
 // Commands the deliver effect reports with.
 const DELIVERY_CONFIRM = "delivery.confirm";
@@ -254,35 +261,11 @@ const DRIVER_EVENTS: TurnSource = {
   endCheckedLater: false,
 };
 
-export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
-export type DeliveryMode = typeof DeliveryMode.Type;
-
-export interface BudgetResetResult {
-  /** Wakes left now: the full budget. */
-  readonly left: number;
-  /** How many held Messages the reset released. */
-  readonly released: number;
-}
-
-export interface SendResult {
-  readonly messageId: string;
-  readonly outcome: SendOutcome;
-  /** Why the requested Delivery mode fell back to `queue`, when it did (story 73 of #1). */
-  readonly fallback?: string;
-}
-
 export interface FailedMessage {
   readonly messageId: string;
   readonly sender: string;
   readonly body: string;
 }
-
-const SendPayload = Schema.Struct({
-  body: Schema.String.check(Schema.isNonEmpty()),
-  deliveryMode: Schema.optionalKey(DeliveryMode),
-  /** An agent sender's credentials. Absent, the sender is `ben`. */
-  from: Schema.optionalKey(AgentCredentials),
-});
 
 const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
 
@@ -394,6 +377,82 @@ const dialogText = (payload: typeof DialogCancelledPayload.Type): string => {
   }
 };
 const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
+
+// The commands the Headless module's effects, the Supervisor, and hooks report with.
+const DeliveryConfirm = commandOperation(DELIVERY_CONFIRM, {
+  payload: DeliverySentPayload,
+  result: NoResult,
+});
+const DeliveryFail = commandOperation(DELIVERY_FAIL, {
+  payload: DeliveryFailedPayload,
+  result: NoResult,
+});
+const SteerRead = commandOperation(Supervisor.STEER_READ, {
+  payload: DeliverEffectPayload,
+  result: NoResult,
+});
+const SteerLate = commandOperation(Supervisor.STEER_LATE, {
+  payload: DeliverEffectPayload,
+  result: NoResult,
+});
+const InputDropped = commandOperation(Supervisor.INPUT_DROPPED, {
+  payload: DeliverEffectPayload,
+  result: NoResult,
+});
+const InterruptSettled = commandOperation(INTERRUPT_SETTLED, {
+  payload: InterruptSettledPayload,
+  result: NoResult,
+});
+const HeadlessStarted = commandOperation(Supervisor.HEADLESS_STARTED, {
+  payload: StartedPayload,
+  result: NoResult,
+});
+const BirthStarted = commandOperation(BIRTH_STARTED, { payload: StartedPayload, result: NoResult });
+const HeadlessSessionChanged = commandOperation(Supervisor.HEADLESS_SESSION_CHANGED, {
+  payload: SessionChangedPayload,
+  result: NoResult,
+});
+const HeadlessContextCompacted = commandOperation(Supervisor.HEADLESS_CONTEXT_COMPACTED, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+const HeadlessDialogCancelled = commandOperation(Supervisor.HEADLESS_DIALOG_CANCELLED, {
+  payload: DialogCancelledPayload,
+  result: NoResult,
+});
+const HeadlessExited = commandOperation(Supervisor.HEADLESS_EXITED, {
+  payload: ExitedPayload,
+  result: NoResult,
+});
+const SessionLost = commandOperation(SESSION_LOST, {
+  payload: SessionLostPayload,
+  result: NoResult,
+});
+const BirthExited = commandOperation(BIRTH_EXITED, {
+  payload: BirthExitedPayload,
+  result: NoResult,
+});
+const BirthFellBack = commandOperation(BIRTH_FELL_BACK, {
+  payload: BirthFellBackPayload,
+  result: NoResult,
+});
+const TurnStarted = commandOperation(Supervisor.TURN_STARTED, {
+  payload: TurnStartedPayload,
+  result: NoResult,
+});
+const TurnEnded = commandOperation(Supervisor.TURN_ENDED, {
+  payload: TurnEndedPayload,
+  result: NoResult,
+});
+const HeadlessStopping = commandOperation(Supervisor.HEADLESS_STOPPING, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
+  payload: RecoverPayload,
+  result: NoResult,
+});
+
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /** What Peek shows for a committed event, or undefined for events it does not show. */
@@ -1308,7 +1367,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     name: "headless",
     commands: {
       ...approvals.commands,
-      [MESSAGE_SEND]: command(SendPayload, ({ commandId, threadId, payload }) =>
+      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
           // An agent proves which Thread it speaks for; anything else is Ben.
@@ -1405,11 +1464,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               messageId,
               outcome: routed.outcome,
               ...(routed.fallback === undefined ? {} : { fallback: routed.fallback }),
-            } satisfies SendResult,
+            },
           };
         }),
       ),
-      [DELIVERY_CONFIRM]: command(DeliverySentPayload, ({ commandId, threadId, payload }) =>
+      [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           const delivering = yield* deliveringOf(payload.deliveryId);
@@ -1447,7 +1506,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return { events: [...events, ...next.events], effects: next.effects };
         }),
       ),
-      [DELIVERY_FAIL]: command(DeliveryFailedPayload, ({ commandId, threadId, payload }, { now }) =>
+      [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           if (delivery === undefined || delivery.status !== "scheduled") return {};
@@ -1475,7 +1534,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.
-      [Supervisor.STEER_READ]: command(DeliverEffectPayload, ({ payload }) =>
+      [Supervisor.STEER_READ]: command(SteerRead, ({ payload }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           if (!isUnfinished(delivery)) return {};
@@ -1497,7 +1556,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The turn ended before the Harness read the steer, so it runs as the next prompt: the
       // delivery stays accepted, and its turn's start delivers it.
-      [Supervisor.STEER_LATE]: command(DeliverEffectPayload, ({ payload }) =>
+      [Supervisor.STEER_LATE]: command(SteerLate, ({ payload }) =>
         Effect.gen(function* () {
           const delivery = yield* deliveryById(payload.deliveryId);
           if (delivery?.status !== "sent") return {};
@@ -1507,34 +1566,32 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The Harness dropped the prompt unread: its Messages go back to the Inbox, in their
       // arrival slots, and go out with the next delivery.
-      [Supervisor.INPUT_DROPPED]: command(
-        DeliverEffectPayload,
-        ({ commandId, threadId, payload }) =>
-          Effect.gen(function* () {
-            const delivery = yield* deliveryById(payload.deliveryId);
-            if (!isUnfinished(delivery)) return {};
-            const delivering = yield* deliveringOf(payload.deliveryId);
-            const events: Array<NewEvent> = [
-              {
-                type: DELIVERY_CANCELLED,
-                payload: {
-                  deliveryId: payload.deliveryId,
-                  requeue: delivering.map((message) => message.message_id),
-                },
+      [Supervisor.INPUT_DROPPED]: command(InputDropped, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          const delivery = yield* deliveryById(payload.deliveryId);
+          if (!isUnfinished(delivery)) return {};
+          const delivering = yield* deliveringOf(payload.deliveryId);
+          const events: Array<NewEvent> = [
+            {
+              type: DELIVERY_CANCELLED,
+              payload: {
+                deliveryId: payload.deliveryId,
+                requeue: delivering.map((message) => message.message_id),
               },
-              ...steerRequeued(delivering),
-            ];
-            if (threadId === undefined || (yield* readModel.openTurn(threadId)) !== undefined) {
-              return { events };
-            }
-            const requeued = new Set(delivering.map((message) => message.message_id));
-            const next = yield* deliverWhenIdle(commandId, threadId, 1, requeued);
-            return { events: [...events, ...next.events], effects: next.effects };
-          }),
+            },
+            ...steerRequeued(delivering),
+          ];
+          if (threadId === undefined || (yield* readModel.openTurn(threadId)) !== undefined) {
+            return { events };
+          }
+          const requeued = new Set(delivering.map((message) => message.message_id));
+          const next = yield* deliverWhenIdle(commandId, threadId, 1, requeued);
+          return { events: [...events, ...next.events], effects: next.effects };
+        }),
       ),
       // The running turn stopped for an interrupt-mode Message, or ended first. The turn's end
       // delivers the Inbox; this records how, and delivers if nothing else will.
-      [INTERRUPT_SETTLED]: command(InterruptSettledPayload, ({ commandId, threadId, payload }) =>
+      [INTERRUPT_SETTLED]: command(InterruptSettled, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const message = (yield* sql<ReadModel.MessageRow>`
@@ -1553,15 +1610,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       [Supervisor.HEADLESS_STARTED]: command(
-        StartedPayload,
+        HeadlessStarted,
         ({ commandId, threadId, payload }, { now }) =>
           decideStarted(commandId, threadId, payload, "headless", now),
       ),
-      [BIRTH_STARTED]: command(StartedPayload, ({ commandId, threadId, payload }, { now }) =>
+      [BIRTH_STARTED]: command(BirthStarted, ({ commandId, threadId, payload }, { now }) =>
         decideStarted(commandId, threadId, payload, "birth", now),
       ),
       [Supervisor.HEADLESS_SESSION_CHANGED]: command(
-        SessionChangedPayload,
+        HeadlessSessionChanged,
         ({ commandId, threadId, payload }, { now }) =>
           threadId === undefined
             ? Effect.succeed({})
@@ -1570,7 +1627,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 sessionRef: payload.sessionRef,
               }),
       ),
-      [Supervisor.HEADLESS_CONTEXT_COMPACTED]: command(Schema.Struct({}), ({ threadId }) =>
+      [Supervisor.HEADLESS_CONTEXT_COMPACTED]: command(HeadlessContextCompacted, ({ threadId }) =>
         Effect.gen(function* () {
           const thread = threadId === undefined ? undefined : yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return {};
@@ -1584,7 +1641,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       [Supervisor.HEADLESS_DIALOG_CANCELLED]: command(
-        DialogCancelledPayload,
+        HeadlessDialogCancelled,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return {};
@@ -1603,13 +1660,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }),
       ),
       [Supervisor.HEADLESS_EXITED]: command(
-        ExitedPayload,
+        HeadlessExited,
         ({ commandId, threadId, payload }, { now }) =>
           decideExited(commandId, threadId, payload, now),
       ),
       // A delivery's start found the session lost. Its Messages go back to the Inbox, and the
       // Thread recovers in a new session or waits for Ben (#14).
-      [SESSION_LOST]: command(SessionLostPayload, ({ commandId, threadId, payload }, { now }) =>
+      [SESSION_LOST]: command(SessionLost, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const delivery = yield* deliveryById(payload.deliveryId);
@@ -1640,7 +1697,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // A birth that ended before its first turn started leaves the Thread unborn, so the next
       // delivery births it again, in a new session, and the session never makes its first model
       // request outside the TUI.
-      [BIRTH_EXITED]: command(BirthExitedPayload, ({ commandId, threadId, payload }, { now }) =>
+      [BIRTH_EXITED]: command(BirthExited, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const releases = (yield* readModel.lease(threadId))?.generation === payload.generation;
@@ -1656,62 +1713,56 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The delivery that ran the birth now starts the Thread Headless, so Ben hears why. regent
       // never edits Claude's trust records (story 30).
-      [BIRTH_FELL_BACK]: command(
-        BirthFellBackPayload,
-        ({ commandId, threadId, payload }, { now }) =>
-          Effect.gen(function* () {
-            const thread = threadId === undefined ? undefined : yield* threadById(threadId);
-            if (thread === undefined || thread.born === "headless") return {};
-            const raised = yield* openAttention(sql, commandId, now, {
-              kind: "birth-fallback",
-              threadId: thread.thread_id,
-              causeKey: `birth-fallback:${thread.thread_id}`,
-              summary: `${describe(thread)} was born Headless, not in a hidden TUI: ${
-                payload.cause === "trust-dialog"
-                  ? `Claude's trust dialog blocked it in ${payload.cwd}`
-                  : `Rex could not open a terminal (${payload.detail ?? "unknown"})`
-              }. Born Headless, its session lacks Claude Code's interactive tools (such as Artifact and SendFeedback).`,
-              hint:
-                payload.cause === "trust-dialog"
-                  ? `Open \`claude\` in ${payload.cwd} once and trust the folder, so later Claude Threads there are born in a TUI, or keep Workspaces under a folder Claude already trusts. regent never edits Claude's trust records. Messaging the Thread clears this.`
-                  : "Install Rex or start its server (`regent doctor` checks), so later Claude Threads are born in a TUI. Messaging the Thread clears this.",
-            });
-            return combine(
-              { events: [{ type: THREAD_BORN_HEADLESS, payload: { cause: payload.cause } }] },
-              raised,
-            );
-          }),
+      [BIRTH_FELL_BACK]: command(BirthFellBack, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const thread = threadId === undefined ? undefined : yield* threadById(threadId);
+          if (thread === undefined || thread.born === "headless") return {};
+          const raised = yield* openAttention(sql, commandId, now, {
+            kind: "birth-fallback",
+            threadId: thread.thread_id,
+            causeKey: `birth-fallback:${thread.thread_id}`,
+            summary: `${describe(thread)} was born Headless, not in a hidden TUI: ${
+              payload.cause === "trust-dialog"
+                ? `Claude's trust dialog blocked it in ${payload.cwd}`
+                : `Rex could not open a terminal (${payload.detail ?? "unknown"})`
+            }. Born Headless, its session lacks Claude Code's interactive tools (such as Artifact and SendFeedback).`,
+            hint:
+              payload.cause === "trust-dialog"
+                ? `Open \`claude\` in ${payload.cwd} once and trust the folder, so later Claude Threads there are born in a TUI, or keep Workspaces under a folder Claude already trusts. regent never edits Claude's trust records. Messaging the Thread clears this.`
+                : "Install Rex or start its server (`regent doctor` checks), so later Claude Threads are born in a TUI. Messaging the Thread clears this.",
+          });
+          return combine(
+            { events: [{ type: THREAD_BORN_HEADLESS, payload: { cause: payload.cause } }] },
+            raised,
+          );
+        }),
       ),
       // Driver events pass straight to the Turn ledger: the Supervisor already named the turn
       // and the delivery that started it.
-      [Supervisor.TURN_STARTED]: command(
-        TurnStartedPayload,
-        ({ commandId, threadId, payload }, { now }) =>
-          threadId === undefined
-            ? Effect.succeed({})
-            : ledger.record(commandId, threadId, now, DRIVER_EVENTS, {
-                type: "turn-started",
-                turnId: payload.turnId,
-                ...(payload.deliveryId === undefined ? {} : { deliveryId: payload.deliveryId }),
-                byBen: payload.byBen === true,
-              }),
+      [Supervisor.TURN_STARTED]: command(TurnStarted, ({ commandId, threadId, payload }, { now }) =>
+        threadId === undefined
+          ? Effect.succeed({})
+          : ledger.record(commandId, threadId, now, DRIVER_EVENTS, {
+              type: "turn-started",
+              turnId: payload.turnId,
+              ...(payload.deliveryId === undefined ? {} : { deliveryId: payload.deliveryId }),
+              byBen: payload.byBen === true,
+            }),
       ),
-      [Supervisor.TURN_ENDED]: command(
-        TurnEndedPayload,
-        ({ commandId, threadId, payload }, { now }) =>
-          threadId === undefined
-            ? Effect.succeed({})
-            : ledger.record(commandId, threadId, now, DRIVER_EVENTS, {
-                type: "turn-ended",
-                turnId: payload.turnId,
-                outcome: payload.outcome,
-                ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
-                benStopped: payload.byBen === true && payload.outcome === "interrupted",
-                dropped: [],
-              }),
+      [Supervisor.TURN_ENDED]: command(TurnEnded, ({ commandId, threadId, payload }, { now }) =>
+        threadId === undefined
+          ? Effect.succeed({})
+          : ledger.record(commandId, threadId, now, DRIVER_EVENTS, {
+              type: "turn-ended",
+              turnId: payload.turnId,
+              outcome: payload.outcome,
+              ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
+              benStopped: payload.byBen === true && payload.outcome === "interrupted",
+              dropped: [],
+            }),
       ),
       // Ben resets the Wake budget by hand; what it held goes out if the Thread is idle.
-      [WAKE_BUDGET_RESET]: command(Schema.Struct({}), ({ commandId, threadId }) =>
+      [WAKE_BUDGET_RESET]: command(WakeBudgetReset, ({ commandId, threadId }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A budget reset needs a Thread.");
           const thread = yield* threadById(threadId);
@@ -1735,14 +1786,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             result: {
               left: budgetSize(),
               released: spoke.released.length,
-            } satisfies BudgetResetResult,
+            },
           };
         }),
       ),
       ...translated,
       // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
       // about to cut is continued by the next start, free (#13).
-      [Supervisor.HEADLESS_STOPPING]: command(Schema.Struct({}), ({ threadId }) =>
+      [Supervisor.HEADLESS_STOPPING]: command(HeadlessStopping, ({ threadId }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const open = yield* readModel.openTurn(threadId);
@@ -1764,7 +1815,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       //   TUI died or never opened Detaches; a Headless Thread cut mid-turn is continued, and
       //   one whose delivery the crash cut gets it again, under the crash-loop cap. A turn a
       //   planned stop cut is continued free.
-      [HEADLESS_RECOVER]: command(RecoverPayload, ({ commandId, threadId, payload }, { now }) =>
+      [HEADLESS_RECOVER]: command(HeadlessRecover, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const events: Array<NewEvent> = [];
@@ -2291,14 +2342,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     },
     queries: approvals.queries,
     streams: {
-      [THREAD_PEEK]: stream(Schema.Struct({ threadId: Schema.String }), ({ threadId }) =>
+      [THREAD_PEEK]: stream(ThreadPeek, ({ threadId }) =>
         Effect.gen(function* () {
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           // Subscribe before reading the snapshot, so nothing falls between them.
           const committed = yield* engine.subscribe;
           const activity = yield* supervisor.activity(threadId);
-          const snapshot = {
+          const snapshot: PeekEvent = {
             type: "snapshot",
             thread: describe(thread),
             turnState: yield* readModel.turnState(threadId),
@@ -2311,11 +2362,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           };
           const recorded = committed.pipe(
             Stream.filter((event) => event.threadId === threadId),
-            Stream.map(peekEvent),
-            Stream.filter((shown): shown is Record<string, unknown> => shown !== undefined),
+            // Built from recorded payloads, which are untyped; the client checks each one.
+            Stream.map((event) => peekEvent(event) as PeekEvent | undefined),
+            Stream.filter((shown) => shown !== undefined),
           );
           const live = activity.pipe(
-            Stream.map((item) => ({ type: "activity", ...item }) as Record<string, unknown>),
+            Stream.map((item): PeekEvent => ({ type: "activity", ...item })),
           );
           return Stream.concat(Stream.make(snapshot), Stream.merge(recorded, live));
         }),

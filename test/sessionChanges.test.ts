@@ -78,7 +78,7 @@ describe("a lost session", () => {
       expect(held).toEqual([
         expect.objectContaining({ kind: "session-held", thread: "alpha/worker" }),
       ]);
-      expect(held[0].summary).toContain("its session file changed");
+      expect(held[0]!.summary).toContain("its session file changed");
       // No new session: one could fork the old one.
       expect(fake.processes).toHaveLength(1);
       const detail = yield* regent.show(thread.id);
@@ -104,7 +104,7 @@ describe("a lost session", () => {
       );
       expect(after.session.superseded).toEqual([first.sessionRef]);
       const items = yield* regent.attention(true);
-      expect(items.find((item: any) => item.kind === "session-held")?.resolvedAt).not.toBeNull();
+      expect(items.find((item) => item.kind === "session-held")?.resolvedAt).not.toBeNull();
     }).pipe(Effect.scoped),
   );
 

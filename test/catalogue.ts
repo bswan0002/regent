@@ -1,0 +1,70 @@
+/**
+ * The operations clients call, by name: every `operations.ts` beside a module. Tests look an
+ * operation up by name here and check it against what the Daemon registers. Commands only the
+ * Daemon's own effects and hooks send are declared beside their handlers and are not listed.
+ */
+import * as AdapterEvents from "../src/adapters/adapterEvent.ts";
+import * as Approvals from "../src/approvals/operations.ts";
+import * as Attach from "../src/attach/operations.ts";
+import * as Attention from "../src/attention/operations.ts";
+import type { CommandOperation, QueryOperation, StreamOperation } from "../src/engine/Operation.ts";
+import * as Headless from "../src/headless/operations.ts";
+import * as Requests from "../src/requests/operations.ts";
+import * as Threads from "../src/threads/operations.ts";
+import * as Workspaces from "../src/workspaces/operations.ts";
+
+const operations = [
+  Approvals.ApprovalAnswer,
+  Approvals.ApprovalGet,
+  Attach.ThreadAttach,
+  Attach.AttachWrapperReady,
+  Attach.AttachStarted,
+  Attach.AttachExited,
+  Attach.AdapterDeliveries,
+  Attention.BenReceive,
+  Attention.BenInboxRead,
+  Attention.AttentionList,
+  Attention.BenInbox,
+  Headless.MessageSend,
+  Headless.WakeBudgetReset,
+  AdapterEvents.AdapterEventReport,
+  Headless.ThreadPeek,
+  Requests.ThreadStop,
+  Requests.RequestCancel,
+  Requests.QuestionAsk,
+  Requests.QuestionAnswer,
+  Requests.RequestGet,
+  Requests.RequestList,
+  Requests.RequestContext,
+  Threads.ThreadCreate,
+  Threads.ThreadDelegate,
+  Threads.ThreadRename,
+  Threads.ThreadSet,
+  Threads.ThreadArchive,
+  Threads.ThreadList,
+  Threads.ThreadResolve,
+  Threads.ThreadShow,
+  Threads.RoleList,
+  Threads.Fleet,
+  Workspaces.WorkspaceRemove,
+  Workspaces.WorkspaceFind,
+  Workspaces.WorkspaceSettled,
+] as const;
+
+type Operations = (typeof operations)[number];
+type Named<K extends Operations["kind"]> = {
+  readonly [Op in Extract<Operations, { readonly kind: K }> as Op["name"]]: Op;
+};
+
+export const catalogue = {
+  operations: operations as ReadonlyArray<CommandOperation | QueryOperation | StreamOperation>,
+  commands: Object.fromEntries(
+    operations.filter((op) => op.kind === "command").map((op) => [op.name, op]),
+  ) as Named<"command">,
+  queries: Object.fromEntries(
+    operations.filter((op) => op.kind === "query").map((op) => [op.name, op]),
+  ) as Named<"query">,
+  streams: Object.fromEntries(
+    operations.filter((op) => op.kind === "stream").map((op) => [op.name, op]),
+  ) as Named<"stream">,
+};

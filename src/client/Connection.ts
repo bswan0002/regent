@@ -1,6 +1,7 @@
 /**
- * A client connection to the Daemon socket. The CLI and the test harness both use it,
- * so tests drive the Daemon exactly as the CLI does.
+ * A client connection to the Daemon socket: the handshake and the frames. Commands, queries, and
+ * streams go through the typed client over it (`DaemonClient.ts`), which the CLI, the Adapters,
+ * the TUI, and the tests share, so tests drive the Daemon exactly as the CLI does.
  */
 import * as NodeNet from "node:net";
 import * as Deferred from "effect/Deferred";
