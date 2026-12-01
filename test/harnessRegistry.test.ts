@@ -38,7 +38,7 @@ describe("the built-in Harness registry", () => {
         for (const born of harness.born.supported) expect(Born.literals).toContain(born);
         expect(harness.born.supported).toContain(harness.born.default);
         expect(typeof harness.enforcesPermissionModes).toBe("boolean");
-        expect(typeof harness.attachedAdapterSteers).toBe("boolean");
+        expect(typeof harness.steersWhileAttached).toBe("boolean");
         expect(harness.subagentTool === undefined || harness.subagentTool !== "").toBe(true);
         expect(["hook", "adapter", "driver"]).toContain(harness.contextReinjection);
         expect(decodes(harness.roleLaunch, { args: ["--verbose"], env: { A: "b" } })).toBe(true);
@@ -62,7 +62,7 @@ const FAKE_HARNESS: HarnessDefinition = {
   loadDriver: () => Promise.reject(new Error("tests pass the fake Driver to the registry")),
   born: { supported: ["headless"], default: "headless" },
   enforcesPermissionModes: false,
-  attachedAdapterSteers: false,
+  steersWhileAttached: false,
   subagentTool: undefined,
   contextReinjection: "driver",
   roleLaunch: RoleLaunch,

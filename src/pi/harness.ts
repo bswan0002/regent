@@ -10,7 +10,7 @@ export const PI_HARNESS: HarnessDefinition = {
   // pi has no permission prompts: it records the mode only.
   enforcesPermissionModes: false,
   // The extension steers and stops turns while Attached (#1, stories 71-72).
-  attachedAdapterSteers: true,
+  steersWhileAttached: true,
   subagentTool: undefined,
   contextReinjection: "adapter",
   roleLaunch: RoleLaunch,

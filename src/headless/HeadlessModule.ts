@@ -829,11 +829,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return queued(`no turn is running yet to ${deliveryMode}, so it waits for the next one`);
     }
     const holder = (yield* readModel.lease(threadId))?.holder_kind;
-    // Some Adapters steer and stop turns while Attached (pi's: #1, stories 71-72).
+    // Some Harnesses steer and stop turns while Attached (pi through its Adapter: #1, 71-72).
     const reachable =
       holder === "headless" ||
-      (holder === "attached" &&
-        options.harnesses.get(input.harness)?.attachedAdapterSteers === true);
+      (holder === "attached" && options.harnesses.get(input.harness)?.steersWhileAttached === true);
     if (!reachable) {
       return queued(
         holder === "attached"

@@ -74,11 +74,16 @@ export interface HarnessDefinition {
    */
   readonly enforcesPermissionModes: boolean;
   /**
-   * Whether the Adapter can steer and interrupt a running turn while the Thread is Attached.
-   * Otherwise steers and interrupts to an Attached Thread are queued.
+   * Whether regent can steer and interrupt a running turn while the Thread is Attached: through
+   * the Adapter (pi), or through the process the TUI shares (Codex, ADR-0012). Otherwise steers
+   * and interrupts to an Attached Thread are queued.
    */
-  readonly attachedAdapterSteers: boolean;
-  /** The Harness's native subagent tool, for the Delegate guidance. Undefined: it has none. */
+  readonly steersWhileAttached: boolean;
+  /**
+   * The Harness's own subagent tool (Claude's `Agent`), which the Delegate guidance contrasts
+   * with regent's Delegate. "Subagent" is the Harness's term, not a regent Child. Undefined: it
+   * has none.
+   */
   readonly subagentTool: string | undefined;
   readonly contextReinjection: ContextReinjection;
   /** The Schema of a Role's `[launch]` table for this Harness. */

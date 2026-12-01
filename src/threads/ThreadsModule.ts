@@ -604,10 +604,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             payload.permissionMode ?? project.defaults.permissionMode ?? DEFAULT_PERMISSION_MODE;
           const born = payload.born ?? definition.born.default;
           if (!definition.born.supported.includes(born)) {
-            const only = definition.born.supported.map(bornLabel).join(" or ");
-            return yield* reject(
-              `${harness} Threads are always born ${only}. Leave out --born ${born}.`,
-            );
+            const supported = definition.born.supported.map(bornLabel);
+            const can =
+              supported.length === 1
+                ? `are always born ${supported[0]}`
+                : `can be born ${supported.join(" or ")}`;
+            return yield* reject(`${harness} Threads ${can}. Leave out --born ${born}.`);
           }
           const live = yield* liveInProject(project.name);
           const taken = new Set(live.map((row) => row.name));

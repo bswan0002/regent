@@ -10,7 +10,7 @@ export const CLAUDE_HARNESS: HarnessDefinition = {
   born: { supported: ["tui", "headless"], default: "tui" },
   enforcesPermissionModes: true,
   // Its channel cannot steer or interrupt a running turn, so those queue while Attached.
-  attachedAdapterSteers: false,
+  steersWhileAttached: false,
   subagentTool: "Agent",
   contextReinjection: "hook",
   roleLaunch: RoleLaunch,
