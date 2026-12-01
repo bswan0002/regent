@@ -77,7 +77,7 @@ const reportStop = Effect.fn("cli/main.reportStop")(function* (
 
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon, waiting for it to exit. If it cannot be asked to stop, sends SIGTERM to the pid in daemon.json. Kills it if it outlasts the grace period.",
+    "Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds.",
   ),
   Command.withHandler(({ json }) =>
     stopDaemon(statePaths(defaultStateDir()), { client: "cli" }).pipe(

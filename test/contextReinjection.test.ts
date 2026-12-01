@@ -288,7 +288,7 @@ describe("Detach of a Thread that still serves a Request", () => {
       const resumed = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
       yield* waitFor(() => resumed.prompts.length === 1);
       expect(resumed.prompts[0]).toBe(
-        `[regent: You are still serving Request ${result.requestId} from "${(yield* regent.show(lead.id)).name}"; finish it and end your turn. Ben's turns in his TUI were not your Reply.]`,
+        `[regent: You are still serving Request ${result.requestId} from "${(yield* regent.show(lead.id)).name}"; finish it and end your turn. The human's turns in their TUI were not your Reply.]`,
       );
       yield* piTurn(resumed, "The cause is a race.");
       expect(resumed.prompts).toHaveLength(1);

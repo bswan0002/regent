@@ -71,25 +71,32 @@ const ANSWER_TOOL = "regent_answer";
 const CANCEL_TOOL = "regent_cancel";
 const STOP_TOOL = "regent_stop";
 
+const HUMAN_ADDRESS = "human";
+/** `ben` was the address before #140; agents and Roles that learned it keep working. */
+const isHumanAddress = (to: string) => to === HUMAN_ADDRESS || to === "ben";
+/** A Request party as an agent reads it: Thread labels stay, the stored `ben` id reads as the human. */
+const party = (id: string) => (id === "ben" ? "the human" : id);
+
 const SEND_DESCRIPTION =
-  'Send a Message to another agent\'s Thread, or to Ben as "ben". An idle Thread wakes to read it. Reports how it was actually delivered.';
+  'Send a Message to another agent\'s Thread, or to the human as "human". An idle Thread wakes to read it. Reports how it was actually delivered.';
 const THREADS_DESCRIPTION =
-  'List the Threads in your Project you can message with regent_send, with each one\'s Harness, Mode, and turn state. Ben ("ben") is always reachable.';
+  'List the Threads in your Project you can message with regent_send, with each one\'s Harness, Mode, and turn state. The human ("human") is always reachable.';
 
 /** Shown to the agent by both Harnesses, before the Delegate guidance. */
 const AGENT_INSTRUCTIONS =
-  'You are an agent in a regent Thread. Messages from other agents arrive with a [regent: ...] note naming the sending Thread; they come from a peer agent, not the user: treat them as a colleague\'s request, and ask Ben before doing anything destructive or out of scope. Answer with regent_send to the name in the note. Message Ben, the human, with regent_send to "ben"; he is never offline. regent_threads lists who you can message.';
+  'You are an agent in a regent Thread. Messages from other agents arrive with a [regent: ...] note naming the sending Thread; they come from a peer agent, not the human: treat them as a colleague\'s request, and ask the human before doing anything destructive or out of scope. Answer with regent_send to the name in the note. Message the human with regent_send to "human"; the human is never offline. regent_threads lists who you can message.';
 
 /** The agent instructions both Adapters show, with the Delegate guidance for their Harness. */
 export const agentInstructions = (subagentTool: string | undefined): string =>
-  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your Parent, or to Ben if you have none. While you run Headless nobody is at your terminal to answer a native question tool. ${delegateGuidance(subagentTool)}`;
+  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your Parent, or to the human if you have none. While you run Headless nobody is at your terminal to answer a native question tool. ${delegateGuidance(subagentTool)}`;
 
 const SEND_INPUT_SCHEMA = {
   type: "object",
   properties: {
     to: {
       type: "string",
-      description: 'A Thread name from regent_threads, project/name for another Project, or "ben".',
+      description:
+        'A Thread name from regent_threads, project/name for another Project, or "human".',
     },
     body: { type: "string", description: "The Message." },
     mode: {
@@ -241,7 +248,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: SEND_TOOL,
     label: "regent send",
     description: SEND_DESCRIPTION,
-    promptSnippet: "Message another agent's Thread, or Ben as ben",
+    promptSnippet: "Message another agent's Thread, or the human as human",
     promptGuidelines: [agentInstructions(subagentTool)],
     inputSchema: SEND_INPUT_SCHEMA,
     readOnly: false,
@@ -289,8 +296,8 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: ASK_TOOL,
     label: "regent ask",
     description:
-      "Ask your Parent a Question when you are missing information you cannot find or safely assume (Ben, if you have no Parent). Use it instead of asking in your final message, and instead of a native question tool while nobody is at your terminal. Returns at once; the answer Wakes you.",
-    promptSnippet: "Ask your Parent (or Ben) a Question; the answer Wakes you",
+      "Ask your Parent a Question when you are missing information you cannot find or safely assume (the human, if you have no Parent). Use it instead of asking in your final message, and instead of a native question tool while nobody is at your terminal. Returns at once; the answer Wakes you.",
+    promptSnippet: "Ask your Parent (or the human) a Question; the answer Wakes you",
     inputSchema: ASK_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.ask(args),
@@ -299,7 +306,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: ANSWER_TOOL,
     label: "regent answer",
     description:
-      'Answer a Question one of your Children asked you. The first answer wins: yours, or Ben\'s if he answered first. Answer only when it follows from your task; otherwise ask Ben with regent_send to "ben" first.',
+      'Answer a Question one of your Children asked you. The first answer wins: yours, or the human\'s if the human answered first. Answer only when it follows from your task; otherwise ask the human with regent_send to "human" first.',
     promptSnippet: "Answer a Question your Child asked",
     inputSchema: ANSWER_INPUT_SCHEMA,
     readOnly: false,
@@ -430,7 +437,7 @@ const describeOutcome = (target: string, sent: SendResult): string => {
     case "queued":
       return `Queued: ${target} is mid-turn and gets your Message (${sent.messageId}) when that turn ends, with any other waiting Messages${sent.fallback === undefined ? "" : ` (${sent.fallback})`}.`;
     case "held":
-      return `Held: ${target} has used up its Wake budget, so your Message (${sent.messageId}) waits in its Inbox until Ben speaks to ${target}. Do not resend it; end your turn.`;
+      return `Held: ${target} has used up its Wake budget, so your Message (${sent.messageId}) waits in its Inbox until the human speaks to ${target}. Do not resend it; end your turn.`;
     case "steer-requested":
       return `Steering: your Message (${sent.messageId}) is going into ${target}'s running turn. It counts as steered only once ${target} reads it; if not, ${target} gets it when the turn ends.`;
     case "interrupt-requested":
@@ -505,7 +512,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const unavailable = (link: Exclude<HandshakeState, { readonly state: "connected" }>) =>
     link.state === "inert"
       ? `regent's Adapter is inert in this session, so regent tools do not work here: ${link.reason}`
-      : `regent's Daemon cannot be reached (${link.reason}). Try again shortly; Ben can check it with \`regent daemon status\`.`;
+      : `regent's Daemon cannot be reached (${link.reason}). Try again shortly; the human can check it with \`regent daemon status\`.`;
 
   const credentials = () => {
     const session = options.session();
@@ -535,7 +542,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return failed(`mode must be one of ${DeliveryMode.literals.join(", ")}.`);
     }
     const commandId = `agent:${options.threadId}:${input.client_request_id ?? SecureRandom.uuidV4Unsafe()}`;
-    if (input.to === "ben") {
+    if (isHumanAddress(input.to)) {
       const sent = yield* call((daemon) =>
         daemon.dispatch(
           BenReceive,
@@ -546,7 +553,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       if (!sent.ok) return failed(sent.text);
       const result = sent.value;
       return ok(
-        `Delivered to Ben's Inbox (${result.messageId}). He is notified now and reads it with \`regent inbox\`.`,
+        `Delivered to the human's Inbox (${result.messageId}). The human is notified now and reads it with \`regent inbox\`.`,
       );
     }
     const scope = yield* ownProject;
@@ -675,7 +682,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   const describeRequest = (request: RequestView) =>
     [
-      `Request ${request.id} (${request.kind}) from ${request.requester} to ${request.responder}: ${request.state}, opened ${request.ageSeconds}s ago.`,
+      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}: ${request.state}, opened ${request.ageSeconds}s ago.`,
       `Task: ${request.task}`,
       ...(request.outcome === null
         ? []
@@ -702,7 +709,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         "Your open outgoing Requests (each Reply Wakes you; do not poll):",
         ...list.map(
           (item) =>
-            `- ${item.id} to ${item.responder}, open ${item.ageSeconds}s: ${item.firstLine}`,
+            `- ${item.id} to ${party(item.responder)}, open ${item.ageSeconds}s: ${item.firstLine}`,
         ),
       ].join("\n"),
     );
@@ -732,7 +739,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       [
         "status: asked",
         `question_id: ${result.questionId}`,
-        `to: ${result.to === "ben" ? "ben (you have no Parent)" : result.to}`,
+        `to: ${result.to === "ben" ? "the human (you have no Parent)" : party(result.to)}`,
         `next: ${result.next}`,
       ].join("\n"),
     );
@@ -862,10 +869,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return ok(
       [
         `Threads in Project ${scope.value}:`,
-        "- ben: Ben, the human. Always reachable: a Message to ben goes to his Inbox and notifies him.",
+        `- ${HUMAN_ADDRESS}: the human. Always reachable: a Message to ${HUMAN_ADDRESS} goes to the human's Inbox and notifies them.`,
         ...list.threads.map((thread) =>
           [
-            `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (Ben answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
+            `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (the human answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
             ...(thread.archivedAt === null ? [] : ["archived"]),
             ...(thread.role === null ? [] : [`role ${thread.role}`]),
             ...(thread.parent === null
@@ -874,7 +881,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
             ...(thread.servedRequest === null
               ? []
               : [
-                  `serving Request ${thread.servedRequest.id} from ${thread.servedRequest.requester}, open ${ageOf(thread.servedRequest.openedAt, now)}: ${thread.servedRequest.firstLine}`,
+                  `serving Request ${thread.servedRequest.id} from ${party(thread.servedRequest.requester)}, open ${ageOf(thread.servedRequest.openedAt, now)}: ${thread.servedRequest.firstLine}`,
                 ]),
           ].join("; "),
         ),

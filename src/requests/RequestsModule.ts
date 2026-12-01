@@ -321,7 +321,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               return yield* reject(
                 by === threadId
                   ? "A Thread cannot stop itself with regent_stop: end your turn instead."
-                  : `Only Ben or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
+                  : `Only the human or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
               );
             }
             const { cascade, decision } = yield* decideStop(
@@ -564,11 +564,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const who = yield* asker(payload.from);
           if (who !== "ben" && who !== question.responder) {
             return yield* reject(
-              `Only the Parent that was asked, or Ben, can answer Question ${question.request_id}.`,
+              `Only the Parent that was asked, or the human, can answer Question ${question.request_id}.`,
             );
           }
           const named = yield* labels([question.requester, question.ended_by ?? "ben"]);
-          const label = (id: string) => (id === "ben" ? "Ben" : (named.get(id) ?? id));
+          // Either the human or an agent reads this refusal: the human is "you" only to the human.
+          const human = who === "ben" ? "you" : "the human";
+          const label = (id: string) => (id === "ben" ? human : (named.get(id) ?? id));
           if (question.state !== "open") {
             return yield* reject(
               question.state === "replied"

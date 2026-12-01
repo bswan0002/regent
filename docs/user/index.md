@@ -24,12 +24,12 @@ articles:
 
 ## One Thread, two Modes
 
-regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex. You start a Thread with a task, and regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. While a Thread runs Headless, Peek shows you what it's doing.
+regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex. You start a Thread with a task, and regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. Peek shows you what a Thread is doing without changing it, usually while it runs Headless.
 
 <figure class="mode-diagram">
 <svg viewBox="0 0 640 300" role="img" aria-labelledby="mode-diagram-title mode-diagram-desc" xmlns="http://www.w3.org/2000/svg">
   <title id="mode-diagram-title">A Thread moving between Headless and Attached</title>
-  <desc id="mode-diagram-desc">regent attach moves a Headless Thread into its TUI in Rex, which makes it Attached. Closing the TUI Detaches it back to Headless. Peek shows a Headless Thread's live activity.</desc>
+  <desc id="mode-diagram-desc">regent attach moves a Headless Thread into its TUI in Rex, and the Thread is then Attached. Closing the TUI Detaches it back to Headless. Peek is a read-only view of a Thread's live activity, usually a Headless one.</desc>
   <defs>
     <marker id="mode-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M1,1 L9,5 L1,9" class="md-arrowhead" />

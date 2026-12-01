@@ -133,7 +133,7 @@ describe("Attach", () => {
 
       // The extension delivers a Continuation saying where the turn stopped.
       yield* waitFor(() => pi.sent.length === 1);
-      expect(pi.sent[0]!.content).toMatch(/Ben attached to this session/);
+      expect(pi.sent[0]!.content).toMatch(/The human attached to this session/);
       expect(pi.sent[0]!.content).toMatch(/Halfway through\./);
       expect(pi.sent[0]!.content).toMatch(/Continue where you left off/);
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
@@ -505,7 +505,7 @@ describe("Detach", () => {
       // The block closed: pi went down with no agent_settled, and the wrapper reports the exit.
       yield* wrapper.exited(129);
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
-      expect(fake.latest.prompts[0]).toMatch(/TUI Ben had open on this session closed/);
+      expect(fake.latest.prompts[0]).toMatch(/TUI the human had open on this session closed/);
       expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("headless");

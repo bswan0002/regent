@@ -234,21 +234,21 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         commandId,
         now,
         thread,
-        `needed ${CONTINUATION_CAP + 1} automatic Continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after Ben Detached`,
+        `needed ${CONTINUATION_CAP + 1} automatic Continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after it was Detached`,
       );
       return { ...stopped, continued: false };
     }
     const request = served[0]!;
     const requester =
       request.requester === "ben"
-        ? "Ben"
+        ? "the human"
         : yield* sql<{ readonly name: string }>`
             SELECT name FROM threads WHERE thread_id = ${request.requester}
           `.pipe(Effect.map((rows) => `"${rows[0]?.name ?? request.requester}"`));
     const continued = yield* inbox.continueWith(
       commandId,
       threadId,
-      `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. Ben's turns in his TUI were not your Reply.]`,
+      `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. The human's turns in their TUI were not your Reply.]`,
       { free: true, attach: "headless" },
     );
     return {

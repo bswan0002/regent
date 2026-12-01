@@ -533,7 +533,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return combine(
       {
         events: [
-          ...cutTurn(open, benStopped ? "Ben stopped it" : "the session ended before it finished"),
+          ...cutTurn(
+            open,
+            benStopped ? "the human stopped it" : "the session ended before it finished",
+          ),
           ...ben.events,
           ...(benStopped ? yield* holdForBen(threadId, ben) : []),
         ],

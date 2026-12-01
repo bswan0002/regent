@@ -52,7 +52,7 @@ Moving a **Thread** from **Headless** to **Attached**.
 _Avoid_: Open, take over
 
 **Peek**:
-A read-only live view of a **Headless** **Thread** that can send it **Messages**. It takes no **Lease** and does not change the **Mode**.
+A read-only live view of a **Thread**, usually a **Headless** one. It sends no **Messages**, takes no **Lease**, and does not change the **Mode**.
 _Avoid_: Watch, preview
 
 **Detach**:
@@ -120,7 +120,7 @@ _Avoid_: Subagent, worker
 The **Thread** that created another. It caps the new Thread's **Permission mode** and is otherwise only a record.
 
 **Message**:
-Anything one **Thread** sends another. A plain Message expects nothing back.
+Anything one **Thread** sends another. A plain Message expects nothing back. Agents send Ben Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls him "the human", and stored ids say `ben`.
 
 **Request**:
 A **Message** that expects a **Reply**. It is open until it ends as replied, failed, or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
@@ -164,7 +164,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to `ben`, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, or a session whose **transcript tip** shows another writer.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, or a session whose **transcript tip** shows another writer.
 _Avoid_: Notification, alert
 
 ## Projects and workspaces

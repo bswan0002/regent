@@ -111,10 +111,10 @@ export interface Unfinished {
 
 const holdFallback = (hold: InboxHoldReason) =>
   hold === "crash-loop"
-    ? "the Thread kept losing its process, so regent stopped it, and Messages wait until Ben next speaks to it"
+    ? "the Thread kept losing its process, so regent stopped it, and Messages wait until the human next speaks to it"
     : hold === "stopped"
-      ? "the Thread was stopped, so Messages wait until Ben next speaks to it"
-      : "Ben stopped the Thread's last turn, so Messages wait until he next speaks to it";
+      ? "the Thread was stopped, so Messages wait until the human next speaks to it"
+      : "the human stopped the Thread's last turn, so Messages wait until the human next speaks to it";
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
@@ -346,12 +346,14 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       // may: his interrupt cancels the Approval, as his acting on it.
       const waiting = (yield* pendingApprovals(sql, threadId)).length > 0;
       if (waiting && input.reset === undefined) {
-        return waits("the Thread waits for Ben's Approval, which only Ben may interrupt");
+        return waits(
+          "the Thread waits for the human's Approval, which only the human may interrupt",
+        );
       }
       return {
         outcome: "interrupt-requested",
         events: waiting
-          ? yield* cancelApprovals(sql, threadId, "Ben interrupted the turn that asked.")
+          ? yield* cancelApprovals(sql, threadId, "The turn that asked was interrupted.")
           : [],
         effects: [
           {
@@ -429,7 +431,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const threadId = thread.thread_id;
     const { messageId, sender, deliveryMode } = message;
     const fromBen = sender === "ben";
-    const spoke = fromBen ? yield* benSpoke(threadId, "Ben sent the Thread a Message.") : undefined;
+    const spoke = fromBen ? yield* benSpoke(threadId, "You sent the Thread a Message.") : undefined;
     const sessionReleased = fromBen && thread.session_held !== null;
     const routed: Sent = yield* Effect.gen(function* () {
       // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
@@ -663,7 +665,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    */
   const benSpoke = Effect.fn("inbox.benSpoke")(function* (
     threadId: string,
-    why = "Ben spoke to the Thread.",
+    why = "You spoke to the Thread.",
   ) {
     const spoke = yield* resetBudget(threadId, why);
     const released = yield* releaseHold(threadId);

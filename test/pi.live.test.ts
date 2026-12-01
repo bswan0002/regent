@@ -50,7 +50,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
         "roundtrip",
         "--name",
         "roundtrip",
-        "Use your regent_send tool once to send ben the text: ping. Then reply with just: sent",
+        "Use your regent_send tool once to send the human the text: ping. Then reply with just: sent",
       );
       const ref = `roundtrip/${created.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({
@@ -58,7 +58,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
         origin: "regent",
       });
       const session: string = (await live.show(ref)).session.current;
-      // Headless, the extension reached the socket: Ben got the Message from this Thread.
+      // Headless, the extension reached the socket: the agent found the human address on its own.
       const inbox = await live.regent("inbox");
       expect(inbox.messages, JSON.stringify(inbox)).toEqual([
         expect.objectContaining({ from: ref, body: expect.stringContaining("ping") }),

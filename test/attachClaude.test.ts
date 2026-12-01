@@ -153,7 +153,7 @@ describe("Attach for Claude", () => {
 
         yield* waitFor(() => channel.pushes.length === 1);
         const push = channel.pushes[0]!;
-        expect(push.content).toMatch(/Ben attached to this session/);
+        expect(push.content).toMatch(/The human attached to this session/);
         expect(push.content).toMatch(/Continue where you left off/);
         yield* session.prompt("p2", channelPrompt(push), "peer");
         const detail = yield* eventually(
@@ -490,7 +490,7 @@ describe("Detach for Claude", () => {
       expect(yield* wrapper.exited(129)).toMatchObject({ result: { outcome: "continued" } });
 
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
-      expect(fake.latest.prompts[0]).toMatch(/The TUI Ben had open on this session closed/);
+      expect(fake.latest.prompts[0]).toMatch(/The TUI the human had open on this session closed/);
       expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("headless");

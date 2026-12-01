@@ -138,7 +138,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
       [BEN_RECEIVE]: command(BenReceive, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId !== payload.from.threadId) {
-            return yield* reject("A Message to ben is addressed from its sending Thread.");
+            return yield* reject("A Message to the human is addressed from its sending Thread.");
           }
           const sender = yield* authenticateAgent(sql, payload.from);
           const messageId = `ben:${commandId}`;
@@ -171,7 +171,7 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           const resolved = yield* resolveAttention(
             sql,
             { causeKeys: unread.map(benMessageCause) },
-            "Ben read the Message.",
+            "You read the Message.",
           );
           return {
             events: [{ type: BEN_MESSAGES_READ, payload: { messageIds: unread } }, ...resolved],

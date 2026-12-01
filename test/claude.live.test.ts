@@ -252,7 +252,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         .filter((row) => row.attachment?.type === "hook_additional_context")
         .flatMap((row) => row.attachment.content as Array<string>);
       expect(contexts).toEqual([
-        expect.stringContaining(`You are serving Request ${delegated.requestId} from Ben.`),
+        expect.stringContaining(`You are serving Request ${delegated.requestId} from the human.`),
       ]);
       expect(contexts[0]).toContain("[regent: Your context was compacted.");
       // The /compact turn said nothing, so it is not the Reply.

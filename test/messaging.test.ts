@@ -35,7 +35,7 @@ describe("agent-to-agent messaging", () => {
       const processB = fake.processes.find((p) => p.spec.threadId === b.id)!;
       yield* waitFor(() => processB.prompts.length === 1);
       expect(processB.prompts[0]).toBe(
-        '[regent: Thread "a" in Project "alpha" sent this Message, not Ben. Answer it with regent_send to "a".]\n\nCan you review my diff?',
+        '[regent: Thread "a" in Project "alpha" sent this Message, not the human. Answer it with regent_send to "a".]\n\nCan you review my diff?',
       );
 
       // a finishes its turn and goes idle; b's answer Wakes it.
@@ -90,8 +90,8 @@ describe("agent-to-agent messaging", () => {
       expect(processB.prompts[1]).toBe(
         [
           "2 Messages arrived while you were working. Read them all before you answer.",
-          '[1] From Thread "a" in Project "alpha" (an agent, not Ben; answer with regent_send to "a"):\nFrom a.',
-          "[2] From ben:\nFrom Ben.",
+          '[1] From Thread "a" in Project "alpha" (an agent, not the human; answer with regent_send to "a"):\nFrom a.',
+          "[2] From the human:\nFrom Ben.",
         ].join("\n\n"),
       );
     }).pipe(Effect.scoped),
@@ -164,7 +164,7 @@ describe("agent-to-agent messaging", () => {
       expect(listed.isError).toBe(false);
       expect(listed.text.split("\n")).toEqual([
         "Threads in Project alpha:",
-        "- ben: Ben, the human. Always reachable: a Message to ben goes to his Inbox and notifies him.",
+        "- human: the human. Always reachable: a Message to human goes to the human's Inbox and notifies them.",
         expect.stringMatching(/^- a \(you\): pi, headless, working, \d+ waiting/),
         "- b: pi, headless, idle, 0 waiting in its Inbox; role general",
       ]);
@@ -182,7 +182,7 @@ describe("Messages to ben", () => {
       const sent = yield* link.send({ to: "ben", body: "I need a decision on the schema." });
       expect(sent).toEqual({
         isError: false,
-        text: expect.stringMatching(/^Delivered to Ben's Inbox/),
+        text: expect.stringMatching(/^Delivered to the human's Inbox/),
       });
       const notified = yield* notifier.next;
       expect(notified).toMatchObject({
@@ -204,9 +204,43 @@ describe("Messages to ben", () => {
       expect(yield* regent.attention()).toEqual([]);
       expect(yield* regent.inbox()).toEqual([]);
       expect(yield* regent.attention(true)).toEqual([
-        expect.objectContaining({ id: notified.id, resolution: "Ben read the Message." }),
+        expect.objectContaining({ id: notified.id, resolution: "You read the Message." }),
       ]);
       expect(notifier.items).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reach the human the same way addressed to human or to ben, the old address", () =>
+    Effect.gen(function* () {
+      const { notifier, regent, wake, linkOf } = yield* setupMessaging;
+      const a = yield* regent.create("a");
+      const link = yield* linkOf(yield* wake(a.id));
+
+      const toHuman = yield* link.send({ to: "human", body: "Sent to human." });
+      const toBen = yield* link.send({ to: "ben", body: "Sent to ben." });
+      for (const sent of [toHuman, toBen]) {
+        expect(sent).toEqual({
+          isError: false,
+          text: expect.stringMatching(/^Delivered to the human's Inbox \(ben:/),
+        });
+      }
+      const notified = [yield* notifier.next, yield* notifier.next];
+      expect(notified).toEqual([
+        expect.objectContaining({
+          kind: "message-to-ben",
+          thread: "alpha/a",
+          summary: "alpha/a sent you a Message: Sent to human.",
+        }),
+        expect.objectContaining({
+          kind: "message-to-ben",
+          thread: "alpha/a",
+          summary: "alpha/a sent you a Message: Sent to ben.",
+        }),
+      ]);
+      expect(yield* regent.inbox()).toEqual([
+        expect.objectContaining({ from: "alpha/a", body: "Sent to human." }),
+        expect.objectContaining({ from: "alpha/a", body: "Sent to ben." }),
+      ]);
     }).pipe(Effect.scoped),
   );
 

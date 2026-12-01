@@ -48,7 +48,7 @@ import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/a
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { QuestionAnswer, RequestGet, RequestList, ThreadStop } from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly, shellIdentity } from "./shellIdentity.ts";
+import { AgentShellRefused, benOnly, partyNamer, shellIdentity } from "./shellIdentity.ts";
 
 const projectFlag = Flag.String("project").pipe(
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
@@ -130,7 +130,7 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
 
 const newCommand = Command.make("new", {
   message: Argument.String("message").pipe(
-    Argument.withDescription("A first Message, sent as ben. The Thread runs its first turn on it."),
+    Argument.withDescription("A first Message, from you. The Thread runs its first turn on it."),
     Argument.optional,
   ),
   project: projectFlag,
@@ -164,13 +164,13 @@ const newCommand = Command.make("new", {
   ),
   born: Flag.Literals("born", Born.literals).pipe(
     Flag.withDescription(
-      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's.",
+      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's, else the Harness's.",
     ),
     Flag.optional,
   ),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
-      "Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it.",
+      "Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -236,11 +236,13 @@ const newCommand = Command.make("new", {
 const listCommand = Command.make("list", {
   project: projectFlag,
   all: Flag.Boolean("all").pipe(
-    Flag.withDescription("List every Project's Threads, even inside a Project's directory."),
+    Flag.withDescription(
+      "List every Project's Threads, even inside a Project's directory. Off by default.",
+    ),
     Flag.withDefault(false),
   ),
   archived: Flag.Boolean("archived").pipe(
-    Flag.withDescription("Include archived Threads."),
+    Flag.withDescription("Include archived Threads. Off by default."),
     Flag.withDefault(false),
   ),
   json: jsonFlag,
@@ -295,6 +297,7 @@ const showCommand = Command.make("show", {
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
+        const party = partyNamer(process.env);
         const thread = yield* daemon.query(ThreadShow, {
           ...scopeOf(flags.project),
           ref: flags.thread,
@@ -345,12 +348,12 @@ const showCommand = Command.make("show", {
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
             ...thread.recentTurns.map(
               (turn) =>
-                `    ${turn.startedAt}  ${turn.status} (${turn.origin})${turn.finalText === null ? "" : `: ${firstLine(turn.finalText)}`}`,
+                `    ${turn.startedAt}  ${turn.status} (${party(turn.origin)})${turn.finalText === null ? "" : `: ${firstLine(turn.finalText)}`}`,
             ),
             `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
             ...thread.recentMessages.map(
               (message) =>
-                `    ${message.createdAt}  from ${message.sender}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
+                `    ${message.createdAt}  from ${party(message.sender)}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
             ),
           ]
             .map((line) => line.trimEnd())
@@ -412,12 +415,13 @@ const archiveCommand = Command.make("archive", {
           );
         }
         const failed = result.failedMessages;
+        const party = partyNamer(process.env);
         if (failed.length > 0) {
           yield* Console.log(
             `${failed.length} undelivered Message${failed.length === 1 ? "" : "s"} failed and will not be delivered:`,
           );
           for (const message of failed) {
-            yield* Console.log(`  from ${message.sender}: ${message.body.split("\n")[0]}`);
+            yield* Console.log(`  from ${party(message.sender)}: ${message.body.split("\n")[0]}`);
           }
         }
       }),
@@ -480,7 +484,7 @@ const setCommand = Command.make("set", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only Ben can run it.",
+    "Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -569,7 +573,7 @@ const sendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a Thread a Message as ben, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread, never as ben.",
+    "Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(sender, (identity) =>
@@ -595,8 +599,11 @@ const sendCommand = Command.make("send", {
 const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
-/** One Peek event as a line, or undefined to skip it. */
-const formatPeek = (event: PeekEvent): string | undefined => {
+/** One Peek event as a line, or undefined to skip it. `party` names senders and origins. */
+export const formatPeek = (
+  event: PeekEvent,
+  party: (id: string | undefined) => string,
+): string | undefined => {
   if (event.type === "snapshot") {
     return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox. Ctrl-C stops.`;
   }
@@ -617,7 +624,7 @@ const formatPeek = (event: PeekEvent): string | undefined => {
   const time = clock(event.at);
   switch (event.type) {
     case "message":
-      return `${time} Message from ${event.sender} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
+      return `${time} Message from ${party(event.sender)} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
     case "delivering":
       return `${time} delivering ${count(event.messageIds)} Message(s)`;
     case "steering":
@@ -631,7 +638,7 @@ const formatPeek = (event: PeekEvent): string | undefined => {
     case "messages-failed":
       return `${time} ${count(event.messageIds)} Message(s) failed: ${event.reason}`;
     case "turn-started":
-      return `${time} turn started (${event.origin})`;
+      return `${time} turn started (${party(event.origin)})`;
     case "turn-ended":
       return `${time} turn ${event.outcome}${typeof event.finalText === "string" ? `: ${event.finalText.split("\n")[0]}` : ""}`;
     case "process-started":
@@ -674,10 +681,11 @@ const peekCommand = Command.make("peek", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
+        const party = partyNamer(process.env);
         yield* daemon.subscribe(ThreadPeek, { threadId: target.id }).pipe(
           Stream.runForEach((event) => {
             if (flags.json) return printJson(event);
-            const line = formatPeek(event);
+            const line = formatPeek(event, party);
             return line === undefined ? Effect.void : Console.log(line);
           }),
         );
@@ -690,7 +698,7 @@ const budgetCommand = Command.make("budget", {
   thread: threadArgument,
   reset: Flag.Boolean("reset").pipe(
     Flag.withDescription(
-      "Reset the Wake budget to full and deliver the Messages it held, as messaging the Thread does.",
+      "Reset the Wake budget to full and deliver the Messages it held, as messaging the Thread does. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -698,7 +706,7 @@ const budgetCommand = Command.make("budget", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before Ben next speaks to it, and how many it holds. --reset resets it.",
+    "Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before you next speak to it, and how many it holds. --reset resets it.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -828,19 +836,25 @@ const delegateCommand = Command.make("delegate", {
     Flag.optional,
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
-    Flag.withDescription("Harness. Overrides the Role's."),
+    Flag.withDescription(
+      "Harness. Defaults to the Role's, else the Creator's, else the Project's.",
+    ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model. Overrides the Role's."),
+    Flag.withDescription("Model. Defaults to the Role's, else the Creator's, else the Project's."),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
-    Flag.withDescription("Permission mode. Overrides the Role's."),
+    Flag.withDescription(
+      "Permission mode. Defaults to the Role's, else the Creator's, else the Project's.",
+    ),
     Flag.optional,
   ),
   born: Flag.Literals("born", Born.literals).pipe(
-    Flag.withDescription("How the Child's session is born: tui or headless. Overrides the Role's."),
+    Flag.withDescription(
+      "How the Child's session is born: tui or headless. Defaults to the Role's, else the Harness's.",
+    ),
     Flag.optional,
   ),
   json: jsonFlag,
@@ -901,7 +915,7 @@ const delegateCommand = Command.make("delegate", {
 
 const requestsCommand = Command.make("requests", {
   all: Flag.Boolean("all").pipe(
-    Flag.withDescription("Include Requests that ended."),
+    Flag.withDescription("Include Requests that ended. Off by default."),
     Flag.withDefault(false),
   ),
   json: jsonFlag,
@@ -922,6 +936,7 @@ const requestsCommand = Command.make("requests", {
           if (list.requests.length === 0) {
             return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
           }
+          const party = partyNamer(process.env);
           const age = (seconds: number) =>
             seconds < 120
               ? `${seconds}s`
@@ -933,8 +948,8 @@ const requestsCommand = Command.make("requests", {
               ["ID", "FROM", "TO", "STATE", "AGE", "TASK"],
               ...list.requests.map((request) => [
                 request.id,
-                request.requester,
-                request.responder,
+                party(request.requester),
+                party(request.responder),
                 request.state,
                 age(request.ageSeconds),
                 request.firstLine,
@@ -991,7 +1006,7 @@ const workspaceRmCommand = Command.make("rm", {
   project: projectFlag,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      "Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost.",
+      "Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost. Off by default.",
     ),
     Flag.withDefault(false),
   ),

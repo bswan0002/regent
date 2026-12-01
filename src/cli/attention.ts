@@ -11,16 +11,25 @@
 import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import type { AttentionItemView } from "../attention/attention.ts";
 import { AttentionList, BenInbox, BenInboxRead } from "../attention/operations.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
 
+/** An Attention item as `regent attention` prints it. `--json` keeps the kind's id. */
+export const formatAttentionItem = (item: AttentionItemView): string =>
+  [
+    `${item.createdAt}  ${item.kind === "message-to-ben" ? "message" : item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${item.resolvedAt}: ${item.resolution})`}`,
+    `  ${item.summary}`,
+    `  To resolve: ${item.hint}`,
+  ].join("\n");
+
 const allFlag = (description: string) =>
   Flag.Boolean("all").pipe(Flag.withDescription(description), Flag.withDefault(false));
 
 const attentionCommand = Command.make("attention", {
-  all: allFlag("Include resolved items."),
+  all: allFlag("Include resolved items. Off by default."),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -33,25 +42,17 @@ const attentionCommand = Command.make("attention", {
       if (json) return yield* printJson({ items });
       if (items.length === 0) return yield* Console.log("Nothing needs your attention.");
       for (const item of items) {
-        yield* Console.log(
-          [
-            `${item.createdAt}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${item.resolvedAt}: ${item.resolution})`}`,
-            `  ${item.summary}`,
-            `  To resolve: ${item.hint}`,
-          ].join("\n"),
-        );
+        yield* Console.log(formatAttentionItem(item));
       }
     }).pipe(Effect.scoped),
   ),
 );
 
 const inboxCommand = Command.make("inbox", {
-  all: allFlag("Include Messages you already read."),
+  all: allFlag("Include Messages you already read. Off by default."),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription(
-    "Read the Messages Threads sent you (ben), oldest first, and mark them read.",
-  ),
+  Command.withDescription("Read the Messages Threads sent you, oldest first, and mark them read."),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
       const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });

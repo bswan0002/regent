@@ -90,7 +90,8 @@ const cellsOf = (row: Extract<Row, { kind: "thread" }>, now: number): Cells => {
     request:
       served === null
         ? ""
-        : `${served.firstLine} · ${ageOf(served.openedAt, now)} from ${served.requester}`,
+        : // The TUI is the human's, so their own Requests are from "you".
+          `${served.firstLine} · ${ageOf(served.openedAt, now)} from ${served.requester === "ben" ? "you" : served.requester}`,
   };
 };
 

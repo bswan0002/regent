@@ -1,0 +1,94 @@
+[
+  {
+    "text": "new",
+    "link": "/reference/cli/new"
+  },
+  {
+    "text": "list",
+    "link": "/reference/cli/list"
+  },
+  {
+    "text": "show",
+    "link": "/reference/cli/show"
+  },
+  {
+    "text": "rename",
+    "link": "/reference/cli/rename"
+  },
+  {
+    "text": "archive",
+    "link": "/reference/cli/archive"
+  },
+  {
+    "text": "stop",
+    "link": "/reference/cli/stop"
+  },
+  {
+    "text": "attach",
+    "link": "/reference/cli/attach"
+  },
+  {
+    "text": "set",
+    "link": "/reference/cli/set"
+  },
+  {
+    "text": "send",
+    "link": "/reference/cli/send"
+  },
+  {
+    "text": "peek",
+    "link": "/reference/cli/peek"
+  },
+  {
+    "text": "budget",
+    "link": "/reference/cli/budget"
+  },
+  {
+    "text": "roles",
+    "link": "/reference/cli/roles"
+  },
+  {
+    "text": "delegate",
+    "link": "/reference/cli/delegate"
+  },
+  {
+    "text": "requests",
+    "link": "/reference/cli/requests"
+  },
+  {
+    "text": "workspace",
+    "link": "/reference/cli/workspace"
+  },
+  {
+    "text": "answer",
+    "link": "/reference/cli/answer"
+  },
+  {
+    "text": "attention",
+    "link": "/reference/cli/attention"
+  },
+  {
+    "text": "inbox",
+    "link": "/reference/cli/inbox"
+  },
+  {
+    "text": "approve",
+    "link": "/reference/cli/approve"
+  },
+  {
+    "text": "deny",
+    "link": "/reference/cli/deny"
+  },
+  {
+    "text": "tui",
+    "link": "/reference/cli/tui"
+  },
+  {
+    "text": "doctor",
+    "link": "/reference/cli/doctor"
+  },
+  {
+    "text": "daemon",
+    "link": "/reference/cli/daemon"
+  }
+]

@@ -96,7 +96,7 @@ export const detach = Effect.fn("detach")(function* (
     return {
       events: [
         ...events,
-        ...(yield* cutOpenTurn(readModel, threadId, "Ben stopped it")),
+        ...(yield* cutOpenTurn(readModel, threadId, "the human stopped it")),
         ...(yield* inbox.hold(threadId)),
       ],
       result: { outcome: "held" satisfies DetachOutcome },
@@ -108,7 +108,7 @@ export const detach = Effect.fn("detach")(function* (
           commandId,
           threadId,
           open.turn_id,
-          "The TUI Ben had open on this session closed while you were working, so regent resumed you Headless.",
+          "The TUI the human had open on this session closed while you were working, so regent resumed you Headless.",
           { attach: "headless" },
         )
       : row.cut_turn_id !== null && row.continued === 0
@@ -117,8 +117,8 @@ export const detach = Effect.fn("detach")(function* (
             threadId,
             row.cut_turn_id,
             row.status === "running"
-              ? "regent stopped your turn to hand this session to Ben's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
-              : "regent stopped your turn to open this session in Ben's TUI, but the TUI never started, so regent resumed you Headless.",
+              ? "regent stopped your turn to hand this session to the human's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
+              : "regent stopped your turn to open this session in the human's TUI, but the TUI never started, so regent resumed you Headless.",
             { attach: "headless" },
           )
         : undefined;

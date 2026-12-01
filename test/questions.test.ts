@@ -89,7 +89,7 @@ describe("Questions", () => {
 
         yield* waitFor(() => f.leadProcess.prompts.length === 2);
         expect(f.leadProcess.prompts[1]).toBe(
-          `[regent: Thread "worker" asks you a Question (${asked.id}) while serving Request ${f.requestId} ("Fix the login bug."). If the answer follows from your task, answer it with regent_answer, question_id "${asked.id}". Otherwise ask Ben with regent_send to "ben", then pass his answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]\n\nWhich login flow: OAuth or password?\nBoth are in src/auth.`,
+          `[regent: Thread "worker" asks you a Question (${asked.id}) while serving Request ${f.requestId} ("Fix the login bug."). If the answer follows from your task, answer it with regent_answer, question_id "${asked.id}". Otherwise ask the human with regent_send to "human", then pass the answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]\n\nWhich login flow: OAuth or password?\nBoth are in src/auth.`,
         );
         // A Question spends its Parent's Wake budget.
         const lead = yield* fixture.regent.show(f.lead.id);
@@ -138,14 +138,14 @@ describe("Questions", () => {
       const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "3000." });
       expect(late).toEqual({
         isError: true,
-        text: `Question ${asked.id} was already answered by Ben.`,
+        text: `Question ${asked.id} was already answered by the human.`,
       });
       const again = yield* rejected(fixture.regent.answer(asked.id, "9090."));
-      expect(again.error.message).toBe(`Question ${asked.id} was already answered by Ben.`);
+      expect(again.error.message).toBe(`Question ${asked.id} was already answered by you.`);
 
       yield* waitFor(() => f.workerProcess.prompts.length === 2);
       expect(f.workerProcess.prompts[1]).toBe(
-        `[regent: Ben answered your Question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
+        `[regent: the human answered your Question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
       );
     }).pipe(Effect.scoped),
   );
@@ -165,7 +165,7 @@ describe("Questions", () => {
       const own = yield* f.workerLink.answer({ question_id: asked.id, answer: "2." });
       expect(own).toEqual({
         isError: true,
-        text: `Only the Parent that was asked, or Ben, can answer Question ${asked.id}.`,
+        text: `Only the Parent that was asked, or the human, can answer Question ${asked.id}.`,
       });
       expect((yield* fixture.regent.request(asked.id)).state).toBe("open");
     }).pipe(Effect.scoped),
@@ -257,7 +257,7 @@ describe("Questions", () => {
       yield* eventually(fixture.regent.show(f.worker.id), (worker) => worker.approvals.length > 0);
       const listed = yield* f.leadLink.threads;
       expect(listed.text).toContain(
-        "- worker (your Child): pi, headless, blocked-on-approval (Ben answers Approvals; do not wait on it)",
+        "- worker (your Child): pi, headless, blocked-on-approval (the human answers Approvals; do not wait on it)",
       );
       expect(f.leadProcess.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -271,7 +271,14 @@ describe("Questions", () => {
       expect(process.spec.hasParent).toBeFalsy();
       const link = yield* fixture.linkOf(process);
       const asked = yield* askAndEnd(process, link, "Ship it?");
-      expect(field(asked.text, "to")).toBe("ben (you have no Parent)");
+      expect(field(asked.text, "to")).toBe("the human (you have no Parent)");
+      // regent_request names the stored `ben` responder as the human too.
+      expect((yield* link.request({})).text).toMatch(
+        new RegExp(`^- ${asked.id} to the human, open \\d+s: Ship it\\?$`, "m"),
+      );
+      expect((yield* link.request({ request_id: asked.id })).text).toMatch(
+        new RegExp(`^Request ${asked.id} \\(question\\) from alpha/solo to the human: open,`),
+      );
       const [item] = yield* unanswered(fixture);
       expect(item!.summary).toBe(
         `alpha/solo asked you a Question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
@@ -279,7 +286,7 @@ describe("Questions", () => {
       yield* fixture.regent.answer(asked.id, "Yes.");
       yield* waitFor(() => process.prompts.length === 2);
       expect(process.prompts[1]).toBe(
-        `[regent: Ben answered your Question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
+        `[regent: the human answered your Question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
       );
       expect((yield* unanswered(fixture))[0]!.resolvedAt).not.toBeNull();
     }).pipe(Effect.scoped),

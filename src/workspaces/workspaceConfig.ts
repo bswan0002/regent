@@ -71,7 +71,7 @@ const readRepoFile = (
       problem: {
         file,
         key,
-        problem: `a repo's ${REPO_FILE} cannot define Workspace commands, so cloning a repo never makes regent run its code. Put create and remove in Ben's Project file instead.`,
+        problem: `a repo's ${REPO_FILE} cannot define Workspace commands, so cloning a repo never makes regent run its code. Put create and remove in your Project file instead.`,
       },
     };
   }
@@ -145,7 +145,7 @@ export const resolveWorkspaceSettings = (
       if (ben.create === undefined || ben.remove === undefined) {
         return fileProblem(
           "workspace",
-          `workspace_provider = "command" needs both create and remove in Ben's Project file, or preset = "wt"`,
+          `workspace_provider = "command" needs both create and remove in your Project file, or preset = "wt"`,
         );
       }
       return {

@@ -1,6 +1,6 @@
-# Claude runs only in Claude Code, so regent keeps two harnesses behind one driver interface
+# Claude runs only in Claude Code
 
-Ben's Claude subscription may be used only by Claude Code and Anthropic's own apps; using its OAuth inside a third-party harness such as pi violates Anthropic's terms, and enforcement began around April 2026 (checked 2026-11-29). Running the Claude Agent SDK on Ben's own plan for his own work is permitted. So Claude threads run in Claude Code (TUI or Agent SDK) and Codex threads run in pi, and regent abstracts the difference behind a per-harness driver.
+Ben's Claude subscription may be used only by Claude Code and Anthropic's own apps; using its OAuth inside a third-party harness such as pi violates Anthropic's terms, and enforcement began around April 2026 (checked 2026-11-29). Running the Claude Agent SDK on Ben's own plan for his own work is permitted. So Claude threads run in Claude Code (TUI or Agent SDK), never in pi, and regent abstracts the difference between Harnesses behind a per-harness driver. Codex runs in its own app-server (ADR-0012).
 
 ## Considered Options
 

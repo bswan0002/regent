@@ -242,7 +242,7 @@ describe("an Approval", () => {
           payload: { approvalId, decision: "allow" },
         });
         expect(reply).toMatchObject({
-          error: { code: "rejected", message: expect.stringContaining("Only Ben") },
+          error: { code: "rejected", message: expect.stringContaining("Only the human") },
         });
       }
       expect(process.answers).toEqual([]);
