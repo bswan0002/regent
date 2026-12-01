@@ -17,7 +17,7 @@ A named preset that a **Thread** starts from: its **Harness** and launch setting
 _Avoid_: Profile, agent type, persona
 
 **Harness**:
-The agent program a **Thread** runs in: Claude Code or pi.
+The agent program a **Thread** runs in, such as Claude Code or pi.
 _Avoid_: Provider, backend, runtime
 
 **Harness session**:
@@ -109,7 +109,7 @@ The **Thread** that created another. It caps the new Thread's **Permission mode*
 Anything one **Thread** sends another. A plain Message expects nothing back.
 
 **Request**:
-A **Message** that expects a **Reply**. It is open until it ends as replied, failed, or cancelled; it never stays open because its responder died.
+A **Message** that expects a **Reply**. It is open until it ends as replied, failed, or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
 _Avoid_: Task, job, ask
 
 **Reply**:
@@ -121,7 +121,7 @@ How the replies to a batch of **Requests** **Wake** the sender: on each, on the 
 _Avoid_: Join, barrier
 
 **Question**:
-A **Child**'s request for information while working on a **Request**. Its **Parent** or Ben may answer it. Unlike an **Approval**, an agent can answer it.
+A **Child**'s request for information while serving a **Request**. Its **Parent** or Ben may answer it, whichever comes first. Unlike an **Approval**, an agent can answer it.
 
 **Wake**:
 To start a turn in an idle **Thread** because a **Message** arrived.

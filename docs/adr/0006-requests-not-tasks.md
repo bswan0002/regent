@@ -7,3 +7,7 @@ t3code's unit of delegated work is a Task: one edge created only by `delegate_ta
 - t3code's best property, that completion is structural so no agent can forget to reply, is kept for the common case: a Thread's final message is the Reply when one Request started the turn and the Thread has no outgoing Requests still open. Other Replies are explicit, nudged once, then closed as unconfirmed.
 - Every Request ends (replied, failed, cancelled), and the Daemon fails those whose responder dies, so batch wakes never hang.
 - Build in t3code's shape first: Delegate with one Request per Child before Requests between existing Threads, then cross-project Parents.
+
+## Amendment: a Thread serves a Request until it ends (build step 4)
+
+The implicit-Reply rule is stated in terms of serving, not of which turn started. A Thread serves a Request from the turn that delivers it until the Request ends. A turn's final message is the Reply when the turn completes while the Thread serves exactly one Request and nothing holds the Reply. Its own open Requests (Delegates and Questions) hold it, as do pending background subagents. A turn Ben started never counts as the Reply. Under "started by one Request", a Child that delegated and was then woken by its grandchildren's Replies could never reply. t3code tracks the task across runs in the same way (`delegatedTaskProgress`).
