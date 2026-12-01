@@ -166,7 +166,7 @@ describe("agent-to-agent messaging", () => {
         "Threads in Project alpha:",
         "- ben: Ben, the human. Always reachable: a Message to ben goes to his Inbox and notifies him.",
         expect.stringMatching(/^- a \(you\): pi, headless, working, \d+ waiting/),
-        "- b: pi, headless, idle, 0 waiting in its Inbox",
+        "- b: pi, headless, idle, 0 waiting in its Inbox; role general",
       ]);
     }).pipe(Effect.scoped),
   );

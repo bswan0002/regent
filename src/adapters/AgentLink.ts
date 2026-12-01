@@ -18,6 +18,7 @@
  * tool. A Thread named `ben` stays reachable as `project/ben`.
  */
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HarnessReminderKind } from "../requests/reminder.ts";
@@ -66,6 +67,7 @@ import {
 import { delegateGuidance } from "../requests/guidance.ts";
 import type { StoppedThread } from "../requests/stop.ts";
 import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
+import { ageOf } from "../fleet/age.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -892,13 +894,26 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     });
     if (!listed.ok) return failed(listed.text);
     const list = listed.value as ListResult;
+    const names = new Map(list.threads.map((thread) => [thread.id, thread.name]));
+    const now = yield* Clock.currentTimeMillis;
     return ok(
       [
         `Threads in Project ${scope.value}:`,
         "- ben: Ben, the human. Always reachable: a Message to ben goes to his Inbox and notifies him.",
-        ...list.threads.map(
-          (thread) =>
+        ...list.threads.map((thread) =>
+          [
             `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (Ben answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
+            ...(thread.archivedAt === null ? [] : ["archived"]),
+            ...(thread.role === null ? [] : [`role ${thread.role}`]),
+            ...(thread.parent === null
+              ? []
+              : [`Parent ${names.get(thread.parent) ?? thread.parent}`]),
+            ...(thread.servedRequest === null
+              ? []
+              : [
+                  `serving Request ${thread.servedRequest.id} from ${thread.servedRequest.requester}, open ${ageOf(thread.servedRequest.openedAt, now)}: ${thread.servedRequest.firstLine}`,
+                ]),
+          ].join("; "),
         ),
       ].join("\n"),
     );

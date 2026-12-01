@@ -132,7 +132,7 @@ export interface AttentionRow {
   readonly resolution: string | null;
 }
 
-export const toItemView = (row: AttentionRow, thread: string | null): AttentionItemView => ({
+const toItemView = (row: AttentionRow, thread: string | null): AttentionItemView => ({
   id: row.item_id,
   kind: row.kind,
   threadId: row.thread_id,
@@ -144,6 +144,24 @@ export const toItemView = (row: AttentionRow, thread: string | null): AttentionI
     row.resolved_at === null ? null : DateTime.formatIso(DateTime.makeUnsafe(row.resolved_at)),
   resolution: row.resolution,
 });
+
+/**
+ * Every open item, or with `all` every item, oldest first: what `regent attention` lists and the
+ * fleet's footer counts.
+ */
+export const listItems = (sql: SqlClient.SqlClient, all = false) =>
+  sql<AttentionRow & { readonly project: string | null; readonly name: string | null }>`
+    SELECT a.*, t.project, t.name FROM attention_items a
+    LEFT JOIN threads t ON t.thread_id = a.thread_id
+    WHERE ${all ? 1 : 0} = 1 OR a.resolved_at IS NULL
+    ORDER BY a.created_at, a.rowid
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row) =>
+        toItemView(row, row.project === null ? null : `${row.project}/${row.name}`),
+      ),
+    ),
+  );
 
 export interface OpenAttention {
   readonly kind: AttentionKind;

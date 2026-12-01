@@ -47,6 +47,22 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("splits a block to the right of another, leaving the focus where it is", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, []);
+      yield* makeRexLayout({ rex: rex.path }).split({
+        anchor: "block:tui",
+        argv: ["/usr/bin/node", "/repo/bin/regent.ts", "peek", "t-1"],
+        cwd: "/tmp/alpha",
+        label: "peek worker",
+      });
+      expect(rex.calls()).toEqual([
+        "split -s block:tui -b block:tui --split right --focus=false --label peek worker -c /tmp/alpha -- /usr/bin/node /repo/bin/regent.ts peek t-1",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("creates the Project's Rex session when it does not exist", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

@@ -1,7 +1,8 @@
 /**
- * The Layout executor port: how an Attach opens the native TUI in Rex, and how a second Attach
- * focuses it (#1, "Attach / Detach and the attached-run wrapper"). Tests swap in a fake that
- * records the calls and plays the wrapper.
+ * The Layout executor port, regent's one port onto Rex: how an Attach opens the native TUI in
+ * Rex, how a second Attach focuses it (#1, "Attach / Detach and the attached-run wrapper"), and
+ * how `regent tui` opens Peek in a split beside itself (#54). Tests swap in a fake that records
+ * the calls and plays the wrapper.
  *
  * The default Layout opens a new Rex tab named after the Thread in the Project's Rex session,
  * creating the session if it does not exist. A Project may name a script as its Layout instead:
@@ -38,6 +39,16 @@ export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFail
   }
 }
 
+/** A block to split beside another: `regent tui` opens Peek this way (#54). */
+export interface SplitRequest {
+  /** The Rex block to split, which keeps the focus. */
+  readonly anchor: string;
+  /** Run as is, with no shell. */
+  readonly argv: ReadonlyArray<string>;
+  readonly cwd: string;
+  readonly label: string;
+}
+
 export interface LayoutExecutor {
   /** Opens the TUI. `script`: the Project's Layout script, or undefined for the default. */
   readonly open: (
@@ -46,6 +57,8 @@ export interface LayoutExecutor {
   ) => Effect.Effect<void, LayoutFailed>;
   /** Focuses the Rex block an Attached Thread's TUI runs in. */
   readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
+  /** Opens a block to the right of `anchor`, leaving the focus on `anchor`. */
+  readonly split: (request: SplitRequest) => Effect.Effect<void, LayoutFailed>;
 }
 
 const COMMAND_TIMEOUT_MS = 30_000;
@@ -146,5 +159,22 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     }),
     // Scoped by the block itself: rex otherwise looks in the caller's own session.
     focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),
+    split: (request) =>
+      run(rex, [
+        "split",
+        "-s",
+        request.anchor,
+        "-b",
+        request.anchor,
+        "--split",
+        "right",
+        "--focus=false",
+        "--label",
+        request.label,
+        "-c",
+        request.cwd,
+        "--",
+        ...request.argv,
+      ]).pipe(Effect.asVoid),
   };
 };

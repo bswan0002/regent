@@ -20,6 +20,7 @@ import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { threadCommands } from "./threads.ts";
+import { tuiCommand } from "./tui.ts";
 
 const decodeStatus = Schema.decodeUnknownEffect(StatusResult);
 
@@ -71,6 +72,7 @@ const cli = Command.make("regent").pipe(
     ...threadCommands,
     ...attentionCommands,
     ...approvalCommands,
+    tuiCommand,
     doctorCommand,
     daemonCommand,
   ]),

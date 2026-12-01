@@ -21,7 +21,6 @@ import type { DispatchError, Engine, InvalidPayload, UnknownQuery } from "../eng
 import { CommandRejected } from "../engine/Module.ts";
 import { handshakeCommand } from "../adapters/AdapterModule.ts";
 import { hookCommand } from "../claude/hooks.ts";
-import { bounded } from "./boundedFeed.ts";
 import {
   BEN_ONLY_COMMANDS,
   type ClientKind,
@@ -49,9 +48,6 @@ export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
     return `The regent Daemon could not listen on ${this.socketPath}: ${String(this.cause)}`;
   }
 }
-
-/** Events a subscriber may fall behind by before newer ones are dropped with a marker. */
-const SUBSCRIPTION_BUFFER = 1_000;
 
 export interface ServerHandlers {
   readonly versions: Versions;
@@ -140,7 +136,7 @@ export const listen: (
       const write = (frame: unknown, done?: () => void) => {
         if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`, done);
       };
-      // Waits for the socket to take the frame, so a slow reader backs up into the bounded feed.
+      // Waits for the socket to take the frame, so a slow reader backs up into the stream's bound.
       const writeAndWait = (frame: unknown) =>
         encodeJson(frame).pipe(
           Effect.orDie,
@@ -154,8 +150,7 @@ export const listen: (
       const subscribe = (id: string, name: string, input: unknown) =>
         Effect.scoped(
           Effect.gen(function* () {
-            const source = yield* handlers.engine.stream(name, input);
-            const feed = yield* bounded(source, SUBSCRIPTION_BUFFER);
+            const feed = yield* handlers.engine.stream(name, input);
             yield* Stream.runForEach(feed, (event) => writeAndWait({ id, event }));
             return null;
           }),

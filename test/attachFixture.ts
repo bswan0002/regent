@@ -18,7 +18,7 @@ import {
   type PiTool,
 } from "../src/adapters/pi/extension.ts";
 import { LaunchFile, makeAttachModule, type WrapperLaunch } from "../src/attach/AttachModule.ts";
-import type { LayoutExecutor, LayoutRequest } from "../src/attach/Layout.ts";
+import type { LayoutExecutor, LayoutRequest, SplitRequest } from "../src/attach/Layout.ts";
 import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
 import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
@@ -42,14 +42,17 @@ export interface FakeLayout {
   readonly layout: LayoutExecutor;
   readonly opens: Array<{ readonly request: LayoutRequest; readonly script: string | undefined }>;
   readonly focuses: Array<string>;
+  readonly splits: Array<SplitRequest>;
   /** Runs at each open, before it returns, to look at the world as the Layout sees it. */
   onOpen: (() => void) | undefined;
 }
 
-const makeFakeLayout = (): FakeLayout => {
+/** A Layout executor that records its calls: the fake Rex executor. */
+export const makeFakeLayout = (): FakeLayout => {
   const fake: FakeLayout = {
     opens: [],
     focuses: [],
+    splits: [],
     onOpen: undefined,
     layout: {
       open: (request, script) =>
@@ -60,6 +63,10 @@ const makeFakeLayout = (): FakeLayout => {
       focus: (block) =>
         Effect.sync(() => {
           fake.focuses.push(block);
+        }),
+      split: (request) =>
+        Effect.sync(() => {
+          fake.splits.push(request);
         }),
     },
   };

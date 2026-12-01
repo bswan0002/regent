@@ -49,6 +49,10 @@ import {
 } from "./Module.ts";
 import type { CommandEnvelope } from "../protocol.ts";
 import * as Outbox from "./Outbox.ts";
+import { bounded } from "./boundedFeed.ts";
+
+/** Events a stream's reader may fall behind by before newer ones are dropped with a marker. */
+const STREAM_BUFFER = 1_000;
 
 /** @public Part of `DispatchError`, so callers can name it. */
 export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("UnknownCommand", {
@@ -112,7 +116,10 @@ export interface Engine {
     name: string,
     input: unknown,
   ) => Effect.Effect<unknown, UnknownQuery | InvalidPayload | CommandRejected | SqlError>;
-  /** Scoped: the stream's subscriptions last until the scope closes. */
+  /**
+   * Scoped: the stream's subscriptions last until the scope closes. Bounded: a reader that falls
+   * behind loses events, with a marker in their place.
+   */
   readonly stream: (
     name: string,
     input: unknown,
@@ -439,7 +446,11 @@ export const make: (
           if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
           return handler.decodeInput(input).pipe(
             Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
-            Effect.flatMap(handler.run),
+            Effect.flatMap((decoded) =>
+              handler.boundsItself
+                ? handler.run(decoded)
+                : Effect.flatMap(handler.run(decoded), (source) => bounded(source, STREAM_BUFFER)),
+            ),
           );
         },
       ),
