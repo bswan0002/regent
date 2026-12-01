@@ -85,9 +85,11 @@ export interface DeliveryRow {
   readonly kind: DeliveryKind;
 }
 
-/** A Message in the Inbox, and whether an incomplete `all` Batch holds it (#147). */
+/** A Message in the Inbox, and the `all` Batch it ends a Request of, if any (#147). */
 export interface InboxRow extends MessageRow {
-  /** 1 while it is an ending of an `all` Batch that is not complete yet (`batchAwaits`). */
+  /** The `all` Batch, when it is an ending of one of its Requests. */
+  readonly all_batch_id: string | null;
+  /** 1 while that Batch is not complete yet (`batchAwaits`). */
   readonly awaits_batch: number;
 }
 
@@ -95,7 +97,10 @@ export const make = (sql: SqlClient.SqlClient) => {
   const inbox = (threadId: string) =>
     sql<InboxRow>`
       SELECT m.*, CASE WHEN m.request_part = 'ending' AND ${batchAwaits(sql, "m.request_id")}
-        THEN 1 ELSE 0 END AS awaits_batch
+        THEN 1 ELSE 0 END AS awaits_batch,
+        (SELECT b.batch_id FROM requests r
+          JOIN batches b ON b.batch_id = r.batch_id AND b.wake_policy = 'all'
+          WHERE r.request_id = m.request_id AND m.request_part = 'ending') AS all_batch_id
       FROM messages m
       WHERE m.thread_id = ${threadId} AND m.status IN ('pending', 'held', 'delivering')
       ORDER BY m.rowid

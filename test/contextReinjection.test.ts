@@ -192,7 +192,7 @@ describe("a pi Thread", () => {
       expect(pi.sent[0]!.content).toContain(`You are still serving Request ${result.requestId}`);
       expect(pi.sent[0]!.content).toContain("Investigate the flaky test.\nReport the cause.");
       const request = yield* fixture.regent.query("request.get", { requestId: result.requestId });
-      expect(request.state).toBe("open");
+      expect(request).toMatchObject({ state: "open" });
     }).pipe(Effect.scoped),
   );
 });

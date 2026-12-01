@@ -255,7 +255,7 @@ describe("the implicit Reply's holds", () => {
       yield* pi.settles();
       yield* eventually(regent.show(result.thread.id), (detail) => detail.turnState === "idle");
       const request = yield* regent.query("request.get", { requestId: result.requestId });
-      expect(request.state).toBe("open");
+      expect(request).toMatchObject({ state: "open" });
     }).pipe(Effect.scoped),
   );
 

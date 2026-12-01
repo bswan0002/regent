@@ -65,6 +65,25 @@ const NOTHING = (): Planned => ({ events: [], effects: [] });
 export const deliverable = (row: ReadModel.InboxRow): boolean =>
   row.status === "pending" && row.awaits_batch === 0;
 
+/**
+ * `senders`, and the responders of every complete `all` Batch one of their waiting endings
+ * belongs to: a steer that takes one ending of such a Batch takes all of it (#147).
+ */
+const withBatchSenders = (
+  waiting: ReadonlyArray<ReadModel.InboxRow>,
+  senders: ReadonlySet<string>,
+): ReadonlySet<string> => {
+  const batches = new Set(
+    waiting.flatMap((row) => (senders.has(row.sender) ? (row.all_batch_id ?? []) : [])),
+  );
+  if (batches.size === 0) return senders;
+  const widened = new Set(senders);
+  for (const row of waiting) {
+    if (row.all_batch_id !== null && batches.has(row.all_batch_id)) widened.add(row.sender);
+  }
+  return widened;
+};
+
 /** Messages a `requeue` put back in the Inbox, and the deliveries it cancelled. */
 export interface Requeued extends Planned {
   readonly messageIds: ReadonlySet<string>;
@@ -303,6 +322,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ): Effect.fn.Return<Sent, SqlError> {
     const threadId = thread.thread_id;
     const { mode } = input;
+    const waiting = (yield* readModel.inbox(threadId)).filter(deliverable);
+    const senders = withBatchSenders(waiting, input.senders);
     const waits = (fallback?: string): Sent => ({
       outcome: "queued",
       events: [],
@@ -378,16 +399,14 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       const unreadSteer =
         delivery.kind === "steer" &&
         inFlight.every((message) => message.outcome === "steer-requested");
-      const overtaken = inFlight.find((message) => input.senders.has(message.sender));
+      const overtaken = inFlight.find((message) => senders.has(message.sender));
       if (!unreadSteer && overtaken !== undefined) {
         return waits(
           `an earlier Message from ${overtaken.sender} is queued behind the turn and would be overtaken`,
         );
       }
     }
-    const earlier = (yield* readModel.inbox(threadId)).filter(
-      (message) => deliverable(message) && input.senders.has(message.sender),
-    );
+    const earlier = waiting.filter((message) => senders.has(message.sender));
     const delivery = scheduleDelivery(
       commandId,
       [
@@ -775,7 +794,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
           `;
     const batchOf = new Map(batches.map((batch) => [batch.batch_id, batch] as const));
     // A Question names the Request its asker serves, which it is about (#51).
-    const withConcerns = yield* Effect.forEach(requests, (request) => {
+    const described = yield* Effect.forEach(requests, (request) => {
       const batch = request.batch_id === null ? undefined : batchOf.get(request.batch_id);
       const named = batch === undefined ? request : { ...request, batch };
       return request.kind !== "question"
@@ -788,7 +807,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       messages,
       senders,
       recipient?.project ?? "",
-      new Map(withConcerns.map((request) => [request.request_id, request] as const)),
+      new Map(described.map((request) => [request.request_id, request] as const)),
     );
   });
 

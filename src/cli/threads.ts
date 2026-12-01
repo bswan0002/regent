@@ -52,7 +52,14 @@ import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
-import { QuestionAnswer, RequestGet, RequestList, ThreadStop } from "../requests/operations.ts";
+import {
+  type BatchView,
+  QuestionAnswer,
+  RequestGet,
+  RequestList,
+  type RequestView,
+  ThreadStop,
+} from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, partyNamer, shellIdentity } from "./shellIdentity.ts";
 
@@ -1001,7 +1008,49 @@ const delegateCommand = Command.make("delegate", {
   ),
 );
 
+const requestAge = (seconds: number) =>
+  seconds < 120
+    ? `${seconds}s`
+    : seconds < 7200
+      ? `${Math.round(seconds / 60)}m`
+      : `${Math.round(seconds / 3600)}h`;
+
+const formatRequests = (
+  shown: { readonly requests: ReadonlyArray<RequestView> } | BatchView,
+  party: (id: string) => string,
+): string => {
+  const row = (request: RequestView, batch: ReadonlyArray<string>) => [
+    request.id,
+    ...batch,
+    party(request.requester),
+    party(request.responder),
+    request.state,
+    requestAge(request.ageSeconds),
+    request.firstLine,
+  ];
+  if (!("wake" in shown)) {
+    return table([
+      ["ID", "BATCH", "FROM", "TO", "STATE", "AGE", "TASK"],
+      ...shown.requests.map((request) => row(request, [request.batchId ?? "-"])),
+    ]);
+  }
+  const open = shown.requests.filter((request) => request.state === "open").length;
+  return [
+    `Batch ${shown.batchId} from ${party(shown.requester)}, wake ${shown.wake}: ${shown.complete ? "complete." : `${open} of ${shown.requests.length} Requests open.`}`,
+    table([
+      ["ID", "FROM", "TO", "STATE", "AGE", "TASK"],
+      ...shown.requests.map((request) => row(request, [])),
+    ]),
+  ].join("\n");
+};
+
 const requestsCommand = Command.make("requests", {
+  id: Argument.String("id").pipe(
+    Argument.withDescription(
+      "A Batch id: show that Batch, its Wake policy, and every Request in it. A Request id shows that Request.",
+    ),
+    Argument.optional,
+  ),
   all: Flag.Boolean("all").pipe(
     Flag.withDescription("Include Requests that ended. Off by default."),
     Flag.withDefault(false),
@@ -1009,41 +1058,28 @@ const requestsCommand = Command.make("requests", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "List open Requests across the fleet: who asked whom, how long ago, and the task's first line.",
+    "List open Requests across the fleet: who asked whom, how long ago, the task's first line, and the Batch each was sent in.",
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, only that agent's own outgoing Requests.
     Effect.flatMap(sender, (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
-          const list = yield* daemon.query(RequestList, {
-            all: flags.all,
-            ...(identity.kind === "agent" ? { from: identity.from } : {}),
-          });
-          if (flags.json) return yield* printJson(list);
-          if (list.requests.length === 0) {
+          const from = identity.kind === "agent" ? { from: identity.from } : {};
+          const party = partyNamer(process.env);
+          if (Option.isSome(flags.id)) {
+            const view = yield* daemon.query(RequestGet, { requestId: flags.id.value, ...from });
+            if (flags.json) return yield* printJson(view);
+            return yield* Console.log(
+              formatRequests("requests" in view ? view : { requests: [view] }, party),
+            );
+          }
+          const shown = yield* daemon.query(RequestList, { all: flags.all, ...from });
+          if (flags.json) return yield* printJson(shown);
+          if (shown.requests.length === 0) {
             return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
           }
-          const party = partyNamer(process.env);
-          const age = (seconds: number) =>
-            seconds < 120
-              ? `${seconds}s`
-              : seconds < 7200
-                ? `${Math.round(seconds / 60)}m`
-                : `${Math.round(seconds / 3600)}h`;
-          yield* Console.log(
-            table([
-              ["ID", "FROM", "TO", "STATE", "AGE", "TASK"],
-              ...list.requests.map((request) => [
-                request.id,
-                party(request.requester),
-                party(request.responder),
-                request.state,
-                age(request.ageSeconds),
-                request.firstLine,
-              ]),
-            ]),
-          );
+          yield* Console.log(formatRequests(shown, party));
         }),
       ),
     ),
@@ -1076,7 +1112,7 @@ const answerCommand = Command.make("answer", {
           });
           const result = yield* daemon.dispatch(
             QuestionAnswer,
-            { questionId: question.id, answer: flags.answer, ...from },
+            { questionId: flags.question, answer: flags.answer, ...from },
             question.requesterId === null ? {} : { threadId: question.requesterId },
           );
           if (flags.json) return yield* printJson(result);

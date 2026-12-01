@@ -44,6 +44,7 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { MESSAGE_FAILED } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
+import type { WakePolicy } from "../threads/operations.ts";
 
 export const REQUEST_OPENED = "request.opened";
 export const BATCH_OPENED = "batch.opened";
@@ -95,20 +96,34 @@ export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
     Effect.map((rows) => rows[0]),
   );
 
-/** The Batch's Wake policy, or undefined for a Request sent in none. */
-export const batchPolicy = (sql: SqlClient.SqlClient, request: RequestRow) =>
+export interface BatchRow {
+  readonly batch_id: string;
+  /** A Thread id, or `ben`. */
+  readonly requester: string;
+  readonly wake_policy: WakePolicy;
+  readonly created_at: number;
+}
+
+export const batchById = (sql: SqlClient.SqlClient, batchId: string) =>
+  sql<BatchRow>`SELECT * FROM batches WHERE batch_id = ${batchId}`.pipe(
+    Effect.map((rows) => rows[0]),
+  );
+
+/** Every Request in a Batch, in the order they were sent. */
+export const batchRequests = (sql: SqlClient.SqlClient, batchId: string) =>
+  sql<RequestRow>`SELECT * FROM requests WHERE batch_id = ${batchId} ORDER BY rowid`;
+
+/** Whether the Request was sent in an `all` Batch (#147). */
+export const inAllBatch = (sql: SqlClient.SqlClient, request: RequestRow) =>
   request.batch_id === null
-    ? Effect.undefined
-    : sql<{ readonly wake_policy: "each" | "all" }>`
-        SELECT wake_policy FROM batches WHERE batch_id = ${request.batch_id}
-      `.pipe(Effect.map((rows) => rows[0]?.wake_policy));
+    ? Effect.succeed(false)
+    : batchById(sql, request.batch_id).pipe(Effect.map((batch) => batch?.wake_policy === "all"));
 
 /**
- * Whether the ending of the Request whose id is in `requestIdColumn` belongs to an `all` Batch that is not
- * complete for its requester yet (#147): a Request in it is open, or an ending its requester is
- * told of has not reached its Inbox. The second keeps a Batch whole when its last ending commits
- * on the responder's lock and something else delivers the requester's Inbox before that ending
- * arrives. SQL, so every read of the Inbox applies one rule.
+ * Whether the ending of the Request in `requestIdColumn` belongs to an `all` Batch not yet
+ * complete for its requester (#147): a Request in it is open, or an ending it is told of has not
+ * reached its Inbox (`ending:<id>`, as `REQUEST_DELIVER` names it). The second keeps the Batch
+ * whole when something delivers the Inbox between the last ending's commit and its arrival.
  */
 export const batchAwaits = (sql: SqlClient.SqlClient, requestIdColumn: string) => sql`
   EXISTS (
@@ -192,7 +207,7 @@ export const dropRequestsTo = Effect.fn("requests.dropRequestsTo")(function* (
       },
     });
     // It still counts toward an `all` Batch completing.
-    if ((yield* batchPolicy(sql, request)) === "all") {
+    if (yield* inAllBatch(sql, request)) {
       planned.effects.push(sendEffect(request.request_id, "ending", request.requester));
     }
   }
@@ -253,7 +268,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   };
   // Any ending of an `all` Batch may be its last, so the requester's side always hears of it,
   // under its own lock, once this commits: Ben's Batch included (#147).
-  const all = (yield* batchPolicy(sql, request)) === "all";
+  const all = yield* inAllBatch(sql, request);
   if (quiet && !all) return { events: [ended, ...resolved], effects: [] } satisfies Planned;
   if (request.requester !== "ben" || all) {
     return {

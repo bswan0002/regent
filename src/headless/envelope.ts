@@ -225,8 +225,8 @@ export const formatPrompt = (
   const batches = batchNotes(messages, requests);
   if (messages.length === 1) {
     const [message] = messages as [EnvelopeMessage];
-    const request = requestNote(message, senders, recipientProject, requests);
-    const note = request === undefined ? undefined : [...batches, request].join("\n");
+    const requestLine = requestNote(message, senders, recipientProject, requests);
+    const note = requestLine === undefined ? undefined : [...batches, requestLine].join("\n");
     if (note !== undefined) {
       // A leading slash command or skill stays first, so the Harness still parses it.
       return LEADING_COMMAND.test(message.body)

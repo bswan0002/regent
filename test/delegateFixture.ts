@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { BatchView, RequestView } from "../src/requests/operations.ts";
 import type {
   BatchDelegateResult,
   DelegateResult,
@@ -86,6 +87,18 @@ const batch = (result: DelegateResult): BatchDelegateResult => {
   return result;
 };
 
+/** A lookup's result, known to be one Request. */
+const oneRequest = (view: RequestView | BatchView): RequestView => {
+  if ("requests" in view) throw new Error(`Expected a Request, got Batch ${view.batchId}.`);
+  return view;
+};
+
+/** A lookup's result, known to be a Batch. */
+const oneBatch = (view: RequestView | BatchView): BatchView => {
+  if (!("requests" in view)) throw new Error(`Expected a Batch, got Request ${view.id}.`);
+  return view;
+};
+
 export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
   Effect.gen(function* () {
     const root = options.dirs?.root ?? (yield* tempStateDir);
@@ -132,7 +145,12 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),
       requests: (all = false) =>
         query("request.list", { all }).pipe(Effect.map((list) => list.requests)),
-      request: (requestId: string) => query("request.get", { requestId }),
+      /** One Request, as `regent requests` shows it. */
+      request: (requestId: string) =>
+        query("request.get", { requestId }).pipe(Effect.map(oneRequest)),
+      /** One Batch, as `regent requests <batch>` shows it. */
+      batch: (batchId: string) =>
+        query("request.get", { requestId: batchId }).pipe(Effect.map(oneBatch)),
       /** As `regent answer` does: find the Question, then answer it on the Thread that asked. */
       answer: (questionId: string, answer: string) =>
         Effect.gen(function* () {
@@ -170,6 +188,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       processOf: world.processOf,
       linkOf: world.linkOf,
       configDir: world.configDir,
+      stateDir: world.stateDir,
       alpha,
     };
   });
