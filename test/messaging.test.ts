@@ -41,7 +41,7 @@ describe("agent-to-agent messaging", () => {
       // a finishes its turn and goes idle; b's answer Wakes it.
       yield* processA.startTurn;
       yield* processA.endTurn("completed", "Asked b.");
-      yield* eventually(regent.show(a.id), (detail) => detail.turnState === "idle");
+      yield* processA.handled;
       const linkB = yield* linkOf(processB);
       yield* processB.startTurn;
       const answered = yield* linkB.send({ to: "a", body: "Looks good." });

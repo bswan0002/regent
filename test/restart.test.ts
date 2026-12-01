@@ -127,6 +127,7 @@ describe("a CLI newer than the Daemon", () => {
       Effect.gen(function* () {
         const { fake, paths, launcher, log, client } = yield* busyOldDaemon;
         yield* fake.latest.startTurn;
+        yield* fake.latest.handled;
 
         const refused = yield* Effect.flip(
           connectOrStart(paths, { client: "cli", ...NEW_BUILD }, launcher),

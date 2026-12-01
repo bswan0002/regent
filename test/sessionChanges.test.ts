@@ -19,7 +19,7 @@ const withPastTurn = Effect.gen(function* () {
   const first = yield* wake(thread.id);
   yield* first.startTurn;
   yield* first.endTurn("completed", "Started the migration.");
-  yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "idle");
+  yield* first.handled;
   yield* first.exit(0);
   yield* eventually(regent.show(thread.id), (detail) => detail.lease === null);
   expect(fake.processes).toHaveLength(1);

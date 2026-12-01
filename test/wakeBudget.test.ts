@@ -32,14 +32,14 @@ const pair = Effect.gen(function* () {
   const processB = yield* wake(b.id);
   yield* processB.startTurn;
   yield* processB.endTurn("completed");
-  yield* eventually(regent.show(b.id), (detail) => detail.turnState === "idle");
+  yield* processB.handled;
   const linkA = yield* linkOf(processA);
   /** a's Message to b; b runs the turn it Wakes, if it Wakes. */
   const fromA = (body: string) => linkA.send({ to: "b", body });
   const finishTurn = Effect.gen(function* () {
     yield* processB.startTurn;
     yield* processB.endTurn("completed");
-    yield* eventually(regent.show(b.id), (detail) => detail.turnState === "idle");
+    yield* processB.handled;
   });
   return { ...fixture, a, b, processA, processB, fromA, finishTurn };
 });

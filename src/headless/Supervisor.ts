@@ -381,13 +381,14 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           entry.pendingDeliveryId = undefined;
           entry.pendingAccepted = false;
         }
-        yield* report(`${turnId}:ended`, TURN_ENDED, threadId, {
+        // Armed before the end is reported, as on the hooks path: a Thread that reads idle
+        // always has its idle timer running.
+        if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
+        return yield* report(`${turnId}:ended`, TURN_ENDED, threadId, {
           turnId,
           outcome: event.outcome,
           ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
         });
-        if (entry.pendingDeliveryId === undefined) yield* armIdle(entry);
-        return;
       }
       case "session-changed":
         return yield* report(
