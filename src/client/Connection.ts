@@ -17,6 +17,7 @@ import {
   HelloResult,
   makeLineSplitter,
   PROTOCOL_VERSION,
+  readActivity,
   ProtocolError,
   ResultFrame,
   type Call,
@@ -152,9 +153,20 @@ export const connect: (
         if (frame._tag === "Failure") {
           Deferred.doneUnsafe(welcome, Effect.fail(lost));
         } else if (frame.value.type === "welcome") {
-          Deferred.doneUnsafe(welcome, Effect.succeed(frame.value));
+          const { protocol, build, pid } = frame.value;
+          const activity = readActivity(frame.value.activity);
+          Deferred.doneUnsafe(
+            welcome,
+            Effect.succeed({
+              protocol,
+              build,
+              pid,
+              ...(activity === undefined ? {} : { activity }),
+            }),
+          );
         } else {
-          const { error, protocol, build, activity } = frame.value;
+          const { error, protocol, build } = frame.value;
+          const activity = readActivity(frame.value.activity);
           Deferred.doneUnsafe(
             welcome,
             Effect.fail(

@@ -10,7 +10,8 @@
  *
  * The handshake frames (`hello`, `welcome`, and the error that answers `hello`) are the one
  * part every version must read, because a client meets Daemons of other versions there. They
- * only ever gain optional fields. A Daemon reports its versions and `activity` in both answers,
+ * only ever gain optional fields, and a client reads them leniently: a frame from another version
+ * must never fail to decode. A Daemon reports its versions and `activity` in both answers,
  * so a newer CLI can tell whether restarting an older Daemon would cut off work.
  *
  * "Call" and "result" name the transport on purpose: Request and Reply are domain terms
@@ -55,15 +56,43 @@ export const DaemonActivity = Schema.Struct({
 });
 export type DaemonActivity = typeof DaemonActivity.Type;
 
-/** Optional, because Daemons from before #25 do not send it. */
-export const Welcome = Schema.Struct({
+/**
+ * `activity` as Daemons of any version send it. Counts added after the first are optional: a
+ * Daemon that omits `background` predates Claude Headless (#5), so it has none.
+ */
+const ActivityReport = Schema.Struct({
+  turns: Schema.Number,
+  attached: Schema.Number,
+  background: Schema.optionalKey(Schema.Number),
+});
+const decodeActivityReport = Schema.decodeUnknownOption(ActivityReport);
+
+/**
+ * A handshake's `activity`, or undefined when the Daemon sent none or one this client cannot
+ * read. Undefined means "unknown", which never allows a restart.
+ */
+export const readActivity = (report: unknown): DaemonActivity | undefined => {
+  if (report === undefined) return undefined;
+  const decoded = decodeActivityReport(report);
+  return decoded._tag === "Some" ? { background: 0, ...decoded.value } : undefined;
+};
+
+/** `activity` is read with `readActivity`: Daemons from before #25 do not send it. */
+const WelcomeFrame = Schema.Struct({
   type: Schema.Literal("welcome"),
   protocol: Schema.Number,
   build: Schema.String,
   pid: Schema.Number,
-  activity: Schema.optionalKey(DaemonActivity),
+  activity: Schema.optionalKey(Schema.Unknown),
 });
-export type Welcome = typeof Welcome.Type;
+
+/** A Daemon's welcome, as a client holds it. */
+export interface Welcome {
+  readonly protocol: number;
+  readonly build: string;
+  readonly pid: number;
+  readonly activity?: DaemonActivity;
+}
 
 /** A command as a client sends it. `commandId` is chosen by the client and stays stable across retries. */
 export const CommandEnvelope = Schema.Struct({
@@ -154,11 +183,11 @@ const HelloError = Schema.Struct({
   error: ProtocolError,
   protocol: Schema.optionalKey(Schema.Number),
   build: Schema.optionalKey(Schema.String),
-  activity: Schema.optionalKey(DaemonActivity),
+  activity: Schema.optionalKey(Schema.Unknown),
 });
 
 /** The first frame the Daemon writes: `welcome`, or an error that ends the connection. */
-export const HelloResult = Schema.Union([Welcome, HelloError]);
+export const HelloResult = Schema.Union([WelcomeFrame, HelloError]);
 export type HelloResult = typeof HelloResult.Type;
 
 export const StatusResult = Schema.Struct({

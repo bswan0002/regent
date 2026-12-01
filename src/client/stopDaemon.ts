@@ -50,28 +50,29 @@ const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
 });
 
 /**
- * Asks the Daemon to stop over the socket. A Daemon on another protocol version refuses the
- * handshake, so the CLI falls back to SIGTERM on the pid in `daemon.json`.
+ * Asks the Daemon to stop over the socket. If that exchange fails with a Daemon listening, as
+ * with one on another protocol version or one whose answers this client cannot read, the CLI
+ * falls back to SIGTERM on the pid in `daemon.json`.
  */
 const requestStop = Effect.fn("stopDaemon.requestStop")(function* (
   paths: StatePaths,
   options: Connection.ConnectOptions,
 ) {
-  const connected = yield* Effect.result(Connection.connect(paths.socket, options));
-  if (connected._tag === "Success") {
-    const { pid } = yield* decodeStop(yield* connected.success.call({ type: "stop" }));
-    return pid;
-  }
-  const failure = connected.failure;
+  const stopped = yield* Effect.result(
+    Effect.gen(function* () {
+      const connection = yield* Connection.connect(paths.socket, options);
+      return (yield* decodeStop(yield* connection.call({ type: "stop" }))).pid;
+    }).pipe(Effect.scoped),
+  );
+  if (stopped._tag === "Success") return stopped.success;
+  const failure = stopped.failure;
   if (failure._tag === "DaemonUnreachable") return undefined;
-  if (failure._tag !== "HandshakeRejected" || failure.error.code !== "protocol_mismatch") {
-    return yield* failure;
-  }
+  if (failure._tag === "SocketPathTooLong") return yield* failure;
   const record = RuntimeRecord.read(paths.runtime);
   if (record === undefined || !isRegentDaemon(record.pid)) return yield* failure;
   yield* Effect.sync(() => process.kill(record.pid, "SIGTERM"));
   return record.pid;
-}, Effect.scoped);
+});
 
 /** Stops the Daemon and returns its pid once it has exited, or undefined if none was running. */
 export const stopDaemon = Effect.fn("stopDaemon")(function* (

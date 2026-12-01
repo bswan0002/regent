@@ -168,6 +168,16 @@ const connectOrSpawn = (
     Effect.catchTags({
       DaemonUnreachable: Effect.fn("ensureDaemon.startAndConnect")(function* () {
         const spawned = yield* launcher.spawn(paths);
+        // A Daemon this CLI started and is giving up on must not run on as an orphan.
+        const signalSpawned = (signal: NodeJS.Signals) =>
+          Effect.sync(() => {
+            if (spawned.pid === undefined || spawned.code !== undefined) return;
+            try {
+              process.kill(spawned.pid, signal);
+            } catch {
+              // It exited on its own.
+            }
+          });
         const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(READY_TIMEOUT);
         while (true) {
           const attempt = yield* Effect.result(Connection.connect(paths.socket, options));
@@ -177,17 +187,14 @@ const connectOrSpawn = (
               spawned.code === undefined &&
               attempt.success.welcome.pid !== spawned.pid
             ) {
-              yield* Effect.sync(() => {
-                try {
-                  process.kill(spawned.pid!, "SIGKILL");
-                } catch {
-                  // It exited on its own.
-                }
-              });
+              yield* signalSpawned("SIGKILL");
             }
             return attempt.success;
           }
-          if (attempt.failure._tag !== "DaemonUnreachable") return yield* attempt.failure;
+          if (attempt.failure._tag !== "DaemonUnreachable") {
+            yield* signalSpawned("SIGTERM");
+            return yield* attempt.failure;
+          }
           const code = spawned.code;
           if (code !== undefined && code !== ALREADY_RUNNING_EXIT_CODE) {
             const tail = logTail(paths.log);
@@ -197,6 +204,7 @@ const connectOrSpawn = (
             });
           }
           if ((yield* Clock.currentTimeMillis) > deadline) {
+            yield* signalSpawned("SIGTERM");
             return yield* new DaemonStartFailed({
               logPath: paths.log,
               detail: `it was not ready after ${Duration.format(READY_TIMEOUT)}`,

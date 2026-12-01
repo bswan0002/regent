@@ -51,7 +51,8 @@ const oldDaemon = (options: {
         Effect.gen(function* () {
           log.push("spawn");
           yield* bootDaemon({ stateDir, versions: options.next }).pipe(Scope.provide(testScope));
-          return { pid: process.pid, code: undefined };
+          // No pid: it runs in this process, which must never be signalled.
+          return { pid: undefined, code: undefined };
         }).pipe(Effect.orDie),
     };
     return { paths: statePaths(stateDir), socketPath: old.socketPath, launcher, log };

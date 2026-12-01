@@ -12,51 +12,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { BUILD_VERSION } from "../src/protocol.ts";
-
-const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
-
-interface CliRun {
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runCli = (
-  args: ReadonlyArray<string>,
-  env: Record<string, string>,
-  cwd?: string,
-): Promise<CliRun> =>
-  new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
-      ...(cwd === undefined ? {} : { cwd }),
-      env: { ...process.env, ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** Pids of Daemon processes started for this state directory. */
-const daemonsFor = (stateDir: string): Array<number> =>
-  NodeChildProcess.execFileSync("ps", ["-axeww", "-o", "pid=,command="], { encoding: "utf8" })
-    .split("\n")
-    .filter(
-      (line) => line.includes("daemon/main.ts") && line.includes(`REGENT_STATE_DIR=${stateDir}`),
-    )
-    .map((line) => Number(line.trim().split(/\s+/)[0]));
+import { daemonsFor, isAlive, runCli } from "./cliProcess.ts";
 
 const stateDirs: Array<string> = [];
 const newStateDir = () => {
