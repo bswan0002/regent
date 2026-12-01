@@ -93,6 +93,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import {
   type ApprovalAnswer,
+  type AttachSpec,
   type BirthSpec,
   DriverError,
   type DriverEvent,
@@ -429,6 +430,31 @@ export const birthArgv = (input: {
   input.spec.prompt,
 ];
 
+/**
+ * The plugin whose channel an Attached TUI loads: the installed, allow-listed marketplace plugin
+ * (`regent doctor` checks both). Channels need an installed plugin; a `--plugin-dir` one is
+ * refused (turn spike, finding 9).
+ */
+const ADAPTER_CHANNEL = "plugin:regent@regent";
+
+/**
+ * The TUI's command line for Attach (#1, story 45): `claude --resume <session>` on the Thread's
+ * model and Permission mode, with regent's channel, which delivers Messages while Attached. A
+ * Thread with no session yet is born in the TUI with `--session-id` (#11's `regent new --attach`).
+ * The wrapper runs it in the Thread's cwd.
+ */
+const attachArgv = (input: { readonly spec: AttachSpec }): ReadonlyArray<string> => [
+  ...(input.spec.newSession === true
+    ? ["--session-id", input.spec.sessionRef]
+    : ["--resume", input.spec.sessionRef]),
+  "--model",
+  input.spec.model,
+  "--permission-mode",
+  input.spec.permissionMode,
+  "--channels",
+  ADAPTER_CHANNEL,
+];
+
 const noClaude = (operation: string) =>
   new DriverError({
     operation,
@@ -437,6 +463,11 @@ const noClaude = (operation: string) =>
 
 export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDriver => ({
   turnLedger: "hooks",
+  // The wrapper runs it with regent's launch env, whose PATH finds the installed `claude`.
+  attachCommand: (spec) => ({
+    command: options.claudePath ?? "claude",
+    args: attachArgv({ spec }),
+  }),
   birthCommand: (spec) =>
     Effect.suspend(() => {
       const claude = options.claudePath ?? findClaude(spec.env);

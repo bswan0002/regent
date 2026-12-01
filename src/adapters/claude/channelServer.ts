@@ -6,9 +6,13 @@
  * with the Daemon and serves `regent_send` and `regent_threads`. In any other session it serves
  * no tools, so Ben's own Claude sessions are unaffected (#1, story 56).
  *
- * It declares the `claude/channel` capability so that an Attached session can receive Messages
- * as channel notifications. Pushing them arrives with Attach (#9, #10); Headless sessions get
- * their Messages from the Driver, and their Adapter only serves tools (#1, "Adapters").
+ * It declares the `claude/channel` capability so that an Attached session receives Messages as
+ * channel notifications (#10). In an Attached TUI (no `REGENT_HEADLESS`) it registers as the
+ * Thread's live Adapter once Claude Code has initialized it, and pushes each delivery the Daemon
+ * sends it; a push wakes an idle TUI, or waits for the running turn to end (channels cannot
+ * steer, so the Daemon never asks it to). The hooks, not the channel, report the turn the push
+ * starts. Headless sessions get their Messages from the Driver, and their Adapter only serves
+ * tools (#1, "Adapters").
  *
  * Ported from the relay spike's channel server (`~/Dev/relay/spike/claude-marketplace/plugins/relay/server.ts`),
  * with its defects fixed (`docs/research/harness-integration-notes.md`):
@@ -29,8 +33,13 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { BUILD_VERSION } from "../../protocol.ts";
+import type { AdapterFrame } from "../AdapterHub.ts";
 import * as AgentLink from "../AgentLink.ts";
+
+/** The notification Claude Code shows the model as `<channel source="regent" …>`. */
+const CHANNEL_NOTIFICATION = "notifications/claude/channel";
 
 /** Keeps Claude Code from deferring the tools behind ToolSearch. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
@@ -39,6 +48,8 @@ export interface ChannelEnv {
   readonly REGENT_THREAD?: string | undefined;
   readonly REGENT_TOKEN?: string | undefined;
   readonly REGENT_SOCKET?: string | undefined;
+  /** Set for a Headless launch, whose Messages come from the Driver. */
+  readonly REGENT_HEADLESS?: string | undefined;
   /** Claude Code gives every MCP server its session id. */
   readonly CLAUDE_CODE_SESSION_ID?: string | undefined;
 }
@@ -129,6 +140,27 @@ export const makeChannelServer = (
     };
   });
 
+  /** Pushes a delivery to Claude Code. Interrupts never come: an Attached TUI cannot be stopped. */
+  const onFrame = (frame: AdapterFrame) => {
+    if (frame.type !== "deliver") return;
+    server
+      .notification({
+        method: CHANNEL_NOTIFICATION,
+        // Meta keys may hold letters, digits, and underscores only.
+        params: { content: frame.prompt, meta: { delivery_id: frame.deliveryId } },
+      })
+      .catch((error: unknown) => log(`a delivery was not pushed: ${String(error)}`));
+  };
+
+  const attached = link !== undefined && (env.REGENT_HEADLESS ?? "") === "";
+  let listening: Fiber.Fiber<void> | undefined;
+  if (attached) {
+    // Claude Code reads channel notifications only once it has initialized the server.
+    server.oninitialized = () => {
+      listening ??= Effect.runFork(link.listen(onFrame));
+    };
+  }
+
   return {
     server,
     enabled,
@@ -140,6 +172,7 @@ export const makeChannelServer = (
       else log(`${state.state}: ${state.reason}`);
     },
     close: async () => {
+      if (listening !== undefined) await Effect.runPromise(Fiber.interrupt(listening));
       if (link !== undefined) await Effect.runPromise(link.close);
       await server.close();
     },

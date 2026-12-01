@@ -255,6 +255,11 @@ export interface AttachSpec {
   readonly model: string;
   readonly permissionMode: PermissionMode;
   readonly sessionRef: string;
+  /**
+   * The session does not exist yet: the TUI creates it under `sessionRef` (a Claude Thread
+   * Attached before its first turn, #10).
+   */
+  readonly newSession?: boolean;
 }
 
 /** A command line, run as is: no shell. */

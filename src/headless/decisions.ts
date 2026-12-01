@@ -312,10 +312,15 @@ export const make = (sql: SqlClient.SqlClient, configDir: string) => {
     threadId: string,
     closingDeliveries: number,
     requeued: ReadonlySet<string> = new Set(),
+    /** Ben spoke in this same command: the budget is full, and what it held is released. */
+    budget: {
+      readonly fullBudget?: boolean;
+      readonly released?: ReadonlySet<string>;
+    } = {},
   ) {
     const unfinished = (yield* readModel.unfinishedDeliveries(threadId)).length;
     if (unfinished > closingDeliveries) return NOTHING();
-    return yield* deliverWaiting(commandId, threadId, requeued);
+    return yield* deliverWaiting(commandId, threadId, requeued, budget);
   });
 
   /**
