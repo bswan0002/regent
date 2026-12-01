@@ -13,6 +13,12 @@
  *
  * This guards Ben's own CLI from an agent's shell. It is not authentication: the socket accepts
  * anything the user's processes send.
+ *
+ * Prior art, t3code at commit 73c1866: t3code's CLI has no agent-shell guard. Its agents act only
+ * through MCP tools that carry a per-session bearer token
+ * (`apps/server/src/mcp/McpSessionRegistry.ts:122-221`), so a shell command is always the user.
+ * Deviation: regent's agents can run `regent` from their shell, so the CLI reuses the Adapter's
+ * credentials (`agentIdentity.ts`) rather than trust the shell.
  */
 import * as Schema from "effect/Schema";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";

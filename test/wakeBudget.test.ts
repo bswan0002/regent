@@ -167,6 +167,24 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("a budget raised in the config keeps holding Messages until Ben releases them", () =>
+    Effect.gen(function* () {
+      const { regent, b, processB, fromA, finishTurn, configDir } = yield* pair;
+      for (const body of ["one", "two"]) {
+        yield* fromA(body);
+        yield* waitFor(() => processB.prompts.at(-1)?.endsWith(body) === true);
+        yield* finishTurn;
+      }
+      yield* fromA("first");
+      NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), "wake_budget = 5\n");
+      // A later Message from a must not pass its held earlier one.
+      expect((yield* fromA("second")).text).toMatch(/^Held/);
+      yield* settle;
+      expect(processB.prompts).toHaveLength(3);
+      expect(yield* regent.show(b.id)).toMatchObject({ heldCount: 2, wakeBudgetLeft: 3 });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a steer read into the running turn does not spend it", () =>
     Effect.gen(function* () {
       const { regent, b, processB, processA, linkOf } = yield* pair;

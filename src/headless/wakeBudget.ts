@@ -12,6 +12,9 @@
  *   budget is spent; it must not spend again.
  * - When the budget is spent, unsolicited Messages wait in the Inbox as `held`, and one
  *   Attention item is raised. Messages from `ben` never spend it and are never held.
+ * - Known gaps, both rare: a steer that arrives late, and an interrupt-mode Message whose turn
+ *   ends after the budget ran out. The late steer is already in the Harness, so it spends even
+ *   past the budget. The interrupt's Message is held after its turn was stopped.
  * - Ben speaking (a `ben` Message, a turn Ben typed, or `regent budget --reset`) resets it to
  *   full and releases what it held. Released Messages go out free: Ben let them through, so
  *   they do not use up the budget he just restored. Self-started turns, subagent hand-backs, and turns regent
@@ -58,6 +61,22 @@ export const left = (sql: SqlClient.SqlClient, threadId: string, size: number) =
   spent(sql, threadId).pipe(Effect.map((count) => Math.max(0, size - count)));
 
 /**
+ * Wakes the next unsolicited Message may use. None while the budget holds any Message, so a
+ * budget raised in the config never lets a sender's later Message pass its held earlier one
+ * (amendment 14 of #1: delivery order is per sender); Ben's reset releases them all together.
+ */
+export const remaining = Effect.fn("wakeBudget.remaining")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  size: number,
+) {
+  const held = yield* sql`
+    SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'held' LIMIT 1
+  `;
+  return held.length > 0 ? 0 : yield* left(sql, threadId, size);
+});
+
+/**
  * The Threads Ben speaking to `threadId` resets: the Thread and every descendant, since each of
  * those has Ben speaking to it or an ancestor. No Thread has a Parent before build step 4.
  */
@@ -77,6 +96,10 @@ export interface Allotment {
   readonly hold: ReadonlyArray<string>;
 }
 
+/** Whether a Message still has to pay for a Wake: one from another Thread, not yet paid. */
+export const paysForWake = (message: Candidate): boolean =>
+  message.sender !== "ben" && message.budget_spent === 0;
+
 /**
  * Splits Messages bound for a prompt, in arrival order, into those that go and those the budget
  * holds. Each unsolicited Message that has not paid spends one while `remaining` lasts. Holding
@@ -88,7 +111,7 @@ export const allot = (candidates: ReadonlyArray<Candidate>, remaining: number): 
   const hold: Array<string> = [];
   let budget = remaining;
   for (const candidate of candidates) {
-    if (candidate.sender === "ben" || candidate.budget_spent === 1) {
+    if (!paysForWake(candidate)) {
       deliver.push(candidate.message_id);
     } else if (budget > 0) {
       budget--;

@@ -475,12 +475,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     });
     // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
     // decision per Message").
+    const size = budgetSize();
     if (
       sender !== "ben" &&
       !input.reset &&
-      (yield* WakeBudget.left(sql, threadId, budgetSize())) === 0
+      (yield* WakeBudget.remaining(sql, threadId, size)) === 0
     ) {
-      const held = yield* WakeBudget.hold(sql, commandId, threadId, [messageId], budgetSize());
+      const held = yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size);
       return { outcome: "held", ...held } satisfies RoutedSend;
     }
     const open = yield* readModel.openTurn(threadId);
@@ -593,7 +594,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     if (waiting.length === 0) return { events: [], effects: [], held: [] };
     const size = budgetSize();
     const remaining =
-      budget.fullBudget === true ? size : yield* WakeBudget.left(sql, threadId, size);
+      budget.fullBudget === true ? size : yield* WakeBudget.remaining(sql, threadId, size);
     const allotted = WakeBudget.allot(waiting, remaining);
     const held = yield* WakeBudget.hold(sql, commandId, threadId, allotted.hold, size);
     const delivery = scheduleDelivery(commandId, allotted.deliver);
@@ -611,9 +612,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   /** A steer that missed its turn runs as the next prompt: a Wake its unsolicited Messages pay. */
   const spendLate = (messages: ReadonlyArray<ReadModel.MessageRow>) =>
     WakeBudget.spend({
-      messageIds: messages
-        .filter((message) => message.sender !== "ben" && message.budget_spent === 0)
-        .map((message) => message.message_id),
+      messageIds: messages.filter(WakeBudget.paysForWake).map((message) => message.message_id),
     });
 
   const messagesOf = (deliveryId: string) =>

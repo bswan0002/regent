@@ -110,23 +110,22 @@ const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
 const refuseUnless = (reason: string | undefined) =>
   reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
 
-/** Why this shell may not send at all, checked before the Daemon is started. */
-const sendRefusal = () => {
+/** Who this shell sends as, or why it may not send, checked before the Daemon is started. */
+const sender = Effect.suspend(() => {
   const identity = shellIdentity(process.env);
-  return identity.kind === "refused" ? identity.reason : undefined;
-};
+  return identity.kind === "refused"
+    ? Effect.fail(new AgentShellRefused({ reason: identity.reason }))
+    : Effect.succeed(identity);
+});
 
 /** Sends as ben from Ben's shell, and as the Thread from an agent's (`shellIdentity.ts`). */
 const sendMessage = Effect.fn("cli/threads.sendMessage")(function* (
   daemon: DaemonClient,
+  identity: Effect.Success<typeof sender>,
   thread: ThreadView,
   body: string,
   mode?: DeliveryMode,
 ) {
-  const identity = shellIdentity(process.env);
-  if (identity.kind === "refused") {
-    return yield* new AgentShellRefused({ reason: identity.reason });
-  }
   const result = yield* daemon.dispatch(
     MESSAGE_SEND,
     {
@@ -190,8 +189,7 @@ const newCommand = Command.make("new", {
     "Create a Thread in a Project. With a message, the Thread runs its first turn on it Headless.",
   ),
   Command.withHandler((flags) =>
-    Effect.andThen(
-      refuseUnless(Option.isSome(flags.message) ? sendRefusal() : undefined),
+    Effect.flatMap(Option.isSome(flags.message) ? sender : Effect.undefined, (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const optional = (key: string, value: Option.Option<string>) =>
@@ -204,9 +202,10 @@ const newCommand = Command.make("new", {
             ...optional("permissionMode", flags.permissionMode),
             ...optional("born", flags.born),
           })) as ThreadView;
-          const sent = Option.isSome(flags.message)
-            ? yield* sendMessage(daemon, thread, flags.message.value)
-            : undefined;
+          const sent =
+            Option.isSome(flags.message) && identity !== undefined
+              ? yield* sendMessage(daemon, identity, thread, flags.message.value)
+              : undefined;
           if (flags.json)
             return yield* printJson(sent === undefined ? thread : { ...thread, sent });
           yield* Console.log(
@@ -414,13 +413,13 @@ const sendCommand = Command.make("send", {
     "Send a Thread a Message as ben, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread, never as ben.",
   ),
   Command.withHandler((flags) =>
-    Effect.andThen(
-      refuseUnless(sendRefusal()),
+    Effect.flatMap(sender, (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
           const sent = yield* sendMessage(
             daemon,
+            identity,
             target,
             flags.text,
             Option.getOrUndefined(flags.mode),
