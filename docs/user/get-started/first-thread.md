@@ -1,6 +1,6 @@
 # Your first Thread
 
-This walkthrough starts a Claude Code Thread, watches it work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, [`regent doctor`](/get-started/doctor) passes for Claude Code and Rex, and Rex is open.
+This walkthrough starts a Claude Code Thread, Peeks at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, [`regent doctor`](/get-started/doctor) passes for Claude Code and Rex, and Rex is open.
 
 ## 1. Declare a Project
 
