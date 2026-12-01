@@ -122,7 +122,7 @@ To start a turn in an idle **Thread** because a **Message** arrived.
 _Avoid_: Ping, poll, notify
 
 **Wake budget**:
-How many unsolicited **Messages** (anything but **Replies**) may **Wake** a **Thread** before Ben next speaks to it or to a Thread above it in its **Parent** chain. Once it is spent, they wait in the **Inbox** and Ben gets an **Attention item**.
+How many times unsolicited **Messages** (anything but **Replies**) may **Wake** a **Thread** before Ben next speaks to it or to a Thread above it in its **Parent** chain. Each **Wake** counts once, however many Messages it delivers. Once it is spent, they wait in the **Inbox** and Ben gets an **Attention item**.
 _Avoid_: Hop limit, rate limit
 
 **Inbox**:

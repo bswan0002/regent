@@ -1,12 +1,14 @@
 /**
- * The Wake budget (ticket #7; #1, "Messages, Inbox, Wake, Wake budget"): how many unsolicited
- * Messages may Wake a Thread before Ben next speaks to it, so two agents cannot keep each other
- * running forever.
+ * The Wake budget (ticket #7; #1, "Messages, Inbox, Wake, Wake budget"): how many Wakes by
+ * unsolicited Messages a Thread may take before Ben next speaks to it, so two agents cannot keep
+ * each other running forever. It counts turns, not Messages (#35): a loop costs turns.
  *
- * - A Message from another Thread spends one when regent hands it to the Harness as a prompt,
- *   which starts a turn: a Wake. A steer read into a running turn does not; one that arrives
- *   too late and runs as the next prompt does. A Message pays once: one put back in the Inbox
- *   goes out again for free.
+ * - A prompt that regent hands to the Harness starts a turn: a Wake. It spends one when it
+ *   carries at least one Message from another Thread that has not paid yet, however many it
+ *   carries; a prompt of only `ben` Messages spends none. A steer read into a running turn is no
+ *   Wake and spends nothing; one that arrives too late and runs as the next prompt is a Wake.
+ *   Each Message in a paid Wake is marked paid: one put back in the Inbox goes out again for
+ *   free.
  * - A Continuation spends one when its turn starts (amendment 7's origins; crash recovery and
  *   Detach deliver them). Whoever delivers one should check `left` first and hold it when the
  *   budget is spent; it must not spend again.
@@ -92,6 +94,7 @@ export interface Candidate {
 
 export interface Allotment {
   readonly deliver: ReadonlyArray<string>;
+  /** The unsolicited Messages one Wake pays for: empty when the prompt is free. */
   readonly spend: ReadonlyArray<string>;
   readonly hold: ReadonlyArray<string>;
 }
@@ -101,47 +104,39 @@ export const paysForWake = (message: Candidate): boolean =>
   message.sender !== "ben" && message.budget_spent === 0;
 
 /**
- * Splits Messages bound for a prompt, in arrival order, into those that go and those the budget
- * holds. Each unsolicited Message that has not paid spends one while `remaining` lasts. Holding
- * every later unsolicited Message once the budget runs out keeps each sender's order.
+ * Splits Messages bound for one prompt, in arrival order, into those that go and those the
+ * budget holds. The prompt is one Wake: with any Wake left, the whole batch goes and its
+ * unsolicited Messages that have not paid share one. With none left, every such Message is held
+ * and the rest go, which keeps each sender's order.
  */
 export const allot = (candidates: ReadonlyArray<Candidate>, remaining: number): Allotment => {
-  const deliver: Array<string> = [];
-  const spend: Array<string> = [];
-  const hold: Array<string> = [];
-  let budget = remaining;
-  for (const candidate of candidates) {
-    if (!paysForWake(candidate)) {
-      deliver.push(candidate.message_id);
-    } else if (budget > 0) {
-      budget--;
-      deliver.push(candidate.message_id);
-      spend.push(candidate.message_id);
-    } else {
-      hold.push(candidate.message_id);
-    }
-  }
-  return { deliver, spend, hold };
+  const ids = (list: ReadonlyArray<Candidate>) => list.map((candidate) => candidate.message_id);
+  const paying = candidates.filter(paysForWake);
+  if (remaining > 0) return { deliver: ids(candidates), spend: ids(paying), hold: [] };
+  return {
+    deliver: ids(candidates.filter((candidate) => !paysForWake(candidate))),
+    spend: [],
+    hold: ids(paying),
+  };
 };
 
-/** Events that spend the budget for Messages, or for a Continuation turn. */
-export const spend = (input: {
-  readonly messageIds?: ReadonlyArray<string>;
-  readonly continuation?: string;
-}): Array<NewEvent> => {
-  const messageIds = input.messageIds ?? [];
-  const count = messageIds.length + (input.continuation === undefined ? 0 : 1);
-  if (count === 0) return [];
-  return [
-    {
-      type: WAKE_SPENT,
-      payload: {
-        messageIds,
-        count,
-        ...(input.continuation === undefined ? {} : { continuation: input.continuation }),
+/**
+ * Events that spend one Wake: for a prompt carrying the unsolicited `messageIds`, which it marks
+ * paid, or for a Continuation turn. None for a prompt with no unsolicited Message to pay for.
+ */
+export const spend = (
+  input: { readonly messageIds: ReadonlyArray<string> } | { readonly continuation: string },
+): Array<NewEvent> => {
+  if (!("messageIds" in input)) {
+    return [
+      {
+        type: WAKE_SPENT,
+        payload: { messageIds: [], count: 1, continuation: input.continuation },
       },
-    },
-  ];
+    ];
+  }
+  if (input.messageIds.length === 0) return [];
+  return [{ type: WAKE_SPENT, payload: { messageIds: input.messageIds, count: 1 } }];
 };
 
 /**
@@ -207,7 +202,10 @@ export const benSpokeTo = Effect.fn("wakeBudget.benSpokeTo")(function* (
   };
 });
 
-/** Projectors for the budget's events. */
+/**
+ * Projectors for the budget's events. `wake.spent` adds its `count`: 1 from #35 on, one per
+ * Message in events written before.
+ */
 export const projectors = (sql: SqlClient.SqlClient) => ({
   [WAKE_SPENT]: Effect.fn("wakeBudget.projectSpent")(function* (event: StoredEvent) {
     const p = event.payload as { messageIds: Array<string>; count: number };
