@@ -274,8 +274,8 @@ describe("engine retries and cancellation", () => {
       yield* waitFor(() => probe.calls.length === 1);
       expect(probe.calls.map((call) => call.key)).toEqual(["after"]);
 
-      yield* TestClock.adjust("10 minutes");
-      yield* waitFor(() => probe.calls.length === 2);
+      // Advance on each poll: the timer's sleep may not be scheduled yet when "after" has run.
+      yield* waitFor(() => probe.calls.length === 2, { advance: "10 minutes" });
       expect(probe.calls.map((call) => call.key)).toEqual(["after", "timer"]);
     }).pipe(Effect.scoped),
   );
