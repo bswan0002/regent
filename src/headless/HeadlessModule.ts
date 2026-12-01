@@ -315,7 +315,8 @@ const DialogCancelledPayload = Schema.Struct({
 /** How Ben reads what a Harness asked him, by the request's method. */
 const dialogText = (payload: typeof DialogCancelledPayload.Type): string => {
   const title = payload.title === "" ? "" : `: ${payload.title}`;
-  const detail = payload.detail === undefined ? "" : `\n${payload.detail}`;
+  const detail =
+    payload.detail === undefined || payload.detail === payload.title ? "" : `\n${payload.detail}`;
   switch (payload.method) {
     case "AskUserQuestion":
       return `asked you a question${title}${detail}\nregent told it no one could answer now.`;
