@@ -5,6 +5,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 
 /** This checkout's `regent` CLI. */
 export const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
@@ -24,11 +25,12 @@ const asBen = (env: Record<string, string>) => ({
   REGENT_THREAD: "",
   REGENT_TOKEN: "",
   REGENT_HOOK_CREDENTIAL: "",
-  CLAUDE_CODE_SESSION_ID: "",
-  PI_SESSION_ID: "",
-  PI_SESSION_FILE: "",
-  CODEX_THREAD_ID: "",
-  CODEX_SESSION_ID: "",
+  ...Object.fromEntries(
+    BUILT_IN_HARNESSES.flatMap((harness) => harness.shellSession?.marks ?? []).map((name) => [
+      name,
+      "",
+    ]),
+  ),
   ...env,
 });
 

@@ -99,6 +99,7 @@ const DEFINITION_KEYS = [
   "loadDriver",
   "name",
   "roleLaunch",
+  "shellSession",
   "steersWhileAttached",
   "subagentTool",
   "transcript",
@@ -118,6 +119,7 @@ const FAKE_HARNESS: HarnessDefinition = {
   steersWhileAttached: false,
   subagentTool: undefined,
   contextReinjection: "driver",
+  shellSession: undefined,
   roleLaunch: makeRoleLaunch({ harness: "fake", reserved: [] }),
   doctor: { checks: () => Effect.succeed([]) },
 };

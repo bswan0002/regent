@@ -7,9 +7,9 @@
  *
  * The Codex Thread runs in `bypassPermissions`: a `workspace-write` sandbox keeps its shell off
  * the Daemon's socket, and regent leaves it closed. The pi Thread runs commands with pi's own
- * bash tool: a package's shell tool that names no session (as Ben's Codex-style exec tool does)
- * makes `regent` refuse, so the Project's pi settings turn off the resources of Ben's packages
- * (`ownShellTool`). A nested Harness is refused before it gets
+ * bash tool: a package's shell tool that names no session (as a Codex-style exec tool may)
+ * makes `regent` refuse, so the Project's pi settings turn off the resources of the user's packages
+ * (`turnOffPiPackages`). A nested Harness is refused before it gets
  * this far, by the same proof; `workflowGuide.test.ts` covers that with each Harness's variables.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes the shim the agents' shells run regent through.
@@ -31,15 +31,16 @@ import {
 const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
 
 /**
- * Turns off, for pi in `root`, every resource of the packages Ben's pi settings load, so the
+ * Turns off, for pi in `root`, every resource of the packages the user's pi settings load, so the
  * agent's shell commands run in pi's own bash tool, which names its session. A Project entry for
  * a package overrides the global one; `autoload: false` keeps an npm or git package from being
- * installed into the Project. Ben's settings are only read.
+ * installed into the Project. The user's settings are only read.
  */
-const ownShellTool = (root: string) => {
+const turnOffPiPackages = (root: string) => {
   const global = NodePath.join(NodeOS.homedir(), ".pi", "agent", "settings.json");
-  const packages: ReadonlyArray<string | { readonly source: string }> =
-    JSON.parse(NodeFS.readFileSync(global, "utf8")).packages ?? [];
+  const packages: ReadonlyArray<string | { readonly source: string }> = NodeFS.existsSync(global)
+    ? (JSON.parse(NodeFS.readFileSync(global, "utf8")).packages ?? [])
+    : [];
   const off = { extensions: [], skills: [], prompts: [], themes: [] };
   NodeFS.mkdirSync(NodePath.join(root, ".pi"));
   NodeFS.writeFileSync(
@@ -86,7 +87,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       const work = `work-${harness}`;
       const target = `to-${harness}`;
       const root = live.project(work, { harness, model: model() });
-      if (harness === "pi") ownShellTool(root);
+      if (harness === "pi") turnOffPiPackages(root);
       if (mode !== undefined) live.appendProject(work, `permission_mode = "${mode}"\n`);
       live.project(target, { harness: "pi", model: piDefaultModel() });
 
@@ -107,7 +108,15 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       );
       const impl = `${work}/impl`;
       const ended = await live.turnEnded(impl, undefined);
-      const why = JSON.stringify(await live.show(impl));
+      const shown = await live.show(impl);
+      // What its shell commands printed, from the pi session file; Codex's are in its rollout.
+      const outputs =
+        harness === "pi"
+          ? NodeFS.readFileSync(shown.session.current, "utf8")
+              .split("\n")
+              .filter((line) => line.includes('"toolResult"'))
+          : [];
+      const why = JSON.stringify({ thread: shown, outputs });
       expect(ended, why).toMatchObject({ status: "completed" });
 
       // delegate-to created the orchestrator as the agent, with its Project's defaults, and the

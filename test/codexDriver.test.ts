@@ -148,6 +148,7 @@ describe("the Codex Driver", () => {
           developerInstructions: expect.stringContaining("regent_send"),
           config: {
             model_reasoning_effort: "low",
+            "shell_environment_policy.set.REGENT_THREAD": "thread-1",
             "shell_environment_policy.set.REGENT_TOKEN": "token-1",
             [`mcp_servers.${CODEX_MCP_SERVER}`]: {
               command: "/usr/bin/true",

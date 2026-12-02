@@ -245,14 +245,18 @@ const threadConfig = (
     const value = spec.env[key];
     if (value !== undefined) adapterEnv[key] = value;
   }
-  const token = spec.env["REGENT_TOKEN"];
+  // The agent's shells inherit the app-server's env, but Codex's default shell policy drops
+  // `*TOKEN*` variables, and Ben's may drop more, so `regent` there could not prove its Thread
+  // (#234, `../cli/shellIdentity.ts`). t3code passes its `T3CODE_THREAD_ID` to Codex shells the
+  // same way (`CodexAdapterV2.ts:1792`, latest main).
+  const shellEnv: Record<string, string> = {};
+  for (const key of ["REGENT_THREAD", "REGENT_TOKEN"]) {
+    const value = spec.env[key];
+    if (value !== undefined) shellEnv[`shell_environment_policy.set.${key}`] = value;
+  }
   return {
     ...(effort === undefined ? {} : { model_reasoning_effort: effort }),
-    // The agent's shells inherit the app-server's env, but Codex's default shell policy drops
-    // `*TOKEN*` variables, so `regent` there could not prove its Thread (#234,
-    // `../cli/shellIdentity.ts`). t3code passes its `T3CODE_THREAD_ID` to Codex shells the same
-    // way (`CodexAdapterV2.ts:1792`, latest main).
-    ...(token === undefined ? {} : { "shell_environment_policy.set.REGENT_TOKEN": token }),
+    ...shellEnv,
     [`mcp_servers.${CODEX_MCP_SERVER}`]: {
       command: adapter.command,
       args: [...adapter.args],
