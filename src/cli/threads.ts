@@ -21,7 +21,13 @@ import * as Stream from "effect/Stream";
 import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
-import type { NoSuchQuestion, WrongSpeaker } from "../client/Verbs.ts";
+import type {
+  AmbiguousThread,
+  NoSuchQuestion,
+  ParentUnresolved,
+  ThreadNotFound,
+  WrongSpeaker,
+} from "../client/Verbs.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import {
@@ -35,13 +41,11 @@ import {
 } from "../headless/operations.ts";
 import {
   type DelegatedChild,
-  delegatePayload,
   parseDelegateArgs,
   type ArchiveResult,
   RoleList,
   ThreadArchive,
   ThreadCreate,
-  ThreadDelegate,
   ThreadList,
   ThreadRename,
   ThreadResolve,
@@ -63,7 +67,6 @@ import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
-  finishDelegate,
   type FinishedDelegate,
   settledWorkspace,
   WorkspaceKept,
@@ -74,7 +77,6 @@ import {
   RequestGet,
   RequestList,
   type RequestView,
-  ThreadStop,
 } from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import {
@@ -233,9 +235,24 @@ const sender = Effect.suspend(() => {
 /** The verbs module as this shell's speaker; each verb connects, or starts the Daemon, itself. */
 const verbsFor = (identity: Effect.Success<typeof sender>) =>
   Verbs.make(
-    identity.kind === "agent" ? { kind: "agent", credentials: () => identity.from } : identity,
-    daemonClient,
+    identity.kind === "agent"
+      ? { kind: "agent", threadId: identity.from.threadId, credentials: () => identity.from }
+      : identity,
+    (hello) => connectOrStart(statePaths(defaultStateDir()), { client: "cli", ...hello }),
   );
+
+/**
+ * A reference that named no single Thread, as the Daemon rejected it, so the text and `--json`
+ * read as they did before the verbs module.
+ */
+const unresolved = (error: ThreadNotFound | AmbiguousThread) =>
+  new CallFailed({ error: error.error });
+
+/** A Delegate's Parent that did not resolve, as the failure that stopped it. */
+const parentUnresolved = (failure: ParentUnresolved) =>
+  failure.error._tag === "ThreadNotFound" || failure.error._tag === "AmbiguousThread"
+    ? unresolved(failure.error)
+    : failure.error;
 
 /**
  * The answer verb's own refusals, worded as before it existed: a Hook's as any Ben-only
@@ -654,31 +671,31 @@ const stopCommand = Command.make("stop", {
   Command.withHandler((flags) =>
     // From an agent's shell, as that agent: it may stop only Threads below it.
     Effect.flatMap(sender, (identity) =>
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const result = yield* daemon.dispatch(
-            ThreadStop,
-            {
-              ...Option.match(flags.reason, {
-                onNone: () => ({}),
-                onSome: (reason) => ({ reason }),
-              }),
-              ...(identity.kind === "agent" ? { from: identity.from } : {}),
-            },
-            { threadId: target.id },
-          );
-          if (flags.json) return yield* printJson(result);
-          for (const thread of result.stopped) {
-            yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
-          }
-          yield* Console.log(
-            result.cancelled.length === 0
-              ? "No Requests were cancelled."
-              : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
-          );
-        }),
-      ),
+      verbsFor(identity)
+        .stop({
+          thread: { ref: flags.thread, where: scopeOf(flags.project) },
+          reason: Option.getOrUndefined(flags.reason),
+        })
+        .pipe(
+          Effect.scoped,
+          Effect.catchTags({
+            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
+            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
+          }),
+          Effect.flatMap(({ stopped: result }) =>
+            Effect.gen(function* () {
+              if (flags.json) return yield* printJson(result);
+              for (const thread of result.stopped) {
+                yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
+              }
+              yield* Console.log(
+                result.cancelled.length === 0
+                  ? "No Requests were cancelled."
+                  : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
+              );
+            }),
+          ),
+        ),
     ),
   ),
 );
@@ -906,21 +923,24 @@ const sendCommand = Command.make("send", {
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(sender, (identity) =>
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const sent = yield* sendMessage(
-            daemon,
-            identity,
-            target,
-            flags.text,
-            Option.getOrUndefined(flags.mode),
-          );
-          yield* flags.json
-            ? printJson({ thread: qualified(target), threadId: target.id, ...sent })
-            : Console.log(describeSend(target, sent));
-        }),
-      ),
+      verbsFor(identity)
+        .send({
+          to: { ref: flags.thread, where: scopeOf(flags.project) },
+          body: flags.text,
+          mode: Option.getOrUndefined(flags.mode),
+        })
+        .pipe(
+          Effect.scoped,
+          Effect.catchTags({
+            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
+            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
+          }),
+          Effect.flatMap(({ thread, sent }) =>
+            flags.json
+              ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
+              : Console.log(describeSend(thread, sent)),
+          ),
+        ),
     ),
   ),
 );
@@ -1257,52 +1277,35 @@ const delegateCommand = Command.make("delegate", {
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
       const identity = yield* sender;
-      return yield* withDaemon((daemon) =>
-        Effect.gen(function* () {
-          // An agent's shell delegates as that agent, capped: under itself, or under the
-          // Thread --parent names in any Project, within that Parent's limits (#226).
-          // An agent's bare name is found in its own Project, as regent_delegate finds it,
-          // wherever its Workspace is.
-          const resolveScope = Effect.gen(function* () {
-            if (identity.kind !== "agent" || Option.isSome(flags.project)) {
-              return scopeOf(flags.project);
-            }
-            const own = yield* daemon.query(ThreadResolve, { ref: identity.from.threadId });
-            return { project: own.project };
-          });
-          const parentId = Option.isSome(flags.parent)
-            ? (yield* daemon.query(ThreadResolve, {
-                ...(yield* resolveScope),
-                ref: flags.parent.value,
-              })).id
-            : identity.kind === "agent"
-              ? identity.from.threadId
-              : undefined;
-          const started = yield* daemon.dispatch(
-            ThreadDelegate,
-            delegatePayload({
-              where: scopeOf(flags.project),
-              task: flags.tasks.length === 1 ? flags.tasks[0] : undefined,
-              targets,
-              wake: Option.getOrUndefined(flags.wake),
-              role: Option.getOrUndefined(flags.role),
-              name: Option.getOrUndefined(flags.name),
-              isolation: Option.getOrUndefined(flags.isolation),
-              overrides: {
-                harness: Option.getOrUndefined(flags.harness),
-                model: Option.getOrUndefined(flags.model),
-                permissionMode: Option.getOrUndefined(flags.permissionMode),
-              },
-              from: identity.kind === "agent" ? identity.from : undefined,
-            }),
-            parentId === undefined ? {} : { threadId: parentId },
-          );
-          // An isolated Workspace is made after the Delegate commits: wait for it.
-          const result = yield* finishDelegate(daemon.subscribe, started);
-          if (flags.json) return yield* printJson(result);
-          yield* Console.log(formatDelegate(result, parentId === undefined ? "ben" : "parent"));
-        }),
-      );
+      // From an agent's shell, the agent delegates as itself, capped: under itself, or under the
+      // Thread --parent names in any Project, within that Parent's limits (#226).
+      const { delegated, parentId } = yield* verbsFor(identity)
+        .delegate({
+          where: scopeOf(flags.project),
+          parent: Option.isSome(flags.parent)
+            ? { ref: flags.parent.value, where: scopeOf(flags.project) }
+            : undefined,
+          task: flags.tasks.length === 1 ? flags.tasks[0] : undefined,
+          targets,
+          wake: Option.getOrUndefined(flags.wake),
+          role: Option.getOrUndefined(flags.role),
+          name: Option.getOrUndefined(flags.name),
+          isolation: Option.getOrUndefined(flags.isolation),
+          overrides: {
+            harness: Option.getOrUndefined(flags.harness),
+            model: Option.getOrUndefined(flags.model),
+            permissionMode: Option.getOrUndefined(flags.permissionMode),
+          },
+        })
+        .pipe(
+          Effect.scoped,
+          Effect.catchTags({
+            ParentUnresolved: (failure) => Effect.fail(parentUnresolved(failure)),
+            DelegateUnfinished: (failure) => Effect.fail(failure.error),
+          }),
+        );
+      if (flags.json) return yield* printJson(delegated);
+      yield* Console.log(formatDelegate(delegated, parentId === undefined ? "ben" : "parent"));
     }),
   ),
 );

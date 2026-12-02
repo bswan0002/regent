@@ -420,7 +420,7 @@ describe("The answer verb", () => {
 
   it.effect("refuses a Hook before it reaches the Daemon (ADR-0015)", () =>
     Effect.gen(function* () {
-      const hook = Verbs.make({ kind: "hook", credential: "c" }, Effect.die("not reached"));
+      const hook = Verbs.make({ kind: "hook", credential: "c" }, () => Effect.die("not reached"));
       const refused = yield* Effect.flip(hook.answer({ questionId: "q-1", answer: "x" }));
       expect(refused).toMatchObject({ _tag: "WrongSpeaker" });
     }),
@@ -429,8 +429,8 @@ describe("The answer verb", () => {
   it.effect("fails with SessionUnknown while an Adapter does not know its session", () =>
     Effect.gen(function* () {
       const early = Verbs.make(
-        { kind: "agent", credentials: () => undefined },
-        Effect.die("not reached"),
+        { kind: "agent", threadId: "t-1", credentials: () => undefined },
+        () => Effect.die("not reached"),
       );
       const refused = yield* Effect.flip(early.answer({ questionId: "q-1", answer: "x" }));
       expect(refused).toMatchObject({ _tag: "SessionUnknown" });

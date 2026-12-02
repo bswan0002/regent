@@ -2,9 +2,10 @@
  * Verbs (#246): what a speaker does, as the sequence of Daemon calls it takes, written once over
  * the typed client (`DaemonClient.ts`). A `Verbs` is built once per speaker (Ben's shell, an
  * agent's shell, an Adapter's Thread, or a Hook) and attaches that speaker's credentials to every
- * call, so no verb takes a sender. Each verb returns a structured outcome or a typed error, and
- * its callers (the CLI, the agent tools, the tests) word them: the CLI addresses "you", agent text
- * says "the human". The Daemon's operations are unchanged; a verb only composes them.
+ * call, so no verb takes a sender. Each verb resolves its Thread reference, dispatches, follows
+ * up, and returns a structured outcome or a typed error, and its callers (the CLI, the agent
+ * tools, the tests) word them: the CLI addresses "you", agent text says "the human". The Daemon's
+ * operations are unchanged; a verb only composes them.
  *
  * Prior art, t3code at commit 73c1866: its `t3 thread` CLI signs in as an MCP client and calls the
  * agents' own tools (`apps/server/src/cli/thread.ts:211-245`), so each verb's sequence lives once,
@@ -16,8 +17,36 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
-import { type AnswerResult, QuestionAnswer, RequestGet } from "../requests/operations.ts";
-import type { CallError, DaemonClient } from "./DaemonClient.ts";
+import { BenReceive, type BenReceiveResult } from "../attention/operations.ts";
+import {
+  type DeliveryMode,
+  MessageSend,
+  messagePayload,
+  type SendResult,
+} from "../headless/operations.ts";
+import { ProtocolError } from "../protocol.ts";
+import {
+  type AnswerResult,
+  QuestionAnswer,
+  RequestGet,
+  type StopResult,
+  ThreadStop,
+} from "../requests/operations.ts";
+import {
+  type DelegateTargetInput,
+  delegatePayload,
+  isAmbiguousNameReason,
+  ThreadDelegate,
+  ThreadResolve,
+  type ThreadView,
+} from "../threads/operations.ts";
+import {
+  finishDelegate,
+  type FinishedDelegate,
+  type WorkspaceFailed,
+} from "../workspaces/awaitWorkspace.ts";
+import { CallFailed, ConnectionLost } from "./Connection.ts";
+import { type CallError, type DaemonClient, UnreadableResult } from "./DaemonClient.ts";
 
 /** Who a `Verbs` speaks for. */
 export type Speaker =
@@ -28,7 +57,29 @@ export type Speaker =
    * A Thread's agent. An Adapter learns its Harness session after it starts and keeps it as the
    * Harness switches sessions, so the credentials are read at each verb; undefined until then.
    */
-  | { readonly kind: "agent"; readonly credentials: () => AgentCredentials | undefined };
+  | {
+      readonly kind: "agent";
+      readonly threadId: string;
+      readonly credentials: () => AgentCredentials | undefined;
+    };
+
+/** What a speaker's connection says in its `hello`: a Hook's credential, or nothing. */
+export interface Hello {
+  readonly hook?: { readonly credential: string };
+}
+
+/** Where a bare Thread name is looked up: a Project by name, or the one whose directory holds `cwd`. */
+export interface Where {
+  readonly cwd?: string;
+  readonly project?: string;
+}
+
+/** A Thread as its speaker names it: an id, `project/name`, or a name looked up `where`. */
+export interface ThreadReference {
+  readonly ref: string;
+  /** Omitted: an agent looks in its own Project, Ben and a Hook in every Project. */
+  readonly where?: Where | undefined;
+}
 
 /** An agent speaker whose Adapter does not know its Harness session yet. */
 class SessionUnknown extends Schema.TaggedError<SessionUnknown>()("SessionUnknown", {}) {
@@ -56,35 +107,203 @@ export class NoSuchQuestion extends Schema.TaggedError<NoSuchQuestion>()("NoSuch
   }
 }
 
+/** The reference matches no live Thread; `error` is the Daemon's rejection, saying why. */
+export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()("ThreadNotFound", {
+  reference: Schema.String,
+  error: ProtocolError,
+}) {
+  override get message(): string {
+    return this.error.message;
+  }
+}
+
+/** The reference is a bare name live in several Projects; `error` is the Daemon's rejection. */
+export class AmbiguousThread extends Schema.TaggedError<AmbiguousThread>()("AmbiguousThread", {
+  reference: Schema.String,
+  error: ProtocolError,
+}) {
+  override get message(): string {
+    return this.error.message;
+  }
+}
+
+export type ResolveError = ThreadNotFound | AmbiguousThread;
+
+const CallErrors = [CallFailed, ConnectionLost, UnreadableResult] as const;
+
+/** A Delegate's `parent` did not resolve, so no Child was created. */
+export class ParentUnresolved extends Schema.TaggedError<ParentUnresolved>()("ParentUnresolved", {
+  reference: Schema.String,
+  error: Schema.Union([ThreadNotFound, AmbiguousThread, ...CallErrors]),
+}) {
+  override get message(): string {
+    return this.error.message;
+  }
+}
+
+/**
+ * The Delegate was made, but waiting for its isolated Workspace failed, so how it ended is
+ * unknown: a retry with the same command id learns it.
+ */
+class DelegateUnfinished extends Schema.TaggedError<DelegateUnfinished>()("DelegateUnfinished", {
+  error: Schema.Union(CallErrors),
+}) {
+  override get message(): string {
+    return this.error.message;
+  }
+}
+
 export interface AnswerInput {
   /** The Question's id, as `regent requests` or `regent attention` shows it. */
   readonly questionId: string;
   readonly answer: string;
   /** Stable across retries of the same answer. Defaults to a fresh id. */
-  readonly commandId?: string;
+  readonly commandId?: string | undefined;
+}
+
+export interface SendInput {
+  readonly to: ThreadReference;
+  readonly body: string;
+  readonly mode?: DeliveryMode | undefined;
+  /** Stable across retries of the same Message. Defaults to a fresh id. */
+  readonly commandId?: string | undefined;
+}
+
+export interface MessageHumanInput {
+  readonly body: string;
+  readonly commandId?: string | undefined;
+}
+
+export interface DelegateInput extends DelegateTargetInput {
+  /** Where a parentless Child is created. A Child with a Parent is created in the Parent's Project. */
+  readonly where?: Where | undefined;
+  /**
+   * The Child's Parent, in any Project. Omitted: an agent is the Parent, and Ben's or a Hook's
+   * Child has none. An agent finds a bare name in its own Project unless `where` names one (#226).
+   */
+  readonly parent?: ThreadReference | undefined;
+  /** Several targets as one Batch; the fields above are every target's defaults. */
+  readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
+  readonly wake?: string | undefined;
+  readonly commandId?: string | undefined;
+}
+
+export interface StopInput {
+  readonly thread: ThreadReference;
+  /** Why. The stopped Threads and their requesters are told. */
+  readonly reason?: string | undefined;
+  readonly commandId?: string | undefined;
 }
 
 /** A reference the Daemon finds no Request for, or may not show this speaker, is its rejection. */
 export type AnswerError = WrongSpeaker | SessionUnknown | NoSuchQuestion | CallError;
+export type SendError = SessionUnknown | ResolveError | CallError;
+export type MessageHumanError = WrongSpeaker | SessionUnknown | CallError;
+export type DelegateError =
+  | SessionUnknown
+  | ParentUnresolved
+  | WorkspaceFailed
+  | DelegateUnfinished
+  | CallError;
+export type StopError = SessionUnknown | ResolveError | CallError;
 
 export interface Verbs<E, R> {
+  /**
+   * An agent's own Project, where its bare names are found; learned once. Ben and a Hook have
+   * none.
+   */
+  readonly home: Effect.Effect<string, WrongSpeaker | CallError | E, R>;
   /** Answers a Question; the first answer, the Parent's or Ben's, wins. */
   readonly answer: (input: AnswerInput) => Effect.Effect<AnswerResult, AnswerError | E, R>;
+  /** Sends a Thread a Message; the Daemon's result says how it was delivered. */
+  readonly send: (
+    input: SendInput,
+  ) => Effect.Effect<{ readonly thread: ThreadView; readonly sent: SendResult }, SendError | E, R>;
+  /** An agent's Message to the human's Inbox. */
+  readonly messageHuman: (
+    input: MessageHumanInput,
+  ) => Effect.Effect<BenReceiveResult, MessageHumanError | E, R>;
+  /** Delegates a task to a new Child, or several as a Batch, once their Workspaces are made. */
+  readonly delegate: (
+    input: DelegateInput,
+  ) => Effect.Effect<
+    { readonly delegated: FinishedDelegate; readonly parentId: string | undefined },
+    DelegateError | E,
+    R
+  >;
+  /** Stops a Thread and every Thread below it. */
+  readonly stop: (
+    input: StopInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly stopped: StopResult },
+    StopError | E,
+    R
+  >;
 }
 
+const withCommandId = (commandId: string | undefined) =>
+  commandId === undefined ? {} : { commandId };
+
 /**
- * `daemon` is how a verb reaches the Daemon: once per verb, so the CLI connects (or starts the
- * Daemon) only after the speaker is allowed, and an Adapter reconnects after a lost connection.
+ * `connect` is how a verb reaches the Daemon, given what the speaker says in `hello`: once per
+ * verb, so the CLI connects (or starts the Daemon) only after the speaker is allowed, and an
+ * Adapter reconnects after a lost connection.
  */
 export const make = <E = never, R = never>(
   speaker: Speaker,
-  daemon: Effect.Effect<DaemonClient, E, R>,
+  connect: (hello: Hello) => Effect.Effect<DaemonClient, E, R>,
 ): Verbs<E, R> => {
+  const daemon = Effect.suspend(() =>
+    connect(speaker.kind === "hook" ? { hook: { credential: speaker.credential } } : {}),
+  );
+
   /** The `from` an agent adds to a payload; Ben and a Hook add none. */
   const sender = Effect.suspend(() => {
     if (speaker.kind !== "agent") return Effect.succeed({});
     const from = speaker.credentials();
     return from === undefined ? Effect.fail(new SessionUnknown()) : Effect.succeed({ from });
+  });
+
+  let homeProject: string | undefined;
+  const homeOf = Effect.fn("Verbs.homeOf")(function* (client: DaemonClient, threadId: string) {
+    if (homeProject !== undefined) return homeProject;
+    const own = yield* client.query(ThreadResolve, { ref: threadId });
+    homeProject = own.project;
+    return homeProject;
+  });
+
+  const home = Effect.suspend((): Effect.Effect<string, WrongSpeaker | CallError | E, R> => {
+    if (speaker.kind !== "agent") {
+      return Effect.fail(new WrongSpeaker({ verb: "have a home Project", speaker: speaker.kind }));
+    }
+    if (homeProject !== undefined) return Effect.succeed(homeProject);
+    return Effect.flatMap(daemon, (client) => homeOf(client, speaker.threadId));
+  });
+
+  /** The Thread `target` names, looked up in the agent's home Project when `inHome`. */
+  const resolve = Effect.fn("Verbs.resolve")(function* (
+    client: DaemonClient,
+    target: ThreadReference,
+    inHome: boolean,
+  ) {
+    const where =
+      inHome && speaker.kind === "agent"
+        ? { ...target.where, project: yield* homeOf(client, speaker.threadId) }
+        : (target.where ?? {});
+    return yield* client.query(ThreadResolve, { ...where, ref: target.ref }).pipe(
+      Effect.catchTags({
+        CallFailed: (failed): Effect.Effect<never, CallFailed | ResolveError> => {
+          // Every rejection of a resolve is a reference that names no single live Thread.
+          if (failed.error.code !== "rejected") return Effect.fail(failed);
+          const fields = { reference: target.ref, error: failed.error };
+          return Effect.fail(
+            isAmbiguousNameReason(target.ref, failed.error.message)
+              ? new AmbiguousThread(fields)
+              : new ThreadNotFound(fields),
+          );
+        },
+      }),
+    );
   });
 
   const answer = Effect.fn("Verbs.answer")(function* (input: AnswerInput) {
@@ -102,12 +321,77 @@ export const make = <E = never, R = never>(
     return yield* client.dispatch(
       QuestionAnswer,
       { questionId: input.questionId, answer: input.answer, ...from },
-      {
-        threadId: question.requesterId,
-        ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-      },
+      { threadId: question.requesterId, ...withCommandId(input.commandId) },
     );
   });
 
-  return { answer };
+  const send = Effect.fn("Verbs.send")(function* (input: SendInput) {
+    const from = yield* sender;
+    const client = yield* daemon;
+    const thread = yield* resolve(client, input.to, input.to.where === undefined);
+    const sent = yield* client.dispatch(
+      MessageSend,
+      messagePayload({ body: input.body, mode: input.mode, ...from }),
+      { threadId: thread.id, ...withCommandId(input.commandId) },
+    );
+    return { thread, sent };
+  });
+
+  const messageHuman = Effect.fn("Verbs.messageHuman")(function* (input: MessageHumanInput) {
+    if (speaker.kind !== "agent") {
+      return yield* new WrongSpeaker({ verb: "message the human", speaker: speaker.kind });
+    }
+    const from = speaker.credentials();
+    if (from === undefined) return yield* new SessionUnknown();
+    const client = yield* daemon;
+    return yield* client.dispatch(
+      BenReceive,
+      { from, body: input.body },
+      { threadId: speaker.threadId, ...withCommandId(input.commandId) },
+    );
+  });
+
+  const delegate = Effect.fn("Verbs.delegate")(function* (input: DelegateInput) {
+    const { where, parent, targets, wake, commandId, ...defaults } = input;
+    const from = yield* sender;
+    const client = yield* daemon;
+    // An agent's outcome is read against its home Project: learn it before anything is created.
+    if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
+    const parentId =
+      parent !== undefined
+        ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
+            Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
+          )).id
+        : speaker.kind === "agent"
+          ? speaker.threadId
+          : undefined;
+    const started = yield* client.dispatch(
+      ThreadDelegate,
+      delegatePayload({ ...defaults, where, targets, wake, ...from }),
+      { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
+    );
+    // An isolated Workspace is made after the Delegate commits: wait for it.
+    const delegated = yield* finishDelegate(client.subscribe, started).pipe(
+      Effect.catchTags({
+        CallFailed: (error) => Effect.fail(new DelegateUnfinished({ error })),
+        ConnectionLost: (error) => Effect.fail(new DelegateUnfinished({ error })),
+        UnreadableResult: (error) => Effect.fail(new DelegateUnfinished({ error })),
+      }),
+    );
+    return { delegated, parentId };
+  });
+
+  const stop = Effect.fn("Verbs.stop")(function* (input: StopInput) {
+    const from = yield* sender;
+    const client = yield* daemon;
+    const thread = yield* resolve(client, input.thread, input.thread.where === undefined);
+    const stopped = yield* client.dispatch(
+      ThreadStop,
+      { ...(input.reason === undefined ? {} : { reason: input.reason }), ...from },
+      { threadId: thread.id, ...withCommandId(input.commandId) },
+    );
+    return { thread, stopped };
+  });
+
+  return { home, answer, send, messageHuman, delegate, stop };
 };

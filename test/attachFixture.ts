@@ -21,7 +21,6 @@ import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
-import type { ThreadStop } from "../src/requests/operations.ts";
 import type { ThreadDelegate } from "../src/threads/operations.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
@@ -214,9 +213,11 @@ export const setupAttach = ({ config, hookRunner, ...options }: AttachSetupOptio
       query,
       peek: world.regent.peek,
       archive: world.regent.archive,
-      /** Ben's `regent stop` (#50). */
-      stop: (threadId: string, payload: PayloadOf<typeof ThreadStop> = {}) =>
-        dispatch("thread.stop", payload, threadId),
+      /** Ben's `regent stop` (#50), through the stop verb. */
+      stop: (threadId: string, reason?: string) =>
+        world.verbs.ben
+          .stop({ thread: { ref: threadId }, reason })
+          .pipe(Effect.map(({ stopped }) => stopped)),
       show,
       /** Open Attention items. */
       attention: world.regent.attention(),

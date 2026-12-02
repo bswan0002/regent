@@ -108,6 +108,7 @@ import {
   type CreateResult,
   type DelegatedChild,
   type DelegateWorkspace,
+  ambiguousNameReason,
   FLEET,
   Fleet as FleetStream,
   ROLE_LIST,
@@ -727,7 +728,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) {
       return yield* reject(
-        `"${ref}" names a Thread in more than one Project: ${matches.map((row) => `${row.project}/${row.name}`).join(", ")}. Use project/name.`,
+        ambiguousNameReason(
+          ref,
+          matches.map((row) => `${row.project}/${row.name}`),
+        ),
       );
     }
     return yield* reject(
