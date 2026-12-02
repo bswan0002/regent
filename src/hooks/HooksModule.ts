@@ -62,6 +62,7 @@ import {
   type NewEffect,
   reaction,
   type StoredEvent,
+  stage,
 } from "../engine/Module.ts";
 import { CommandRejected, query } from "../engine/Module.ts";
 import { newEvent } from "../engine/Event.ts";
@@ -619,7 +620,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
               { causeKeys: [cause] },
               `Hook "${payload.name}" succeeded.`,
             );
-            return { events: [finished, ...resolved] };
+            yield* stage([finished, ...resolved]);
+            return {};
           }
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "hook-failed",
@@ -628,7 +630,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             summary: `Hook "${payload.name}" (${payload.event}) failed for ${payload.label}: ${payload.detail ?? "no reason given"}`,
             hint: `${payload.event === "pre-start" ? "The Thread started without it. " : ""}Fix the Hook in ${payload.source}${payload.key === undefined ? "" : ` at ${payload.key}`}. This clears when it next succeeds for ${payload.label}, or when the Daemon restarts.`,
           });
-          return { events: [finished, ...raised.events] };
+          yield* stage([finished, ...raised.events]);
+          return {};
         }),
       ),
       [HOOK_CHAIN_STOPPED]: command(HookChainStopped, ({ commandId, payload }, { now }) =>
@@ -642,7 +645,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             summary: `regent ran no ${payload.event} Hooks for ${payload.label}: ${payload.principal.depth} Hooks in a row each caused the next, past the limit of ${MAX_HOOK_DEPTH}. The chain: ${payload.principal.chain.join("; ")}.`,
             hint: "Change the Hooks in the chain so one does not cause the event that runs another. This clears when the Daemon restarts.",
           });
-          return { events: raised.events };
+          yield* stage(raised.events);
+          return {};
         }),
       ),
     },

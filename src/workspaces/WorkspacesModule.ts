@@ -30,6 +30,7 @@ import {
   type ModuleFactory,
   projector,
   query,
+  stage,
   stream,
 } from "../engine/Module.ts";
 import { isEvent, newEvent } from "../engine/Event.ts";
@@ -282,14 +283,12 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (payload.outcome === "failed") {
             const reason = `Could not create the Workspace for ${label(row)}: ${payload.reason}`;
             const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
-            return {
-              events: [
-                newEvent(WorkspaceFailed, { threadId, reason }),
-                ...failed.events,
-                ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
-              ],
-              effects: failed.effects,
-            };
+            yield* stage([
+              newEvent(WorkspaceFailed, { threadId, reason }),
+              ...failed.events,
+              ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
+            ]);
+            return { effects: failed.effects };
           }
           const ready = newEvent(WorkspaceReady, {
             threadId,
@@ -298,16 +297,14 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           });
           // Archived while it was being made: clean up what was made.
           if (row.archived_at !== null) {
+            yield* stage([ready, newEvent(WorkspaceRemoving, { threadId })]);
             return {
-              events: [ready, newEvent(WorkspaceRemoving, { threadId })],
               effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
             };
           }
           const requests = yield* openIncoming(sql, threadId);
-          return {
-            events: [ready],
-            effects: requests.flatMap((request) => sendRequest(request).effects),
-          };
+          yield* stage([ready]);
+          return { effects: requests.flatMap((request) => sendRequest(request).effects) };
         }),
       ),
       [WORKSPACE_REMOVE]: command(WorkspaceRemove, ({ commandId, threadId, payload }) =>
@@ -335,8 +332,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             );
           }
           const force = payload.force === true;
+          yield* stage([newEvent(WorkspaceRemoving, { threadId })]);
           return {
-            events: [newEvent(WorkspaceRemoving, { threadId })],
             effects: [cleanupEffect(commandId, { threadId, force, explicit: true })],
             result: {
               ...statusOf(row),
@@ -352,16 +349,15 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (row === undefined || row.workspace_state !== "removing") return {};
           const threadId = row.thread_id;
           if (payload.outcome === "removed") {
-            return {
-              events: [
-                newEvent(WorkspaceRemoved, { threadId }),
-                ...(yield* resolveAttention(
-                  sql,
-                  { causeKeys: [keptCause(threadId)] },
-                  "The Workspace was removed.",
-                )),
-              ],
-            };
+            yield* stage([
+              newEvent(WorkspaceRemoved, { threadId }),
+              ...(yield* resolveAttention(
+                sql,
+                { causeKeys: [keptCause(threadId)] },
+                "The Workspace was removed.",
+              )),
+            ]);
+            return {};
           }
           const reason = payload.reason ?? "It could not be removed.";
           const attention = yield* openAttention(sql, commandId, now, {
@@ -371,9 +367,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             summary: reason,
             hint: `Merge or push its branch${row.workspace_branch === null ? "" : ` ${row.workspace_branch}`} and run \`regent workspace rm ${threadId}\`, or discard it with \`regent workspace rm ${threadId} --force\`.`,
           });
-          return {
-            events: [newEvent(WorkspaceKept, { threadId, reason }), ...attention.events],
-          };
+          yield* stage([newEvent(WorkspaceKept, { threadId, reason }), ...attention.events]);
+          return {};
         }),
       ),
     },

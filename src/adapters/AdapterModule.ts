@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
-import { command, CommandRejected, type ModuleFactory } from "../engine/Module.ts";
+import { command, CommandRejected, type ModuleFactory, stage } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import type { AdapterIdentity, Hello } from "../protocol.ts";
 import { authenticateAgent, holdsLeaseToken } from "./agentIdentity.ts";
@@ -97,16 +97,15 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
             readonly model: string | null;
             readonly archived_at: number | null;
           }>`SELECT model, archived_at FROM threads WHERE thread_id = ${threadId}`)[0];
-          return {
-            events: [
-              ...(yield* resolveAttention(
-                sql,
-                { threadId, kinds: ["adapter-mismatch"] },
-                "An Adapter with matching versions connected.",
-              )),
-              ...recordModel(thread, payload.model),
-            ],
-          };
+          yield* stage([
+            ...(yield* resolveAttention(
+              sql,
+              { threadId, kinds: ["adapter-mismatch"] },
+              "An Adapter with matching versions connected.",
+            )),
+            ...recordModel(thread, payload.model),
+          ]);
+          return {};
         }),
       ),
       // Only the token is checked: a refused Adapter may be too old to report its session.

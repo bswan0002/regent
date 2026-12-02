@@ -24,6 +24,7 @@ import {
   type ModuleFactory,
   projector,
   query,
+  stage,
 } from "../engine/Module.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import {
@@ -140,15 +141,16 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
             sender,
             body: payload.body,
           });
+          yield* stage(received.events);
           return {
-            ...received,
+            effects: received.effects,
             result: { messageId, outcome: "delivered" as const },
           };
         }),
       ),
       [ATTENTION_DAEMON_STARTED]: command(AttentionDaemonStarted, () =>
         Effect.gen(function* () {
-          const events = [
+          yield* stage([
             ...(yield* resolveAttention(
               sql,
               { threadId: null, kinds: ["effect-failed"] },
@@ -161,8 +163,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
               { kinds: ["hook-failed", "hook-chain"] },
               "The Daemon restarted.",
             )),
-          ];
-          return { events };
+          ]);
+          return {};
         }),
       ),
       [BEN_INBOX_READ]: command(BenInboxRead, ({ payload }) =>
@@ -178,10 +180,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
             { causeKeys: unread.map(benMessageCause) },
             "You read the Message.",
           );
-          return {
-            events: [newEvent(BenMessagesRead, { messageIds: unread }), ...resolved],
-            result: { read: unread },
-          };
+          yield* stage([newEvent(BenMessagesRead, { messageIds: unread }), ...resolved]);
+          return { result: { read: unread } };
         }),
       ),
     },
