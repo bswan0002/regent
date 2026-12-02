@@ -1,7 +1,7 @@
 /**
  * The Real-Harness contract suite for pi (#16; Attach #9): the real CLI, Daemon, Rex, pi, and
  * regent's pi extension, on Ben's default pi model, in a trusted temp Project under `~/Dev`.
- * Opt-in: `pnpm test:live` (see `liveFixture.ts`).
+ * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * One Thread, born Headless, makes the round trip: Headless turns,
  * steered and interrupted → Attach → a Message Wakes the idle TUI → Ben types a turn, which is

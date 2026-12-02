@@ -4,14 +4,14 @@ regent has no supported install path yet. There's no release, package, or instal
 
 To try it now, follow the [development setup in the README](https://github.com/bswan0002/regent#development). You need:
 
-- Node 24.15 or later, and pnpm.
+- [Vite+](https://viteplus.dev/guide/) (`vp`), which provides Node and pnpm.
 - Rex, the terminal regent opens TUIs in.
 - At least one Harness: Claude Code, pi, or Codex.
 
 ```sh
 git clone https://github.com/bswan0002/regent
 cd regent
-pnpm install
+vp i
 alias regent="$PWD/bin/regent.ts"   # these docs call it regent
 ```
 

@@ -13,6 +13,10 @@ Adapted from t3code's AGENTS.md.
 
 regent is composable primitives, in the Unix tradition. What a user wants to happen (where a pane opens, when a reviewer runs, what an advisor does) lives in their Roles, Layout commands, and skills whose scripts compose the `regent` and `rex` CLIs. regent's part is a CLI and Layout request that make that composition easy. Where Rex can do something, call Rex for it and leave its vocabulary in Rex. ADR-0013 has the reasoning.
 
+## Commands
+
+Run the toolchain through Vite+ (`vp`), not pnpm, which `vp` delegates to. In a fresh worktree, run `vp i` first. Iterate with `vp test run <files>` and `vp run typecheck`; `vp check` checks format and lint, and `vp check --fix` fixes what it can. Run any other package.json script as `vp run <script>`.
+
 ## Agent skills
 
 ### Issue tracker
@@ -38,4 +42,4 @@ Before you design or build a component, find its counterpart in prior art. Read 
 - Worktrunk (github.com/max-sixty/worktrunk), in `.repos/worktrunk`, for extension points, Hooks, configuration layering, and composing CLIs.
 - t3code (github.com/pingdotgg/t3code), in `.repos/t3code`, for everything else. Its pin is the commit `docs/research/t3code-vs-regent.md` studied.
 
-Follow the counterpart, or record why regent deviates in the spec, the ticket, or an ADR. `pnpm sync:repos` creates or updates the clones; run it first in a fresh worktree. Never edit or import from `.repos/`. Copied code keeps its license notice: see `THIRD_PARTY_NOTICES.md`.
+Follow the counterpart, or record why regent deviates in the spec, the ticket, or an ADR. `vp run sync:repos` creates or updates the clones; run it in a fresh worktree. Never edit or import from `.repos/`. Copied code keeps its license notice: see `THIRD_PARTY_NOTICES.md`.

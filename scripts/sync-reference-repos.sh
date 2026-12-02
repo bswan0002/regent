@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Clone or update the read-only reference repos under .repos/, each pinned to one commit.
-# Rerunning at the pin changes nothing. Run it with `pnpm sync:repos`.
+# Rerunning at the pin changes nothing. Run it with `vp run sync:repos`.
 #
 # Follows t3code's `scripts/sync-reference-repos.ts` (commit 73c1866). Deviations, each with its
 # reason:
