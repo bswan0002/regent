@@ -271,7 +271,8 @@ describe("regent tui", () => {
 });
 
 describe("regent delegate with several targets", () => {
-  it("sends several tasks, or a --targets file, as targets, and checks them first", async () => {
+  /** A Project, and `regent delegate ... --json` in it, expected to fail: its message. */
+  const delegateProject = () => {
     const root = newStateDir();
     const project = NodePath.join(root, "proj");
     NodeFS.mkdirSync(project, { recursive: true });
@@ -290,8 +291,11 @@ describe("regent delegate with several targets", () => {
       expect(run.code).toBe(1);
       return (JSON.parse(run.stdout) as { error: { message: string } }).error.message;
     };
+    return { root, fail };
+  };
 
-    // Refused before the Daemon is asked.
+  it("checks the tasks and a --targets file before it asks the Daemon", async () => {
+    const { root, fail } = delegateProject();
     expect(await fail([])).toBe("Give a task, or --targets.");
     const bad = NodePath.join(root, "bad.json");
     NodeFS.writeFileSync(bad, "[{");
@@ -304,26 +308,29 @@ describe("regent delegate with several targets", () => {
     expect(await fail(["--targets", targets])).toBe(
       "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, born, layout (if the Role allows them).",
     );
+    NodeFS.writeFileSync(targets, JSON.stringify([{ task: "One." }]));
+    expect(await fail(["--targets", targets, "One.", "Two."])).toBe(
+      "Give the targets either as tasks or in --targets, not both.",
+    );
+  });
 
-    // The Daemon names the target that fails a check, so each task reached it as a target.
+  // The Daemon names the target that fails a check, so each task reached it as a target.
+  it("sends several tasks, or a --targets file, to the Daemon as targets", async () => {
+    const { root, fail } = delegateProject();
     expect(await fail(["--name", "x", "One.", "Two."])).toBe(
       "name names one Child. Give each target its own name instead.",
     );
-    expect(await fail(["One.", "Two.", "--role", "nobody"])).toMatch(/^targets\[0\]: No Role/);
+    expect(await fail(["One.", "Two.", "--role", "nobody", "--wake", "each"])).toMatch(
+      /^targets\[0\]: No Role/,
+    );
+    const targets = NodePath.join(root, "targets.json");
     NodeFS.writeFileSync(
       targets,
       JSON.stringify([{ task: "One." }, { task: "Two.", name: "two", role: "nobody" }]),
     );
-    expect(await fail(["--targets", targets])).toMatch(/^targets\[1\] \("two"\): No Role/);
-    expect(await fail(["--targets", targets, "One.", "Two."])).toBe(
-      "Give the targets either as tasks or in --targets, not both.",
+    expect(await fail(["--targets", targets, "--wake", "all"])).toMatch(
+      /^targets\[1\] \("two"\): No Role/,
     );
-    // Either Wake policy reaches the Daemon.
-    for (const wake of ["all", "each"]) {
-      expect(await fail(["--targets", targets, "--wake", wake])).toMatch(
-        /^targets\[1\] \("two"\): No Role/,
-      );
-    }
   });
 });
 

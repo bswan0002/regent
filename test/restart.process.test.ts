@@ -106,6 +106,23 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });
 
+  // A live suite outlasts commits to its checkout: a later CLI would count as newer, and a busy
+  // Daemon refuses a newer CLI's every command (#193).
+  it("leaves a Daemon from an older checkout alone when REGENT_BUILD pins both to one build", async () => {
+    const env = { REGENT_STATE_DIR: stateDir(), REGENT_BUILD: "pinned" };
+    const oldCli = olderCheckout();
+    const old = JSON.parse(
+      (await runCli(["daemon", "status", "--json"], env, undefined, oldCli)).stdout,
+    ) as Status;
+    expect(old.build).toBe("pinned");
+
+    const newRun = await runCli(["daemon", "status", "--json"], env);
+    expect(newRun.stderr).toBe("");
+    expect(JSON.parse(newRun.stdout)).toMatchObject({ pid: old.pid, build: "pinned" });
+
+    await runCli(["daemon", "stop"], env);
+  });
+
   it("stops an older Daemon with `daemon stop`", async () => {
     const env = { REGENT_STATE_DIR: stateDir() };
     const oldCli = olderCheckout();
@@ -119,5 +136,22 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     expect(JSON.parse(stopped.stdout)).toEqual({ stopped: true, pid: old.pid, via: "request" });
     expect(isAlive(old.pid)).toBe(false);
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
+  });
+});
+
+describe("a pinned build", () => {
+  it("passes a pinned build on to the Attach wrapper a Layout runs", async () => {
+    const config = tempDir("rgc-");
+    NodeFS.mkdirSync(NodePath.join(config, "projects"));
+    NodeFS.writeFileSync(
+      NodePath.join(config, "projects", "demo.toml"),
+      `root = "${tempDir("rgp-")}"\n[defaults]\nharness = "codex"\nmodel = "gpt-5"\n`,
+    );
+    const env = { REGENT_STATE_DIR: stateDir(), REGENT_CONFIG_DIR: config, REGENT_BUILD: "pinned" };
+    await runCli(["new", "--project", "demo", "--name", "one", "--json"], env);
+    const dryRun = await runCli(["attach", "demo/one", "--dry-run", "--json"], env);
+    expect(JSON.parse(dryRun.stdout).request.command).toContain("REGENT_BUILD=pinned");
+
+    await runCli(["daemon", "stop"], env);
   });
 });

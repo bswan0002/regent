@@ -115,6 +115,7 @@ import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
+import { PINNED_BUILD } from "../protocol.ts";
 import { ancestorsOf } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
@@ -247,12 +248,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const { readModel, threadById, anyAttachment } = decisions;
   /**
    * `regent attach <id> --here` as a Layout runs it. A Layout starts it from a Rex block, whose
-   * env is not the Daemon's, so the state and config directories are passed on.
+   * env is not the Daemon's, so the state and config directories are passed on, and a test's
+   * pinned build.
    */
   const hereCommand = (threadId: string) => [
     "/usr/bin/env",
     `REGENT_STATE_DIR=${NodePath.dirname(socketPath)}`,
     `REGENT_CONFIG_DIR=${options.configDir}`,
+    ...(PINNED_BUILD === undefined ? [] : [`REGENT_BUILD=${PINNED_BUILD}`]),
     process.execPath,
     REGENT_BIN,
     "attach",
