@@ -19,11 +19,13 @@ import type { FleetEvent } from "../fleet/fleetStream.ts";
 import type { AttachStatus } from "./attach.ts";
 import {
   applyFleetEvent,
-  attentionIn,
+  attachFailures,
   emptyFleet,
+  fleetIn,
   type FleetState,
   type FleetThread,
   type Row,
+  type ThreadRow,
   treeRows,
 } from "./fleetModel.ts";
 
@@ -76,11 +78,11 @@ const colorOf = (state: TurnState) => ({ color: STATE_COLORS[state] });
 
 const HINTS = "↑↓ move  ←→ collapse  space toggle  p scope  a archived  ⏎ open  v peek  q quit";
 
-/** Below this many columns, each Thread gets one compact line instead of a table row. */
+/** Below about this many columns, each Thread gets one compact line instead of a table row. */
 const NARROW_BELOW = 60;
 
 /** A Thread's tree prefix: its depth, and whether it has a subtree, open or collapsed. */
-const branchOf = (row: Extract<Row, { kind: "thread" }>) =>
+const branchOf = (row: ThreadRow) =>
   `${"  ".repeat(row.depth)}${row.children === 0 ? "  " : row.collapsed ? "▸ " : "▾ "}`;
 
 /** An Attach whose Layout is still running, and may yet fail. */
@@ -102,7 +104,7 @@ interface Cells {
   readonly request: string;
 }
 
-const cellsOf = (row: Extract<Row, { kind: "thread" }>, now: number): Cells => {
+const cellsOf = (row: ThreadRow, now: number): Cells => {
   const { thread } = row;
   const served = thread.servedRequest;
   return {
@@ -191,21 +193,16 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   // A Layout fails after the Daemon's reply, so its failure arrives as an Attention item.
   useEffect(() => {
     if (opening === null) return;
-    const failed = fleet.attention.find(
-      (item) =>
-        item.kind === "attach-failed" &&
-        item.threadId === opening.threadId &&
-        !opening.earlierFailures.has(item.id),
+    const failed = attachFailures(fleet, opening.threadId).find(
+      (id) => !opening.earlierFailures.has(id),
     );
     if (failed === undefined) return;
     setOpening(null);
-    setStatus(failed.summary);
+    setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
   }, [fleet, opening]);
 
   const rows = useMemo(() => treeRows(fleet, { collapsed, project }), [fleet, collapsed, project]);
-  const threadRows = rows.filter(
-    (row): row is Extract<Row, { kind: "thread" }> => row.kind === "thread",
-  );
+  const threadRows = rows.filter((row): row is ThreadRow => row.kind === "thread");
   const index = Math.max(
     0,
     threadRows.findIndex((row) => row.thread.id === selected),
@@ -223,11 +220,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   const open = (thread: FleetThread) => {
     setOpening(null);
     setStatus(`Opening ${thread.name}…`);
-    const earlierFailures = new Set(
-      fleet.attention
-        .filter((item) => item.kind === "attach-failed" && item.threadId === thread.id)
-        .map((item) => item.id),
-    );
+    const earlierFailures = new Set(attachFailures(fleet, thread.id));
     void attach(thread).then((result) => {
       setStatus(result.message);
       if (result.opening) setOpening({ threadId: thread.id, earlierFailures });
@@ -281,7 +274,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     }
   });
 
-  const attentionCount = attentionIn(fleet, project).length;
+  const attentionCount = fleetIn(fleet, project).attention.length;
   const notices = [
     ended === null ? null : h(Text, { color: "red" }, `Disconnected: ${ended}`),
     !fleet.loaded && ended === null ? h(Text, { dimColor: true }, "Connecting…") : null,

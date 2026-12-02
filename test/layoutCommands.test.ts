@@ -142,6 +142,25 @@ describe("a Layout that fails", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("replaces its Attention item when it fails again, with the new error", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      layout.failWith = "float.sh exited with code 1: no block named block:gone";
+      yield* regent.attach(thread.id);
+      const [first] = yield* eventually(regent.attention, (items) => items.length === 1);
+      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+
+      layout.failWith = "float.sh exited with code 2: rex is not running";
+      yield* regent.attach(thread.id);
+      const [second] = yield* eventually(
+        regent.attention,
+        (items) => items.length === 1 && items[0]!.id !== first!.id,
+      );
+      expect(second!.summary).toMatch(/TUI did not open: .*rex is not running/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves the TUI running when it fails after starting the command", () =>
     Effect.gen(function* () {
       const { layout, regent, idleThread, wrapperFor } = yield* setupAttach();

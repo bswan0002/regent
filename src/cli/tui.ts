@@ -22,7 +22,7 @@ import { Fleet, ThreadList } from "../threads/operations.ts";
 import { App } from "../tui/App.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
-import { applyFleetEvent, attentionIn, emptyFleet } from "../tui/fleetModel.ts";
+import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekInRex } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
@@ -75,7 +75,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A pane narrower than 60 columns gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek in a Rex split beside it, and p switches between this Project and every Project. It changes nothing else.",
+    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek in a Rex split beside it, and p switches between this Project and every Project. It changes nothing else.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
@@ -91,12 +91,8 @@ export const tuiCommand = Command.make("tui", {
         const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);
         if (first._tag === "None") return yield* printJson(null);
         const shown = all ? null : home;
-        const fleet = applyFleetEvent(emptyFleet, first.value);
-        return yield* printJson({
-          project: shown,
-          threads: fleet.threads.filter((thread) => shown === null || thread.project === shown),
-          attention: attentionIn(fleet, shown),
-        });
+        const { threads, attention } = fleetIn(applyFleetEvent(emptyFleet, first.value), shown);
+        return yield* printJson({ project: shown, threads, attention });
       }
       const block = rexBlock(process.env);
       const peek = peekInRex({

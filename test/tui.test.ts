@@ -20,7 +20,7 @@ import { peekInRex } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { piTurn, setupDelegate } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
+import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
@@ -349,13 +349,19 @@ describe("regent tui", () => {
       yield* waitFor(() => tui.text().includes("no block named block:gone"));
       expect(tui.text()).toContain(`${thread.name}'s TUI did not open`);
 
+      // A second failure reports its own error, not the first one's.
+      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+      layout.failWith = "float.sh exited with code 2: rex is not running";
+      yield* tui.press(KEYS.enter);
+      yield* waitFor(() => tui.text().includes("rex is not running"));
+
       // An archived Thread cannot be Attached; the Daemon's reason reaches the status line.
       yield* regent.archive(thread.id);
       yield* tui.press("a");
       yield* waitFor(() => tui.row(thread.name)?.includes("archived") === true);
       yield* tui.press(KEYS.enter);
       yield* waitFor(() => tui.text().includes(`Couldn't open ${thread.name}: `));
-      expect(layout.opens).toHaveLength(1);
+      expect(layout.opens).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
 

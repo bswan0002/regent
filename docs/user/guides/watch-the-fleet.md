@@ -30,7 +30,7 @@ Each Project is a tree. A Child sits under its [Parent](../concepts/messages-and
 
 The footer shows how many Attention items are open in the Projects shown.
 
-In a pane narrower than 60 columns, such as a side pane beside your orchestrator, each Thread gets one line: its name, a dot for its state, and its `!` count.
+In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
 
 ```text
 regent · demo
@@ -42,7 +42,7 @@ demo (3)
 Attention: 1 open
 ```
 
-The dot is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an Approval. Widen the pane and the full table comes back.
+The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an Approval. Widen the pane and the full table comes back.
 
 ## 2. Move around
 
