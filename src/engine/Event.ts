@@ -25,11 +25,14 @@ export const eventDefinition = <const Name extends string, Payload>(
   spec: { readonly payload: Wire<Payload> },
 ): EventDefinition<Name, Payload> => ({ kind: "event", name, payload: spec.payload });
 
-/** The event to record, its payload checked against the definition where it is built. */
+/**
+ * The event to record, its payload checked against the definition where it is built. It is the
+ * only way to build a `NewEvent`, as t3code's event store appends only members of its union.
+ */
 export const newEvent = <D extends EventDefinition>(
   definition: D,
   payload: EventPayload<D>,
-): NewEvent => ({ type: definition.name, payload });
+): NewEvent => ({ type: definition.name, payload }) as NewEvent;
 
 /**
  * Whether a committed event is the definition's, typing its payload if so. Every emitter builds

@@ -3,7 +3,7 @@
  * Rex block as the Origin and focus moving to the Thread, as `regent attach` sends it.
  */
 import * as Effect from "effect/Effect";
-import type { AttachResult } from "../attach/operations.ts";
+import { type AttachResult, whereTuiOpens } from "../attach/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
 
 /** What the status line says about an Attach, and whether its TUI is still opening. */
@@ -26,7 +26,7 @@ const statusOf = (thread: FleetThread, result: AttachResult): AttachStatus => {
   switch (result.outcome) {
     case "attaching":
       return {
-        message: `Opening ${thread.name} in Rex session ${result.rexSession}…`,
+        message: `Opening ${thread.name} ${whereTuiOpens(result)}…`,
         opening: true,
       };
     case "pending":

@@ -128,7 +128,14 @@ import { PINNED_BUILD } from "../protocol.ts";
 import { ancestorsOf } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { AttachAdapter, AttachEnded, detach } from "./detach.ts";
-import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
+import {
+  decodeLayout,
+  type LayoutExecutor,
+  type LayoutRequest,
+  NO_PROJECT_REX_SESSION,
+  projectFor,
+  requestProject,
+} from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
 const ATTACH_HANDED_OFF = Decisions.ATTACH_HANDED_OFF;
@@ -302,9 +309,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       ? Effect.succeed(row.token_hash !== null)
       : readModel.lease(row.thread_id).pipe(Effect.map((lease) => lease?.token_hash != null));
 
-  /** The Project a Thread belongs to, from the config as it is now. */
+  /**
+   * The Project a Thread belongs to, from the config as it is now: null outside any Project
+   * (ADR-0016), undefined when its Project is no longer declared.
+   */
   const projectOf = (thread: Decisions.ThreadRow) =>
-    Config.load(options.configDir).projects.find((candidate) => candidate.name === thread.project);
+    projectFor(Config.load(options.configDir), thread.project);
 
   const describe = (row: Decisions.ThreadRow) => `${row.project}/${row.name}`;
 
@@ -479,7 +489,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    */
   const attachable = Effect.fn("AttachModule.attachable")(function* (
     thread: Decisions.ThreadRow,
-    project: Config.Project | undefined,
+    project: Config.Project | null | undefined,
   ) {
     const attach = attachOf(thread.harness);
     if (attach === undefined) {
@@ -519,10 +529,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   });
 
   /** The Layout an Attach runs: a Role's wins over the Project's (#44, story 91). */
-  const chosenLayout = (thread: Decisions.ThreadRow, project: Config.Project): ChosenLayout => {
+  const chosenLayout = (
+    thread: Decisions.ThreadRow,
+    project: Config.Project | null,
+  ): ChosenLayout => {
     const own = decodeLayout(thread.layout);
     if (own !== undefined) return { kind: "thread", argv: own, role: thread.role };
-    if (project.layout !== undefined) {
+    if (project !== null && project.layout !== undefined) {
       return { kind: "project", argv: project.layout, file: project.file };
     }
     return { kind: "default" };
@@ -531,7 +544,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   /** What the Thread's Layout is told (ADR-0013). */
   const layoutRequest = Effect.fn("AttachModule.layoutRequest")(function* (
     thread: Decisions.ThreadRow,
-    project: Config.Project,
+    project: Config.Project | null,
     asked: Asked,
   ) {
     const parent = (yield* sql<{
@@ -547,7 +560,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return {
       version: 1,
       thread: { id: thread.thread_id, name: thread.name },
-      project: { name: project.name, root: project.root, rexSession: project.rexSession },
+      project: requestProject(project),
       harness: thread.harness,
       cwd: (yield* launchSettings(thread.thread_id)).cwd,
       origin: asked.origin === null ? null : { block: asked.origin },
@@ -681,7 +694,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const asked = yield* askFor(asker, payload, thread);
           const focus = asked.focus;
           const project = projectOf(thread);
-          const rexSession = project?.rexSession ?? thread.project;
+          // Outside any Project, the default Layout opens beside the Origin, in its session.
+          const rexSession =
+            project === null
+              ? asked.origin === null
+                ? NO_PROJECT_REX_SESSION
+                : null
+              : (project?.rexSession ?? thread.project);
           const current = yield* anyAttachment(threadId);
           if (current !== undefined) {
             const base = { thread: describe(thread), midTurn: false, rexSession };

@@ -27,13 +27,11 @@ export interface Source {
    * (`turn.result`, ADR-0007). The ledger can also open a turn before this process's events do.
    */
   readonly ledgerFromHooks: boolean;
-  /** Unexplained (#246): a turn's end counts as activity for the pending-work cap. */
-  readonly recordsActiveAtTurnEnd: boolean;
-  /** Unexplained (#246): a turn's end forgets the prompts it consumed. */
-  readonly prunesPromptDeliveriesAtTurnEnd: boolean;
   /**
-   * Unexplained (#246): a turn's end clears a pending delivery the Harness already accepted, as
-   * read in that turn. For pi this holds because it is idle at the end.
+   * A turn's end clears a pending delivery the Harness already accepted, as read in that turn
+   * (#268). pi works through its queued follow-ups before it goes idle, so its turn end has read
+   * the prompt. Claude's SDK starts a separate turn for each queued message, so the prompt is
+   * still unread when the current turn ends, and the next turn's start clears it.
    */
   readonly clearsAcceptedPendingAtTurnEnd: boolean;
 }
@@ -41,16 +39,12 @@ export interface Source {
 /** A Driver whose turn events are the Turn ledger's: pi and Codex. */
 export const DRIVER_TURNS: Source = {
   ledgerFromHooks: false,
-  recordsActiveAtTurnEnd: false,
-  prunesPromptDeliveriesAtTurnEnd: false,
   clearsAcceptedPendingAtTurnEnd: true,
 };
 
 /** A Driver whose Turn ledger comes from hooks: Claude. */
 export const HOOK_TURNS: Source = {
   ledgerFromHooks: true,
-  recordsActiveAtTurnEnd: true,
-  prunesPromptDeliveriesAtTurnEnd: true,
   clearsAcceptedPendingAtTurnEnd: false,
 };
 
@@ -202,7 +196,7 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
       const turnId = s.openTurnId;
       if (turnId === undefined) return;
       s.openTurnId = undefined;
-      if (s.source.recordsActiveAtTurnEnd) s.lastActiveAt = input.now;
+      s.lastActiveAt = input.now;
       s.lastTurn = { turnId, outcome: input.outcome };
       out.push({ type: "turn-ended" });
       const promptRefs = input.promptRefs ?? [];
@@ -214,7 +208,7 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
         const deliveryId = s.promptDeliveries.get(ref);
         if (deliveryId === undefined) continue;
         deliveryIds.add(deliveryId);
-        if (s.source.prunesPromptDeliveriesAtTurnEnd) s.promptDeliveries.delete(ref);
+        s.promptDeliveries.delete(ref);
       }
       if (s.source.clearsAcceptedPendingAtTurnEnd && s.pendingAccepted) {
         s.pendingDeliveryId = undefined;

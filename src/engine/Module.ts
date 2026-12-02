@@ -66,7 +66,11 @@ export interface Command<P = unknown> {
   readonly hook?: HookPrincipal;
 }
 
+/** Only `newEvent` (`./Event.ts`) builds a `NewEvent`: no event is recorded without a definition. */
+declare const DefinedEvent: unique symbol;
+
 export interface NewEvent {
+  readonly [DefinedEvent]: true;
   readonly type: string;
   readonly payload: unknown;
   /**
@@ -221,8 +225,8 @@ export type Reaction = (
 ) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>;
 
 /**
- * A projector or reaction registered against an event's definition, for product modules; probe
- * modules may register a bare function. The engine checks it sits under the definition's name.
+ * A projector or reaction registered against an event's definition. The engine checks it sits
+ * under the definition's name.
  */
 export interface Defined<Handler> {
   readonly event: EventDefinition;
@@ -252,13 +256,13 @@ export interface Module {
    * that fails with `CommandRejected` rolls the whole command back and records the rejection,
    * for invariants only the database can see, such as a unique index losing a race.
    */
-  readonly projectors?: Readonly<Record<string, Projector | Defined<Projector>>>;
+  readonly projectors?: Readonly<Record<string, Defined<Projector>>>;
   /**
    * Effects to enqueue for an event, keyed by event type: run in the command's transaction after
    * its projectors, so a module can react to another module's events durably without its
    * deciders calling it. Reads only, like a decider.
    */
-  readonly reactions?: Readonly<Record<string, Reaction | Defined<Reaction>>>;
+  readonly reactions?: Readonly<Record<string, Defined<Reaction>>>;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;
   readonly streams?: Readonly<Record<string, StreamHandler>>;

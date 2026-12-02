@@ -14,11 +14,11 @@ Commands that act on a Thread take `--project`. Without it, regent uses the Proj
 
 ## Threads outside any Project
 
-Run `regent new` or `regent delegate` outside every Project's directories, and regent tells you the Thread belongs to no Project. It runs in that directory for life, and archiving it never touches the directory. Inside a Project, you can't opt out.
+Run `regent new` or `regent delegate` outside every Project's directories, and regent says the Thread belongs to no Project. It runs in that directory for life, and archiving never touches it. Inside a Project, you can't opt out.
 
-Only global Roles, limits, and Hooks apply, and a Child shares its Parent's directory: nothing can make an isolated one.
+Only global Roles, limits, and Hooks apply. A Child shares its Parent's directory, and a TUI you Attach opens beside your tab.
 
-Address such a Thread as `~/name` from anywhere. Outside every Project, a bare name looks among these Threads first, then in every Project if exactly one Thread there has it. `regent list` shows `~` as their Project.
+Address one as `~/name`. Outside every Project, a bare name looks among these first, then in every Project if exactly one has it. `regent list` shows `~` as their Project, and `regent tui` groups them under No Project.
 
 ## When a Thread gets its own Workspace
 

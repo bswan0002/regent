@@ -64,6 +64,15 @@ export const WorkspaceKept = eventDefinition("workspace.kept", {
   payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
 });
 
+/** Every Workspace event above: the settled stream reads the Workspace again after each. */
+export const WORKSPACE_EVENTS = [
+  WorkspaceReady,
+  WorkspaceFailed,
+  WorkspaceRemoving,
+  WorkspaceRemoved,
+  WorkspaceKept,
+];
+
 /**
  * Hands a planned Workspace to its Thread (dispatches `WORKSPACE_BEGIN` on it), so the creation
  * runs on the Child's effect queue, not on its Parent's, which it would block.
