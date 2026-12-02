@@ -30,11 +30,11 @@ import * as Reports from "../headless/reports.ts";
 import type * as Supervisor from "../headless/Supervisor.ts";
 import {
   answerOf,
-  APPROVAL_ANSWERED,
-  APPROVAL_DELIVERED,
-  APPROVAL_OPENED,
+  ApprovalAnswered,
   approvalById,
   approvalByRequest,
+  ApprovalDelivered,
+  ApprovalOpened,
   describeCall,
   describeRow,
   expireRows,
@@ -42,6 +42,7 @@ import {
   pendingCause,
   toApprovalView,
 } from "./approvals.ts";
+import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { APPROVAL_ANSWER, APPROVAL_GET, ApprovalAnswer, ApprovalGet } from "./operations.ts";
 
@@ -123,12 +124,7 @@ export const makeApprovalCommands = (deps: {
             return {
               ...combine(
                 {
-                  events: [
-                    {
-                      type: APPROVAL_OPENED,
-                      payload: { approvalId, threadId, ...payload },
-                    },
-                  ],
+                  events: [newEvent(ApprovalOpened, { approvalId, threadId, ...payload })],
                 },
                 raised,
               ),
@@ -172,17 +168,14 @@ export const makeApprovalCommands = (deps: {
           );
           return {
             events: [
-              {
-                type: APPROVAL_ANSWERED,
-                payload: {
-                  approvalId,
-                  decision: payload.decision,
-                  ...(payload.decision === "allow" ? { scope: payload.scope ?? "once" } : {}),
-                  ...(payload.decision === "deny" && payload.reason !== undefined
-                    ? { reason: payload.reason }
-                    : {}),
-                },
-              },
+              newEvent(ApprovalAnswered, {
+                approvalId,
+                decision: payload.decision,
+                ...(payload.decision === "allow" ? { scope: payload.scope ?? "once" } : {}),
+                ...(payload.decision === "deny" && payload.reason !== undefined
+                  ? { reason: payload.reason }
+                  : {}),
+              }),
               ...resolved,
             ],
             effects: [
@@ -208,7 +201,7 @@ export const makeApprovalCommands = (deps: {
           if (row.status !== "approved" && row.status !== "denied") return {};
           if (payload.delivered) {
             return {
-              events: [{ type: APPROVAL_DELIVERED, payload: { approvalId: row.approval_id } }],
+              events: [newEvent(ApprovalDelivered, { approvalId: row.approval_id })],
             };
           }
           return yield* expireRows(
