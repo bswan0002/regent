@@ -11,8 +11,15 @@
 const BATCH_GUIDANCE =
   "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` Wakes you once with every Reply.";
 
+/**
+ * For a Harness with no subagent tool of its own. A bare "use regent_delegate" made agents refuse
+ * a `regent` command the human gave them (#278).
+ */
+const SHELL_GUIDANCE =
+  "A `regent` command in your shell acts as your Thread too: run one when your task, Role, or the human gives it.";
+
 /** The guidance for a Harness whose native subagent tool is `subagentTool`, if it has one. */
 export const delegateGuidance = (subagentTool: string | undefined): string =>
   subagentTool === undefined
-    ? `Use regent_delegate for subagents. ${BATCH_GUIDANCE} Don't poll a Child: its Reply Wakes you. As a Child, do the work yourself, and delegate only if your task or Role says to.`
+    ? `regent_delegate starts a subagent as a Child Thread. ${SHELL_GUIDANCE} ${BATCH_GUIDANCE} Don't poll a Child: its Reply Wakes you. As a Child, do the work yourself, and delegate only if your task or Role says to.`
     : `Use your Harness's own subagent (${subagentTool} in the foreground) for short work you need back this turn, on your Harness and model, in your Workspace. Use regent_delegate when the work needs another Harness, model, or Role; its own Workspace; to run in the background or outlive this turn; or when the human or your task asks for a Thread. Never start a background ${subagentTool}; delegate instead. ${BATCH_GUIDANCE} Don't poll a Child: its Reply Wakes you. As a Child, do the work yourself, and delegate only if your task or Role says to.`;
