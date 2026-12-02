@@ -4,20 +4,21 @@
 #
 # Follows t3code's `scripts/sync-reference-repos.ts` (commit 73c1866). Deviations, each with its
 # reason:
-# - One repo, pinned to a commit rather than resolved from an installed package version: regent
-#   reads t3code's source, not a dependency's.
+# - Repos are pinned to commits rather than resolved from installed package versions: regent reads
+#   their source, not a dependency's.
 # - `.repos/` is gitignored and each repo keeps its `.git`, where t3code commits the files into
 #   its own tree. A clone needs no commits in regent, and `git log` works inside it.
 # - t3code's own `.repos/` (its vendored Effect and Alchemy sources, most of its size) is left out
 #   with a sparse checkout, and the fetch is blobless, so only checked-out files are downloaded.
-# - Its `CLAUDE.md` files and `.claude/` directories are left out too: Claude Code loads them, as
-#   instructions and skills, when an agent reads files beside them, and they are t3code's, not
-#   regent's. t3code's AGENTS.md (which its CLAUDE.md imports) stays, for reading.
+# - `CLAUDE.md` files and `.claude/` directories are left out too: Claude Code loads them, as
+#   instructions and skills, when an agent reads files beside them, and they are the upstream's,
+#   not regent's. AGENTS.md files (which a CLAUDE.md may import) stay, for reading.
 # - Files are read-only (t3code's are not), so an agent's edit tool fails before it changes a
 #   reference file. The next sync also restores any edit.
-# - Shell, not Effect: one repo needs no CLI flags, version resolution, or typed errors.
+# - Shell, not Effect: two pinned repos need no CLI flags, version resolution, or typed errors.
 #
-# Overrides, for tests: REPOS_DIR (default: .repos at the repo root), T3CODE_URL, T3CODE_COMMIT.
+# Overrides, for tests: REPOS_DIR (default: .repos at the repo root), T3CODE_URL, T3CODE_COMMIT,
+# WORKTRUNK_URL, WORKTRUNK_COMMIT.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +27,10 @@ repos_dir="${REPOS_DIR:-$root/.repos}"
 # The commit docs/research/t3code-vs-regent.md studied (73c1866). Update both together.
 t3code_url="${T3CODE_URL:-https://github.com/pingdotgg/t3code.git}"
 t3code_commit="${T3CODE_COMMIT:-73c1866fc8ff6106457c73ac6e3c21d659e33304}"
+
+# The head of Worktrunk's main branch when it was added (2026-12-01). Move it forward freely.
+worktrunk_url="${WORKTRUNK_URL:-https://github.com/max-sixty/worktrunk.git}"
+worktrunk_commit="${WORKTRUNK_COMMIT:-00913fa6c4f5d61cd2ce577929489514c6728f6b}"
 
 # Git without the caller's GIT_* variables, which a hook may set to point at regent's own repo.
 while IFS= read -r name; do unset "$name"; done < <(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p')
@@ -70,3 +75,4 @@ sync_repo() {
 }
 
 sync_repo t3code "$t3code_url" "$t3code_commit" "/*" "!/.repos/" "!CLAUDE.md" "!.claude/"
+sync_repo worktrunk "$worktrunk_url" "$worktrunk_commit" "/*" "!CLAUDE.md" "!.claude/"

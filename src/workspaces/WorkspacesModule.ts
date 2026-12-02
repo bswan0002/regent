@@ -10,8 +10,8 @@
  *
  * A Child whose Workspace could not be made is archived here with `thread.archived` directly,
  * not through `thread.archive`: it never had a process, an Inbox, or effects beyond the one
- * reporting, and its Request is dropped (`dropRequestsTo`) rather than failed to its requester,
- * who learns of it from the Delegate itself.
+ * reporting. Its Request fails (`failUnstartedRequests`), told to its requester only in an `all`
+ * Batch, since the requester learns of it from the Delegate itself (#149).
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -31,7 +31,7 @@ import {
   query,
   stream,
 } from "../engine/Module.ts";
-import { dropRequestsTo, openIncoming, sendRequest } from "../requests/requests.ts";
+import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
 import { THREAD_ARCHIVED } from "../threads/ThreadsModule.ts";
 import {
@@ -270,7 +270,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           return { effects: [createEffect(threadId, payload.plan)] };
         }),
       ),
-      [WORKSPACE_CREATED]: command(WorkspaceCreated, ({ commandId, threadId, payload }) =>
+      [WORKSPACE_CREATED]: command(WorkspaceCreated, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Workspace belongs to a Thread.");
           const row = yield* rowOf(threadId);
@@ -278,14 +278,14 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (row === undefined || row.workspace_state !== "creating") return {};
           if (payload.outcome === "failed") {
             const reason = `Could not create the Workspace for ${label(row)}: ${payload.reason}`;
-            const dropped = yield* dropRequestsTo(sql, threadId, reason);
+            const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
             return {
               events: [
                 { type: WORKSPACE_FAILED, payload: { threadId, reason } },
-                ...dropped.events,
+                ...failed.events,
                 ...(row.archived_at === null ? [{ type: THREAD_ARCHIVED, payload: {} }] : []),
               ],
-              effects: dropped.effects,
+              effects: failed.effects,
             };
           }
           const ready = {

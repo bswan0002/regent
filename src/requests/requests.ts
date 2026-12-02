@@ -195,33 +195,29 @@ export const sendRequest = (request: RequestRow): Planned => ({
 });
 
 /**
- * Ends a Thread's open Requests as failed without telling the requester, for a Delegate whose
- * Workspace could not be made: the caller already got the failure as the Delegate's own result,
- * and no Thread remains to have served them (#44, story 107). In an `all` Batch the ending still
- * counts toward completion (#147).
+ * Fails a Thread's open Requests for a Delegate whose Workspace could not be made: no Thread
+ * remains to serve them (#44, story 107; #149). The caller already got the failure as the
+ * Delegate's result, so it is not told again, except in an `all` Batch: there the ending counts
+ * toward completion and goes out with the Batch's other endings, so the Batch arrives whole.
  */
-export const dropRequestsTo = Effect.fn("requests.dropRequestsTo")(function* (
+export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")(function* (
   sql: SqlClient.SqlClient,
+  commandId: string,
+  now: number,
   threadId: string,
   reason: string,
 ) {
   const planned: Planned = { events: [], effects: [] };
   for (const request of yield* openIncoming(sql, threadId)) {
-    planned.events.push({
-      type: REQUEST_ENDED,
-      payload: {
-        requestId: request.request_id,
-        state: "failed",
-        outcome: reason,
-        endedBy: "regent",
-        turnId: null,
-        quiet: true,
-      },
+    const ended = yield* endRequest(sql, commandId, now, {
+      request,
+      state: "failed",
+      outcome: reason,
+      endedBy: "regent",
+      quiet: !(yield* inAllBatch(sql, request)),
     });
-    // It still counts toward an `all` Batch completing.
-    if (yield* inAllBatch(sql, request)) {
-      planned.effects.push(sendEffect(request.request_id, "ending", request.requester));
-    }
+    planned.events.push(...ended.events);
+    planned.effects.push(...ended.effects);
   }
   return planned;
 });

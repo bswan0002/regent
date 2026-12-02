@@ -50,7 +50,12 @@ import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
-import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/awaitWorkspace.ts";
+import {
+  finishDelegate,
+  type FinishedDelegate,
+  settledWorkspace,
+  WorkspaceKept,
+} from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import {
   type BatchView,
@@ -980,33 +985,40 @@ const delegateCommand = Command.make("delegate", {
           // An isolated Workspace is made after the Delegate commits: wait for it.
           const result = yield* finishDelegate(daemon.subscribe, started);
           if (flags.json) return yield* printJson(result);
-          const describe = (child: DelegatedChild) => {
-            const thread = child.thread;
-            return [
-              `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
-              `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
-            ];
-          };
-          const where =
-            parentId === undefined ? "comes to your Inbox (`regent inbox`)" : "goes to its Parent";
-          yield* Console.log(
-            (!("children" in result)
-              ? [
-                  ...describe(result),
-                  `Its Reply ${where}. \`regent requests\` lists open Requests.`,
-                ]
-              : [
-                  `Batch ${result.batchId} (wake ${result.wake}):`,
-                  ...result.children.flatMap(describe),
-                  `Each Reply ${where} as it comes. \`regent requests\` lists open Requests.`,
-                ]
-            ).join("\n"),
-          );
+          yield* Console.log(formatDelegate(result, parentId === undefined ? "ben" : "parent"));
         }),
       );
     }),
   ),
 );
+
+/** `regent delegate`'s text. A Batch's failed target says why (#149). */
+export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): string => {
+  const describe = (child: DelegatedChild) => {
+    const thread = child.thread;
+    return [
+      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+      `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
+    ];
+  };
+  const goes =
+    to === "ben"
+      ? { one: "comes to", many: "come to", where: "your Inbox (`regent inbox`)" }
+      : { one: "goes to", many: "go to", where: "its Parent" };
+  const lists = "`regent requests` lists open Requests.";
+  if (!("children" in result)) {
+    return [...describe(result), `Its Reply ${goes.one} ${goes.where}. ${lists}`].join("\n");
+  }
+  return [
+    `Batch ${result.batchId} (wake ${result.wake}):`,
+    ...result.children.flatMap((child) =>
+      "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
+    ),
+    result.wake === "all"
+      ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
+      : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,
+  ].join("\n");
+};
 
 const requestAge = (seconds: number) =>
   seconds < 120
