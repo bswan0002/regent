@@ -23,6 +23,7 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { expect } from "@effect/vitest";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
+import { BUILD_VERSION } from "../src/protocol.ts";
 import { BIN, runCli } from "./cliProcess.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
@@ -210,7 +211,13 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const stateDir = mkdir(NodeOS.tmpdir(), "rgl-");
   const configDir = mkdir(NodeOS.tmpdir(), "rglc-");
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
-  const env = { REGENT_STATE_DIR: stateDir, REGENT_CONFIG_DIR: configDir };
+  // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
+  // the Daemon, which refuses them while it is busy (#193).
+  const env = {
+    REGENT_STATE_DIR: stateDir,
+    REGENT_CONFIG_DIR: configDir,
+    REGENT_BUILD: BUILD_VERSION,
+  };
   const rexSession = `regent-live-${label}-${process.pid}`;
   const threadIds: Array<string> = [];
   let rexStarted = false;

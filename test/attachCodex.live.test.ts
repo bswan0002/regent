@@ -26,6 +26,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { BUILD_VERSION } from "../src/protocol.ts";
 import { runCli } from "./cliProcess.ts";
 
 const WORKSPACE =
@@ -69,7 +70,12 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
   const stateDir = mkdir(NodeOS.tmpdir(), "rgx-");
   const configDir = mkdir(NodeOS.tmpdir(), "rgxc-");
   const rexSession = `regent-codex-live-${process.pid}`;
-  const env = { REGENT_STATE_DIR: stateDir, REGENT_CONFIG_DIR: configDir };
+  // Pinned to this run's build, as `liveFixture.ts` does (#193).
+  const env = {
+    REGENT_STATE_DIR: stateDir,
+    REGENT_CONFIG_DIR: configDir,
+    REGENT_BUILD: BUILD_VERSION,
+  };
   const regent = async (...args: Array<string>) => {
     const run = await runCli([...args, "--json"], env);
     expect(run.stderr).toBe("");
