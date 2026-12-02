@@ -57,9 +57,8 @@ const AttentionKind = Schema.Literals([
    */
   "wake-budget-spent",
   /**
-   * A Thread's hidden-TUI birth could not run (Claude's trust dialog, or no terminal), so it
-   * was born Headless (#11). Resolved when Ben next messages the Thread, which shows he has
-   * seen it.
+   * A Claude Thread meant to be born in a TUI was born Headless (#11). No longer raised: every
+   * Thread is born Headless now (#208). Kept so earlier items still list.
    */
   "birth-fallback",
   /**

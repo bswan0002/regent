@@ -215,7 +215,7 @@ describe("birth through the pre-start Hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nopen = ["open-it"]',
         });
-        const { regent, layout, hooks, hiddenTui, socketPath } = fixture;
+        const { regent, layout, hooks, fake, socketPath } = fixture;
         const attached = yield* Deferred.make<void>();
         const exit = yield* Deferred.make<void>();
         hooks.play((run) =>
@@ -225,7 +225,7 @@ describe("birth through the pre-start Hook", () => {
             Effect.as(OK),
           ),
         );
-        const thread = yield* regent.create(undefined, "tui");
+        const thread = yield* regent.create();
         yield* regent.send(thread.id, "First task.");
         // Its own Attach does not cut the Hook off: the TUI opens once it exits.
         yield* Deferred.await(attached);
@@ -245,11 +245,11 @@ describe("birth through the pre-start Hook", () => {
         yield* wrapper.started;
         const sessionId = (yield* regent.show(thread.id)).session.current as string;
         expect(tui.args.slice(0, 2)).toEqual(["--session-id", sessionId]);
-        // The first Message is the visible TUI's first turn: no hidden TUI ran it.
+        // The first Message is the visible TUI's first turn: no Headless process ran it.
         const channel = yield* startChannel({ ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId });
         yield* waitFor(() => channel.pushes.length === 1);
         expect(channel.pushes[0]!.content).toContain("First task.");
-        expect(hiddenTui.launches).toEqual([]);
+        expect(fake.processes).toEqual([]);
         expect((yield* regent.show(thread.id)).attach).toMatchObject({
           requestedBy: "hook:open",
           block: "block:tui",
@@ -257,34 +257,35 @@ describe("birth through the pre-start Hook", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("with no Attach, a Claude Thread born tui is born in a hidden TUI, as before", () =>
+  it.effect("with no Attach, a Claude Thread is born Headless", () =>
     Effect.gen(function* () {
-      const { regent, layout, hooks, hiddenTui } = yield* setupAttach({
+      const { regent, layout, hooks, fake } = yield* setupAttach({
         harness: "claude",
         config: '[hooks]\npre-start = ["look"]',
       });
-      const thread = yield* regent.create(undefined, "tui");
+      const thread = yield* regent.create();
       yield* regent.send(thread.id, "First task.");
-      yield* waitFor(() => hiddenTui.launches.length === 1);
-      expect(hiddenTui.launches[0]!.spec.argv).toContain("First task.");
+      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      expect(fake.latest.spec.threadId).toBe(thread.id);
+      expect(fake.latest.prompts[0]).toContain("First task.");
       expect(preStarts(hooks.runs)).toHaveLength(1);
       expect(layout.opens).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "the open-with-Parent recipe opens a Child beside its Attached Parent, and leaves it hidden otherwise",
+    "the open-with-Parent recipe opens a Child beside its Attached Parent, and leaves it Headless otherwise",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach({
           harness: "claude",
           config: '[hooks.pre-start]\nfollow = ["follow-parent"]',
         });
-        const { regent, layout, hooks, hiddenTui, socketPath } = fixture;
+        const { regent, layout, hooks, fake, socketPath } = fixture;
         hooks.play(openWithParent(socketPath));
 
         // Ben opens the Parent; its own pre-start finds no Parent and does nothing.
-        const parent = yield* regent.create("lead", "tui");
+        const parent = yield* regent.create("lead");
         yield* regent.attach(parent.id);
         yield* waitFor(() => layout.opens.length === 1);
         const parentWrapper = fixture.wrapperFor(layout.opens[0]!.request);
@@ -309,12 +310,13 @@ describe("birth through the pre-start Hook", () => {
         yield* waitFor(() => channel.pushes.length === 1);
         expect(channel.pushes[0]!.content).toContain("Review it.");
 
-        // With the Parent Headless, the next Child is born hidden.
+        // With the Parent Headless, the next Child is born Headless.
         yield* parentWrapper.exited(0);
         yield* eventually(regent.show(parent.id), (detail) => detail.attach === null);
-        const hidden = yield* regent.delegate({ task: "Check it.", role: "general" }, parent.id);
-        yield* waitFor(() => hiddenTui.launches.length === 1);
-        expect(hiddenTui.launches[0]!.spec.label).toBe(`regent-birth-${hidden.thread.id}`);
+        const headless = yield* regent.delegate({ task: "Check it.", role: "general" }, parent.id);
+        yield* waitFor(() =>
+          fake.processes.some((process) => process.spec.threadId === headless.thread.id),
+        );
         expect(layout.opens).toHaveLength(2);
       }).pipe(Effect.scoped),
   );

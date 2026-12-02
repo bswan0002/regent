@@ -15,7 +15,7 @@ import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../src/harness/built
 import type { HarnessDefinition } from "../src/harness/HarnessDefinition.ts";
 import { makeRoleLaunch } from "../src/harness/roleLaunch.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
-import { Born, NAME_PATTERN } from "../src/threads/vocabulary.ts";
+import { NAME_PATTERN } from "../src/threads/vocabulary.ts";
 import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 import { rejected } from "./harness.ts";
@@ -36,11 +36,6 @@ describe("the built-in Harness registry", () => {
         expect(Object.keys(harness).sort()).toEqual(DEFINITION_KEYS);
         expect(harness.name).toMatch(NAME_PATTERN);
         expect(["driver", "hooks"]).toContain(harness.turnLedger);
-        expect(harness.born.supported.length).toBeGreaterThan(0);
-        for (const born of harness.born.supported) expect(Born.literals).toContain(born);
-        expect(harness.born.supported).toContain(harness.born.default);
-        // A Harness born in a hidden TUI says how, and only such a Harness does.
-        expect(harness.birthCommand !== undefined).toBe(harness.born.supported.includes("tui"));
         if (harness.attach !== undefined) {
           expect(["handoff", "shared"]).toContain(harness.attach.style);
           expect(typeof harness.attach.createsSession).toBe("boolean");
@@ -98,8 +93,6 @@ describe("the built-in Harness registry", () => {
 /** Every member of a Harness definition, sorted. */
 const DEFINITION_KEYS = [
   "attach",
-  "birthCommand",
-  "born",
   "contextReinjection",
   "doctor",
   "enforcesPermissionModes",
@@ -119,8 +112,6 @@ const FAKE_HARNESS: HarnessDefinition = {
   name: "fake",
   loadDriver: () => Promise.reject(new Error("tests pass the fake Driver to the registry")),
   turnLedger: "driver",
-  born: { supported: ["headless"], default: "headless" },
-  birthCommand: undefined,
   attach: undefined,
   transcript: undefined,
   enforcesPermissionModes: false,
@@ -166,15 +157,6 @@ describe("a Harness only the registry knows", () => {
       expect(sent).toMatchObject({ outcome: "woke" });
       yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
       expect(fake.latest.prompts).toEqual(["Say hello."]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("keeps to the born modes its definition supports", () =>
-    Effect.gen(function* () {
-      const { create } = yield* setup;
-      expect(yield* rejected(create({ harness: "fake", born: "tui" }))).toMatchObject({
-        error: { message: "fake Threads are always born Headless. Leave out --born tui." },
-      });
     }).pipe(Effect.scoped),
   );
 });

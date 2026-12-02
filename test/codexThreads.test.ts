@@ -18,7 +18,6 @@ import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
-import { rejected } from "./harness.ts";
 import { makeWorld } from "./world.ts";
 
 const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/main.ts");
@@ -76,16 +75,11 @@ const call = (
   );
 
 describe("a Headless Codex Thread", () => {
-  it.effect("is created by `regent new --harness codex`, born Headless, and Wakes", () =>
+  it.effect("is created by `regent new --harness codex`, and Wakes", () =>
     Effect.gen(function* () {
-      const { regent, dispatch, wake } = yield* setupMessaging;
+      const { regent, wake } = yield* setupMessaging;
       const created = yield* regent.create("cx", "alpha", CODEX);
       expect(created).toMatchObject({ harness: "codex", model: "gpt-6-luna@low" });
-      expect(
-        yield* rejected(
-          dispatch("thread.create", { project: "alpha", name: "cy", ...CODEX, born: "tui" }),
-        ),
-      ).toMatchObject({ error: { message: expect.stringContaining("born Headless") } });
 
       const process = yield* wake(created.id);
       expect(process.spec).toMatchObject({ model: "gpt-6-luna@low", permissionMode: "auto" });
@@ -246,7 +240,6 @@ describe("the Codex Adapter", () => {
         const claude = yield* regent.create("cl", "alpha", {
           harness: "claude",
           model: "opus",
-          born: "headless",
         });
         const processCx = yield* wake(cx.id);
         const client = yield* startAdapter(adapterEnv(socketPath, processCx));

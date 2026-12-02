@@ -9,6 +9,10 @@ Four rules make Hooks safe to compose:
 - **At least once, so the verbs are idempotent.** `post-` Hooks run from the outbox after their event commits, so a crash can replay one. `detach` of a Headless Thread does nothing. `attach --no-focus` never takes focus, even when the Thread is already Attached. `archive --if-idle` does nothing when work is outstanding. A Hook's or an agent's `detach` never closes a TUI Ben opened or typed in, unless a Hook passes `--force`.
 - **`pre-start` cannot veto.** On failure or timeout the Thread continues normally and an Attention item is raised. An Attach it makes on the unborn Thread births the Thread in its visible TUI. This is the reason it exists: a hidden birth holds the Lease for the whole first turn, and a `post-create` Attach would be refused until the turn ended.
 
+## Amendment: the first turn is Headless, not hidden (ticket #208)
+
+A Thread's first turn now runs Headless (ADR-0007's #208 amendment), not in a hidden TUI. `pre-start` keeps its reason: a `post-create` Attach would cut the Headless first turn off and resume it in the TUI, after the Agent SDK had already made the session's first request. An Attach from `pre-start` births the Thread in its visible TUI, so that TUI makes the first request.
+
 ## Considered Options
 
 - **Built-in Following and `on_detach` Role fields** (the first form of spec #156, and an ADR-0014 now deleted): dropped. They covered two policies and only those two. Hooks cover both plus `notify_command`, which becomes `post-attention`, and workflows nobody has named yet. The built-in's advantage, birth in the visible TUI, is kept by `pre-start`.

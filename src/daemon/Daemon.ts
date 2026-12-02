@@ -149,7 +149,7 @@ export const start: (
           UNION
           SELECT thread_id FROM subagents WHERE ended_at IS NULL
         )) AS turns,
-        (SELECT COUNT(*) FROM leases WHERE holder_kind IN ('birth', 'attached')) AS attached
+        (SELECT COUNT(*) FROM leases WHERE holder_kind = 'attached') AS attached
     `.pipe(
     NodeSqliteClient.readOnly,
     Effect.flatMap((rows) =>

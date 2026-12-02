@@ -20,7 +20,6 @@ const REVIEWER_ROLE = [
   'description = "Reviews diffs."',
   'harness = "claude"',
   'model = "claude-haiku-5-5"',
-  'born = "headless"',
   'instructions = "Review strictly. Cite file and line."',
 ].join("\n");
 
@@ -275,7 +274,7 @@ describe("a Codex Thread", () => {
       const result = yield* fixture.regent.delegate(
         {
           task: "Port the parser.",
-          overrides: { harness: "codex", model: "gpt-6-luna@low", born: "headless" },
+          overrides: { harness: "codex", model: "gpt-6-luna@low" },
         },
         lead.id,
       );

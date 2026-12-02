@@ -128,7 +128,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
 
     const regent = {
       create: (name: string, payload: PayloadOf<typeof ThreadCreate> = {}) =>
-        dispatch("thread.create", { project: "alpha", name, born: "headless", ...payload }),
+        dispatch("thread.create", { project: "alpha", name, ...payload }),
       /** A Message from Ben. */
       send: world.regent.send,
       /** Ben's own Delegate of one target, from the CLI. */

@@ -57,7 +57,7 @@ import {
 } from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
-import { Born, PermissionMode } from "../threads/vocabulary.ts";
+import { PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
   finishDelegate,
@@ -292,12 +292,6 @@ const newCommand = Command.make("new", {
     ),
     Flag.optional,
   ),
-  born: Flag.Literals("born", Born.literals).pipe(
-    Flag.withDescription(
-      "How the session is born: tui (Claude's default; a hidden TUI runs the first turn) or headless (Agent SDK, pi RPC, or Codex app-server). Defaults to the Role's, else the Harness's.",
-    ),
-    Flag.optional,
-  ),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
       "Open the new Thread's TUI through its Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default.",
@@ -309,7 +303,7 @@ const newCommand = Command.make("new", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
+    "Create a Thread in a Project. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
@@ -324,7 +318,6 @@ const newCommand = Command.make("new", {
             ...optional("harness", flags.harness),
             ...optional("model", flags.model),
             ...optional("permissionMode", flags.permissionMode),
-            ...optional("born", flags.born),
             ...optional("role", flags.role),
             ...(identity.kind === "agent" ? { from: identity.from } : {}),
           });
@@ -1057,7 +1050,6 @@ const UNSET: Readonly<Record<string, string>> = {
   harness: "the Creator's, else the Project's",
   model: "the Creator's, else the Project's",
   permission_mode: "the Creator's, else the Project's",
-  born: "the Harness's default",
   isolation: "shared",
   layout: "the Project's",
 };
@@ -1211,12 +1203,6 @@ const delegateCommand = Command.make("delegate", {
     ),
     Flag.optional,
   ),
-  born: Flag.Literals("born", Born.literals).pipe(
-    Flag.withDescription(
-      "How the Child's session is born: tui or headless. Defaults to the Role's, else the Harness's.",
-    ),
-    Flag.optional,
-  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1269,7 +1255,6 @@ const delegateCommand = Command.make("delegate", {
                 harness: Option.getOrUndefined(flags.harness),
                 model: Option.getOrUndefined(flags.model),
                 permissionMode: Option.getOrUndefined(flags.permissionMode),
-                born: Option.getOrUndefined(flags.born),
               },
               from: identity.kind === "agent" ? identity.from : undefined,
             }),

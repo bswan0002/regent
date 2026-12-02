@@ -11,7 +11,7 @@
  *   logic is the same for every Harness. Harness specifics (pi's settle probe, abort
  *   classification) stay inside the Driver.
  * - The Driver only runs a process. What regent knows about the Harness without running it
- *   (its birth and Attach commands, where its Turn ledger comes from, its transcript readers)
+ *   (its Attach command, where its Turn ledger comes from, its transcript readers)
  *   is on its registry entry (`../harness/HarnessDefinition.ts`), as t3code keeps a driver's
  *   static metadata beside its `create`.
  * - t3code's `steerTurn` and `interruptTurn` name the turn they act on; regent's act on the

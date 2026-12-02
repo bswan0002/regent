@@ -28,7 +28,6 @@ regent delegate [flags] [<task...>]
 | `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's, else the Project's. |
 | `--model` | `string` | Model. Defaults to the Role's, else the Creator's, else the Project's. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Creator's, else the Project's. |
-| `--born` | `tui \| headless` | How the Child's session is born: tui or headless. Defaults to the Role's, else the Harness's. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

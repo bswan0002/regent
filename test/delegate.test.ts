@@ -293,7 +293,7 @@ describe("a Claude Child", () => {
       const result = yield* fixture.regent.delegate(
         {
           task: "Review the diff.",
-          overrides: { harness: "claude", model: "claude-haiku-5-5", born: "headless" },
+          overrides: { harness: "claude", model: "claude-haiku-5-5" },
         },
         parent.thread.id,
       );

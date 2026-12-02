@@ -14,7 +14,7 @@ import { commandOperation, queryOperation, streamOperation } from "../engine/Ope
 import { TurnState } from "../headless/operations.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
-import { Born, PermissionMode } from "./vocabulary.ts";
+import { PermissionMode } from "./vocabulary.ts";
 
 export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
@@ -205,7 +205,6 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     harness: Schema.optionalKey(Schema.String),
     model: Schema.optionalKey(Schema.String),
     permissionMode: Schema.optionalKey(PermissionMode),
-    born: Schema.optionalKey(Born),
     /** The Role to start from. Defaults to `general`. */
     role: Schema.optionalKey(Schema.String),
     /**
@@ -273,7 +272,6 @@ const DelegateOverrides = Schema.Struct({
   harness: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(PermissionMode),
-  born: Schema.optionalKey(Born),
   layout: Schema.optionalKey(Schema.String),
 });
 
@@ -324,7 +322,7 @@ export interface DelegateTargetInput {
 }
 
 const TARGET_KEYS: ReadonlyArray<string> = ["task", "role", "name", "isolation", "overrides"];
-const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "born", "layout"] as const;
+const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "layout"] as const;
 
 /**
  * A target in the agent tool's shape (`regent_delegate`'s arguments, `regent delegate
@@ -380,7 +378,6 @@ const parseTarget = (
         harness: text(given["harness"]),
         model: text(given["model"]),
         permissionMode: text(given["permission_mode"]),
-        born: text(given["born"]),
         layout: text(given["layout"]),
       },
     },

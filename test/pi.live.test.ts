@@ -3,7 +3,7 @@
  * regent's pi extension, on Ben's default pi model, in a trusted temp Project under `~/Dev`.
  * Opt-in: `pnpm test:live` (see `liveFixture.ts`).
  *
- * One Thread, born Headless (pi has no hidden-TUI birth), makes the round trip: Headless turns,
+ * One Thread, born Headless, makes the round trip: Headless turns,
  * steered and interrupted → Attach → a Message Wakes the idle TUI → Ben types a turn, which is
  * then steered and interrupted → `/quit` Detaches → a Headless turn on the same session file,
  * which stays linear (the handoff spike's `pichain` check).

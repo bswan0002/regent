@@ -382,7 +382,7 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT, beta: PI_PROJECT } });
       const create = (project: string, name: string) =>
-        world.dispatch("thread.create", { project, name, born: "headless" });
+        world.dispatch("thread.create", { project, name });
       yield* create("alpha", "ours");
       yield* create("beta", "theirs");
       const tui = yield* renderTui(world, { home: "alpha" });
