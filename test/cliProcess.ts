@@ -17,21 +17,25 @@ export interface CliRun {
 
 /**
  * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
- * as Ben: `REGENT_THREAD` and `REGENT_TOKEN` are cleared unless `env` sets them.
+ * as Ben: `REGENT_THREAD` and `REGENT_TOKEN` are cleared unless `env` sets them. `stdin`, if
+ * given, is written to its stdin; otherwise its stdin is empty.
  */
 export const runCli = (
   args: ReadonlyArray<string>,
   env: Record<string, string>,
   cwd?: string,
   bin: string = BIN,
+  stdin?: string,
 ): Promise<CliRun> =>
   new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
       ...(cwd === undefined ? {} : { cwd }),
       // Run as Ben, even when the tests run inside a regent Thread's shell.
       env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
+    // A CLI that exits without reading its stdin closes the pipe; that is not the test's failure.
+    child.stdin.on("error", () => {}).end(stdin ?? "");
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
