@@ -28,7 +28,7 @@ Each Project is a tree. A Child sits under its [Parent](../concepts/messages-and
 | `!`         | Open [Attention items](../concepts/attention-and-inbox.md) for the Thread                                                                         |
 | `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                            |
 
-The footer shows how many Attention items are open in the Projects shown.
+The footer shows how many Attention items are open in the Projects shown. While any are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
 
