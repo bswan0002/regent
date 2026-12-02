@@ -3,7 +3,8 @@
  * process to the Harness's native TUI in Rex, and back when the TUI exits.
  *
  * Attach (#1, "Attach / Detach and the attached-run wrapper"):
- * 1. `thread.attach` refuses an archived Thread, focuses the block of one already Attached, and
+ * 1. `thread.attach` refuses an archived Thread, and an agent's Attach of anything but its own
+ *    descendant while it is Attached itself (#160). It focuses the block of one already Attached, and
  *    otherwise records the Attach, cancels the Thread's unsettled effects (amendment 2), and
  *    asks the Headless module to yield: interrupt a running turn at its next tool boundary, then
  *    stop the process and wait for its exit.
@@ -58,7 +59,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { AdapterHub } from "../adapters/AdapterHub.ts";
-import { authenticateAgent } from "../adapters/agentIdentity.ts";
+import { type AgentThread, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
@@ -101,6 +102,7 @@ import { hashToken } from "../headless/launchToken.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
+import { ancestorsOf } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
 import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
@@ -338,6 +340,30 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     );
   }, Effect.scoped);
 
+  /**
+   * The agent Attach rule (#160): an agent may Attach only its own descendants, and only while it
+   * is itself Attached, so a pane opens only where Ben is already looking. The agent's own block
+   * is the Origin, whatever its shell named. Ben's Attaches are not limited.
+   */
+  const agentOrigin = Effect.fn("AttachModule.agentOrigin")(function* (
+    agent: AgentThread,
+    target: Decisions.ThreadRow,
+  ) {
+    const asker = `${agent.project}/${agent.name}`;
+    if (!(yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) {
+      return yield* reject(
+        `Thread ${describe(target)} is not a descendant of ${asker}, so ${asker} cannot Attach it: an agent may Attach only its own Children and their descendants.`,
+      );
+    }
+    const own = yield* anyAttachment(agent.thread_id);
+    if (own?.status !== "running") {
+      return yield* reject(
+        `${asker} is Headless, so it cannot Attach ${describe(target)}: an agent may Attach its descendants only while it is Attached itself, so a pane opens only where the human is already looking.`,
+      );
+    }
+    return own.block;
+  });
+
   /** What the Thread's Layout is told (ADR-0013). */
   const layoutRequest = Effect.fn("AttachModule.layoutRequest")(function* (
     thread: Decisions.ThreadRow,
@@ -464,12 +490,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
-          let requestedBy: RequestedBy = "ben";
-          if (payload.from !== undefined) {
-            yield* authenticateAgent(sql, payload.from);
-            requestedBy = "agent";
-          }
-          if (payload.here === true && requestedBy !== "ben") {
+          const agent =
+            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
+          const requestedBy: RequestedBy = agent === undefined ? "ben" : "agent";
+          if (payload.here === true && agent !== undefined) {
             return yield* reject(
               "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
             );
@@ -480,6 +504,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (thread.archived_at !== null) {
             return yield* reject(`Thread ${describe(thread)} is archived and cannot be Attached.`);
           }
+          const origin =
+            agent === undefined ? (payload.origin ?? null) : yield* agentOrigin(agent, thread);
           const project = projectOf(thread);
           const rexSession = project?.rexSession ?? thread.project;
           const current = yield* anyAttachment(threadId);
@@ -526,7 +552,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           const requested = {
             requestedBy,
-            origin: payload.origin ?? null,
+            origin,
             focus,
             here: payload.here === true,
           };
