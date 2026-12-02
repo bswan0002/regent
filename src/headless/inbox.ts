@@ -30,7 +30,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
 import { newEvent } from "../engine/Event.ts";
-import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
 import {
@@ -851,7 +851,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     );
   });
 
-  return {
+  return planners({
     send,
     compose,
     offer,
@@ -869,7 +869,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     unfinished,
     promptFor,
     joinPrompt,
-  };
+  });
 };
 
 export type Inbox = ReturnType<typeof make>;

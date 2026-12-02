@@ -12,7 +12,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { continuationBlocked } from "../approvals/approvals.ts";
 import { openAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
-import type { NewEvent } from "../engine/Module.ts";
+import { type NewEvent, planners } from "../engine/Module.ts";
 import { failServedRequests, servedRequests } from "../requests/requests.ts";
 import * as Decisions from "./decisions.ts";
 import {
@@ -259,7 +259,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     };
   });
 
-  return { continuation, resumeAfterLoss, servingContinuation };
+  return planners({ continuation, resumeAfterLoss, servingContinuation });
 };
 
 export type Continuations = ReturnType<typeof make>;

@@ -156,16 +156,20 @@ export const stage = Effect.fn("Staging.stage")(function* (events: ReadonlyArray
   yield* staging.stage(events);
 });
 
+/** A helper as `planners` accepts it: one that returns an Effect may not require `Staging`. */
+type StagesNothing<Helper> = Helper extends (
+  ...args: infer Args
+) => Effect.Effect<infer A, infer E, infer R>
+  ? (...args: Args) => Effect.Effect<A, E, Exclude<R, Staging>>
+  : Helper;
+
 /**
  * Helpers that deciders call, such as the Inbox: each returns what it plans and never stages, so
  * the type checker refuses one that tries.
  */
-export const planners = <
-  // `any`: a planner may take and return anything; only its requirements are checked.
-  const Planners extends Record<string, (...args: any) => Effect.Effect<any, any, never>>,
->(
-  helpers: Planners,
-): Planners => helpers;
+export const planners = <const Helpers extends Record<string, unknown>>(
+  helpers: Helpers & { readonly [Name in keyof Helpers]: StagesNothing<Helpers[Name]> },
+): Helpers => helpers;
 
 export interface DecideContext {
   /** Epoch milliseconds from the Daemon clock. */
