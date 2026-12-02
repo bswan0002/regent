@@ -417,6 +417,14 @@ describe("regent --json failures", () => {
       },
     });
     expect(unknownThread.stderr).toBe("");
+    // The verbs' own errors for a name that matches no Thread print as the Daemon's rejection.
+    for (const args of [
+      ["send", "leda", "Hi."],
+      ["stop", "leda"],
+      ["delegate", "--parent", "leda", "Go."],
+    ]) {
+      expect((await failure(args, env, root)).json).toEqual(unknownThread.json);
+    }
 
     expect((await failure(["new", "--project", "nope"], env, root)).json).toMatchObject({
       error: { tag: "CallFailed", code: "rejected", message: expect.stringContaining('"nope"') },
