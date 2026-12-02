@@ -4,9 +4,14 @@
  *
  * - When. A reaction to the event (`Module.reactions`) enqueues one effect per Hook in the
  *   transaction that commits the event, reading the config then. The effect runs it after commit,
- *   so a Hook runs at least once: a Daemon that dies mid-run replays it. A Thread's Hooks share one
- *   effect queue of their own (`hooks:<thread id>`), so they run in event order, never hold back
- *   the Thread's deliveries, and run alongside other Threads' Hooks.
+ *   so a Hook runs at least once: a Daemon that dies mid-run replays it. A Thread's `post-` Hooks
+ *   share one effect queue of their own (`hooks:<thread id>`), so they run in event order, never
+ *   hold back the Thread's deliveries, and run alongside other Threads' Hooks.
+ * - `pre-start` is the one that holds deliveries back. It runs once a new Thread has its
+ *   Workspace, on the Thread's own effect queue, which then holds every delivery yet to come, the
+ *   first included, until it exits. It cannot veto: a failure raises the same Attention item as a
+ *   `post-` Hook's, and the deliveries go on. An Attach it makes spares it (`AttachModule`) and
+ *   puts the deliveries waiting behind it back for the TUI, so the Thread is born in that TUI.
  * - Who. Each run gets a credential (`HookRuns.ts`), so its `regent` calls act as `hook:<name>`
  *   at the event's causation depth plus one. Past {@link MAX_HOOK_DEPTH}, no Hook runs and one
  *   Attention item names the chain.
@@ -51,7 +56,8 @@ import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
 import { REQUEST_ENDED } from "../requests/requests.ts";
 import { THREAD_ARCHIVED, THREAD_CREATED } from "../threads/ThreadsModule.ts";
-import { HOOK_CREDENTIAL_VARIABLE, HookRuns } from "./HookRuns.ts";
+import { WORKSPACE_READY } from "../workspaces/workspaces.ts";
+import { HOOK_CREDENTIAL_VARIABLE, HOOK_RUN_EFFECT, HookRuns } from "./HookRuns.ts";
 import type { HookRunner } from "./HookRunner.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -59,8 +65,8 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 /** Events at a greater causation depth run no Hooks. */
 const MAX_HOOK_DEPTH = 8;
 const POST_TIMEOUT_MS = 60_000;
+const PRE_START_TIMEOUT_MS = 30_000;
 
-const HOOK_RUN_EFFECT = "hook.run";
 const HOOK_CHAIN_EFFECT = "hook.chain";
 const HOOK_FINISHED = "hook.finished";
 const HOOK_CHAIN_STOPPED = "hook.chain-stopped";
@@ -117,7 +123,7 @@ const HookChainStopped = commandOperation(HOOK_CHAIN_STOPPED, {
 const failedCause = (event: string, name: string, threadId: string | null) =>
   `hook-failed:${event}:${name}:${threadId ?? "regent"}`;
 
-/** A Thread's Hook queue, apart from its own effects. */
+/** A Thread's `post-` Hook queue, apart from its own effects. */
 const queueOf = (threadId: string | null) => (threadId === null ? "hooks" : `hooks:${threadId}`);
 
 export interface HooksModuleOptions {
@@ -156,7 +162,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const hooks = settings.hooks.filter((hook) => hook.event === event);
     if (hooks.length === 0) return [];
     const label = yield* labelOf(threadId);
-    const id = `${cause.commandId}:${stored.sequence}`;
+    const id = `${cause.commandId}:${stored.sequence}:${event}`;
     const depth = Math.min(cause.hook?.depth ?? 0, maxDepth);
     if (cause.hook !== undefined && depth > MAX_HOOK_DEPTH) {
       return [
@@ -171,7 +177,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     return hooks.map((hook, index): NewEffect => ({
       id: `hook:${id}:${index}`,
       type: HOOK_RUN_EFFECT,
-      threadId: queueOf(threadId),
+      threadId: event === "pre-start" && threadId !== null ? threadId : queueOf(threadId),
       payload: {
         event,
         name: hook.name,
@@ -249,7 +255,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
                 cwd: built.success.cwd,
                 env,
                 input: `${input}\n`,
-                timeoutMs: POST_TIMEOUT_MS,
+                timeoutMs: run.event === "pre-start" ? PRE_START_TIMEOUT_MS : POST_TIMEOUT_MS,
               });
             }),
           );
@@ -272,13 +278,26 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   return {
     name: "hooks",
     reactions: {
-      [THREAD_CREATED]: (event, cause) =>
-        hooksFor(
-          "post-create",
-          (event.payload as { readonly threadId: string }).threadId,
-          event,
-          cause,
-        ),
+      [THREAD_CREATED]: Effect.fn("HooksModule.threadCreated")(function* (event, cause) {
+        const created = event.payload as {
+          readonly threadId: string;
+          readonly workspaceState?: string;
+        };
+        // An isolated Child's pre-start waits for its Workspace (`workspace.ready`).
+        const preStart =
+          created.workspaceState === "creating"
+            ? []
+            : yield* hooksFor("pre-start", created.threadId, event, cause);
+        return [...preStart, ...(yield* hooksFor("post-create", created.threadId, event, cause))];
+      }),
+      [WORKSPACE_READY]: Effect.fn("HooksModule.workspaceReady")(function* (event, cause) {
+        const threadId = (event.payload as { readonly threadId: string }).threadId;
+        const rows = yield* sql<{ readonly archived_at: number | null }>`
+          SELECT archived_at FROM threads WHERE thread_id = ${threadId}
+        `;
+        if (rows[0] === undefined || rows[0].archived_at !== null) return [];
+        return yield* hooksFor("pre-start", threadId, event, cause);
+      }),
       [THREAD_ARCHIVED]: (event, cause) =>
         hooksFor("post-archive", event.threadId ?? null, event, cause),
       [REQUEST_ENDED]: Effect.fn("HooksModule.requestEnded")(function* (event, cause) {
@@ -348,7 +367,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             threadId: payload.threadId,
             causeKey: cause,
             summary: `Hook "${payload.name}" (${payload.event}) failed for ${payload.label}: ${payload.detail ?? "no reason given"}`,
-            hint: `Fix the Hook in ${payload.source}. This clears when it next succeeds for ${payload.label}, or when the Daemon restarts.`,
+            hint: `${payload.event === "pre-start" ? "The Thread started without it. " : ""}Fix the Hook in ${payload.source}. This clears when it next succeeds for ${payload.label}, or when the Daemon restarts.`,
           });
           return { events: [finished, ...raised.events] };
         }),

@@ -30,14 +30,15 @@ wake_budget = 10
 
 ### `[hooks]`
 
-A Hook is a command regent runs after something happens to a Thread. Each key is an event:
+A Hook is a command regent runs when something happens to a Thread. Each key is an event:
 
-| Event              | Runs after                                            | Extra field in the input |
-| ------------------ | ----------------------------------------------------- | ------------------------ |
-| `post-create`      | a Thread is created                                   | none                     |
-| `post-archive`     | a Thread is archived                                  | none                     |
-| `post-request-end` | a Request the Thread serves ends, however it ended    | `request`                |
-| `post-attention`   | an Attention item opens, for its Thread if it has one | `attention`              |
+| Event              | Runs                                                 | Extra field in the input |
+| ------------------ | ---------------------------------------------------- | ------------------------ |
+| `pre-start`        | before a new Thread's first turn, which waits for it | none                     |
+| `post-create`      | after a Thread is created                            | none                     |
+| `post-archive`     | after a Thread is archived                           | none                     |
+| `post-request-end` | after a Request the Thread serves ends               | `request`                |
+| `post-attention`   | after an Attention item opens, for its Thread if any | `attention`              |
 
 Each event takes an array of arguments, a script path (absolute, `~/`, or relative to the config directory), or a table of named commands, which run in order:
 
@@ -55,10 +56,20 @@ A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `
 
 What to expect:
 
-- A Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a Hook that runs longer than 60 seconds.
+- A `post-` Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a `post-` Hook that runs longer than 60 seconds.
 - A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
 - A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
 - A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
+- `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn waits for it, for up to 30 seconds. It can't stop the Thread: if it fails or times out, the Thread starts anyway and you get an Attention item.
+- If `pre-start` Attaches the Thread, the first turn runs in that TUI, so a Claude Thread is born where you can see it. This one opens a new Thread beside its Parent when the Parent is Attached:
+
+  ```sh
+  #!/bin/sh
+  input=$(cat)
+  block=$(echo "$input" | jq -r '.parent.attach | select(.status == "running") | .block // empty')
+  [ -z "$block" ] || regent attach "$(echo "$input" | jq -r .thread.id)" --rex-block "$block"
+  ```
+
 - `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
 
 ## `projects/<name>.toml`

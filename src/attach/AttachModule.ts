@@ -98,6 +98,7 @@ import {
 } from "./operations.ts";
 import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken } from "../headless/launchToken.ts";
+import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
@@ -613,7 +614,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 payload: { attachId, atToolBoundary: superseded.length === 0 },
               },
             ],
-            cancelUnsettledEffects: { reason: "The Thread is being Attached." },
+            // A pre-start Hook that asked for this Attach finishes first (`HooksModule`).
+            cancelUnsettledEffects: {
+              reason: "The Thread is being Attached.",
+              spareEffectTypes: [HOOK_RUN_EFFECT],
+            },
             result: {
               outcome: "attaching",
               thread: describe(thread),

@@ -168,6 +168,10 @@ export interface LiveFixture {
   ) => string;
   /** Adds TOML to a Project's file. */
   readonly appendProject: (name: string, toml: string) => void;
+  /** Adds TOML to `config.toml`. */
+  readonly appendConfig: (toml: string) => void;
+  /** The config directory, for files `config.toml` names. */
+  readonly configDir: string;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
   readonly show: (ref: string) => Promise<any>;
@@ -216,6 +220,9 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     expect(run.stderr).toBe("");
     const result = JSON.parse(run.stdout);
     if (args[0] === "new" && typeof result.id === "string") threadIds.push(result.id);
+    if (args[0] === "delegate" && typeof result.thread?.id === "string") {
+      threadIds.push(result.thread.id);
+    }
     return result;
   };
 
@@ -296,6 +303,8 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     },
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
+    appendConfig: (toml) => NodeFS.appendFileSync(NodePath.join(configDir, "config.toml"), toml),
+    configDir,
     regent,
     show,
     latestTurn,
