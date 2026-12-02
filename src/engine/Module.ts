@@ -105,9 +105,10 @@ export interface NewEffect {
 
 export interface Decision<Result = never> {
   /**
-   * Inserted after every staged event, for deciders that do not stage yet (#283).
+   * None: a decider stages its events as it decides (`stage`, #283). The type refuses a returned
+   * list, which the engine would never insert.
    */
-  readonly events?: ReadonlyArray<NewEvent>;
+  readonly events?: never;
   readonly effects?: ReadonlyArray<NewEffect>;
   /**
    * Cancels the target Thread's pending and running effects in the same transaction

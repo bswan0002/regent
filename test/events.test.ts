@@ -16,6 +16,7 @@ import {
   projector,
   type Reaction,
   reaction,
+  stage,
   type StoredEvent,
 } from "../src/engine/Module.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
@@ -67,12 +68,10 @@ const pingModule = (seen: Array<string>) => {
     name: "probe-ping",
     commands: {
       "probe.ping": command(Schema.Struct({ key: Schema.String }), ({ payload }) =>
-        Effect.succeed({
-          events: [
-            newEvent(Pinged, { key: payload.key, count: 1 }),
-            newEvent(Ponged, { key: payload.key }),
-          ],
-        }),
+        stage([
+          newEvent(Pinged, { key: payload.key, count: 1 }),
+          newEvent(Ponged, { key: payload.key }),
+        ]).pipe(Effect.as({})),
       ),
     },
     projectors: [

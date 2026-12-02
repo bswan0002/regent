@@ -315,6 +315,24 @@ describe("Questions", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("stopping the Parent cancels the asking Child's Question once, as the Child's", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const f = yield* family(fixture);
+      const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
+      yield* waitFor(() => f.leadProcess.prompts.length === 2);
+      yield* piTurn(f.leadProcess, "Later.");
+      const result = yield* fixture.dispatch("thread.stop", {}, f.lead.id);
+      // The Child, stopped first, cancels the Question it asked. The Parent's part of the stop
+      // reads it as ended, so it is no Request the Parent served.
+      expect(result).toMatchObject({ cancelled: [f.requestId] });
+      expect(yield* fixture.regent.request(asked.id)).toMatchObject({
+        state: "cancelled",
+        outcome: "Cancelled: the human stopped alpha/worker (with alpha/lead, above it).",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("archiving the Child cancels its Question and clears its Attention item", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "question_attention_after_seconds = 60\n" });

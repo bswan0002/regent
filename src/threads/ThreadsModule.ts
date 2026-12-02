@@ -946,15 +946,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   /**
    * Archives one Thread, for `thread.archive` to commit with the rest of its cascade (#50): its
    * Headless part, the Requests it leaves open, and the Attention items it caused. `root` is the
-   * Thread Ben archived; `handled` collects the Requests this cascade already ended, which a
-   * later Thread's reads cannot see yet. Each event and effect names its Thread.
+   * Thread Ben archived. It stages its events, so a later Thread's reads see a Request it ended
+   * as ended. Each event and effect names its Thread.
    */
   const archiveOne = Effect.fn("ThreadsModule.archiveOne")(function* (
     commandId: string,
     now: number,
     thread: ThreadRow,
     root: ThreadRow,
-    handled: Set<string>,
   ) {
     const id = thread.thread_id;
     const key = id === root.thread_id ? commandId : `${commandId}:${id}`;
@@ -969,9 +968,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       id === root.thread_id
         ? `${thread.project}/${thread.name} was archived before it replied.`
         : `${thread.project}/${thread.name} was archived with ${root.project}/${root.name}, above it, before it replied.`,
-      handled,
     );
-    for (const requestId of ended.handled) handled.add(requestId);
     // Its causes went with it. Messages it sent Ben stay until he reads them.
     const resolved = yield* resolveAttention(
       sql,
@@ -993,14 +990,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       item.threadId === undefined ? { ...item, threadId: id } : item;
     // Its own isolated Workspace is removed if nothing would be lost, else kept (#53).
     const workspace = archiveCleanup(key, thread);
-    return {
-      events: [
+    yield* stage(
+      [
         newEvent(ThreadArchived, {}),
         ...headless.events,
         ...resolved,
         ...ended.events,
         ...workspace.events,
       ].map(stamp),
+    );
+    return {
       effects: [...headless.effects, ...ended.effects, ...workspace.effects].map(stamp),
       failedMessages: headless.failedMessages,
     };
@@ -1500,7 +1499,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               // A Hook runs at least once, so its replay finds the work done (ADR-0015).
               if (payload.ifIdle === true) {
                 return {
-                  events: [],
                   result: { outcome: "already-archived", ...empty } satisfies ArchiveResult,
                 };
               }
@@ -1519,7 +1517,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               const busy = yield* busyWork(order);
               if (busy.length > 0) {
                 return {
-                  events: [],
                   result: { outcome: "busy", ...empty, busy } satisfies ArchiveResult,
                 };
               }
@@ -1538,18 +1535,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} Attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.`,
               );
             }
-            const events: Array<NewEvent> = [];
             const effects: Array<NewEffect> = [];
             const failedMessages: Array<FailedMessage> = [];
-            const handled = new Set<string>();
             for (const thread of order) {
-              const one = yield* archiveOne(commandId, now, thread, row, handled);
-              events.push(...one.events);
+              const one = yield* archiveOne(commandId, now, thread, row);
               effects.push(...one.effects);
               failedMessages.push(...one.failedMessages);
             }
             return {
-              events,
               effects,
               // Its Replies and failures still reach their requesters.
               cancelUnsettledEffects: {

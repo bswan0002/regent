@@ -27,7 +27,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
-import { hookNameOf, isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
+import {
+  hookNameOf,
+  isHookSender,
+  type NewEffect,
+  type NewEvent,
+  stage,
+} from "../engine/Module.ts";
 import { STOP_CANCELS_EFFECTS, stopContribution } from "../headless/HeadlessModule.ts";
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
@@ -44,7 +50,6 @@ export interface StoppedThread {
 }
 
 export interface StopCascade {
-  readonly events: ReadonlyArray<NewEvent>;
   readonly effects: ReadonlyArray<NewEffect>;
   /** For the decision's `cancelUnsettledEffects`. */
   readonly cancelUnsettledEffects: {
@@ -97,7 +102,8 @@ const cascadeOrder = Effect.fn("stop.cascadeOrder")(function* (
 /**
  * Stops each root and every live Thread below it, for `by` (`ben`, `hook:<name>`, or the stopping
  * Thread's id), in one command: several roots for a Batch's cancel (#148). The caller checks that
- * `by` may stop every root, and locks their subtrees.
+ * `by` may stop every root, and locks their subtrees. It stages each Thread's events before the
+ * next Thread's reads, so a Request it already ended reads as ended.
  */
 export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   sql: SqlClient.SqlClient,
@@ -122,10 +128,8 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
         : (names.get(by) ?? by);
   const trimmed = reason?.trim() ?? "";
   const why = trimmed === "" ? "." : `: ${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."}`;
-  const events: Array<NewEvent> = [];
   const effects: Array<NewEffect> = [];
   const cancelled: Array<RequestRow> = [];
-  const endedIds = new Set<string>();
 
   for (const { thread, root } of order) {
     const id = thread.thread_id;
@@ -134,10 +138,8 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
       endedBy: by,
       outcome: `Cancelled: ${byLabel} stopped ${label(thread)}${stoppedWith}${why}`,
       quiet,
-      skip: endedIds,
     });
     cancelled.push(...ended.cancelled);
-    for (const request of [...ended.cancelled, ...ended.asked]) endedIds.add(request.request_id);
     const note = (yield* hasReceived(sql, id))
       ? yield* noteFor(sql, {
           byLabel,
@@ -163,12 +165,11 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
       ],
       effects: [...headless.effects, ...ended.effects],
     });
-    events.push(...stamped.events);
+    yield* stage(stamped.events);
     effects.push(...stamped.effects);
   }
 
   return {
-    events,
     effects,
     cancelUnsettledEffects: {
       threadIds: order.map(({ thread }) => thread.thread_id),

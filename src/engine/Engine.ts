@@ -368,7 +368,6 @@ export const make: (
           const decision = yield* handler
             .decide(command, { now })
             .pipe(Effect.provideService(Staging, { stage: insertAndProject }));
-          yield* insertAndProject(decision.events ?? []);
           const result = decision.result ?? null;
           const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
           const lastSequence = storedEvents.at(-1)?.sequence ?? null;

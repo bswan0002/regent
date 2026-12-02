@@ -16,7 +16,7 @@ import { WAKE_BUDGET_RESET } from "../src/headless/operations.ts";
 import { type PayloadOf, queryOperation } from "../src/engine/Operation.ts";
 import { catalogue } from "./catalogue.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
-import { command, type ModuleFactory, query } from "../src/engine/Module.ts";
+import { command, type ModuleFactory, query, stage } from "../src/engine/Module.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
@@ -41,7 +41,7 @@ const attachProbe: ModuleFactory = Effect.gen(function* () {
     name: "attach-probe",
     commands: {
       "probe.attach": command(Schema.Struct({}), ({ threadId }) =>
-        supersedeApprovals(sql, threadId!).pipe(Effect.map((events) => ({ events }))),
+        supersedeApprovals(sql, threadId!).pipe(Effect.flatMap(stage), Effect.as({})),
       ),
     },
     queries: {

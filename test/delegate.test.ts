@@ -378,6 +378,28 @@ describe("a Claude Child", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "replies from a turn its Request's prompt folded into, once the SDK result names it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const { parent, process, hooks, result } = yield* claudeChild(fixture);
+        // A background task's notice starts the turn, and the Request's prompt folds into it.
+        yield* hooks.prompt("n1", "<task-notification>done</task-notification>");
+        yield* hooks.stop("n1", "Looks good.");
+        yield* process.result({
+          outcome: "completed",
+          finalText: "Looks good.",
+          promptRefs: [process.promptRefs[0]!],
+        });
+        yield* process.handled;
+        // The turn read the Request's prompt, so it serves the Request (#301).
+        yield* waitFor(() => parent.process.prompts.length === 2);
+        expect(parent.process.prompts[1]).toContain("Looks good.");
+        expect(yield* fixture.regent.request(result.requestId)).toMatchObject({ state: "replied" });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("holds the Reply for a background subagent, but not for a background shell", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

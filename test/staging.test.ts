@@ -24,9 +24,6 @@ import { bootDaemon, connect, refusal, tempStateDir } from "./harness.ts";
 import { ProbeHistory } from "./probe.ts";
 
 const Noted = eventDefinition("probe.noted", { payload: Schema.Struct({ key: Schema.String }) });
-const Returned = eventDefinition("probe.returned", {
-  payload: Schema.Struct({ key: Schema.String }),
-});
 
 const stagingHelper = () =>
   Effect.gen(function* () {
@@ -44,6 +41,13 @@ export const helperThatStages = () =>
 /** Compiles only while a helper that plans without staging is a planner. */
 export const helperThatPlans = () =>
   planners({ deliver: () => Effect.succeed([newEvent(Noted, { key: "a" })]) });
+
+/** Compiles only while a decision cannot carry events: a decider stages them. */
+export const deciderThatReturnsEvents = () =>
+  command(Schema.Struct({}), () =>
+    // @ts-expect-error -- the type test: `stage` is the only way to emit.
+    Effect.succeed({ events: [newEvent(Noted, { key: "a" })], result: "decided" }),
+  );
 
 const NotePayload = Schema.Struct({
   key: Schema.String,
@@ -98,10 +102,7 @@ const stagingModule = () => {
             if (payload.reject === true) {
               return yield* new CommandRejected({ reason: "Refused after staging." });
             }
-            return {
-              events: [newEvent(Returned, { key: payload.key })],
-              result: { before, after },
-            };
+            return { result: { before, after } };
           }),
         ),
       },
@@ -147,11 +148,7 @@ describe("staging", () => {
       });
 
       expect(sent).toEqual({ result: { before: 0, after: 1 }, replayed: false });
-      // Returned events follow the staged ones.
-      expect(yield* history("t-1")).toEqual([
-        { type: "probe.noted", payload: { key: "a" } },
-        { type: "probe.returned", payload: { key: "a" } },
-      ]);
+      expect(yield* history("t-1")).toEqual([{ type: "probe.noted", payload: { key: "a" } }]);
     }).pipe(Effect.scoped),
   );
 
@@ -177,10 +174,7 @@ describe("staging", () => {
       expect(refused.error.message).toBe("Refused after staging.");
       expect(replayed.error.message).toBe("Refused after staging.");
       expect(next).toEqual({ result: { before: 0, after: 1 }, replayed: false });
-      expect((yield* history("t-1")).map((event) => event.type)).toEqual([
-        "probe.noted",
-        "probe.returned",
-      ]);
+      expect((yield* history("t-1")).map((event) => event.type)).toEqual(["probe.noted"]);
     }).pipe(Effect.scoped),
   );
 
