@@ -1,7 +1,7 @@
 /**
  * The opt-in contract check for Codex Attach and Detach (#60, ADR-0012): the real CLI, Daemon,
  * Rex, and Codex CLI, on `gpt-6-luna@low`. Never run by default; run it with
- * `REGENT_LIVE=1 pnpm vp test run test/attachCodex.live.test.ts`.
+ * `REGENT_LIVE=1 vp test run test/attachCodex.live.test.ts`.
  *
  * - `regent new --attach` starts the Thread's app-server and opens `codex resume --remote` on it
  *   in the Project's Rex session.

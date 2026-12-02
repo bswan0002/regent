@@ -31,6 +31,7 @@
 import { firstLine } from "../requests/requests.ts";
 import { hookNameOf, isHookSender } from "../engine/Module.ts";
 import { isQuiet } from "./operations.ts";
+import { threadLabel } from "../threads/vocabulary.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -148,7 +149,9 @@ const requestNote = (
       ? "the human"
       : sender === undefined
         ? `Thread ${message.sender}`
-        : `Thread "${sender.name}"${sender.project === recipientProject ? "" : ` in Project "${sender.project}"`}`;
+        : sender.project === recipientProject
+          ? `Thread "${sender.name}"`
+          : threadLabel(sender);
   const back =
     message.sender === "ben"
       ? "the human"
@@ -226,7 +229,7 @@ const describeSender = (
     return { who: `Thread ${message.sender}${mode}`, reply: message.sender };
   }
   return {
-    who: `Thread "${sender.name}" in Project "${sender.project}"${mode}`,
+    who: `${threadLabel(sender)}${mode}`,
     reply: address(sender, recipientProject),
   };
 };

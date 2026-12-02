@@ -132,19 +132,22 @@ describe("regent new", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails outside every Project directory unless a Project is named", () =>
-    Effect.gen(function* () {
-      const { fixture, regent } = yield* setup;
-      const failed = yield* regent.create({ cwd: fixture.outside });
-      expect(failed).toMatchObject({
-        error: { code: "rejected", message: expect.stringContaining("--project") },
-      });
-      const unknown = yield* regent.create({ cwd: fixture.outside, project: "alpah" });
-      expect(unknown).toMatchObject({
-        error: { message: expect.stringContaining('No Project named "alpah". ') },
-      });
-      expect(refusal(unknown).error.message).toContain("Did you mean: alpha?");
-    }).pipe(Effect.scoped),
+  it.effect(
+    "outside every Project directory makes a Thread with no Project, unless one is named",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, regent } = yield* setup;
+        const outside = yield* regent.create({ cwd: fixture.outside, model: "opus" });
+        expect(accepted(outside)).toMatchObject({
+          project: "~",
+          cwd: NodeFS.realpathSync(fixture.outside),
+        });
+        const unknown = yield* regent.create({ cwd: fixture.outside, project: "alpah" });
+        expect(unknown).toMatchObject({
+          error: { message: expect.stringContaining('No Project named "alpah". ') },
+        });
+        expect(refusal(unknown).error.message).toContain("Did you mean: alpha?");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("names Threads by Harness and the lowest counter free among live Threads", () =>
