@@ -40,8 +40,8 @@ export const findCustomSubcommand = (
  */
 export const runCustomSubcommand = ({ path, args }: CustomSubcommand): void => {
   for (const signal of ["SIGINT", "SIGQUIT", "SIGHUP"] as const) process.on(signal, () => {});
-  // Before the spawn: a SIGTERM after it but before the handler would end regent by default and
-  // orphan the command (#200). A signal only reaches the handler once this function returns.
+  // Registered before spawning: a SIGTERM between the spawn and the handler would end regent by
+  // default and orphan the command (#200). The handler runs only once this function returns.
   let child: NodeChildProcess.ChildProcess | undefined;
   process.on("SIGTERM", () => child?.kill("SIGTERM"));
   child = NodeChildProcess.spawn(path, [...args], { stdio: "inherit" });

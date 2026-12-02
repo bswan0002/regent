@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
-import { runCli, spawnCli } from "./cliProcess.ts";
+import { isAlive, runCli, spawnCli } from "./cliProcess.ts";
 
 const dirs: Array<string> = [];
 const tempDir = () => {
@@ -36,14 +36,19 @@ const envWith = (scripts: Record<string, string>) => ({
 });
 
 /**
- * Starts `regent wait`, whose `regent-wait` runs `script` and then waits as long as regent runs.
- * `nodeOptions` are added to regent's `NODE_OPTIONS`. When the test ends, regent is killed by the
- * pid it was spawned with if it still runs, and the command then ends on its own. So a failure
- * ends at the test's timeout, with nothing left holding the test worker's pipes (#200).
+ * Starts `regent wait`, whose command runs `script` and then loops. When the test ends, regent and
+ * that command are killed by their pids if they may still run, so a failure ends at the test's
+ * timeout and nothing holds the worker's pipes (#200). The loop also ends once regent is gone, for
+ * a command killed before it wrote its pid.
  */
-const startWaiting = (script: string, nodeOptions?: string) => {
+const startRegentWait = (script: string, nodeOptions?: string) => {
+  const pidFile = NodePath.join(tempDir(), "pid");
   const env = envWith({
-    "regent-wait": `${script}\nwhile kill -0 $PPID 2>/dev/null; do sleep 1; done`,
+    "regent-wait": [
+      `echo $$ > '${pidFile}'`,
+      script,
+      "while kill -0 $PPID 2>/dev/null; do sleep 1 </dev/null >/dev/null 2>&1; done",
+    ].join("\n"),
   });
   const regent = spawnCli(
     ["wait"],
@@ -52,12 +57,18 @@ const startWaiting = (script: string, nodeOptions?: string) => {
       : { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${nodeOptions}` },
   );
   onTestFinished(() => {
-    if (regent.exitCode === null && regent.signalCode === null) regent.kill("SIGKILL");
+    // regent exits with a code only after its command has exited.
+    if (regent.exitCode !== null) return;
+    if (regent.signalCode === null) regent.kill("SIGKILL");
+    const command = NodeFS.existsSync(pidFile) ? Number(NodeFS.readFileSync(pidFile, "utf8")) : 0;
+    if (command > 0 && isAlive(command)) process.kill(command, "SIGKILL");
   });
   let stdout = "";
-  regent.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
   const ready = new Promise<void>((done) =>
-    regent.stdout.on("data", () => stdout.includes("ready\n") && done()),
+    regent.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      if (stdout.includes("ready\n")) done();
+    }),
   );
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
     regent.once("exit", (code, signal) => done({ code, signal })),
@@ -100,7 +111,7 @@ describe("regent <name> with regent-<name> on PATH", () => {
   });
 
   it("passes a SIGTERM sent to regent on to it, and waits for it", async () => {
-    const run = startWaiting(`trap 'echo terminated; exit 5' TERM; echo ready`);
+    const run = startRegentWait(`trap 'echo terminated; exit 5' TERM; echo ready`);
     await run.ready;
 
     run.regent.kill("SIGTERM");
@@ -110,11 +121,10 @@ describe("regent <name> with regent-<name> on PATH", () => {
     expect(run.stdout()).toBe("ready\nterminated\n");
   });
 
-  // #200: under load, a SIGTERM could reach regent after the spawn but before its handler, which
-  // ended regent and left the command running. The preload sends it in exactly that window.
+  // #200: the preload sends it after the spawn returns and before the next line runs.
   it("passes on a SIGTERM that reaches regent as the spawn returns", async () => {
     const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
-    const run = startWaiting(":", `--import="${preload}"`);
+    const run = startRegentWait(":", `--import="${preload}"`);
 
     expect(await run.exited).toEqual({
       code: 128 + NodeOS.constants.signals.SIGTERM,
