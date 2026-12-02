@@ -1,42 +1,66 @@
 /**
- * `v` in `regent tui`: `regent peek <thread>` in a Rex split beside the TUI (#44, story 121),
- * through the Rex executor port (`Layout.ts`).
+ * `v` in `regent tui` (#164): `regent peek <thread>` in a large floating layer over the TUI's own
+ * Rex window, or wherever `config.toml`'s `peek_layout` places it, through the Rex executor port
+ * (`Layout.ts`). Peek reads only the fleet, so the TUI opens it itself rather than asking the
+ * Daemon, and reads `peek_layout` at each Peek, as regent reads config on every use.
  */
 import * as Effect from "effect/Effect";
-import type { LayoutExecutor } from "../attach/Layout.ts";
+import type { LayoutExecutor, PeekRequest } from "../attach/Layout.ts";
+import { formatProblem, load } from "../config/Config.ts";
 import type { FleetThread } from "./fleetModel.ts";
 
-export interface PeekInRexOptions {
-  readonly rex: Pick<LayoutExecutor, "split">;
-  /** The TUI's own Rex block (`REX_BLOCK`), or undefined outside Rex. */
-  readonly anchor: string | undefined;
+export interface PeekFromTuiOptions {
+  readonly rex: Pick<LayoutExecutor, "peek">;
+  /** The TUI's own Rex block (`REX_BLOCK`), the request's Origin; undefined outside Rex. */
+  readonly origin: string | undefined;
   /** How to run this regent: the Node binary and the CLI script. */
   readonly regent: ReadonlyArray<string>;
-  readonly cwd: string;
+  /** Where `config.toml` and the Project files are read from. */
+  readonly configDir: string;
 }
 
-/** Opens Peek beside the TUI, resolving with a status line or rejecting with why it could not. */
-export const peekInRex =
-  (options: PeekInRexOptions) =>
+/** The Peek request for the Thread and the `peek_layout` to run, or why Peek cannot open. */
+const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
+  const config = load(options.configDir);
+  if ("problem" in config.settings) return { refused: formatProblem(config.settings) };
+  const layout = config.settings.peekLayout;
+  if (layout === undefined && options.origin === undefined) {
+    return {
+      refused: `regent tui is not running in Rex, so it cannot float Peek. Run regent peek ${thread.project}/${thread.name} instead.`,
+    };
+  }
+  const project = config.projects.find((each) => each.name === thread.project);
+  if (project === undefined) {
+    const disabled = config.projectProblems.find((each) => each.project === thread.project);
+    return {
+      refused:
+        disabled === undefined
+          ? `Project ${thread.project} has no file in ${options.configDir}/projects.`
+          : formatProblem(disabled),
+    };
+  }
+  const request: PeekRequest = {
+    version: 1,
+    thread: { id: thread.id, name: thread.name },
+    project: { name: project.name, root: project.root, rexSession: project.rexSession },
+    cwd: thread.cwd,
+    origin: options.origin === undefined ? null : { block: options.origin },
+    command: [...options.regent, "peek", thread.id],
+  };
+  return { request, layout };
+};
+
+/** Opens Peek on the Thread, resolving with a status line or rejecting with why it could not. */
+export const peekFromTui =
+  (options: PeekFromTuiOptions) =>
   (thread: FleetThread): Promise<string> => {
-    const { anchor } = options;
-    if (anchor === undefined) {
-      return Promise.reject(
-        new Error(
-          `regent tui is not running in Rex, so it cannot open a split. Run regent peek ${thread.project}/${thread.name} instead.`,
-        ),
-      );
-    }
+    const planned = planPeek(options, thread);
+    if ("refused" in planned) return Promise.reject(new Error(planned.refused));
     return Effect.runPromise(
       options.rex
-        .split({
-          anchor,
-          argv: [...options.regent, "peek", thread.id],
-          cwd: options.cwd,
-          label: `peek ${thread.name}`,
-        })
+        .peek(planned.request, planned.layout)
         .pipe(
-          Effect.as(`Peek on ${thread.name} opened beside.`),
+          Effect.as(`Peek on ${thread.name} opened.`),
           Effect.catchTags({ LayoutFailed: (failed) => Effect.die(new Error(failed.detail)) }),
         ),
     );
