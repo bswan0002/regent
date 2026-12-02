@@ -5,7 +5,12 @@
  * Daemon, and reads `peek_layout` at each Peek, as regent reads config on every use.
  */
 import * as Effect from "effect/Effect";
-import type { LayoutExecutor, PeekRequest } from "../attach/Layout.ts";
+import {
+  type LayoutExecutor,
+  type PeekRequest,
+  projectFor,
+  requestProject,
+} from "../attach/Layout.ts";
 import { formatProblem, load } from "../config/Config.ts";
 import type { FleetThread } from "./fleetModel.ts";
 
@@ -29,7 +34,7 @@ const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
       refused: `regent tui is not running in Rex, so it cannot float Peek. Run regent peek ${thread.project}/${thread.name} instead.`,
     };
   }
-  const project = config.projects.find((each) => each.name === thread.project);
+  const project = projectFor(config, thread.project);
   if (project === undefined) {
     const disabled = config.projectProblems.find((each) => each.project === thread.project);
     return {
@@ -42,7 +47,7 @@ const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
   const request: PeekRequest = {
     version: 1,
     thread: { id: thread.id, name: thread.name },
-    project: { name: project.name, root: project.root, rexSession: project.rexSession },
+    project: requestProject(project),
     cwd: thread.cwd,
     origin: options.origin === undefined ? null : { block: options.origin },
     command: [...options.regent, "peek", thread.id],
