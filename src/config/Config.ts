@@ -42,8 +42,9 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
 
-/** The events a Hook runs after (ADR-0015). */
+/** The events a Hook runs on (ADR-0015): `post-` ones after their event, `pre-start` before a Thread's first delivery. */
 export const HookEvent = Schema.Literals([
+  "pre-start",
   "post-create",
   "post-archive",
   "post-request-end",
