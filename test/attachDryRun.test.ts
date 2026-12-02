@@ -58,8 +58,9 @@ describe("an Attach's dry run", () => {
         );
         yield* waitFor(() => layout.opens.length === 2);
         expect(dryRun.request).toEqual(layout.opens[1]!.request);
+        // The agent's own block, whatever it named (#160).
         expect(dryRun.request).toMatchObject({
-          origin: { block: "block:parent-agent" },
+          origin: { block: "block:test" },
           parent: { id: parent.id, block: "block:test" },
           requestedBy: "agent",
           focus: false,
@@ -192,6 +193,24 @@ describe("a dry run of a Thread an Attach would not open", () => {
       expect(attach.error.message).toMatch(/has no Harness session yet/);
       expect(dryRun.error.message).toBe(attach.error.message);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "applies the agent Attach rule: an agent's dry run of another's Thread is refused",
+    () =>
+      Effect.gen(function* () {
+        const { regent, idleThread, attachRunning, dispatch } = yield* setupAttach();
+        const { thread: agent } = yield* idleThread;
+        const { thread: stranger } = yield* idleThread;
+        const { wrapper, tui } = yield* attachRunning(agent.id);
+        const from = { threadId: agent.id, token: wrapper.env.REGENT_TOKEN, session: tui.args[1]! };
+        const attach = yield* rejected(dispatch("thread.attach", { from }, stranger.id));
+        const dryRun = yield* rejected(
+          regent.query("attach.dry-run", { threadId: stranger.id, from }),
+        );
+        expect(attach.error.message).toMatch(/is not a descendant of/);
+        expect(dryRun.error.message).toBe(attach.error.message);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("refuses an archived Thread, as the Attach would", () =>
