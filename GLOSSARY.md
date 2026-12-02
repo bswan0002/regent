@@ -84,7 +84,7 @@ The **Daemon**'s record of which turns each **Thread** has started and finished.
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
 
 **Born**:
-How a **Thread**'s **Harness session** is created: in a **hidden TUI** that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi and Codex). A Thread with no session yet is unborn; its first **Message** births it.
+How a **Thread**'s **Harness session** is created: in a **hidden TUI** that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi and Codex). A Thread with no session yet is unborn; its first **Message** births it, or an **Attach** births a Claude or pi Thread in its visible TUI.
 
 **Hidden TUI**:
 A **Harness**'s own TUI running in a detached Rex session that Ben never sees, used for a **Thread**'s birth. It holds the **Lease** while it runs, and is always killed afterwards.

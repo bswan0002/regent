@@ -76,6 +76,11 @@ describe("a new pi session file", () => {
     expect(newPiSessionFile({ ...base, env: { HOME: home }, launchArgs: [] })).toBe(
       NodePath.join(cwd, "sessions-here", FILE),
     );
+    // An empty one clears the global one, as pi's merge does.
+    writeSettings(NodePath.join(cwd, ".pi"), { sessionDir: "" });
+    expect(newPiSessionFile({ ...base, env: { HOME: home }, launchArgs: [] })).toBe(
+      NodePath.join(agentDir, "sessions", `--${cwd.slice(1).replace(/\//g, "-")}--`, FILE),
+    );
     const env = { HOME: home, PI_CODING_AGENT_SESSION_DIR: "~/env-sessions" };
     expect(newPiSessionFile({ ...base, env, launchArgs: [] })).toBe(
       NodePath.join(home, "env-sessions", FILE),
