@@ -691,9 +691,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [THREAD_DETACH]: command(ThreadDetach, ({ threadId, payload, hook }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Detach needs a Thread.");
-          const { requestedBy } = yield* requesterOf(payload.from, hook);
+          const { requestedBy, agent } = yield* requesterOf(payload.from, hook);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          // Only the Parent chain may act on a Thread, as for Attach (#160) and stop.
+          if (
+            agent !== undefined &&
+            !(yield* ancestorsOf(sql, thread.thread_id)).includes(agent.thread_id)
+          ) {
+            const asker = `${agent.project}/${agent.name}`;
+            return yield* reject(
+              `Thread ${describe(thread)} is not a descendant of ${asker}, so ${asker} cannot Detach it: an agent may Detach only its own Children and their descendants.`,
+            );
+          }
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
             ({
               outcome,

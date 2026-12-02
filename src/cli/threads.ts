@@ -777,7 +777,7 @@ const detachCommand = Command.make("detach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat.",
+    "Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it Detaches only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(sender, (identity) =>
