@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import type { ArchiveResult } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 const ifIdle = (fixture: DelegateFixture, threadId: string) =>
@@ -20,7 +20,8 @@ const busy = (result: ArchiveResult) => result.busy.map((item) => [item.thread, 
 /** A Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -148,9 +149,16 @@ describe("archive --if-idle", () => {
 
   it.effect("leaves an idle Parent alone while a Child below it is Attached", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { fake, regent, verbs, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
-      const kid = yield* regent.delegate({ task: "Investigate.", name: "kid" }, lead.id);
+      const kid = single(
+        (yield* verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Investigate.",
+          name: "kid",
+          parent: { ref: lead.id },
+        })).delegated,
+      );
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === kid.thread.id));
       const kidProcess = fake.processes.findLast((p) => p.spec.threadId === kid.thread.id)!;
       yield* waitFor(() => kidProcess.prompts.length === 1);
@@ -167,7 +175,10 @@ describe("archive --if-idle", () => {
   it.effect("succeeds unchanged on a Thread already archived, so a replay is harmless", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const thread = yield* fixture.regent.create("advisor");
+      const thread = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "advisor",
+      })).thread;
       expect((yield* ifIdle(fixture, thread.id)).outcome).toBe("archived");
       const again = yield* ifIdle(fixture, thread.id);
       expect(again).toEqual({
@@ -186,7 +197,7 @@ describe("archive --if-idle", () => {
       const cli = (...args: ReadonlyArray<string>) =>
         Effect.promise(() => runCli(args, env, fixture.alpha));
       const advisor = yield* agent(fixture, "advisor");
-      yield* fixture.regent.send(advisor.thread.id, "One more thing.");
+      yield* fixture.verbs.ben.send({ to: { ref: advisor.thread.id }, body: "One more thing." });
       yield* waitFor(() => advisor.process.prompts.length === 2);
       yield* advisor.process.startTurn;
       yield* advisor.process.handled;

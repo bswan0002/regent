@@ -59,8 +59,8 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
 /** A Thread whose Headless turn is running. */
 const midTurn = (daemon: Running, body = "Long job.") =>
   Effect.gen(function* () {
-    const thread = yield* daemon.regent.create();
-    yield* daemon.regent.send(thread.id, body);
+    const thread = (yield* daemon.verbs.ben.create({ where: { project: "alpha" } })).thread;
+    yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: body });
     yield* waitFor(() => daemon.fake.prompts.length > 0);
     const process = daemon.fake.latest;
     yield* process.startTurn;
@@ -80,9 +80,9 @@ describe("a Daemon that crashed", () => {
     () =>
       Effect.gen(function* () {
         const daemons = yield* restartable({ harness: "codex" });
-        const { layout, regent, idleThread, wrapperFor } = daemons.first;
+        const { layout, regent, verbs, idleThread, wrapperFor } = daemons.first;
         const { thread } = yield* idleThread;
-        yield* regent.attach(thread.id);
+        yield* verbs.ben.attach({ thread: { ref: thread.id } });
         yield* waitFor(() => layout.opens.length === 1);
         const wrapper = wrapperFor(layout.opens[0]!.request);
         yield* wrapper.ready();
@@ -96,7 +96,7 @@ describe("a Daemon that crashed", () => {
           (detail) => detail.attach === null,
         );
         expect(detail).toMatchObject({ mode: "headless", lease: null });
-        yield* next.regent.send(thread.id, "After the crash.");
+        yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "After the crash." });
         yield* waitFor(() => next.fake.prompts.length === 1);
       }).pipe(Effect.scoped),
   );
@@ -129,8 +129,11 @@ describe("a Daemon that crashed", () => {
   it.effect("delivers a Message whose delivery it committed but never ran, exactly once", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable({ holdStarts: true });
-      const thread = yield* daemons.first.regent.create();
-      expect(yield* daemons.first.regent.send(thread.id, "Do the thing.")).toMatchObject({
+      const { thread } = yield* daemons.first.verbs.ben.create({ where: { project: "alpha" } });
+      expect(
+        (yield* daemons.first.verbs.ben.send({ to: { ref: thread.id }, body: "Do the thing." }))
+          .sent,
+      ).toMatchObject({
         outcome: "woke",
       });
       // The deliver effect is running: it waits for the Headless process to start.
@@ -157,7 +160,9 @@ describe("a Daemon that crashed", () => {
       Effect.gen(function* () {
         const daemons = yield* restartable();
         const { thread, process } = yield* midTurn(daemons.first);
-        expect(yield* daemons.first.regent.attach(thread.id)).toMatchObject({
+        expect(
+          (yield* daemons.first.verbs.ben.attach({ thread: { ref: thread.id } })).attached,
+        ).toMatchObject({
           outcome: "attaching",
           midTurn: true,
         });
@@ -194,7 +199,9 @@ describe("a Daemon that crashed", () => {
         expect(detail.lease).toMatchObject({ holder: "attached", pid: process.pid });
         // The TUI's pi extension reconnects to the new Daemon by itself, with backoff.
         yield* eventually(next.regent.show(thread.id), (detail) => detail.attach?.adapter === true);
-        expect(yield* next.regent.send(thread.id, "Through the TUI.")).toMatchObject({
+        expect(
+          (yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "Through the TUI." })).sent,
+        ).toMatchObject({
           outcome: "woke",
         });
         yield* waitFor(() => pi.sent.length === 1);
@@ -208,7 +215,7 @@ describe("a Daemon that crashed", () => {
       const daemons = yield* restartable();
       const { thread, process: headless } = yield* daemons.first.idleThread;
       const before = daemons.first.layout.opens.length;
-      yield* daemons.first.regent.attach(thread.id);
+      yield* daemons.first.verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => daemons.first.layout.opens.length > before);
       const wrapper = daemons.first.wrapperFor(daemons.first.layout.opens.at(-1)!.request);
       yield* wrapper.ready();
@@ -220,7 +227,9 @@ describe("a Daemon that crashed", () => {
       const detail = yield* next.regent.show(thread.id);
       expect(detail.attach).toBeNull();
       expect(detail.lease).toBeNull();
-      expect(yield* next.regent.send(thread.id, "Back to Headless.")).toMatchObject({
+      expect(
+        (yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "Back to Headless." })).sent,
+      ).toMatchObject({
         outcome: "woke",
       });
       yield* waitFor(() => next.fake.prompts.length === 1);
@@ -274,8 +283,8 @@ describe("a planned restart", () => {
   it.effect("resends a prompt the stopped process had accepted but not started", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
-      const thread = yield* daemons.first.regent.create();
-      yield* daemons.first.regent.send(thread.id, "Not started yet.");
+      const { thread } = yield* daemons.first.verbs.ben.create({ where: { project: "alpha" } });
+      yield* daemons.first.verbs.ben.send({ to: { ref: thread.id }, body: "Not started yet." });
       yield* waitFor(() => daemons.first.fake.prompts.length === 1);
       yield* eventually(
         daemons.first.regent.show(thread.id),
@@ -329,7 +338,9 @@ describe("the crash-loop cap", () => {
         expect(daemon.fake.processes).toHaveLength(4);
         expect((yield* daemon.regent.show(thread.id)).turnState).toBe("cut-off");
 
-        expect(yield* daemon.regent.send(thread.id, "Try again.")).toMatchObject({
+        expect(
+          (yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Try again." })).sent,
+        ).toMatchObject({
           outcome: "woke",
         });
         yield* waitFor(
@@ -395,7 +406,7 @@ describe("the transcript-tip check on resume", () => {
       const { thread, process } = yield* leftIdle(daemon);
       daemon.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) + 60_000);
 
-      yield* daemon.regent.send(thread.id, "Carry on.");
+      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Carry on." });
 
       const items = yield* eventually(daemon.regent.attention, (items) => items.length === 1);
       expect(items[0]).toMatchObject({
@@ -419,7 +430,7 @@ describe("the transcript-tip check on resume", () => {
       const next = yield* daemons.crash();
       next.setTranscriptTip(process.sessionRef, lastSeen + 30_000);
 
-      yield* next.regent.send(thread.id, "Carry on.");
+      yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "Carry on." });
 
       const items = yield* eventually(next.regent.attention, (items) => items.length === 1);
       expect(items[0]).toMatchObject({ kind: "session-diverged" });
@@ -452,7 +463,7 @@ describe("the transcript-tip check on resume", () => {
       const { thread, process } = yield* leftIdle(daemon);
       daemon.setTranscriptTip(process.sessionRef, (yield* Clock.currentTimeMillis) - 1);
 
-      yield* daemon.regent.send(thread.id, "Carry on.");
+      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Carry on." });
 
       yield* waitFor(() => daemon.fake.prompts.length === 2);
       expect(yield* daemon.regent.attention).toEqual([]);
@@ -477,8 +488,8 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
       });
       const { first } = daemons;
       // A first Headless turn, reported by the session's hooks.
-      const thread = yield* first.regent.create();
-      yield* first.regent.send(thread.id, "First task.");
+      const thread = (yield* first.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => first.fake.processes.length === 1);
       const headless = first.fake.latest;
       const hooks = session(headless.spec.env, headless.sessionRef);
@@ -491,7 +502,7 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
         promptRefs: headless.promptRefs,
       });
       yield* headless.handled;
-      yield* first.regent.attach(thread.id);
+      yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => first.layout.opens.length === 1);
       const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
       yield* wrapper.ready();
@@ -521,7 +532,9 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
       yield* eventually(next.regent.show(thread.id), (detail) => detail.attach?.adapter === true);
       // The turn Ben started before the crash ends, as its Stop hook reports.
       yield* tui.stop("p2", "Refactored.");
-      expect(yield* next.regent.send(thread.id, "Next step.")).toMatchObject({ outcome: "woke" });
+      expect(
+        (yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "Next step." })).sent,
+      ).toMatchObject({ outcome: "woke" });
       yield* waitFor(() => channel.pushes.length === 1);
       expect(channel.pushes[0]!.content).toContain("Next step.");
       expect(next.fake.processes).toEqual([]);

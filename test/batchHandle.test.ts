@@ -11,7 +11,8 @@ import { eventually, settle, waitFor } from "./probe.ts";
 /** A pi agent with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");

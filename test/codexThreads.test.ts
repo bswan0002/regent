@@ -77,8 +77,12 @@ const call = (
 describe("a Headless Codex Thread", () => {
   it.effect("is created by `regent new --harness codex`, and Wakes", () =>
     Effect.gen(function* () {
-      const { regent, wake } = yield* setupMessaging;
-      const created = yield* regent.create("cx", "alpha", CODEX);
+      const { verbs, wake } = yield* setupMessaging;
+      const created = (yield* verbs.ben.create({
+        where: { project: "alpha" },
+        name: "cx",
+        ...CODEX,
+      })).thread;
       expect(created).toMatchObject({ harness: "codex", model: "gpt-6-luna@low" });
 
       const process = yield* wake(created.id);
@@ -89,10 +93,11 @@ describe("a Headless Codex Thread", () => {
 
   it.effect("queues, steers, and interrupts its running turn", () =>
     Effect.gen(function* () {
-      const { regent, wake, dispatch } = yield* setupMessaging;
+      const { regent, verbs, wake, dispatch } = yield* setupMessaging;
       const send = (body: string, deliveryMode: DeliveryMode) =>
         dispatch("message.send", { body, deliveryMode }, cx.id);
-      const cx = yield* regent.create("cx", "alpha", CODEX);
+      const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+        .thread;
       const process = yield* wake(cx.id);
       yield* process.startTurn;
       yield* eventually(regent.show(cx.id), (detail) => detail.recentTurns.length === 1);
@@ -101,7 +106,9 @@ describe("a Headless Codex Thread", () => {
       expect(steered).toMatchObject({ outcome: "steer-requested" });
       yield* waitFor(() => process.steers.length === 1);
       expect(process.steers[0]!.text).toContain("Now.");
-      expect(yield* regent.send(cx.id, "Later.")).toMatchObject({ outcome: "queued" });
+      expect((yield* verbs.ben.send({ to: { ref: cx.id }, body: "Later." })).sent).toMatchObject({
+        outcome: "queued",
+      });
 
       expect(yield* send("Stop.", "interrupt")).toMatchObject({
         outcome: "interrupt-requested",
@@ -121,10 +128,11 @@ describe("a Headless Codex Thread", () => {
   it.effect("records a turn Ben typed as his, which resets the Wake budget", () =>
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;
-      const { regent, wake, linkOf } = fixture;
+      const { regent, verbs, wake, linkOf } = fixture;
       NodeFS.writeFileSync(NodePath.join(fixture.configDir, "config.toml"), "wake_budget = 1\n");
-      const a = yield* regent.create("a");
-      const cx = yield* regent.create("cx", "alpha", CODEX);
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+        .thread;
       const processA = yield* wake(a.id);
       const processCx = yield* wake(cx.id);
       yield* processCx.startTurn;
@@ -150,8 +158,13 @@ describe("a Headless Codex Thread", () => {
 
   it.effect("raises an Attention item for a Codex Approval while Headless", () =>
     Effect.gen(function* () {
-      const { regent, wake, notifier } = yield* setupMessaging;
-      const cx = yield* regent.create("cx", "alpha", { ...CODEX, permissionMode: "manual" });
+      const { regent, verbs, wake, notifier } = yield* setupMessaging;
+      const cx = (yield* verbs.ben.create({
+        where: { project: "alpha" },
+        name: "cx",
+        ...CODEX,
+        permissionMode: "manual",
+      })).thread;
       const process = yield* wake(cx.id);
       expect(process.spec.permissionMode).toBe("manual");
       yield* process.startTurn;
@@ -210,7 +223,7 @@ describe("a Headless Codex Thread on the real Codex Driver", () => {
         ...CODEX,
         permissionMode: "manual",
       });
-      yield* world.regent.send(cx.id, "approve-cut");
+      yield* world.verbs.ben.send({ to: { ref: cx.id }, body: "approve-cut" });
       yield* liveEventually(
         world.regent.show(cx.id),
         (detail) => detail.turnState === "blocked-on-approval",
@@ -234,13 +247,17 @@ describe("the Codex Adapter", () => {
     "lets a Codex Thread exchange Messages with Claude and pi Threads through the regent tools",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, wake, linkOf, socketPath } = yield* setupMessaging;
-        const cx = yield* regent.create("cx", "alpha", CODEX);
-        const pi = yield* regent.create("pi-one");
-        const claude = yield* regent.create("cl", "alpha", {
+        const { fake, verbs, wake, linkOf, socketPath } = yield* setupMessaging;
+        const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+          .thread;
+        const pi = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "pi-one" }))
+          .thread;
+        const claude = (yield* verbs.ben.create({
+          where: { project: "alpha" },
+          name: "cl",
           harness: "claude",
           model: "opus",
-        });
+        })).thread;
         const processCx = yield* wake(cx.id);
         const client = yield* startAdapter(adapterEnv(socketPath, processCx));
 
@@ -287,8 +304,9 @@ describe("the Codex Adapter", () => {
 
   it.effect("refuses a call from another Codex thread, or one with no thread id", () =>
     Effect.gen(function* () {
-      const { regent, wake, socketPath } = yield* setupMessaging;
-      const cx = yield* regent.create("cx", "alpha", CODEX);
+      const { regent, verbs, wake, socketPath } = yield* setupMessaging;
+      const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+        .thread;
       const processCx = yield* wake(cx.id);
       const client = yield* startAdapter(adapterEnv(socketPath, processCx));
 

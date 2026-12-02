@@ -57,7 +57,7 @@ describe("the attached-run wrapper", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const envFile = NodePath.join(dir, "tui-env.json");
-      const { layout, regent, idleThread, socketPath } = yield* setupAttach({
+      const { layout, regent, verbs, idleThread, socketPath } = yield* setupAttach({
         tui: (spec) => ({
           command: process.execPath,
           args: [
@@ -70,7 +70,7 @@ describe("the attached-run wrapper", () => {
         projectToml: `[roles.general.launch]\nenv = { ROLE_VAR = "yes" }\n`,
       });
       const { thread, process: headless } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const { request } = layout.opens[0]!;
 
@@ -127,11 +127,11 @@ describe("the attached-run wrapper", () => {
         Effect.sync(() => setPath((before) => `${bin}${NodePath.delimiter}${before ?? ""}`)),
         (before) => Effect.sync(() => setPath(() => before)),
       );
-      const { layout, regent, idleThread } = yield* setupAttach({
+      const { layout, verbs, idleThread } = yield* setupAttach({
         tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
       });
       const { thread, process: headless } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const { request } = layout.opens[0]!;
 
@@ -164,11 +164,11 @@ describe("the attached-run wrapper", () => {
         Effect.sync(() => setPath(() => [daemonOnly, shared, "/usr/bin", "/bin"].join(":"))),
         (before) => Effect.sync(() => setPath(() => before)),
       );
-      const { layout, regent, idleThread } = yield* setupAttach({
+      const { layout, verbs, idleThread } = yield* setupAttach({
         tui: () => ({ command: tui, args: [] }),
       });
       const { thread } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const { request } = layout.opens[0]!;
 
@@ -190,13 +190,13 @@ describe("the attached-run wrapper", () => {
         `#!/bin/sh\nprintf '%s' "$PATH" > ${JSON.stringify(recordFile)}\nexit 3\n`,
         { mode: 0o755 },
       );
-      const { layout, regent, idleThread } = yield* setupAttach({
+      const { layout, verbs, idleThread } = yield* setupAttach({
         tui: () => ({ command: tui, args: [] }),
         // The Thread starts from general. Its Headless process gets this PATH, not the Daemon's.
         projectToml: `[roles.general.launch]\nenv = { PATH = "/role/bin:/bin" }\n`,
       });
       const { thread } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const { request } = layout.opens[0]!;
 
@@ -293,9 +293,9 @@ describe("the attached-run wrapper", () => {
           ],
         }),
       });
-      const { layout, regent, idleThread } = fixture;
+      const { layout, regent, verbs, idleThread } = fixture;
       const { thread } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const { request } = layout.opens[0]!;
       const wrapper = yield* run(request.command, request.cwd, {
@@ -348,9 +348,9 @@ describe("the attached-run wrapper", () => {
             ],
           }),
         });
-        const { layout, regent, idleThread } = fixture;
+        const { layout, regent, verbs, idleThread } = fixture;
         const { thread } = yield* idleThread;
-        yield* regent.attach(thread.id);
+        yield* verbs.ben.attach({ thread: { ref: thread.id } });
         yield* waitFor(() => layout.opens.length === 1);
         const { request } = layout.opens[0]!;
         const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");

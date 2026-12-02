@@ -47,9 +47,9 @@ const envOf = (socketPath: string, process: FakeProcess) => ({
 describe("the pi Adapter extension", () => {
   it.effect("registers every regent tool up front and sends as its Thread", () =>
     Effect.gen(function* () {
-      const { fake, regent, wake, socketPath } = yield* setupMessaging;
-      const a = yield* regent.create("a");
-      const b = yield* regent.create("b");
+      const { fake, verbs, wake, socketPath } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const pi = fakePi(processA.sessionRef);
       makeExtension(envOf(socketPath, processA))(pi.api);
@@ -92,8 +92,8 @@ describe("the pi Adapter extension", () => {
     "goes inert at session start on a protocol mismatch, and raises an Attention item",
     () =>
       Effect.gen(function* () {
-        const { notifier, regent, wake, socketPath } = yield* setupMessaging;
-        const a = yield* regent.create("a");
+        const { notifier, verbs, wake, socketPath } = yield* setupMessaging;
+        const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
         const processA = yield* wake(a.id);
         const pi = fakePi(processA.sessionRef);
         makeExtension(envOf(socketPath, processA), { protocol: 1 })(pi.api);

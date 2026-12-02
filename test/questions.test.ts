@@ -32,7 +32,8 @@ const piTurn = (process: FakeProcess, text: string) =>
 /** A pi Parent, idle, with a pi Child that has received its Request and has an Adapter. */
 const family = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
-    const lead = yield* fixture.regent.create("lead");
+    const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+      .thread;
     const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
     const leadLink = yield* fixture.linkOf(leadProcess);
     const delegated = yield* leadLink.delegate({ task: "Fix the login bug.", name: "worker" });
@@ -158,7 +159,10 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
-      const other = yield* fixture.regent.create("other");
+      const other = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "other",
+      })).thread;
       const otherProcess = yield* fixture.wake(fixture.pi, other.id);
       const otherLink = yield* fixture.linkOf(otherProcess);
       const refused = yield* otherLink.answer({ question_id: asked.id, answer: "1." });
@@ -216,7 +220,7 @@ describe("Questions", () => {
       expect(yield* unanswered(fixture)).toEqual([]);
 
       // The first Question spent the Parent's only Wake; the second is held.
-      yield* fixture.regent.send(f.worker.id, "Ask again.");
+      yield* fixture.verbs.ben.send({ to: { ref: f.worker.id }, body: "Ask again." });
       yield* waitFor(() => f.workerProcess.prompts.length === 2);
       const second = yield* askAndEnd(f.workerProcess, f.workerLink, "Second?");
       const [item] = yield* eventually(unanswered(fixture), (items) => items.length === 1);
@@ -232,7 +236,7 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       // The Parent is mid-turn, waiting on Ben's Approval.
-      yield* fixture.regent.send(f.lead.id, "Write the file.");
+      yield* fixture.verbs.ben.send({ to: { ref: f.lead.id }, body: "Write the file." });
       yield* waitFor(() => f.leadProcess.prompts.length === 2);
       yield* f.leadProcess.startTurn;
       yield* f.leadProcess.requestApproval({ requestId: "toolu_1", tool: "Write", input: {} });
@@ -269,7 +273,8 @@ describe("Questions", () => {
   it.effect("a parentless Thread's Question goes to Ben at once, and he answers it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const solo = yield* fixture.regent.create("solo");
+      const solo = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "solo" }))
+        .thread;
       const process = yield* fixture.wake(fixture.pi, solo.id);
       expect(process.spec.hasParent).toBeFalsy();
       const link = yield* fixture.linkOf(process);

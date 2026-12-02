@@ -25,7 +25,7 @@ const setup = Effect.gen(function* () {
   const wake = (threadId: string) =>
     Effect.gen(function* () {
       const before = fake.processes.length;
-      yield* world.regent.send(threadId, "Go.");
+      yield* world.verbs.ben.send({ to: { ref: threadId }, body: "Go." });
       yield* waitFor(
         () =>
           fake.processes.length > before &&
@@ -102,10 +102,11 @@ describe("a Thread with no model named", () => {
 describe("Attach of a Thread with no model named", () => {
   it.effect("omits the model before the first report, and passes the recorded one after", () =>
     Effect.gen(function* () {
-      const { fake, regent, attachRunning, idleThread, layout, wrapperFor } = yield* setupAttach({
-        noModel: true,
-      });
-      const born = yield* regent.create("born");
+      const { fake, regent, verbs, attachRunning, idleThread, layout, wrapperFor } =
+        yield* setupAttach({
+          noModel: true,
+        });
+      const born = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "born" })).thread;
       const { tui } = yield* attachRunning(born.id);
       expect(tui.args).not.toContain("--model");
       // Born in the TUI, it records the model pi's Adapter names at its handshake.
@@ -114,7 +115,7 @@ describe("Attach of a Thread with no model named", () => {
       const { thread, process } = yield* idleThread;
       yield* process.reportModel("anthropic/default-model");
       yield* process.handled;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => process.stopRequested);
       yield* process.exit(0);
       yield* waitFor(() => layout.opens.length === 2);
@@ -127,12 +128,12 @@ describe("Attach of a Thread with no model named", () => {
 
   it.effect("records the model a Claude TUI it was born in names at SessionStart", () =>
     Effect.gen(function* () {
-      const { regent, layout, wrapperFor } = yield* setupAttach({
+      const { regent, verbs, layout, wrapperFor } = yield* setupAttach({
         harness: "claude",
         noModel: true,
       });
-      const thread = yield* regent.create();
-      yield* regent.attach(thread.id);
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       const tui = yield* wrapper.ready();

@@ -17,7 +17,7 @@ const BETA = '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n';
 /** An idle pi Thread with a live process, to speak as. */
 const running = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const { thread } = yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name });
     const process = yield* fixture.wake(fixture.pi, thread.id);
     yield* piTurn(process, "Ready.");
     return { thread, process, verbs: fixture.verbs.of(process) };
@@ -27,7 +27,10 @@ describe("The send verb", () => {
   it.effect("sends as Ben to a name in the Project `where` names", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const target = yield* fixture.regent.create("target");
+      const { thread: target } = yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "target",
+      });
       const { thread, sent } = yield* fixture.verbs.ben.send({
         to: { ref: "target", where: { project: "alpha" } },
         body: "Hello.",
@@ -45,7 +48,10 @@ describe("The send verb", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const { verbs } = yield* running(fixture, "lead");
-      const target = yield* fixture.regent.create("peer");
+      const { thread: target } = yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "peer",
+      });
       yield* fixture.dispatch("thread.create", { project: "beta", name: "peer" });
       const { thread } = yield* verbs.send({ to: { ref: "peer" }, body: "From lead." });
       expect(thread.id).toBe(target.id);
@@ -59,8 +65,8 @@ describe("The send verb", () => {
   it.effect("fails with ThreadNotFound or AmbiguousThread, with the Daemon's reason", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      yield* fixture.regent.create("dev");
-      yield* fixture.dispatch("thread.create", { project: "beta", name: "dev" });
+      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "dev" });
+      yield* fixture.verbs.ben.create({ where: { project: "beta" }, name: "dev" });
       const missing = yield* Effect.flip(
         fixture.verbs.ben.send({ to: { ref: "nobody", where: { project: "alpha" } }, body: "x" }),
       );
