@@ -19,6 +19,7 @@ regent attach [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default. |
+| `--dry-run` |  | Print the Layout request an Attach would send now, Origin included, and the Layout that would get it, without Attaching. Off by default. |
 | `--rex-block` | `string` | The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |

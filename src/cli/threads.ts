@@ -47,7 +47,12 @@ import {
   type ThreadView,
   WakePolicy,
 } from "../threads/operations.ts";
-import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
+import {
+  AttachDryRun,
+  type AttachResult,
+  type ChosenLayout,
+  ThreadAttach,
+} from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
@@ -93,6 +98,13 @@ const hereFlag = Flag.Boolean("here").pipe(
   Flag.withDefault(false),
 );
 
+const dryRunFlag = Flag.Boolean("dry-run").pipe(
+  Flag.withDescription(
+    "Print the Layout request an Attach would send now, Origin included, and the Layout that would get it, without Attaching. Off by default.",
+  ),
+  Flag.withDefault(false),
+);
+
 /** The Rex block this terminal is, when it is one. */
 const ownBlock = () => process.env["REX_BLOCK"] || undefined;
 
@@ -105,6 +117,20 @@ class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAt
     return "--here opens the new Thread's TUI in this terminal, so it needs --attach.";
   }
 }
+
+/** `--dry-run` with `--here`, which opens no Layout. */
+class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHere", {}) {
+  override get message(): string {
+    return "--here opens no Layout, so --dry-run has no Layout request to show. Leave out --here.";
+  }
+}
+
+/** `regent attach`'s `--dry-run` and `--here`: not both, and `--here` only in Ben's shell. */
+const checkDryRun = (
+  here: boolean,
+  dryRun: boolean,
+): Effect.Effect<void, DryRunWithHere | AgentShellRefused> =>
+  here && dryRun ? Effect.fail(new DryRunWithHere()) : refuseHereInAgentShell(here);
 
 /** Ben's or an agent's Attach, from the Origin. */
 const attachPayload = (origin: string | undefined, identity: Effect.Success<typeof sender>) => ({
@@ -685,9 +711,40 @@ const describeAttach = (result: AttachResult): string => {
   }
 };
 
+const describeLayout = (layout: ChosenLayout): string => {
+  switch (layout.kind) {
+    case "default":
+      return "Layout: regent's built-in default, a new Rex tab.";
+    case "thread":
+      return `Layout: ${layout.argv.join(" ")}, the Thread's own${layout.role === null ? "" : `, from Role ${layout.role}`}.`;
+    case "project":
+      return `Layout: ${layout.argv.join(" ")}, from ${layout.file}.`;
+  }
+};
+
+const describeDryRun = (dryRun: typeof AttachDryRun.result.Type): string => {
+  const { instead, thread } = dryRun;
+  const where = instead?.block === undefined ? "" : `, in Rex ${instead.block}`;
+  const note =
+    instead === undefined
+      ? []
+      : [
+          instead.outcome === "pending"
+            ? `${thread} is already being Attached, so an Attach now would run no Layout. Once it is Headless, its Layout would get the request below.`
+            : `${thread} is already Attached${where}, so an Attach now would ${instead.outcome === "focused" ? "focus its TUI" : "leave it as it is"} and run no Layout. Once it is Headless, its Layout would get the request below.`,
+        ];
+  return [
+    ...note,
+    describeLayout(dryRun.layout),
+    "Layout request, on the Layout's stdin:",
+    JSON.stringify(dryRun.request, null, 2),
+  ].join("\n");
+};
+
 const attachCommand = Command.make("attach", {
   thread: threadArgument,
   here: hereFlag,
+  dryRun: dryRunFlag,
   rexBlock: rexBlockFlag,
   project: projectFlag,
   json: jsonFlag,
@@ -696,13 +753,20 @@ const attachCommand = Command.make("attach", {
     "Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.",
   ),
   Command.withHandler((flags) =>
-    refuseHereInAgentShell(flags.here).pipe(
+    checkDryRun(flags.here, flags.dryRun).pipe(
       Effect.andThen(sender),
       Effect.flatMap((identity) =>
         withDaemon((daemon) =>
           Effect.gen(function* () {
             const target = yield* resolveThread(daemon, flags.thread, flags.project);
             const origin = originOf(flags.rexBlock);
+            if (flags.dryRun) {
+              const dryRun = yield* daemon.query(AttachDryRun, {
+                threadId: target.id,
+                ...attachPayload(origin, identity),
+              });
+              return yield* flags.json ? printJson(dryRun) : Console.log(describeDryRun(dryRun));
+            }
             if (flags.here) {
               const asked = yield* askHere(daemon, target.id, origin);
               return yield* runHere(daemon, target.id, asked, flags.json);

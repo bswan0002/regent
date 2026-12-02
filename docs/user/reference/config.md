@@ -109,6 +109,8 @@ A Layout is a command that places an Attached TUI in Rex. Write it as a script p
 
 regent runs the Layout with a JSON request on stdin. The request names the Thread, its Project and Rex session, the Rex block you asked from (`origin`), the Parent and its block when the Parent is Attached, who asked (`ben`, `agent`, or `hook:<name>`), and whether to take focus. Its `command` is the `regent attach <thread> --here` line to run: start it in the block you choose, as is, with no shell. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why.
 
+To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
+
 ## `.regent.toml`
 
 A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create` or `remove`.

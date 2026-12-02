@@ -58,7 +58,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { AdapterHub } from "../adapters/AdapterHub.ts";
-import { authenticateAgent } from "../adapters/agentIdentity.ts";
+import { type AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
@@ -69,6 +69,7 @@ import {
   DaemonSocketPath,
   type Decision,
   effect,
+  query,
   type ModuleFactory,
   type NewEvent,
   stream,
@@ -84,6 +85,8 @@ import {
   AdapterDeliveries,
   ATTACH_CLAIMABLE,
   AttachClaimable,
+  ATTACH_DRY_RUN,
+  AttachDryRun,
   ATTACH_EXITED,
   ATTACH_STARTED,
   ATTACH_WRAPPER_READY,
@@ -93,6 +96,7 @@ import {
   THREAD_ATTACH,
   ThreadAttach,
   type AttachResult,
+  type ChosenLayout,
   type RequestedBy,
   type WrapperLaunch,
 } from "./operations.ts";
@@ -187,6 +191,25 @@ const attachedLease = (
 });
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
+
+/** Who asked for an Attach, from where, and whether its Layout takes focus. */
+interface Asked {
+  readonly requestedBy: RequestedBy;
+  readonly origin: string | null;
+  readonly focus: boolean;
+}
+
+/** What an Attach does to a Thread already Attached, or being Attached, when it claims nothing. */
+const againOutcome = (current: Decisions.AttachmentRow, focus: boolean) => {
+  const block = current.status === "running" ? current.block : null;
+  const outcome =
+    block !== null && focus
+      ? ("focused" as const)
+      : current.status === "running"
+        ? ("attached" as const)
+        : ("pending" as const);
+  return { outcome, block };
+};
 
 export interface AttachModuleOptions {
   readonly configDir: string;
@@ -338,11 +361,36 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     );
   }, Effect.scoped);
 
+  /** Who asks for an Attach, and so whether it takes focus by default. */
+  const askedBy = Effect.fn("AttachModule.askedBy")(function* (payload: {
+    readonly origin?: string;
+    readonly focus?: boolean;
+    readonly from?: AgentCredentials;
+  }) {
+    if (payload.from !== undefined) yield* authenticateAgent(sql, payload.from);
+    const requestedBy: RequestedBy = payload.from === undefined ? "ben" : "agent";
+    return {
+      requestedBy,
+      origin: payload.origin ?? null,
+      focus: payload.focus ?? requestedBy === "ben",
+    } satisfies Asked;
+  });
+
+  /** The Layout an Attach runs: a Role's wins over the Project's (#44, story 91). */
+  const chosenLayout = (thread: Decisions.ThreadRow, project: Config.Project): ChosenLayout => {
+    const own = decodeLayout(thread.layout);
+    if (own !== undefined) return { kind: "thread", argv: own, role: thread.role };
+    if (project.layout !== undefined) {
+      return { kind: "project", argv: project.layout, file: project.file };
+    }
+    return { kind: "default" };
+  };
+
   /** What the Thread's Layout is told (ADR-0013). */
   const layoutRequest = Effect.fn("AttachModule.layoutRequest")(function* (
     thread: Decisions.ThreadRow,
     project: Config.Project,
-    row: Decisions.AttachmentRow,
+    asked: Asked,
   ) {
     const parent = (yield* sql<{
       readonly thread_id: string;
@@ -360,13 +408,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       project: { name: project.name, root: project.root, rexSession: project.rexSession },
       harness: thread.harness,
       cwd: (yield* launchSettings(thread.thread_id)).cwd,
-      origin: row.origin === null ? null : { block: row.origin },
+      origin: asked.origin === null ? null : { block: asked.origin },
       parent:
         parent === undefined
           ? null
           : { id: parent.thread_id, name: parent.name, block: parent.block },
-      requestedBy: row.requested_by,
-      focus: row.focus === 1,
+      requestedBy: asked.requestedBy,
+      focus: asked.focus,
       command: hereCommand(thread.thread_id),
     } satisfies LayoutRequest;
   });
@@ -464,17 +512,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
-          let requestedBy: RequestedBy = "ben";
-          if (payload.from !== undefined) {
-            yield* authenticateAgent(sql, payload.from);
-            requestedBy = "agent";
-          }
-          if (payload.here === true && requestedBy !== "ben") {
+          const asked = yield* askedBy(payload);
+          if (payload.here === true && asked.requestedBy !== "ben") {
             return yield* reject(
               "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
             );
           }
-          const focus = payload.focus ?? requestedBy === "ben";
+          const focus = asked.focus;
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (thread.archived_at !== null) {
@@ -492,25 +536,21 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 result: { ...base, outcome: "attaching", attachId: current.attach_id },
               } satisfies Decision<AttachResult>;
             }
-            const block = current.status === "running" ? current.block : null;
-            const focused = block !== null && focus;
+            const { outcome, block } = againOutcome(current, focus);
             return {
-              effects: focused
-                ? [
-                    {
-                      id: `effect:focus:${commandId}`,
-                      type: ATTACH_FOCUS_EFFECT,
-                      payload: { block },
-                    },
-                  ]
-                : [],
+              effects:
+                outcome === "focused"
+                  ? [
+                      {
+                        id: `effect:focus:${commandId}`,
+                        type: ATTACH_FOCUS_EFFECT,
+                        payload: { block },
+                      },
+                    ]
+                  : [],
               result: {
                 ...base,
-                outcome: focused
-                  ? "focused"
-                  : current.status === "running"
-                    ? "attached"
-                    : "pending",
+                outcome,
                 ...(block === null ? {} : { block }),
               },
             } satisfies Decision<AttachResult>;
@@ -524,12 +564,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`,
             );
           }
-          const requested = {
-            requestedBy,
-            origin: payload.origin ?? null,
-            focus,
-            here: payload.here === true,
-          };
+          const requested = { ...asked, here: payload.here === true };
           // `--here` waits on this Attach (`attach.claimable`), so it needs its id.
           const forHere = (attachId: string) => (payload.here === true ? { attachId } : {});
           // Codex (ADR-0012): the TUI joins the Headless process, which keeps the Lease and its
@@ -919,11 +954,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 `Project "${thread.project}" is no longer declared, so no Layout could open the TUI`,
               );
             }
+            const layout = chosenLayout(thread, project);
+            const asked = {
+              requestedBy: row.requested_by,
+              origin: row.origin,
+              focus: row.focus === 1,
+            };
             const opened = yield* Effect.result(
               options.layout.open(
-                yield* layoutRequest(thread, project, row),
-                // A Role's Layout wins over the Project's (#44, story 91).
-                decodeLayout(thread.layout) ?? project.layout,
+                yield* layoutRequest(thread, project, asked),
+                layout.kind === "default" ? undefined : layout.argv,
               ),
             );
             if (opened._tag === "Failure" && !(yield* isTaken(row))) {
@@ -947,6 +987,44 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         processBound: false,
         execute: ({ payload }) => options.layout.focus(payload.block),
       }),
+    },
+    queries: {
+      // Refuses what `thread.attach` refuses of any Thread in this state; a Lease another TUI
+      // holds is left to the Attach itself.
+      [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }) =>
+        Effect.gen(function* () {
+          const asked = yield* askedBy(payload);
+          const thread = yield* threadById(threadId);
+          if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          if (thread.archived_at !== null) {
+            return yield* reject(`Thread ${describe(thread)} is archived and cannot be Attached.`);
+          }
+          if (attachOf(thread.harness) === undefined) {
+            return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
+          }
+          const project = projectOf(thread);
+          if (project === undefined) {
+            return yield* reject(
+              `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`,
+            );
+          }
+          const current = yield* anyAttachment(threadId);
+          const again = current === undefined ? undefined : againOutcome(current, asked.focus);
+          return {
+            thread: describe(thread),
+            layout: chosenLayout(thread, project),
+            request: yield* layoutRequest(thread, project, asked),
+            ...(again === undefined
+              ? {}
+              : {
+                  instead: {
+                    outcome: again.outcome,
+                    ...(again.block === null ? {} : { block: again.block }),
+                  },
+                }),
+          };
+        }),
+      ),
     },
     streams: {
       [ATTACH_CLAIMABLE]: stream(AttachClaimable, ({ threadId, attachId }) =>

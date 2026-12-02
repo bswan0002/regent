@@ -19,33 +19,9 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
-import type { RequestedBy } from "./operations.ts";
+import type { LayoutRequest } from "./operations.ts";
 
-/** What a Layout gets on stdin. Fields may be added; `version` changes only when one changes. */
-export interface LayoutRequest {
-  readonly version: 1;
-  readonly thread: { readonly id: string; readonly name: string };
-  readonly project: { readonly name: string; readonly root: string; readonly rexSession: string };
-  readonly harness: HarnessName;
-  readonly cwd: string;
-  /** The Rex block the Attach was asked from, when the asker named one. */
-  readonly origin: { readonly block: string } | null;
-  /** The Thread's Parent, with the block its TUI runs in while it is Attached. */
-  readonly parent: {
-    readonly id: string;
-    readonly name: string;
-    readonly block: string | null;
-  } | null;
-  readonly requestedBy: RequestedBy;
-  /** Whether the new block should take focus. */
-  readonly focus: boolean;
-  /**
-   * `regent attach <id> --here`, with absolute paths to Node and regent and the Daemon's state
-   * and config directories. Run it as is, with no shell, in the block the Layout chooses.
-   */
-  readonly command: ReadonlyArray<string>;
-}
+export type { LayoutRequest };
 
 /** A user Layout: an argv, a script path being a one-element argv. */
 export type LayoutCommand = ReadonlyArray<string>;
