@@ -62,11 +62,12 @@ describe("the example Layout scripts", () => {
     "--here",
   ];
   const cwd = "/code/alpha work";
-  const request = (origin: string | null, focus: boolean) =>
+  const ALPHA = { name: "alpha", root: "/code/alpha", rexSession: "alpha" };
+  const request = (origin: string | null, focus: boolean, project: typeof ALPHA | null) =>
     JSON.stringify({
       version: 1,
       thread: { id: "t-1", name: "reviewer-1" },
-      project: { name: "alpha", root: "/code/alpha", rexSession: "alpha" },
+      project,
       harness: "codex",
       cwd,
       origin: origin === null ? null : { block: origin },
@@ -77,7 +78,12 @@ describe("the example Layout scripts", () => {
     }) + "\n";
 
   /** Runs `layouts/<name>` against a fake `rex` that places `block:origin` in window `window:origin`. */
-  const layout = (name: string, origin: string | null, focus: boolean) =>
+  const layout = (
+    name: string,
+    origin: string | null,
+    focus: boolean,
+    project: typeof ALPHA | null = ALPHA,
+  ) =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha"], {
@@ -85,7 +91,7 @@ describe("the example Layout scripts", () => {
       });
       const run = yield* runScript(
         example("layouts", name),
-        request(origin, focus),
+        request(origin, focus, project),
         `${dir}:/usr/bin:/bin`,
       );
       return { run, rex };
@@ -180,6 +186,18 @@ describe("the example Layout scripts", () => {
           ...command,
         ],
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("each opens a Thread outside any Project (project null) as it opens any other", () =>
+    Effect.gen(function* () {
+      for (const name of ["float.sh", "float-minimized.sh", "tab-after-origin.sh", "split.sh"]) {
+        const inAlpha = yield* layout(name, "block:origin", true);
+        const loose = yield* layout(name, "block:origin", true, null);
+        expect(loose.run).toEqual({ code: 0, stderr: "" });
+        expect(loose.rex.argvs()).toEqual(inAlpha.rex.argvs());
+        expect(loose.rex.inputs()).toEqual(inAlpha.rex.inputs());
+      }
     }).pipe(Effect.scoped),
   );
 

@@ -15,10 +15,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
-
-export const ATTENTION_OPENED = "attention.opened";
-export const ATTENTION_RESOLVED = "attention.resolved";
 
 /**
  * The kinds raised so far.
@@ -119,6 +117,20 @@ const AttentionKind = Schema.Literals([
   "attach-failed",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
+
+export const AttentionOpened = eventDefinition("attention.opened", {
+  payload: Schema.Struct({
+    itemId: Schema.String,
+    kind: AttentionKind,
+    threadId: Schema.NullOr(Schema.String),
+    causeKey: Schema.String,
+    summary: Schema.String,
+    hint: Schema.String,
+  }),
+});
+export const AttentionResolved = eventDefinition("attention.resolved", {
+  payload: Schema.Struct({ itemId: Schema.String, resolution: Schema.String }),
+});
 
 export const AttentionItemView = Schema.Struct({
   id: Schema.String,
@@ -222,17 +234,14 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
   const itemId = `attention:${commandId}:${spec.causeKey}`;
   return {
     events: [
-      {
-        type: ATTENTION_OPENED,
-        payload: {
-          itemId,
-          kind: spec.kind,
-          threadId: spec.threadId,
-          causeKey: spec.causeKey,
-          summary: spec.summary,
-          hint: spec.hint,
-        },
-      },
+      newEvent(AttentionOpened, {
+        itemId,
+        kind: spec.kind,
+        threadId: spec.threadId,
+        causeKey: spec.causeKey,
+        summary: spec.summary,
+        hint: spec.hint,
+      }),
     ],
   } satisfies AttentionContribution;
 });
@@ -259,10 +268,7 @@ export const resolveAttention = Effect.fn("attention.resolveAttention")(function
       (where.causeKeys === undefined || where.causeKeys.includes(row.cause_key)) &&
       (where.kinds === undefined || where.kinds.includes(row.kind)),
   );
-  return matching.map((row): NewEvent => ({
-    type: ATTENTION_RESOLVED,
-    payload: { itemId: row.item_id, resolution },
-  }));
+  return matching.map((row) => newEvent(AttentionResolved, { itemId: row.item_id, resolution }));
 });
 
 /** Both helpers' results, for a decider that does several. */

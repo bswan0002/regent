@@ -6,6 +6,7 @@
  * Layout (#159) runs inside it against a fake `rex`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script, which the Layout request's command runs.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -176,6 +177,80 @@ describe("the default Layout", () => {
       yield* waitFor(() => rex.calls().some((call) => call.startsWith("window new")));
       expect(rex.calls().find((call) => call.startsWith("window new"))).toContain("--focus=false");
       expect(rex.calls().some((call) => call.startsWith("window move"))).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the Attach of a Thread outside any Project (#241)", () => {
+  /** An idle pi Thread made outside every Project's directories, and that directory. */
+  const looseThread = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
+    Effect.gen(function* () {
+      const scratch = NodePath.join(fixture.dirs.root, "scratch");
+      NodeFS.mkdirSync(scratch, { recursive: true });
+      const cwd = NodeFS.realpathSync(scratch);
+      const thread = yield* fixture.dispatch("thread.create", {
+        cwd,
+        harness: "pi",
+        model: "openai-codex/scratch-model",
+      });
+      expect(thread.project).toBe("~");
+      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* waitFor(() => fixture.fake.processes.some((p) => p.spec.threadId === thread.id));
+      yield* fixture.fake.latest.startTurn;
+      yield* fixture.fake.latest.endTurn("completed", "Did it.");
+      yield* fixture.fake.latest.handled;
+      return { thread, cwd };
+    });
+
+  it.effect("tells the Layout no Project, and the Thread's directory as cwd", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread, cwd } = yield* looseThread(fixture);
+      const result = yield* fixture.dispatch(
+        "thread.attach",
+        { origin: "block:origin" },
+        thread.id,
+      );
+      expect(result).toMatchObject({ outcome: "attaching", thread: `~/${thread.name}` });
+      expect(result.rexSession).toBeNull();
+      yield* waitFor(() => fixture.layout.opens.length === 1);
+      const { request, layout } = fixture.layout.opens[0]!;
+      expect(layout).toBeUndefined();
+      expect(request).toMatchObject({
+        thread: { id: thread.id, name: thread.name },
+        project: null,
+        cwd,
+        origin: { block: "block:origin" },
+      });
+      const wrapper = fixture.wrapperFor(request);
+      yield* wrapper.ready("block:tui");
+      yield* wrapper.started;
+      expect((yield* fixture.regent.show(thread.id)).attach).toMatchObject({
+        status: "running",
+        block: "block:tui",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names the Rex session regent when there is no Origin", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread } = yield* looseThread(fixture);
+      const result = yield* fixture.dispatch("thread.attach", {}, thread.id);
+      expect(result.rexSession).toBe("regent");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows the same request in a dry run", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread, cwd } = yield* looseThread(fixture);
+      const dryRun = yield* fixture.regent.query("attach.dry-run", { threadId: thread.id });
+      expect(dryRun).toMatchObject({
+        thread: `~/${thread.name}`,
+        layout: { kind: "default" },
+        request: { project: null, cwd, origin: null },
+      });
     }).pipe(Effect.scoped),
   );
 });

@@ -2,14 +2,10 @@
  * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `detach`, `set`, `send`,
  * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
- * A command that speaks for this shell (new, send, stop, attach, detach, delegate, requests, and
- * answer) runs through the verbs module (`../client/Verbs.ts`), which sequences its calls and
- * attaches the shell's credentials; the command parses its flags and words the outcome. The
- * rest map to one engine command or query (#1, "Daemon socket protocol"). `rename` and `archive`
- * stay here: their payloads carry no speaker, and nothing but this CLI runs them. The CLI sends
- * its cwd, and the Daemon picks the Project from it, so the CLI never reads config. `--json`
- * prints the Daemon's result, as t3code's thread CLI does
- * (`apps/server/src/cli/thread.ts:905-908,1020-1068`, commit 73c1866).
+ * A command that speaks for this shell runs through the verbs module (`../client/Verbs.ts`) and
+ * words its outcome; the rest map to one engine command or query. `--json` prints the Daemon's
+ * result, as t3code's thread CLI does (`apps/server/src/cli/thread.ts:905-908,1020-1068`, commit
+ * 73c1866).
  *
  * Deviation: t3code's thread CLI calls one tool per command. A command here first resolves the
  * Thread with a query, because an engine command is addressed by Thread id.
@@ -60,6 +56,7 @@ import {
   type AttachResult,
   type ChosenLayout,
   type DetachRequestResult,
+  whereTuiOpens,
 } from "../attach/operations.ts";
 import { claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
@@ -253,6 +250,20 @@ const verbsFor = (identity: Effect.Success<typeof sender>) =>
 const unresolved = (error: ThreadNotFound | AmbiguousThread) =>
   new CallFailed({ error: error.error });
 
+/**
+ * A verb as a command runs it: on its own connection, closed when it returns, and with a
+ * reference that named no single Thread failing as `unresolved`.
+ */
+const asCommand = <A, E extends { readonly _tag: string }, R>(verb: Effect.Effect<A, E, R>) =>
+  verb.pipe(
+    Effect.scoped,
+    Effect.catchIf(
+      (error): error is Extract<E, ThreadNotFound | AmbiguousThread> =>
+        error._tag === "ThreadNotFound" || error._tag === "AmbiguousThread",
+      (error) => Effect.fail(unresolved(error)),
+    ),
+  );
+
 /** A Delegate's Parent that did not resolve, as the failure that stopped it. */
 const parentUnresolved = (failure: ParentUnresolved) =>
   failure.error._tag === "ThreadNotFound" || failure.error._tag === "AmbiguousThread"
@@ -341,18 +352,21 @@ const newCommand = Command.make("new", {
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(sender)), (identity) =>
       Effect.gen(function* () {
-        const { thread, sent, attached } = yield* verbsFor(identity).create({
-          where: scopeOf(flags.project),
-          name: Option.getOrUndefined(flags.name),
-          harness: Option.getOrUndefined(flags.harness),
-          model: Option.getOrUndefined(flags.model),
-          permissionMode: Option.getOrUndefined(flags.permissionMode),
-          role: Option.getOrUndefined(flags.role),
-          message: Option.getOrUndefined(flags.message),
-          attach: flags.attach
-            ? { origin: originOf(flags.rexBlock), ...(flags.here ? { here: true } : {}) }
-            : undefined,
-        });
+        // Its connection closes before `--here` runs the TUI on one of its own.
+        const { thread, sent, attached } = yield* Effect.scoped(
+          verbsFor(identity).create({
+            where: scopeOf(flags.project),
+            name: Option.getOrUndefined(flags.name),
+            harness: Option.getOrUndefined(flags.harness),
+            model: Option.getOrUndefined(flags.model),
+            permissionMode: Option.getOrUndefined(flags.permissionMode),
+            role: Option.getOrUndefined(flags.role),
+            message: Option.getOrUndefined(flags.message),
+            attach: flags.attach
+              ? { origin: originOf(flags.rexBlock), ...(flags.here ? { here: true } : {}) }
+              : undefined,
+          }),
+        );
         if (flags.json) {
           yield* printJson({
             ...thread,
@@ -373,7 +387,7 @@ const newCommand = Command.make("new", {
           return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));
         }
         if (attached !== undefined) yield* Console.log(describeAttach(attached));
-      }).pipe(Effect.scoped),
+      }),
     ),
   ),
 );
@@ -643,11 +657,7 @@ const stopCommand = Command.make("stop", {
           reason: Option.getOrUndefined(flags.reason),
         })
         .pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
-            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
-          }),
+          asCommand,
           Effect.flatMap(({ stopped: result }) =>
             Effect.gen(function* () {
               if (flags.json) return yield* printJson(result);
@@ -727,11 +737,11 @@ const describeAttach = (result: AttachResult): string => {
         ? `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`
         : `${result.thread} is already Attached, in Rex ${result.block}; left the focus where it is.`;
     case "pending":
-      return `${result.thread} is already being Attached; its TUI opens in Rex session ${result.rexSession} shortly.`;
+      return `${result.thread} is already being Attached; its TUI opens ${whereTuiOpens(result)} shortly.`;
     case "attaching":
       return result.midTurn
-        ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens in Rex session ${result.rexSession} and continues the turn.`
-        : `Attaching ${result.thread}: its TUI opens in Rex session ${result.rexSession}.`;
+        ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens ${whereTuiOpens(result)} and continues the turn.`
+        : `Attaching ${result.thread}: its TUI opens ${whereTuiOpens(result)}.`;
   }
 };
 
@@ -792,27 +802,19 @@ const attachCommand = Command.make("attach", {
           const origin = originOf(flags.rexBlock);
           const focus = Option.getOrUndefined(flags.focus);
           if (flags.dryRun) {
-            const { dryRun } = yield* verbs.attachDryRun({ thread, origin, focus });
+            const { dryRun } = yield* asCommand(verbs.attachDryRun({ thread, origin, focus }));
             return yield* flags.json ? printJson(dryRun) : Console.log(describeDryRun(dryRun));
           }
           if (flags.here) {
-            const { thread: target, attached } = yield* verbs.attach({
-              thread,
-              origin,
-              here: true,
-            });
+            const { thread: target, attached } = yield* asCommand(
+              verbs.attach({ thread, origin, here: true }),
+            );
             return yield* withDaemon((daemon) => runHere(daemon, target.id, attached, flags.json));
           }
-          const { attached } = yield* verbs.attach({ thread, origin, focus });
+          const { attached } = yield* asCommand(verbs.attach({ thread, origin, focus }));
           if (flags.json) return yield* printJson(attached);
           yield* Console.log(describeAttach(attached));
-        }).pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
-            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
-          }),
-        ),
+        }),
       ),
     ),
   ),
@@ -857,11 +859,7 @@ const detachCommand = Command.make("detach", {
           force: flags.force,
         })
         .pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
-            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
-          }),
+          asCommand,
           Effect.flatMap(({ detached: result }) =>
             Effect.gen(function* () {
               if (result.outcome === "kept") {
@@ -902,11 +900,7 @@ const sendCommand = Command.make("send", {
           mode: Option.getOrUndefined(flags.mode),
         })
         .pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
-            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
-          }),
+          asCommand,
           Effect.flatMap(({ thread, sent }) =>
             flags.json
               ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })

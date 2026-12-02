@@ -424,6 +424,14 @@ export const make = <E = never, R = never>(
     );
   });
 
+  /** The speaker's `from`, its connection, and the Thread `target` names. */
+  const addressed = Effect.fn("Verbs.addressed")(function* (target: ThreadReference) {
+    const from = yield* sender;
+    const client = yield* daemon;
+    const thread = yield* resolve(client, target, target.where === undefined);
+    return { from, client, thread };
+  });
+
   const answer = Effect.fn("Verbs.answer")(function* (input: AnswerInput) {
     // A Hook never answers (ADR-0015).
     if (speaker.kind === "hook") {
@@ -444,9 +452,7 @@ export const make = <E = never, R = never>(
   });
 
   const send = Effect.fn("Verbs.send")(function* (input: SendInput) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, input.to, input.to.where === undefined);
+    const { from, client, thread } = yield* addressed(input.to);
     const sent = yield* client.dispatch(
       MessageSend,
       messagePayload({ body: input.body, mode: input.mode, ...from }),
@@ -505,9 +511,7 @@ export const make = <E = never, R = never>(
   });
 
   const stop = Effect.fn("Verbs.stop")(function* (input: StopInput) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, input.thread, input.thread.where === undefined);
+    const { from, client, thread } = yield* addressed(input.thread);
     const stopped = yield* client.dispatch(
       ThreadStop,
       { ...(input.reason === undefined ? {} : { reason: input.reason }), ...from },
@@ -535,36 +539,32 @@ export const make = <E = never, R = never>(
         : client.dispatch(MessageSend, messagePayload({ body: message, ...from }), {
             threadId: thread.id,
           });
-    if (attach === undefined) {
-      return { thread, ...(send === undefined ? {} : { sent: yield* send }) } satisfies Created;
+    let sent: SendResult | undefined;
+    let attached: AttachResult | undefined;
+    if (attach !== undefined) {
+      const attachThread = client.dispatch(
+        ThreadAttach,
+        { ...attachAsk(attach), ...from },
+        { threadId: thread.id },
+      );
+      // Attach first, so that a Claude or pi Thread is born in its TUI and gets the Message
+      // there. A Harness whose TUI cannot create a session needs the Message to start one
+      // Headless first, and is then Attached.
+      const first = yield* Effect.result(attachThread);
+      if (first._tag === "Success") attached = first.success;
+      else if (send === undefined) return yield* first.failure;
+      else {
+        sent = yield* send;
+        attached = yield* attachThread;
+      }
     }
-    const attachThread = client.dispatch(
-      ThreadAttach,
-      { ...attachAsk(attach), ...from },
-      { threadId: thread.id },
-    );
-    // Attach first, so that a Claude or pi Thread is born in its TUI and gets the Message there.
-    // A Harness whose TUI cannot create a session needs the Message to start one Headless first,
-    // and is then Attached.
-    const first = yield* Effect.result(attachThread);
-    if (first._tag === "Success") {
-      const sent = send === undefined ? undefined : yield* send;
-      return {
-        thread,
-        ...(sent === undefined ? {} : { sent }),
-        attached: first.success,
-      } satisfies Created;
-    }
-    if (send === undefined) return yield* first.failure;
-    const sent = yield* send;
-    return { thread, sent, attached: yield* attachThread } satisfies Created;
+    if (sent === undefined && send !== undefined) sent = yield* send;
+    return { thread, ...defined({ sent, attached }) } satisfies Created;
   });
 
   const attach = Effect.fn("Verbs.attach")(function* (input: AttachInput) {
     const { thread: target, ...ask } = input;
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, target, target.where === undefined);
+    const { from, client, thread } = yield* addressed(target);
     const attached = yield* client.dispatch(
       ThreadAttach,
       { ...attachAsk(ask), ...from },
@@ -577,9 +577,7 @@ export const make = <E = never, R = never>(
     input: Omit<AttachInput, "here">,
   ) {
     const { thread: target, ...ask } = input;
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, target, target.where === undefined);
+    const { from, client, thread } = yield* addressed(target);
     const dryRun = yield* client.query(AttachDryRun, {
       threadId: thread.id,
       ...attachAsk(ask),
@@ -589,9 +587,7 @@ export const make = <E = never, R = never>(
   });
 
   const detach = Effect.fn("Verbs.detach")(function* (input: DetachInput) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, input.thread, input.thread.where === undefined);
+    const { from, client, thread } = yield* addressed(input.thread);
     const detached = yield* client.dispatch(
       ThreadDetach,
       { ...(input.force === true ? { force: true } : {}), ...from },
@@ -609,10 +605,7 @@ export const make = <E = never, R = never>(
   const listRequests = Effect.fn("Verbs.listRequests")(function* (input: ListRequestsInput = {}) {
     const from = yield* sender;
     const client = yield* daemon;
-    return yield* client.query(RequestList, {
-      ...(input.all === undefined ? {} : { all: input.all }),
-      ...from,
-    });
+    return yield* client.query(RequestList, { ...defined({ all: input.all }), ...from });
   });
 
   return {

@@ -7,9 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Config from "../config/Config.ts";
-
-/** The event a Hook run's end records, ok or not. */
-export const HOOK_FINISHED = "hook.finished";
+import { eventDefinition } from "../engine/Event.ts";
 
 export const HookRunView = Schema.Struct({
   event: Config.HookEvent,
@@ -23,20 +21,23 @@ export const HookRunView = Schema.Struct({
 });
 export type HookRunView = typeof HookRunView.Type;
 
-/** The `hook.finished` command's payload, which its event records unchanged. */
-export const HookFinishedPayload = Schema.Struct({
-  event: Config.HookEvent,
-  name: Schema.String,
-  source: Schema.String,
-  /** Its dotted key in `source`; absent in a run enqueued before Hook layers. */
-  key: Schema.optionalKey(Schema.String),
-  threadId: Schema.NullOr(Schema.String),
-  label: Schema.String,
-  ok: Schema.Boolean,
-  detail: Schema.optionalKey(Schema.String),
+/** The event a Hook run's end records, ok or not: the `hook.finished` command's payload, unchanged. */
+export const HookFinished = eventDefinition("hook.finished", {
+  payload: Schema.Struct({
+    event: Config.HookEvent,
+    name: Schema.String,
+    source: Schema.String,
+    /** Its dotted key in `source`; absent in a run enqueued before Hook layers. */
+    key: Schema.optionalKey(Schema.String),
+    threadId: Schema.NullOr(Schema.String),
+    label: Schema.String,
+    ok: Schema.Boolean,
+    detail: Schema.optionalKey(Schema.String),
+  }),
 });
 
-const decodeFinished = Schema.decodeUnknownEffect(Schema.fromJsonString(HookFinishedPayload));
+/** A stored row this build cannot decode, such as one an older build wrote, is skipped. */
+const decodeFinished = Schema.decodeUnknownEffect(Schema.fromJsonString(HookFinished.payload));
 
 /** The Thread's last `limit` Hook runs, newest first. */
 export const recentHookRuns = Effect.fn("hookHistory.recentHookRuns")(function* (
@@ -46,7 +47,7 @@ export const recentHookRuns = Effect.fn("hookHistory.recentHookRuns")(function* 
 ) {
   const rows = yield* sql<{ readonly payload_json: string; readonly occurred_at: number }>`
     SELECT payload_json, occurred_at FROM events
-    WHERE thread_id = ${threadId} AND event_type = ${HOOK_FINISHED}
+    WHERE thread_id = ${threadId} AND event_type = ${HookFinished.name}
     ORDER BY sequence DESC LIMIT ${limit}
   `;
   const runs: Array<HookRunView> = [];

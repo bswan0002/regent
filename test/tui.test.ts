@@ -421,6 +421,57 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "groups Threads outside any Project under No Project, which p reaches, and Peeks and opens them",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const scratch = NodePath.join(fixture.dirs.root, "scratch");
+        NodeFS.mkdirSync(scratch, { recursive: true });
+        const loose = yield* fixture.dispatch("thread.create", {
+          cwd: NodeFS.realpathSync(scratch),
+          name: "loose",
+          harness: "pi",
+          model: "openai-codex/scratch-model",
+        });
+        yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "ours" });
+        const tui = yield* renderTui(fixture, { home: "alpha" });
+        yield* waitFor(() => tui.row("ours") !== undefined);
+        expect(tui.row("loose")).toBeUndefined();
+
+        // From inside a Project, p shows every Project, the Threads outside any last.
+        yield* tui.press("p");
+        yield* waitFor(() => tui.row("loose") !== undefined);
+        const lines = tui.lines();
+        const heading = lines.findIndex((line) => line.includes("No Project (1)"));
+        expect(heading).toBeGreaterThan(lines.findIndex((line) => line.includes("alpha (1)")));
+        expect(lines[heading + 1]).toBe(tui.row("loose"));
+        expect(tui.text()).not.toContain("~");
+
+        // v Peeks on it with no Project in the request.
+        yield* tui.press(KEYS.down);
+        yield* waitFor(() => tui.row("loose")?.startsWith("›") === true);
+        yield* tui.press("v");
+        yield* waitFor(() => tui.rex.peeks.length === 1);
+        expect(tui.rex.peeks[0]!.request).toMatchObject({
+          thread: { id: loose.id, name: "loose" },
+          project: null,
+          cwd: loose.cwd,
+        });
+
+        // Enter opens it beside the TUI's own tab.
+        yield* tui.press(KEYS.enter);
+        yield* waitFor(() => tui.rex.opens.length === 1);
+        expect(tui.rex.opens[0]!.request).toMatchObject({ project: null, cwd: loose.cwd });
+        yield* waitFor(() => tui.text().includes("Opening loose beside the Origin's tab"));
+
+        // Shown alone, as `regent tui --project ~` shows it, it is No Project too.
+        const alone = yield* renderTui(fixture, { home: "~" });
+        yield* waitFor(() => alone.row("loose") !== undefined);
+        expect(alone.frame()).toContain("regent fleet · No Project");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("fits a narrow pane with a line per Thread, and follows live resizes", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

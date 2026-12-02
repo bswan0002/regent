@@ -41,7 +41,7 @@ jobs:
         env:
           VP_DOWNLOAD_TIMEOUT: "120"
         with:
-          node-version-file: package.json
+          node-version-file: .node-version
           cache: true
           run-install: true
 
