@@ -25,7 +25,7 @@ import { connectionFeed } from "../tui/feed.ts";
 import { applyFleetEvent, attentionIn, emptyFleet } from "../tui/fleetModel.ts";
 import { peekInRex } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly } from "./shellIdentity.ts";
+import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
 
 /**
  * This regent, as the Peek split runs it. Rex starts a split's command in a login shell's
@@ -82,7 +82,10 @@ export const tuiCommand = Command.make("tui", {
       // Enter Attaches as Ben, so only Ben's shell may run it.
       const refused = json ? undefined : benOnly(process.env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
-      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const daemon = yield* connectOrStart(
+        statePaths(defaultStateDir()),
+        cliConnectOptions(process.env),
+      );
       const home = yield* homeProject(daemon, project);
       if (json) {
         const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);

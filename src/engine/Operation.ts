@@ -26,6 +26,11 @@ export interface CommandOperation<
    * (`cli/shellIdentity.ts`).
    */
   readonly benOnly: boolean;
+  /**
+   * A Hook may not send it (ADR-0015): it would answer for Ben or lift a guardrail on agents.
+   * Every `benOnly` command is also Hook-forbidden.
+   */
+  readonly hookForbidden: boolean;
 }
 
 export interface QueryOperation<
@@ -62,6 +67,7 @@ export const commandOperation = <const Name extends string, Payload extends AnyP
     readonly payload: Payload;
     readonly result: Wire<Result>;
     readonly benOnly?: boolean;
+    readonly hookForbidden?: boolean;
   },
 ): CommandOperation<Name, Payload, Result> => ({
   kind: "command",
@@ -69,6 +75,7 @@ export const commandOperation = <const Name extends string, Payload extends AnyP
   payload: spec.payload,
   result: spec.result,
   benOnly: spec.benOnly ?? false,
+  hookForbidden: (spec.benOnly ?? false) || (spec.hookForbidden ?? false),
 });
 
 export const queryOperation = <const Name extends string, Input extends AnyPayload, Result>(

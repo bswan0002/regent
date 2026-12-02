@@ -46,7 +46,7 @@ Each of these is read-only, so look as often as you like:
 
 ## 4. Walk away
 
-Close the terminal. The Child keeps working Headless. If it needs you, it raises an [Attention item](../concepts/attention-and-inbox.md), such as an Approval or a Question, and waits for you. To get a notification when that happens, set `notify_command` in [`config.toml`](../reference/config.md#config-toml).
+Close the terminal. The Child keeps working Headless. If it needs you, it raises an [Attention item](../concepts/attention-and-inbox.md), such as an Approval or a Question, and waits for you. To get a notification when that happens, add a `post-attention` [Hook](../reference/config.md#hooks) to `config.toml`.
 
 ## 5. Read the Reply
 

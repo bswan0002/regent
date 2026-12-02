@@ -55,6 +55,11 @@ export const Hello = Schema.Struct({
   client: ClientKind,
   /** Adapters only. Older Daemons ignore it. */
   adapter: Schema.optionalKey(AdapterIdentity),
+  /**
+   * A CLI run by a Hook: the run's credential (`src/hooks/HookRuns.ts`). The Daemon takes the
+   * connection's commands as the Hook's, and refuses the connection once the run has ended.
+   */
+  hook: Schema.optionalKey(Schema.Struct({ credential: Schema.String })),
 });
 export type Hello = typeof Hello.Type;
 

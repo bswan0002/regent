@@ -21,6 +21,7 @@ import type {
   ThreadCreate,
   ThreadDelegate,
 } from "../src/threads/operations.ts";
+import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
@@ -49,6 +50,8 @@ export interface DelegateFixtureOptions {
     readonly timeoutMs?: number;
     readonly commandEnv?: Record<string, string>;
   };
+  /** Runs Hooks for real (`world.ts`). */
+  readonly hookRunner?: HookRunner;
   /** Reuse these directories, to boot a second Daemon on the first one's database. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
 }
@@ -119,6 +122,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       ...(options.roles === undefined ? {} : { roles: options.roles }),
       ...(options.pi === undefined ? {} : { pi: options.pi }),
       ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
+      ...(options.hookRunner === undefined ? {} : { hookRunner: options.hookRunner }),
     });
     const { pi, claude, codex, dispatch, query } = world;
 
@@ -180,6 +184,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       codex,
       notifier: world.notifier,
       layout: world.layout,
+      hooks: world.hooks,
       regent,
       dispatch,
       query,

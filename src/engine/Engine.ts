@@ -24,6 +24,12 @@
  *   effect cancellations may each name their Thread. t3code's `cancelDelegatedTask` nests two
  *   threads' locks and dispatches one command per thread; regent commits a cascade in one
  *   transaction.
+ * - A module may react to any module's events (`reactions`): effects it enqueues in the same
+ *   transaction, after the projectors, so its work survives a crash (the Hooks of ADR-0015).
+ *   t3code's reactors (`PullRequestSyncReactor.ts`) subscribe to `streamDomainEvents` after
+ *   commit, so an event a reactor had not reached when the server died is never acted on.
+ * - A command may carry the Hook that sent it (ADR-0015), so deciders know their principal and
+ *   causation depth; an operation can forbid Hooks (`hookForbidden`).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- payloadHash is a synchronous SHA-256; Effect's Digest is an async service.
 import * as NodeCrypto from "node:crypto";
@@ -41,7 +47,10 @@ import {
   type Command,
   type CommandHandler,
   CommandRejected,
+  type DispatchOptions,
   type EffectHandler,
+  type HookPrincipal,
+  type NewEffect,
   type Module,
   type QueryHandler,
   type StoredEvent,
@@ -110,12 +119,14 @@ export type DispatchError =
   | CommandIdConflict
   | SqlError;
 
+export type QueryError = UnknownQuery | InvalidPayload | CommandRejected | SqlError;
+
 export interface Engine {
-  readonly dispatch: (command: CommandEnvelope) => Effect.Effect<DispatchResult, DispatchError>;
-  readonly query: (
-    name: string,
-    input: unknown,
-  ) => Effect.Effect<unknown, UnknownQuery | InvalidPayload | CommandRejected | SqlError>;
+  readonly dispatch: (
+    command: CommandEnvelope,
+    options?: DispatchOptions,
+  ) => Effect.Effect<DispatchResult, DispatchError>;
+  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, QueryError>;
   /**
    * Scoped: the stream's subscriptions last until the scope closes. Bounded: a reader that falls
    * behind loses events, with a marker in their place.
@@ -159,13 +170,15 @@ const canonicalJson = (value: unknown): string =>
       : inner,
   );
 
-const payloadHash = (command: CommandEnvelope) =>
+/** A Hook's command hashes with its name, so a Hook never replays Ben's command as its own. */
+const payloadHash = (command: CommandEnvelope, hook: HookPrincipal | undefined) =>
   NodeCrypto.createHash("sha256")
     .update(
       canonicalJson({
         type: command.type,
         threadId: command.threadId ?? null,
         payload: command.payload ?? null,
+        ...(hook === undefined ? {} : { hook: hook.name }),
       }),
     )
     .digest("hex");
@@ -206,9 +219,13 @@ export const make: (
     string,
     Array<(event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
   >();
+  const reactions = new Map<string, Array<NonNullable<Module["reactions"]>[string]>>();
   for (const module of modules) {
     for (const [eventType, projector] of Object.entries(module.projectors ?? {})) {
       projectors.set(eventType, [...(projectors.get(eventType) ?? []), projector]);
+    }
+    for (const [eventType, react] of Object.entries(module.reactions ?? {})) {
+      reactions.set(eventType, [...(reactions.get(eventType) ?? []), react]);
     }
   }
   const lock = yield* KeyedLock.make<string>();
@@ -249,8 +266,9 @@ export const make: (
   const dispatchLocked = Effect.fn("Engine.dispatchLocked")(function* (
     envelope: CommandEnvelope,
     handler: CommandHandler,
+    hook: HookPrincipal | undefined,
   ) {
-    const hash = payloadHash(envelope);
+    const hash = payloadHash(envelope, hook);
     const existing = yield* readReceipt(envelope.commandId);
     if (existing !== undefined) return yield* replay(envelope, hash, existing);
 
@@ -266,6 +284,7 @@ export const make: (
       type: envelope.type,
       threadId: envelope.threadId,
       payload,
+      ...(hook === undefined ? {} : { hook }),
     };
     const now = yield* Clock.currentTimeMillis;
     const reject = Effect.fn("Engine.reject")(function* (error: CommandRejected) {
@@ -302,8 +321,10 @@ export const make: (
               reserved: false as const,
               cancelled: [] as ReadonlyArray<string>,
               events: [] as ReadonlyArray<StoredEvent>,
+              enqueued: 0,
             };
           const storedEvents: Array<StoredEvent> = [];
+          const reacted: Array<NewEffect> = [];
 
           let lastSequence: number | undefined;
           for (const event of decision.events ?? []) {
@@ -326,10 +347,16 @@ export const make: (
             storedEvents.push(stored);
             for (const project of projectors.get(event.type) ?? []) yield* project(stored);
           }
+          // After every projector, so a reaction reads the whole command's state.
+          for (const stored of storedEvents) {
+            for (const react of reactions.get(stored.type) ?? []) {
+              reacted.push(...(yield* react(stored, command)));
+            }
+          }
           yield* outbox.enqueue({
             commandId: envelope.commandId,
             threadId: envelope.threadId,
-            effects: decision.effects ?? [],
+            effects: [...(decision.effects ?? []), ...reacted],
             now,
           });
           if (lastSequence !== undefined) {
@@ -348,7 +375,12 @@ export const make: (
                   reason: decision.cancelUnsettledEffects.reason,
                   now,
                 });
-          return { reserved: true as const, cancelled, events: storedEvents };
+          return {
+            reserved: true as const,
+            cancelled,
+            events: storedEvents,
+            enqueued: (decision.effects ?? []).length + reacted.length,
+          };
         }),
       ),
     );
@@ -366,7 +398,7 @@ export const make: (
     yield* outbox.signalCancellations(transacted.cancelled);
     // Still under the Thread's lock, so subscribers see each Thread's events in commit order.
     yield* PubSub.publishAll(committed, transacted.events);
-    if ((decision.effects ?? []).length > 0) yield* outbox.notifyAvailable;
+    if (transacted.enqueued > 0) yield* outbox.notifyAvailable;
     return { result: decision.result ?? null, replayed: false };
   });
 
@@ -386,6 +418,7 @@ export const make: (
     handler: CommandHandler,
     primary: string,
     lockThreads: NonNullable<CommandHandler["lockThreads"]>,
+    hook: HookPrincipal | undefined,
   ) {
     const payload = yield* handler
       .decodePayload(envelope.payload)
@@ -410,7 +443,7 @@ export const make: (
           if ([...wanted].some((key) => !held.has(key))) {
             return { done: false as const, keys: new Set([...held, ...wanted]) };
           }
-          return { done: true as const, result: yield* dispatchLocked(envelope, handler) };
+          return { done: true as const, result: yield* dispatchLocked(envelope, handler, hook) };
         }),
       );
       if (attempt.done) return attempt.result;
@@ -419,30 +452,36 @@ export const make: (
   });
 
   return {
-    dispatch: (envelope) =>
+    dispatch: (envelope, options = {}) =>
       Effect.suspend((): Effect.Effect<DispatchResult, DispatchError> => {
         const handler = commands.get(envelope.type);
         if (handler === undefined)
           return Effect.fail(new UnknownCommand({ commandType: envelope.type }));
+        const { hook } = options;
+        if (hook !== undefined && handler.operation?.hookForbidden === true) {
+          return Effect.fail(
+            new CommandRejected({
+              reason: `Hook "${hook.name}" cannot send ${envelope.type}: only the human can.`,
+            }),
+          );
+        }
         const primary = envelope.threadId ?? DAEMON_LOCK_KEY;
         const lockThreads = handler.lockThreads;
         if (lockThreads === undefined) {
-          return lock.withLock(primary, dispatchLocked(envelope, handler));
+          return lock.withLock(primary, dispatchLocked(envelope, handler, hook));
         }
-        return dispatchCascade(envelope, handler, primary, lockThreads);
+        return dispatchCascade(envelope, handler, primary, lockThreads, hook);
       }),
     query: (name, input) =>
-      Effect.suspend(
-        (): Effect.Effect<unknown, UnknownQuery | InvalidPayload | CommandRejected | SqlError> => {
-          const handler = queries.get(name);
-          if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
-          return handler.decodeInput(input).pipe(
-            Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
-            // Queries only read, so they run on the reader worker.
-            Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
-          );
-        },
-      ),
+      Effect.suspend((): Effect.Effect<unknown, QueryError> => {
+        const handler = queries.get(name);
+        if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
+        return handler.decodeInput(input).pipe(
+          Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
+          // Queries only read, so they run on the reader worker.
+          Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
+        );
+      }),
     stream: (name, input) =>
       Effect.suspend(
         (): Effect.Effect<

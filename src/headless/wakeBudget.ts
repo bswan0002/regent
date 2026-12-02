@@ -178,7 +178,7 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
   });
   return {
     events: [{ type: MESSAGES_HELD, payload: { messageIds } }, ...raised.events],
-    effects: [...raised.effects],
+    effects: [],
   } satisfies { events: Array<NewEvent>; effects: Array<NewEffect> };
 });
 

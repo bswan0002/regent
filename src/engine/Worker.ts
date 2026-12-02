@@ -71,12 +71,15 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     followUp === undefined
       ? Effect.void
       : engine
-          .dispatch({
-            commandId: `${row.effect_id}:done`,
-            type: followUp.type,
-            ...(followUp.threadId === undefined ? {} : { threadId: followUp.threadId }),
-            payload: followUp.payload,
-          })
+          .dispatch(
+            {
+              commandId: `${row.effect_id}:done`,
+              type: followUp.type,
+              ...(followUp.threadId === undefined ? {} : { threadId: followUp.threadId }),
+              payload: followUp.payload,
+            },
+            followUp.hook === undefined ? {} : { hook: followUp.hook },
+          )
           .pipe(
             // A refusal is the domain's answer, not a failed effect.
             Effect.catchTags({

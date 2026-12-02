@@ -333,6 +333,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
         return pi;
       },
       socketPath: world.socketPath,
+      hooks: world.hooks,
       dispatch: world.dispatch,
       subscribe: world.subscribe,
       configDir: world.configDir,

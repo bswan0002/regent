@@ -2,7 +2,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ATTENTION_NOTIFY_EFFECT, combine, openAttention } from "../attention/attention.ts";
+import { combine, openAttention } from "../attention/attention.ts";
 import { command, type ModuleFactory } from "./Module.ts";
 import { commandOperation, NoResult } from "./Operation.ts";
 import { EFFECT_FAILED_COMMAND } from "./Worker.ts";
@@ -24,15 +24,10 @@ export const coreModule: ModuleFactory = Effect.gen(function* () {
   return {
     name: "core",
     commands: {
-      // An effect that failed for good raises an Attention item, except a failed notify, which
-      // would only notify again.
+      // An effect that failed for good raises an Attention item.
       [EFFECT_FAILED_COMMAND]: command(EffectFailed, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const recorded = { events: [{ type: EFFECT_FAILED_COMMAND, payload }] };
-          if (payload.effectType === ATTENTION_NOTIFY_EFFECT) {
-            yield* Effect.logWarning("The notify command failed", { error: payload.error });
-            return recorded;
-          }
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "effect-failed",
             threadId: threadId ?? null,

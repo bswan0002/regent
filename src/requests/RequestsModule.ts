@@ -586,15 +586,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                 : undefined;
           const attention =
             blocked === undefined
-              ? { events: [], effects: [] }
+              ? { events: [] }
               : yield* questionUnanswered(sql, commandId, now, request, blocked);
           return {
             events: [...queued.events, ...attention.events],
-            effects: [
-              ...queued.effects,
-              ...attention.effects,
-              ...(ending ? [endingsEffect(commandId)] : []),
-            ],
+            effects: [...queued.effects, ...(ending ? [endingsEffect(commandId)] : [])],
           };
         }),
       ),
@@ -645,7 +641,6 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             );
             return {
               events: [...opened.events, ...raised.events],
-              effects: [...raised.effects],
               result: { questionId: requestId, to: "ben", next: ASK_NEXT },
             };
           }
