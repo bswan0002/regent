@@ -565,7 +565,6 @@ describe("the Advisor", () => {
 });
 
 describe("work in another Project", () => {
-  /** beta: another Project, whose Threads run on pi. */
   const BETA = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-beta"\n`;
 
   it.effect(
@@ -588,14 +587,14 @@ describe("work in another Project", () => {
           model: "claude-haiku-5-5",
         });
         expect(impl.harness).toBe("claude");
-        const process = yield* fixture.wake(fixture.claude, impl.id);
+        const implProcess = yield* fixture.wake(fixture.claude, impl.id);
         const shell = {
           PATH: [bin, example("bin"), TEST_PATH].join(":"),
           REGENT_STATE_DIR: fixture.stateDir,
           REGENT_CONFIG_DIR: fixture.configDir,
-          REGENT_THREAD: process.spec.env["REGENT_THREAD"]!,
-          REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,
-          CLAUDE_CODE_SESSION_ID: process.sessionRef,
+          REGENT_THREAD: implProcess.spec.env["REGENT_THREAD"]!,
+          REGENT_TOKEN: implProcess.spec.env["REGENT_TOKEN"]!,
+          CLAUDE_CODE_SESSION_ID: implProcess.sessionRef,
         };
         const delegateTo = (task: string) =>
           Effect.promise(() =>
@@ -615,7 +614,8 @@ describe("work in another Project", () => {
         // No beta-main yet: the script creates it, then Delegates under it.
         const first = yield* delegateTo("Fix the bug.");
         const main = yield* fixture.query("thread.show", { project: "beta", ref: "beta-main" });
-        expect(main).toMatchObject({ project: "beta", creator: impl.id });
+        // regent new from an agent's shell takes the agent's Harness, not beta's pi.
+        expect(main).toMatchObject({ project: "beta", creator: impl.id, harness: "claude" });
         expect(first).toMatchObject({
           status: "started",
           thread: { project: "beta", parent: main.id, creator: impl.id },
@@ -630,10 +630,7 @@ describe("work in another Project", () => {
         const child = yield* fixture.processOf(fixture.pi, first.thread.id);
         yield* waitFor(() => child.prompts.length === 1);
         yield* piTurn(child, "Fixed.");
-        const mainProcess = yield* fixture.processOf(
-          main.harness === "pi" ? fixture.pi : fixture.claude,
-          main.id,
-        );
+        const mainProcess = yield* fixture.processOf(fixture.claude, main.id);
         yield* waitFor(() => mainProcess.prompts.length === 1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
         expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);
