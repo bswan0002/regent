@@ -1,12 +1,6 @@
 /**
- * One Headless process's turn, delivery, and steer bookkeeping, as a pure step: the state plus
- * one input gives the next state and the outputs the Supervisor performs, in order (#250). It
- * runs no effects. The Supervisor keeps the process handle, its timers, the Interrupter, and the
- * Turn ledger read; it applies a step, then performs the outputs.
- *
- * Both turn sources feed it: a Driver whose events are the Turn ledger's, and one whose ledger
- * comes from hooks. Each difference between them is a fact on `Source`, never a branch on a
- * Harness name, as in `TurnLedger.ts`.
+ * One Headless process's turn, delivery, and steer bookkeeping, as a pure step (#250). Each
+ * difference between the two turn sources is a fact on `Source`, as in `TurnLedger.ts`.
  *
  * Deviation from t3code at commit 73c1866: its `ProviderSessionManager` keeps handles and
  * bookkeeping in one record (`LiveSessionEntry`, `busyTurns`). regent extracts the bookkeeping so

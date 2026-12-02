@@ -20,8 +20,6 @@
  *   the Inbox's routing does (`inbox.ts`), since a hook can open the turn before this process's events say so (#65).
  *   t3code has one ledger, its own, and parks a steer into a starting turn instead
  *   (`Orchestrator.ts:8149-8181`).
- * - t3code keeps a session's handle and bookkeeping in one record. Here the turn, delivery, and
- *   steer bookkeeping is a pure step (`processTracker.ts`), and this module performs its outputs.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -173,7 +171,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
 
   const send = (threadId: string, { operation, commandId, payload }: Report) =>
     engine.dispatch({ commandId, type: operation.name, threadId, payload });
-  const dispatch = (threadId: string, report: Report) =>
+  const reportOrWarn = (threadId: string, report: Report) =>
     send(threadId, report).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("A Headless process report was not recorded", {
@@ -189,7 +187,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     commandId: string,
     threadId: string,
     payload: PayloadOf<Op>,
-  ) => dispatch(threadId, reportOf(operation, commandId, payload));
+  ) => reportOrWarn(threadId, reportOf(operation, commandId, payload));
 
   const idleTimeout = Effect.sync(() => {
     const settings = Config.load(options.configDir).settings;
@@ -275,7 +273,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     for (const output of outputs) {
       switch (output.type) {
         case "report":
-          yield* dispatch(entry.threadId, output);
+          yield* reportOrWarn(entry.threadId, output);
           break;
         case "arm-idle":
           yield* armIdle(entry);

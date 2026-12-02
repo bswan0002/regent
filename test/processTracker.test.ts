@@ -234,6 +234,11 @@ describe("the process tracker", () => {
     expect(Tracker.endedBeforeInterrupt(interrupted, "g:1")).toBe(false);
     const running = run(Tracker.DRIVER_TURNS, [turnStarted]).state;
     expect(Tracker.endedBeforeInterrupt(running, "g:1")).toBe(false);
+    // A turn the hooks opened first has no id here yet: the interrupt aims at the next one.
+    const hookOpened = run(Tracker.HOOK_TURNS, []).state;
+    expect(Tracker.nextTurnId(hookOpened)).toBe("g:1");
+    const thenEnded = run(Tracker.HOOK_TURNS, [turnStarted, turnEnded()]).state;
+    expect(Tracker.endedBeforeInterrupt(thenEnded, Tracker.nextTurnId(hookOpened))).toBe(true);
   });
 
   it("ignores a second turn start and an end with no turn open", () => {
