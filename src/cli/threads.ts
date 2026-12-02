@@ -57,6 +57,7 @@ import {
   type DetachRequestResult,
   ThreadAttach,
   ThreadDetach,
+  whereTuiOpens,
 } from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
@@ -767,11 +768,11 @@ const describeAttach = (result: AttachResult): string => {
         ? `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`
         : `${result.thread} is already Attached, in Rex ${result.block}; left the focus where it is.`;
     case "pending":
-      return `${result.thread} is already being Attached; its TUI opens in Rex session ${result.rexSession} shortly.`;
+      return `${result.thread} is already being Attached; its TUI opens ${whereTuiOpens(result)} shortly.`;
     case "attaching":
       return result.midTurn
-        ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens in Rex session ${result.rexSession} and continues the turn.`
-        : `Attaching ${result.thread}: its TUI opens in Rex session ${result.rexSession}.`;
+        ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens ${whereTuiOpens(result)} and continues the turn.`
+        : `Attaching ${result.thread}: its TUI opens ${whereTuiOpens(result)}.`;
   }
 };
 

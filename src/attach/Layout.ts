@@ -8,7 +8,9 @@
  * gets the Layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
  * Without one, the default Layout opens a new Rex tab named after the Thread, right after the
  * Origin's tab when the Origin is in the Project's Rex session (#159), otherwise at the end of the
- * Project's session, creating the session if it does not exist. The new tab takes focus only
+ * Project's session, creating the session if it does not exist. A Thread outside any Project has
+ * no session of its own: its tab goes right after the Origin's, in the Origin's session, or with
+ * no Origin Rex can place, at the end of the session `regent` (#241). The new tab takes focus only
  * when the request says to.
  *
  * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
@@ -77,6 +79,9 @@ export interface LayoutExecutor {
     peekLayout: LayoutCommand | undefined,
   ) => Effect.Effect<void, LayoutFailed>;
 }
+
+/** Where the default Layout opens a Thread outside any Project that has no Origin to sit beside. */
+export const NO_PROJECT_REX_SESSION = "regent";
 
 const COMMAND_TIMEOUT_MS = 30_000;
 /** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
@@ -166,13 +171,9 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
       ),
     );
-  /**
-   * The window of the Origin's tab, when the Origin is in the session `sessionId`. An Origin that
-   * is gone, or that Rex cannot place, gives none: the tab goes at the end.
-   */
-  const originWindow = (block: string, sessionId: string) =>
+  /** Where the Origin is. An Origin that is gone, or that Rex cannot place, gives none. */
+  const originPlace = (block: string) =>
     placeOf(block).pipe(
-      Effect.map((place) => (place.session_id === sessionId ? place.block.window_id : undefined)),
       Effect.catch((error) =>
         Effect.as(
           Effect.logWarning(`The default Layout could not place the Origin's tab: ${error.detail}`),
@@ -180,23 +181,58 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         ),
       ),
     );
+  /** Opens the tab in the session, right after the window `after` when there is one. */
+  const newTab = Effect.fn("RexLayout.newTab")(function* (
+    request: LayoutRequest,
+    sessionId: string,
+    after: string | undefined,
+  ) {
+    const created = yield* run(rex, [
+      "window",
+      "new",
+      "-s",
+      sessionId,
+      request.thread.name,
+      "-c",
+      request.cwd,
+      `--focus=${request.focus}`,
+      "--json",
+      "--",
+      ...request.command,
+    ]);
+    if (after === undefined) return;
+    // The tab is open and running the command: a tab left at the end beats a failed Attach.
+    yield* decodeWindow(created).pipe(
+      Effect.mapError(unexpectedJson("rex window new")),
+      Effect.flatMap((window) =>
+        run(rex, ["window", "move", "-s", sessionId, window.window_id, "--after", after]),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning(`The default Layout left its tab at the end: ${error.detail}`),
+      ),
+    );
+  });
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout !== undefined) return yield* runCommand(layout, request);
+      if (request.project === null && request.origin !== null) {
+        const place = yield* originPlace(request.origin.block);
+        if (place !== undefined) {
+          return yield* newTab(request, place.session_id, place.block.window_id);
+        }
+      }
+      const label = request.project?.rexSession ?? NO_PROJECT_REX_SESSION;
       const listed = yield* run(rex, ["ls", "--json"]);
       const sessions = yield* decodeSessions(listed).pipe(
         Effect.mapError(unexpectedJson("rex ls")),
       );
-      const session = sessions.sessions.find(
-        (session) => session.label === request.project.rexSession,
-      );
-      const label = request.thread.name;
+      const session = sessions.sessions.find((session) => session.label === label);
       if (session === undefined) {
         yield* run(rex, [
           "new",
-          request.project.rexSession,
-          "--window",
           label,
+          "--window",
+          request.thread.name,
           "-c",
           request.cwd,
           "--",
@@ -204,42 +240,13 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         ]);
         return;
       }
-      const after =
-        request.origin === null
+      // Outside any Project, the Origin is null here, or Rex could not place it above.
+      const place =
+        request.project === null || request.origin === null
           ? undefined
-          : yield* originWindow(request.origin.block, session.session_id);
-      const created = yield* run(rex, [
-        "window",
-        "new",
-        "-s",
-        session.session_id,
-        label,
-        "-c",
-        request.cwd,
-        `--focus=${request.focus}`,
-        "--json",
-        "--",
-        ...request.command,
-      ]);
-      if (after === undefined) return;
-      // The tab is open and running the command: a tab left at the end beats a failed Attach.
-      yield* decodeWindow(created).pipe(
-        Effect.mapError(unexpectedJson("rex window new")),
-        Effect.flatMap((window) =>
-          run(rex, [
-            "window",
-            "move",
-            "-s",
-            session.session_id,
-            window.window_id,
-            "--after",
-            after,
-          ]),
-        ),
-        Effect.catch((error) =>
-          Effect.logWarning(`The default Layout left its tab at the end: ${error.detail}`),
-        ),
-      );
+          : yield* originPlace(request.origin.block);
+      const after = place?.session_id === session.session_id ? place.block.window_id : undefined;
+      yield* newTab(request, session.session_id, after);
     }),
     // Scoped by the block itself: rex otherwise looks in the caller's own session.
     focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),

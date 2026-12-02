@@ -237,6 +237,51 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  describe("for a Thread outside any Project", () => {
+    const loose: LayoutRequest = { ...request, project: null, cwd: "/tmp/scratch" };
+    const looseNew = (session: string) =>
+      `window new -s ${session} worker -c /tmp/scratch --focus=true --json -- ${request.command.join(" ")}`;
+
+    it.effect("opens the tab right after the Origin's, in the Origin's own session", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const rex = fakeRex(dir, ["other", "regent"], {
+          "block:origin": { session: "other", window: "window:origin" },
+        });
+        yield* makeRexLayout({ rex: rex.path }).open(loose, undefined);
+        expect(rex.calls()).toEqual([
+          "block inspect -s block:origin block:origin --json",
+          looseNew("session:other"),
+          "window move -s session:other window:new --after window:origin",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("appends the tab to the Rex session named regent when there is no Origin", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const rex = fakeRex(dir, ["other", "regent"]);
+        yield* makeRexLayout({ rex: rex.path }).open({ ...loose, origin: null }, undefined);
+        expect(rex.calls()).toEqual(["ls --json", looseNew("session:regent")]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "creates the regent session when the Origin block is gone and it does not exist",
+      () =>
+        Effect.gen(function* () {
+          const dir = yield* tempStateDir;
+          const rex = fakeRex(dir, ["other"]);
+          yield* makeRexLayout({ rex: rex.path }).open(loose, undefined);
+          expect(rex.calls()).toEqual([
+            "block inspect -s block:origin block:origin --json",
+            "ls --json",
+            `new regent --window worker -c /tmp/scratch -- ${request.command.join(" ")}`,
+          ]);
+        }).pipe(Effect.scoped),
+    );
+  });
+
   it.effect("focuses a block by id", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

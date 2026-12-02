@@ -185,8 +185,10 @@ export interface LiveFixture {
   readonly configDir: string;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
-  /** A temp folder outside every Project, removed at cleanup. */
-  readonly scratch: () => string;
+  /** A temp folder outside every Project, in the system's temp folder unless `parent` says. */
+  readonly scratch: (parent?: string) => string;
+  /** A block in the scratch Rex session, which it starts if it has not: an Origin to Attach from. */
+  readonly origin: () => string;
   /** `regent`, run in `cwd`. */
   readonly regentIn: (cwd: string, ...args: Array<string>) => Promise<any>;
   readonly show: (ref: string) => Promise<any>;
@@ -233,7 +235,15 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     REGENT_BUILD: BUILD_VERSION,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
-  let rexStarted = false;
+  /** The first block of the scratch Rex session, once it is started. */
+  let firstBlock: string | undefined;
+  const startRex = (cwd: string) => {
+    if (firstBlock === undefined) {
+      const created = JSON.parse(rex("new", rexSession, "--cwd", cwd, "--json"));
+      firstBlock = created.initial_windows[0].block_ids[0] as string;
+    }
+    return firstBlock;
+  };
 
   const regentIn = async (cwd: string | undefined, ...args: Array<string>) => {
     const run = await runCli([...args, "--json"], env, cwd);
@@ -311,17 +321,15 @@ export const makeLiveFixture = (label: string): LiveFixture => {
         NodePath.join(configDir, "projects", `${name}.toml`),
         `root = "${root}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "${defaults.harness}"\nmodel = "${defaults.model}"\n`,
       );
-      if (!rexStarted) {
-        rex("new", rexSession, "--cwd", root);
-        rexStarted = true;
-      }
+      startRex(root);
       return root;
     },
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     configDir,
     regent,
-    scratch: () => mkdir(NodeOS.tmpdir(), "rgls-"),
+    scratch: (parent = NodeOS.tmpdir()) => mkdir(parent, "rgls-"),
+    origin: () => startRex(NodeOS.homedir()),
     regentIn,
     show,
     latestTurn,
