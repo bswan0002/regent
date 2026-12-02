@@ -17,6 +17,7 @@ import {
 import type { LayoutRequest } from "../src/attach/Layout.ts";
 import { type Claimed, claimHere, type ClaimOptions } from "../src/attach/wrapper.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
+import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { ThreadStop } from "../src/requests/operations.ts";
@@ -148,9 +149,11 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly streamBuffer?: number;
   /** Extra lines for `config.toml`. */
   readonly config?: string;
+  /** Runs Hooks for real (`world.ts`). The fake runner by default. */
+  readonly hookRunner?: HookRunner;
 }
 
-export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
+export const setupAttach = ({ config, hookRunner, ...options }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
@@ -164,6 +167,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
         ...options,
       },
       ...(config === undefined ? {} : { config }),
+      ...(hookRunner === undefined ? {} : { hookRunner }),
       ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
       ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),

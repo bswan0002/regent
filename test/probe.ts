@@ -214,10 +214,10 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const eventually = <A, E>(
   read: Effect.Effect<A, E>,
   check: (value: A) => boolean,
-  options: { readonly advance?: Duration.Input } = {},
+  options: { readonly advance?: Duration.Input; readonly timeoutMs?: number } = {},
 ): Effect.Effect<A, E> =>
   Effect.gen(function* () {
-    const deadline = (yield* realNow) + 5_000;
+    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
     while (true) {
       const value = yield* read;
       if (check(value)) return value;
