@@ -464,8 +464,14 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const turn = yield* readModel.turn(input.turnId);
     if (turn === undefined || turn.status === "open") return {};
     const read = yield* readDeliveries(threadId, source, input.read);
-    // Read before the turn's reads are staged, so the Reply covers only the delivery that
-    // started it (#301).
+    const idle = (yield* readModel.openTurn(threadId)) === undefined;
+    // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
+    yield* stage(read.events);
+    if (turn.status === "completed" && input.outcome === "failed") {
+      yield* stage([
+        newEvent(TurnEndedEvent, { turnId: turn.turn_id, outcome: "failed", finalText: null }),
+      ]);
+    }
     const reply =
       turn.status === "completed" && input.outcome === "completed"
         ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
@@ -476,13 +482,6 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
             backgroundPending: turn.background_pending === 1,
           })
         : { events: [], effects: [] };
-    const idle = (yield* readModel.openTurn(threadId)) === undefined;
-    yield* stage(read.events);
-    if (turn.status === "completed" && input.outcome === "failed") {
-      yield* stage([
-        newEvent(TurnEndedEvent, { turnId: turn.turn_id, outcome: "failed", finalText: null }),
-      ]);
-    }
     yield* stage(reply.events);
     if (input.read.length === 0 || !idle) return { effects: reply.effects };
     const next = yield* inbox.deliver(commandId, threadId);
