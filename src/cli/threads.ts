@@ -81,12 +81,12 @@ import {
   shellIdentity,
 } from "./shellIdentity.ts";
 
-const projectFlag = Flag.String("project").pipe(
+export const projectFlag = Flag.String("project").pipe(
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
   Flag.optional,
 );
 
-const threadArgument = Argument.String("thread").pipe(
+export const threadArgument = Argument.String("thread").pipe(
   Argument.withDescription("Thread name, project/name, or id."),
 );
 
@@ -181,12 +181,12 @@ const runHere = Effect.fn("cli/threads.runHere")(function* (
 });
 
 /** The cwd, and `--project` when given: where a command was run. */
-const scopeOf = (project: Option.Option<string>) => ({
+export const scopeOf = (project: Option.Option<string>) => ({
   cwd: process.cwd(),
   ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
 });
 
-const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
+export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
   use: (daemon: DaemonClient) => Effect.Effect<A, E>,
 ) {
   return yield* use(
@@ -196,7 +196,7 @@ const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
 
-const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
+export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
   return rows
     .map((row) =>
@@ -429,7 +429,7 @@ const showCommand = Command.make("show", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a Thread's record, Harness session, Lease holder, recent turns, and recent Messages.",
+    "Show a Thread's record, Harness session, Lease holder, recent turns, recent Messages, and recent Hook runs.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -492,6 +492,11 @@ const showCommand = Command.make("show", {
             ...thread.recentMessages.map(
               (message) =>
                 `    ${message.createdAt}  from ${party(message.sender)}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
+            ),
+            `  recent Hook runs ${thread.recentHookRuns.length === 0 ? none : ""}`,
+            ...thread.recentHookRuns.map(
+              (run) =>
+                `    ${run.finishedAt}  ${run.event} hook:${run.hook} ${run.outcome}${run.detail === null ? "" : `: ${firstLine(run.detail)}`}`,
             ),
           ]
             .map((line) => line.trimEnd())

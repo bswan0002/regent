@@ -1,7 +1,7 @@
 /**
  * Lifecycle Hooks as real processes (#173): a Hook script reads its payload from stdin and calls
  * the real `regent` CLI back with its credential, across a process boundary. Also the runner's
- * exit and timeout reports, the shell-identity rules, and the `[hooks]` config.
+ * exit and timeout reports, and the shell-identity rules. `hookConfig.test.ts` covers `[hooks]`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes a real Hook script and reads what it wrote.
 import * as NodeFS from "node:fs";
@@ -9,7 +9,6 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { cliConnectOptions, shellIdentity } from "../src/cli/shellIdentity.ts";
-import * as Config from "../src/config/Config.ts";
 import { daemonEnv, hookEnv, scrubbedEnv } from "../src/env.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
@@ -164,60 +163,4 @@ describe("a Hook's shell", () => {
     expect(daemonsFor(stateDir)).toEqual([]);
     NodeFS.rmSync(stateDir, { recursive: true, force: true });
   });
-});
-
-describe("the [hooks] config", () => {
-  const settingsFrom = (toml: string, files: Record<string, string> = {}) =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      NodeFS.writeFileSync(NodePath.join(dir, "config.toml"), toml);
-      for (const [name, text] of Object.entries(files)) {
-        NodeFS.writeFileSync(NodePath.join(dir, name), text);
-      }
-      return { dir, settings: Config.load(dir).settings };
-    });
-
-  it.effect("takes an argv, a script path, or a table of named commands, in order", () =>
-    Effect.gen(function* () {
-      const { dir, settings } = yield* settingsFrom(
-        [
-          "[hooks]",
-          'post-create = ["notify-send", "created"]',
-          'post-archive = "archived.sh"',
-          "[hooks.post-attention]",
-          'zeta = ["z"]',
-          'alpha = "archived.sh"',
-        ].join("\n"),
-        { "archived.sh": "#!/bin/sh\n" },
-      );
-      const file = NodePath.join(dir, "config.toml");
-      const script = NodePath.join(dir, "archived.sh");
-      expect("problem" in settings ? settings : settings.hooks).toEqual([
-        {
-          event: "post-create",
-          name: "post-create",
-          argv: ["notify-send", "created"],
-          source: file,
-        },
-        { event: "post-archive", name: "post-archive", argv: [script], source: file },
-        { event: "post-attention", name: "zeta", argv: ["z"], source: file },
-        { event: "post-attention", name: "alpha", argv: [script], source: file },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "refuses an unknown event and notify_command, but leaves a missing script to fail",
-    () =>
-      Effect.gen(function* () {
-        const { dir, settings } = yield* settingsFrom('[hooks]\npost-create = "gone.sh"');
-        expect("problem" in settings ? settings : settings.hooks[0]?.argv).toEqual([
-          NodePath.join(dir, "gone.sh"),
-        ]);
-        const unknown = (yield* settingsFrom('[hooks]\npost-turn = ["x"]')).settings;
-        expect(unknown).toMatchObject({ key: "hooks.post-turn" });
-        const notify = (yield* settingsFrom('notify_command = ["x"]')).settings;
-        expect(notify).toMatchObject({ key: "notify_command" });
-      }).pipe(Effect.scoped),
-  );
 });

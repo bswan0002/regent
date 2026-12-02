@@ -49,6 +49,23 @@ export type WorkspaceSettings =
 
 const COMMAND_KEYS = new Set(["create", "remove"]);
 
+/** A `[hooks]` table in a repo's `.regent.toml`: never read, always an error (ADR-0011, ADR-0015). */
+const hooksProblem = (file: string): Config.ConfigProblem => ({
+  file,
+  key: "hooks",
+  problem: `a repo's ${REPO_FILE} cannot define Hooks, so cloning a repo, or an agent editing one, never makes regent run its code (ADR-0011). Put [hooks] in your Project file instead.`,
+});
+
+/** The problem a `[hooks]` table in the Project root's `.regent.toml` raises, if it has one. */
+export const repoHooksProblem = (root: string): Config.ConfigProblem | undefined => {
+  const file = NodePath.join(root, REPO_FILE);
+  if (!NodeFS.existsSync(file)) return undefined;
+  const parsed = Config.readToml(file);
+  return parsed.ok && Object.hasOwn(parsed.value as object, "hooks")
+    ? hooksProblem(file)
+    : undefined;
+};
+
 /** The Repo file's keys, or a problem. Absent file: no keys. */
 const readRepoFile = (
   root: string,
@@ -60,6 +77,7 @@ const readRepoFile = (
   // Name a command key for what it is before the generic unknown-key error.
   const table = (parsed.value as { workspace?: unknown }).workspace;
   const values = parsed.value as Record<string, unknown>;
+  if (Object.hasOwn(values, "hooks")) return { problem: hooksProblem(file) };
   const commandKey =
     Object.keys(values).find((key) => COMMAND_KEYS.has(key)) ??
     (table !== null && typeof table === "object"

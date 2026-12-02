@@ -52,26 +52,10 @@ export const HookEvent = Schema.Literals([
 ]);
 export type HookEvent = typeof HookEvent.Type;
 
-/** An argv, or a script path: absolute, under `~/`, or relative to the config directory. */
-const HookCommand = Schema.Union([
-  Schema.Array(NonEmptyString).check(Schema.isMinLength(1)),
-  NonEmptyString,
-]);
-type HookCommand = typeof HookCommand.Type;
-const HookEntry = Schema.Union([
-  HookCommand,
-  Schema.Record(Schema.String.check(Schema.isPattern(NAME_PATTERN)), HookCommand),
-]);
-const HooksTable = Schema.Struct(
-  Object.fromEntries(
-    HookEvent.literals.map((event) => [event, Schema.optionalKey(HookEntry)] as const),
-  ) as Record<HookEvent, Schema.optionalKey<typeof HookEntry>>,
-);
-
 const SettingsFile = Schema.Struct({
   wake_budget: Schema.optionalKey(PositiveInt),
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
-  hooks: Schema.optionalKey(HooksTable),
+  hooks: Schema.optionalKey(Schema.Unknown),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
@@ -83,23 +67,17 @@ export interface DaemonSettings {
   readonly wakeBudget: number;
   /** How long a Headless process stays warm after a turn. */
   readonly headlessIdleTimeoutSeconds: number;
-  /** The Hooks `config.toml` defines, in the order they run for their event. */
-  readonly hooks: ReadonlyArray<ConfiguredHook>;
+  /**
+   * The `[hooks]` table as written. `../hooks/hookConfig.ts` reads it entry by entry, so a bad
+   * entry disables only itself, never `config.toml`.
+   */
+  readonly hooks: unknown;
   /** Delegation limits, unless a Project sets its own (#44, "Delegation limits"). */
   readonly limits: DelegationLimits;
   /** How long a Question waits unanswered before it becomes an Attention item. */
   readonly questionAttentionAfterSeconds: number;
   /** How long a Request stays open before it becomes an Attention item. */
   readonly requestAttentionAfterSeconds: number;
-}
-
-/** One command a Hook runs, and the file that defines it. */
-export interface ConfiguredHook {
-  readonly event: HookEvent;
-  /** Its key in a named table, or its event's name. Its commands act as `hook:<name>`. */
-  readonly name: string;
-  readonly argv: ReadonlyArray<string>;
-  readonly source: string;
 }
 
 export interface DelegationLimits {
@@ -116,7 +94,7 @@ export interface DelegationLimits {
 export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
-  hooks: [],
+  hooks: undefined,
   limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
@@ -185,6 +163,8 @@ const ProjectFile = Schema.Struct({
       permission_mode: Schema.optionalKey(PermissionMode),
     }),
   ),
+  /** Read entry by entry, as `config.toml`'s, by `../hooks/hookConfig.ts`. */
+  hooks: Schema.optionalKey(Schema.Unknown),
   /** The Role a Delegate starts from when it names none. */
   default_role: Schema.optionalKey(Schema.String.check(Schema.isPattern(NAME_PATTERN))),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
@@ -218,6 +198,8 @@ export interface Project {
   readonly defaultRole: string | undefined;
   /** The Project's own limits, each undefined unless the file sets it. */
   readonly limits: Partial<DelegationLimits>;
+  /** The `[hooks]` table as written. */
+  readonly hooks: unknown;
   /** The `[roles.<name>]` tables, undecoded. */
   readonly roleTables: Readonly<Record<string, unknown>>;
   /**
@@ -290,37 +272,8 @@ export const decode = <A>(
   };
 };
 
-const expandHome = (path: string) =>
+export const expandHome = (path: string): string =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
-
-/**
- * A Hook command's argv: an argv as given, or a script path resolved against `configDir`. A
- * missing script fails when it runs, raising that Hook's Attention item, rather than stopping
- * every command as an invalid `config.toml` would.
- */
-const hookArgv = (configDir: string, command: HookCommand): ReadonlyArray<string> =>
-  typeof command === "string" ? [NodePath.resolve(configDir, expandHome(command))] : command;
-
-/** The `[hooks]` table as a list, in event order and, within a named table, in key order. */
-const resolveHooks = (
-  configDir: string,
-  file: string,
-  table: Partial<Record<HookEvent, typeof HookEntry.Type>>,
-): ReadonlyArray<ConfiguredHook> => {
-  const hooks: Array<ConfiguredHook> = [];
-  for (const event of HookEvent.literals) {
-    const entry = table[event];
-    if (entry === undefined) continue;
-    const named: ReadonlyArray<readonly [string, HookCommand]> =
-      typeof entry === "string" || Array.isArray(entry)
-        ? [[event, entry as HookCommand]]
-        : Object.entries(entry);
-    for (const [name, command] of named) {
-      hooks.push({ event, name, argv: hookArgv(configDir, command), source: file });
-    }
-  }
-  return hooks;
-};
 
 /** The path a `layout` runs, `~` expanded, or undefined for a command PATH finds. */
 export const layoutPath = (value: string | ReadonlyArray<string>): string | undefined => {
@@ -354,12 +307,11 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   if (!parsed.ok) return parsed.problem;
   const decoded = decode(SettingsFile, file, parsed.value);
   if (!decoded.ok) return decoded.problem;
-  const hooks = resolveHooks(configDir, file, decoded.value.hooks ?? {});
   return {
     wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
     headlessIdleTimeoutSeconds:
       decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
-    hooks,
+    hooks: decoded.value.hooks,
     limits: {
       maxDelegateDepth:
         decoded.value.max_delegate_depth ?? DEFAULT_SETTINGS.limits.maxDelegateDepth,
@@ -461,6 +413,7 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
         ? {}
         : { maxLiveChildren: value.max_live_children }),
     },
+    hooks: value.hooks,
     roleTables: value.roles ?? {},
     workspace: {
       ...(value.workspace_provider === undefined ? {} : { provider: value.workspace_provider }),
