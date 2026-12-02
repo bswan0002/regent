@@ -89,7 +89,8 @@ export const AttachResult = Schema.Struct({
   midTurn: Schema.Boolean,
   /**
    * The Rex session the default Layout opens the TUI in, or null when it opens beside the Origin
-   * in whichever session holds it (a Thread outside any Project).
+   * in whichever session holds it (a Thread outside any Project). A best guess: a Role's or
+   * Project's own Layout places it as it likes, and an Origin Rex can't find sends it to `regent`.
    */
   rexSession: Schema.NullOr(Schema.String),
   /** With `here`, while `attaching`: the Attach that `attach.claimable` waits on. */

@@ -18,7 +18,7 @@ import { Box, type DOMElement, measureElement, Text, useApp, useInput, useWindow
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
-import { NO_PROJECT, projectHeading } from "../threads/vocabulary.ts";
+import { projectHeading, scopeHeading } from "../threads/vocabulary.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import type { AttachStatus } from "./attach.ts";
 import {
@@ -421,12 +421,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   const line = (cell: Readonly<Record<keyof Cells, string>>) =>
     shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
-  const scope =
-    project === null
-      ? "all Projects"
-      : project === NO_PROJECT
-        ? projectHeading(project)
-        : `Project ${project}`;
+  const scope = project === null ? "all Projects" : scopeHeading(project);
   return screen(
     [
       h(

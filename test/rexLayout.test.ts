@@ -61,8 +61,8 @@ describe("the Rex Layout", () => {
       });
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()).toEqual([
-        "ls --json",
         "block inspect -s block:origin block:origin --json",
+        "ls --json",
         windowNew(true),
         "window move -s session:alpha-rex window:new --after window:orchestrator",
       ]);
@@ -88,8 +88,8 @@ describe("the Rex Layout", () => {
       });
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()).toEqual([
-        "ls --json",
         "block inspect -s block:origin block:origin --json",
+        "ls --json",
         windowNew(true),
       ]);
     }).pipe(Effect.scoped),
@@ -110,8 +110,8 @@ describe("the Rex Layout", () => {
       const rex = fakeRex(dir, ["alpha-rex"]);
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()).toEqual([
-        "ls --json",
         "block inspect -s block:origin block:origin --json",
+        "ls --json",
         windowNew(true),
       ]);
     }).pipe(Effect.scoped),
@@ -192,6 +192,7 @@ describe("the Rex Layout", () => {
       const rex = fakeRex(dir, ["other"]);
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()).toEqual([
+        "block inspect -s block:origin block:origin --json",
         "ls --json",
         `new alpha-rex --window worker -c /tmp/alpha -- ${request.command.join(" ")}`,
       ]);

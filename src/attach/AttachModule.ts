@@ -123,13 +123,15 @@ import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { ancestorsOf } from "../threads/tree.ts";
-import { NO_PROJECT, type PermissionMode } from "../threads/vocabulary.ts";
+import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
 import {
   decodeLayout,
   type LayoutExecutor,
   type LayoutRequest,
   NO_PROJECT_REX_SESSION,
+  projectFor,
+  requestProject,
 } from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
@@ -283,12 +285,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * The Project a Thread belongs to, from the config as it is now: null outside any Project
    * (ADR-0016), undefined when its Project is no longer declared.
    */
-  const projectOf = (thread: Decisions.ThreadRow): Config.Project | null | undefined =>
-    thread.project === NO_PROJECT
-      ? null
-      : Config.load(options.configDir).projects.find(
-          (candidate) => candidate.name === thread.project,
-        );
+  const projectOf = (thread: Decisions.ThreadRow) =>
+    projectFor(Config.load(options.configDir), thread.project);
 
   const describe = (row: Decisions.ThreadRow) => `${row.project}/${row.name}`;
 
@@ -537,10 +535,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return {
       version: 1,
       thread: { id: thread.thread_id, name: thread.name },
-      project:
-        project === null
-          ? null
-          : { name: project.name, root: project.root, rexSession: project.rexSession },
+      project: requestProject(project),
       harness: thread.harness,
       cwd: (yield* launchSettings(thread.thread_id)).cwd,
       origin: asked.origin === null ? null : { block: asked.origin },

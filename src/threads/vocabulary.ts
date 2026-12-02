@@ -111,6 +111,10 @@ export const scopePhrase = (project: string): string =>
 export const projectHeading = (project: string): string =>
   project === NO_PROJECT ? "No Project" : project;
 
+/** A scope as a title names it: `Project x`, or `No Project`. */
+export const scopeHeading = (project: string): string =>
+  project === NO_PROJECT ? "No Project" : `Project ${project}`;
+
 /** A Thread as a note names it: `Thread "a" in Project "x"`, or `Thread "a" (no Project)`. */
 export const threadLabel = (thread: { readonly project: string; readonly name: string }) =>
   thread.project === NO_PROJECT

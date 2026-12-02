@@ -23,9 +23,27 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type { LoadedConfig, Project } from "../config/Config.ts";
+import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { LayoutRequest } from "./operations.ts";
 
 export type { LayoutRequest };
+
+/**
+ * The Project a Thread's TUI or Peek opens for: null outside any Project (ADR-0016), undefined
+ * when the Thread's Project is not declared now.
+ */
+export const projectFor = (
+  config: Pick<LoadedConfig, "projects">,
+  name: string,
+): Project | null | undefined =>
+  name === NO_PROJECT ? null : config.projects.find((project) => project.name === name);
+
+/** The request's `project`. */
+export const requestProject = (project: Project | null): LayoutRequest["project"] =>
+  project === null
+    ? null
+    : { name: project.name, root: project.root, rexSession: project.rexSession };
 
 /** A user Layout: an argv, a script path being a one-element argv. */
 export type LayoutCommand = ReadonlyArray<string>;
@@ -215,11 +233,10 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout !== undefined) return yield* runCommand(layout, request);
-      if (request.project === null && request.origin !== null) {
-        const place = yield* originPlace(request.origin.block);
-        if (place !== undefined) {
-          return yield* newTab(request, place.session_id, place.block.window_id);
-        }
+      const place = request.origin === null ? undefined : yield* originPlace(request.origin.block);
+      // Outside any Project, the Origin's own session holds the tab.
+      if (request.project === null && place !== undefined) {
+        return yield* newTab(request, place.session_id, place.block.window_id);
       }
       const label = request.project?.rexSession ?? NO_PROJECT_REX_SESSION;
       const listed = yield* run(rex, ["ls", "--json"]);
@@ -240,11 +257,6 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         ]);
         return;
       }
-      // Outside any Project, the Origin is null here, or Rex could not place it above.
-      const place =
-        request.project === null || request.origin === null
-          ? undefined
-          : yield* originPlace(request.origin.block);
       const after = place?.session_id === session.session_id ? place.block.window_id : undefined;
       yield* newTab(request, session.session_id, after);
     }),
