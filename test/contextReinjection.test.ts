@@ -396,11 +396,15 @@ describe("Delegate guidance", () => {
     expect(AgentLink.agentInstructions("Agent")).toContain("Never start a background Agent");
     expect(delegate(pi)).toContain("Use regent_delegate for subagents.");
     expect(AgentLink.agentInstructions(undefined)).toContain("Use regent_delegate for subagents.");
-    const fanOut =
+    const batchGuidance =
       "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` Wakes you once with every Reply.";
-    expect(delegate(claude)).toContain(fanOut);
-    expect(delegate(pi)).toContain(fanOut);
-    expect(AgentLink.agentInstructions("Agent")).toContain(fanOut);
-    expect(AgentLink.agentInstructions(undefined)).toContain(fanOut);
+    for (const text of [
+      delegate(claude),
+      delegate(pi),
+      AgentLink.agentInstructions("Agent"),
+      AgentLink.agentInstructions(undefined),
+    ]) {
+      expect(text).toContain(batchGuidance);
+    }
   });
 });

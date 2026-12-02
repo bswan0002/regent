@@ -6,7 +6,11 @@ Threads talk to each other, and to you, with Messages, and hand each other work.
 
 A Message is anything one Thread sends another. Agents send to you as `human`. When a Message reaches an idle Thread, the Thread Wakes: it starts a turn on that Message. Until then, the Message waits in the Thread's Inbox.
 
-A busy Thread gets a Message by the delivery mode you pick with `regent send --mode`: `queue` (the default) at its next turn, `steer` into the running turn, or `interrupt`, which stops the turn first.
+A busy Thread gets a Message by its delivery mode, which you pick with `regent send --mode`:
+
+- `queue` (the default) delivers it at the next turn.
+- `steer` adds it to the running turn.
+- `interrupt` stops the running turn, then delivers it.
 
 ## A Request expects a Reply
 
@@ -31,11 +35,11 @@ One Delegate can hand out several tasks. Each gets its own Child, and their Requ
 - `all`, the default, delivers them together once every Child has ended. The Parent Wakes once, or you get one Inbox Message.
 - `each` delivers each Reply as it comes.
 
-Every Request in a Batch ends, so an `all` Batch never waits forever. If a Child's isolated Workspace can't be made, only that task fails, and the Batch counts it as ended.
+Every Request in a Batch ends, so an `all` Batch never waits forever.
 
 ## A Child can ask a Question
 
-A Child that needs information asks a Question. Its Parent or you can answer, and the first answer wins. A Thread with no Parent asks you. Answer with `regent answer` and the id `regent attention` shows.
+A Child that needs information asks a Question. Its Parent or you can answer, and the first answer wins. A Thread with no Parent asks you. Answer with `regent answer`, using the id that `regent requests` or `regent attention` shows.
 
 ## The Wake budget stops runaway loops
 
@@ -45,7 +49,7 @@ When the budget runs out, new Messages wait in the Thread's Inbox, and you get a
 
 ## What you'll see
 
-`regent send` prints the first outcome of a Message, such as woke, queued, or held. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches, and `regent requests <batch>` shows one Batch.
+`regent send` prints a Message's first outcome: woke, queued, or held. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches.
 
 ## What you can do
 
