@@ -2,7 +2,8 @@
  * Layouts as commands and `regent attach --here` (#157, ADR-0013), at the Daemon socket: the
  * Layout request a Layout command gets, `--here` claiming the Attach a Layout started or
  * starting its own, and how a Layout's failure ends the Attach. The fake Layout records each
- * request, and `here` plays `regent attach --here` through its real client half.
+ * request, and `here` plays `regent attach --here` through its real client half. The default
+ * Layout (#159) runs inside it against a fake `rex`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script, which the Layout request's command runs.
 import * as NodePath from "node:path";
@@ -11,8 +12,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { makeRexLayout } from "../src/attach/Layout.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { rejected } from "./harness.ts";
+import { fakeRex } from "./fakeRex.ts";
+import { rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
@@ -115,6 +118,49 @@ describe("the Layout request", () => {
       yield* dispatch("thread.attach", {}, thread.id);
       yield* waitFor(() => layout.opens.length === 1);
       expect(layout.opens[0]!.layout).toEqual(["rex-float", "--minimized"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the default Layout", () => {
+  /** An Attach fixture whose fake Layout runs the real default Layout against a fake `rex`. */
+  const setupDefault = (blocks: Parameters<typeof fakeRex>[2]) =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const rex = fakeRex(yield* tempStateDir, ["alpha-rex"], blocks);
+      fixture.layout.whileOpen = (request) =>
+        makeRexLayout({ rex: rex.path }).open(request, undefined).pipe(Effect.orDie);
+      return { ...fixture, rex };
+    });
+
+  it.effect("opens Ben's Attach in a focused tab right after the Origin's tab", () =>
+    Effect.gen(function* () {
+      const { rex, idleThread, dispatch } = yield* setupDefault({
+        "block:orchestrator": { session: "alpha-rex", window: "window:orchestrator" },
+      });
+      const { thread } = yield* idleThread;
+      yield* dispatch("thread.attach", { origin: "block:orchestrator" }, thread.id);
+      yield* waitFor(() => rex.calls().some((call) => call.startsWith("window move")));
+      const calls = rex.calls();
+      expect(calls.find((call) => call.startsWith("window new"))).toMatch(
+        new RegExp(
+          `^window new -s alpha-rex ${thread.name} -c \\S+ --focus=true --json -- .* attach ${thread.id} --here$`,
+        ),
+      );
+      expect(calls.at(-1)).toBe("window move -s alpha-rex window:new --after window:orchestrator");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("appends an unfocused tab when the Origin is in another session", () =>
+    Effect.gen(function* () {
+      const { rex, idleThread, dispatch } = yield* setupDefault({
+        "block:elsewhere": { session: "other", window: "window:elsewhere" },
+      });
+      const { thread } = yield* idleThread;
+      yield* dispatch("thread.attach", { origin: "block:elsewhere", focus: false }, thread.id);
+      yield* waitFor(() => rex.calls().some((call) => call.startsWith("window new")));
+      expect(rex.calls().find((call) => call.startsWith("window new"))).toContain("--focus=false");
+      expect(rex.calls().some((call) => call.startsWith("window move"))).toBe(false);
     }).pipe(Effect.scoped),
   );
 });
