@@ -1,6 +1,6 @@
 /**
  * The CLI's public text (#135). Help is read from the generated CLI reference, which
- * `pnpm docs:cli:check` keeps identical to every command's `--help`.
+ * `vp run docs:cli:check` keeps identical to every command's `--help`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Reads the generated reference pages.
 import * as NodeFS from "node:fs";

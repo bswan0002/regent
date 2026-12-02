@@ -1,7 +1,7 @@
 /**
  * The opt-in Real-Harness contract suite's fixture (#16; #1, "Testing Decisions"): the real CLI,
  * Daemon, Rex, and Harnesses, in a trusted temp Project under `~/Dev`. Every `*.live.test.ts`
- * runs only with `REGENT_LIVE=1`; `pnpm test:live` sets it and runs them all.
+ * runs only with `REGENT_LIVE=1`; `vp run test:live` sets it and runs them all.
  *
  * A fixture owns one Daemon state directory, one config directory, and one scratch Rex session
  * that its Projects' `rex_session` names. `cleanup` (each suite's `afterAll`) stops the Daemon,

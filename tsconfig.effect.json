@@ -1,4 +1,4 @@
-// The Effect language service config for effect-tsgo (`pnpm typecheck`). Copied from t3code's
+// The Effect language service config for effect-tsgo (`vp run typecheck`). Copied from t3code's
 // tsconfig.effect.json (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. Deviations:
 // - tsconfig.json extends this file directly. t3code puts a tsconfig.base.json between them so
 //   its mobile app can mix in Expo's base; regent has one tsconfig.

@@ -1,5 +1,5 @@
 /**
- * `pnpm sync:repos` (scripts/sync-reference-repos.sh) against a local upstream, for each reference
+ * `vp run sync:repos` (scripts/sync-reference-repos.sh) against a local upstream, for each reference
  * repo: it clones the pinned commit read-only, without upstream's Claude instructions (or t3code's
  * own `.repos/`), does nothing when rerun at the pin, and moves to a new pin.
  */

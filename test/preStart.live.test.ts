@@ -1,6 +1,6 @@
 /**
  * The `pre-start` Hook, live (#178, ADR-0015): the real CLI, Daemon, Rex, Claude Code, and a real
- * Hook process, in a scratch Rex session (see `liveFixture.ts`). Opt-in: `pnpm test:live`.
+ * Hook process, in a scratch Rex session (see `liveFixture.ts`). Opt-in: `vp run test:live`.
  *
  * The open-with-Parent recipe: Ben has a Claude Parent open in a tab, and Delegates a Child under
  * it. The Child's `pre-start` Hook sees the Parent Attached and runs `regent attach` with the

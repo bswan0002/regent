@@ -8,7 +8,7 @@
  * `effect/cli`, which has no spec to export, so this reads the help text instead. t3code's
  * docs/user/cli.md is a hand-written summary table; regent generates its pages so they can't drift.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- A repo script run once by pnpm, not part of the CLI; plain Node keeps it short.
+// @effect-diagnostics nodeBuiltinImport:off -- A repo script run once by `vp run docs:cli`, not part of the CLI; plain Node keeps it short.
 // @effect-diagnostics globalConsole:off -- Its only output is one status line for whoever ran it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -19,7 +19,7 @@ import * as NodeUtil from "node:util";
 const REPO = NodePath.resolve(import.meta.dirname, "..");
 const SITE_PATH = "reference/cli";
 const OUT_DIR = NodePath.join(REPO, "docs/user", SITE_PATH);
-const REGENERATE = "pnpm docs:cli";
+const REGENERATE = "vp run docs:cli";
 
 interface Row {
   readonly name: string;
