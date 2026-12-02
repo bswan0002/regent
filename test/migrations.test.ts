@@ -83,3 +83,53 @@ describe("22_retire_born", () => {
     ),
   );
 });
+
+describe("23_harness_model", () => {
+  it.live("lets a Thread have no model, keeping every row, column, and index", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(22));
+        const columnsBefore = yield* sql<{ readonly name: string }>`PRAGMA table_info(threads)`;
+        yield* sql`
+          INSERT INTO threads (
+            thread_id, project, name, harness, model, permission_mode, cwd, created_at, parent,
+            workspace_state, workspace_reason
+          ) VALUES ('old', 'p', 'old', 'pi', 'm', 'auto', '/w', 0, 'up', 'kept', 'why')
+        `;
+
+        yield* run(migrations);
+
+        const columns = yield* sql<{ readonly name: string; readonly notnull: number }>`
+          PRAGMA table_info(threads)
+        `;
+        expect(columns.map((column) => column.name)).toEqual(
+          columnsBefore.map((column) => column.name),
+        );
+        expect(columns.find((column) => column.name === "model")?.notnull).toBe(0);
+        expect(
+          yield* sql`SELECT thread_id, model, parent, workspace_state, workspace_reason FROM threads`,
+        ).toEqual([
+          {
+            thread_id: "old",
+            model: "m",
+            parent: "up",
+            workspace_state: "kept",
+            workspace_reason: "why",
+          },
+        ]);
+        yield* sql`
+          INSERT INTO threads (thread_id, project, name, harness, permission_mode, cwd, created_at)
+          VALUES ('new', 'p', 'new', 'pi', 'auto', '/w', 1)
+        `;
+        const indexes = yield* sql<{ readonly name: string }>`PRAGMA index_list(threads)`;
+        expect(indexes.map((index) => index.name).sort()).toEqual(
+          expect.arrayContaining(["threads_by_parent", "threads_live_name"]),
+        );
+      }),
+    ),
+  );
+});

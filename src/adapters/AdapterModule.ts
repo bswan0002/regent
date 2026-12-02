@@ -20,6 +20,7 @@ import { command, CommandRejected, type ModuleFactory } from "../engine/Module.t
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import type { AdapterIdentity, Hello } from "../protocol.ts";
 import { authenticateAgent, holdsLeaseToken } from "./agentIdentity.ts";
+import { recordModel } from "../threads/modelRecorded.ts";
 
 const ADAPTER_CONNECTED = "adapter.connected";
 const ADAPTER_MISMATCH = "adapter.mismatch";
@@ -29,6 +30,7 @@ const adapterMismatchCause = (threadId: string) => `adapter-mismatch:${threadId}
 const ConnectedPayload = Schema.Struct({
   token: Schema.String,
   session: Schema.String,
+  model: Schema.optionalKey(Schema.String),
 });
 const MismatchPayload = Schema.Struct({
   token: Schema.String,
@@ -55,12 +57,15 @@ export const handshakeCommand = (
   daemon: { readonly protocol: number; readonly build: string },
 ) => {
   const matches = hello.protocol === daemon.protocol;
-  const { threadId, token, session, harness } = hello.adapter;
+  const { threadId, token, session, harness, model } = hello.adapter;
   return {
     commandId: `adapter:${threadId}:${connectionId}`,
     threadId,
     ...(matches
-      ? { type: ADAPTER_CONNECTED, payload: { token, session } }
+      ? {
+          type: ADAPTER_CONNECTED,
+          payload: { token, session, ...(model === undefined ? {} : { model }) },
+        }
       : {
           type: ADAPTER_MISMATCH,
           payload: {
@@ -83,13 +88,24 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
       [ADAPTER_CONNECTED]: command(AdapterConnected, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          yield* authenticateAgent(sql, { threadId, ...payload });
+          yield* authenticateAgent(sql, {
+            threadId,
+            token: payload.token,
+            session: payload.session,
+          });
+          const thread = (yield* sql<{
+            readonly model: string | null;
+            readonly archived_at: number | null;
+          }>`SELECT model, archived_at FROM threads WHERE thread_id = ${threadId}`)[0];
           return {
-            events: yield* resolveAttention(
-              sql,
-              { threadId, kinds: ["adapter-mismatch"] },
-              "An Adapter with matching versions connected.",
-            ),
+            events: [
+              ...(yield* resolveAttention(
+                sql,
+                { threadId, kinds: ["adapter-mismatch"] },
+                "An Adapter with matching versions connected.",
+              )),
+              ...recordModel(thread, payload.model),
+            ],
           };
         }),
       ),
