@@ -64,9 +64,9 @@ Select a Thread and press Enter. Its TUI opens through its [Layout](../reference
 
 ## 4. Peek at a Thread
 
-Select a Thread and press `v`. Peek opens in a Rex split beside the tree and follows the Thread's turns and tool calls live. Press Ctrl-C in the split to stop it.
+Select a Thread and press `v`. Peek floats over the tree's tab and follows the Thread's turns and tool calls live. Press Ctrl-C to close it. To place Peek somewhere else, set [`peek_layout`](../reference/config.md#peek).
 
-Outside Rex, the TUI can't open a split. Run `regent peek <thread>` in another terminal instead.
+Outside Rex, the TUI can't float Peek. Run `regent peek <thread>` in another terminal instead.
 
 ## 5. List the open Requests
 

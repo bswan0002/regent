@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { type LayoutRequest, makeRexLayout } from "../src/attach/Layout.ts";
+import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -29,6 +29,22 @@ const request: LayoutRequest = {
     "attach",
     "t-1",
     "--here",
+  ],
+};
+
+const peekRequest: PeekRequest = {
+  version: 1,
+  thread: { id: "t-1", name: "worker" },
+  project: { name: "alpha", root: "/tmp/alpha", rexSession: "alpha-rex" },
+  cwd: "/tmp/alpha/worker",
+  origin: { block: "block:tui" },
+  command: [
+    "/usr/bin/env",
+    "REGENT_STATE_DIR=/state",
+    "/usr/bin/node",
+    "/repo/bin/regent.ts",
+    "peek",
+    "t-1",
   ],
 };
 
@@ -114,19 +130,59 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("splits a block to the right of another, leaving the focus where it is", () =>
+  it.effect("opens Peek in a large floating layer over the window of the block it came from", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, []);
-      yield* makeRexLayout({ rex: rex.path }).split({
-        anchor: "block:tui",
-        argv: ["/usr/bin/node", "/repo/bin/regent.ts", "peek", "t-1"],
-        cwd: "/tmp/alpha",
-        label: "peek worker",
+      const rex = fakeRex(dir, ["alpha-rex"], {
+        "block:tui": { session: "alpha-rex", window: "window:tui" },
       });
+      yield* makeRexLayout({ rex: rex.path }).peek(peekRequest, undefined);
       expect(rex.calls()).toEqual([
-        "split -s block:tui -b block:tui --split right --focus=false --label peek worker -c /tmp/alpha -- /usr/bin/node /repo/bin/regent.ts peek t-1",
+        "block inspect -s block:tui block:tui --json",
+        "api call -s block:tui session.new_layer -",
       ]);
+      expect(rex.inputs()).toEqual([
+        {
+          window_id: "window:tui",
+          bounds: [0.05, 0.05, 0.9, 0.9],
+          layout: {
+            block: {
+              flavor: "com.superlogical.terminal.shell",
+              label: "peek worker",
+              options: { command: peekRequest.command, cwd: "/tmp/alpha/worker", shell: "none" },
+            },
+          },
+          focus: true,
+        },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails Peek with Rex's error when the block it came from is gone", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, ["alpha-rex"]);
+      const failed = yield* makeRexLayout({ rex: rex.path })
+        .peek({ ...peekRequest, origin: { block: "block:gone" } }, undefined)
+        .pipe(Effect.flip);
+      expect(failed.message).toMatch(/exited with code 3: block target "block:gone" not found/);
+      expect(rex.calls()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hands a peek_layout command the Peek request as JSON instead", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const got = NodePath.join(dir, "got.txt");
+      yield* makeRexLayout({ rex: "/nonexistent/rex" }).peek({ ...peekRequest, origin: null }, [
+        "/bin/sh",
+        "-c",
+        `printf '%s\\n' "$0" > '${got}'; cat >> '${got}'`,
+        "tab",
+      ]);
+      const [arg, json] = NodeFS.readFileSync(got, "utf8").split("\n");
+      expect(arg).toBe("tab");
+      expect(JSON.parse(json!)).toEqual({ ...peekRequest, origin: null });
     }).pipe(Effect.scoped),
   );
 
