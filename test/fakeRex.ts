@@ -47,7 +47,10 @@ export const fakeRex = (
     path,
     [
       "#!/bin/sh",
-      `for arg in "$@"; do printf '%s\\037' "$arg"; done >> '${argvLog}'; printf '\\036' >> '${argvLog}'`,
+      // One write per call, so a reader never sees half a call.
+      "us=$(printf '\\037'); call=''",
+      'for arg in "$@"; do call="$call$arg$us"; done',
+      `printf '%s\\036' "$call" >> '${argvLog}'`,
       `if [ "$1" = ls ]; then printf '%s' '${listed}'; fi`,
       `if [ "$1 $2" = "window new" ]; then printf '%s' '{"window_id":"window:new"}'; fi`,
       'if [ "$1 $2 $7" = "window move window:closed" ]; then echo "window not found" >&2; exit 3; fi',
