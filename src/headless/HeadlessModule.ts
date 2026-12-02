@@ -1157,13 +1157,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               )),
             );
           }
-          // Planned before a late steer's Wake is staged, so the budget it reads does not count
-          // that Wake yet.
-          const next =
-            threadId !== undefined && payload.disposition === "handled" && idle
-              ? yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true })
-              : { events: [], effects: [] };
-          yield* stage([...events, ...next.events]);
+          // Staged first, so the delivery's Wake budget counts a late steer's Wake (#300).
+          yield* stage(events);
+          if (threadId === undefined || payload.disposition !== "handled" || !idle) return {};
+          const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+          yield* stage(next.events);
           return { effects: next.effects };
         }),
       ),
