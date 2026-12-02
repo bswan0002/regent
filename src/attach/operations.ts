@@ -52,7 +52,10 @@ export type EndedAttach = typeof EndedAttach.Type;
 export const LayoutRequest = Schema.Struct({
   version: Schema.Literal(1),
   thread: Schema.Struct({ id: Schema.String, name: Schema.String }),
-  project: Schema.Struct({ name: Schema.String, root: Schema.String, rexSession: Schema.String }),
+  /** Null for a Thread outside any Project (ADR-0016). */
+  project: Schema.NullOr(
+    Schema.Struct({ name: Schema.String, root: Schema.String, rexSession: Schema.String }),
+  ),
   harness: Schema.String,
   cwd: Schema.String,
   /** The Rex block the Attach was asked from, when the asker named one. */
@@ -83,13 +86,22 @@ export const AttachResult = Schema.Struct({
   thread: Schema.String,
   /** The Headless turn was running, so it stops at its next tool boundary first. */
   midTurn: Schema.Boolean,
-  rexSession: Schema.String,
+  /**
+   * The Rex session the default Layout opens the TUI in, or null when it opens beside the Origin
+   * in whichever session holds it (a Thread outside any Project). A best guess: a Role's or
+   * Project's own Layout places it as it likes, and an Origin Rex can't find sends it to `regent`.
+   */
+  rexSession: Schema.NullOr(Schema.String),
   /** With `here`, while `attaching`: the Attach that `attach.claimable` waits on. */
   attachId: Schema.optionalKey(Schema.String),
   /** The Rex block the Thread's TUI already runs in, when it is Attached and regent knows it. */
   block: Schema.optionalKey(Schema.String),
 });
 export type AttachResult = typeof AttachResult.Type;
+
+/** Where an Attach's TUI opens, for a sentence: "its TUI opens <where>". */
+export const whereTuiOpens = (result: AttachResult) =>
+  result.rexSession === null ? "beside the Origin's tab" : `in Rex session ${result.rexSession}`;
 
 /** Who asks for an Attach and from where: `thread.attach` and its dry run take the same. */
 const AttachAsk = {

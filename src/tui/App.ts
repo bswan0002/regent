@@ -18,6 +18,7 @@ import { Box, type DOMElement, measureElement, Text, useApp, useInput, useWindow
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
+import { projectHeading, scopeHeading } from "../threads/vocabulary.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import type { AttachStatus } from "./attach.ts";
 import {
@@ -342,7 +343,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     h(
       Text,
       { key: `project:${row.project}`, bold: true, color: "blue", wrap: "truncate-end" },
-      `${row.collapsed ? "▸" : "▾"} ${row.project} (${row.threads})`,
+      `${row.collapsed ? "▸" : "▾"} ${projectHeading(row.project)} (${row.threads})`,
     );
   const shownRows = rows.slice(firstShown, firstShown + listHeight);
 
@@ -379,7 +380,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
         h(
           Text,
           { bold: true, wrap: "truncate-end" },
-          `regent · ${project ?? "all"}${archived ? " +archived" : ""}`,
+          `regent · ${project === null ? "all" : projectHeading(project)}${archived ? " +archived" : ""}`,
         ),
       ],
       shownRows.map((row) => {
@@ -420,7 +421,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   const line = (cell: Readonly<Record<keyof Cells, string>>) =>
     shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
-  const scope = project === null ? "all Projects" : `Project ${project}`;
+  const scope = project === null ? "all Projects" : scopeHeading(project);
   return screen(
     [
       h(
