@@ -158,16 +158,6 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       /** One Batch, as `regent requests <batch>` shows it. */
       batch: (batchId: string) =>
         query("request.get", { requestId: batchId }).pipe(Effect.map(oneBatch)),
-      /** As `regent answer` does: find the Question, then answer it on the Thread that asked. */
-      answer: (questionId: string, answer: string) =>
-        Effect.gen(function* () {
-          const question = yield* query("request.get", { requestId: questionId });
-          return yield* dispatch(
-            "question.answer",
-            { questionId, answer },
-            question.requesterId ?? undefined,
-          );
-        }),
       inbox: () => query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages)),
       /** Waits until the Thread's Workspace is no longer being created or removed. */
       settled: (threadId: string) =>
@@ -189,6 +179,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       layout: world.layout,
       hooks: world.hooks,
       regent,
+      verbs: world.verbs,
       dispatch,
       query,
       subscribe: world.subscribe,

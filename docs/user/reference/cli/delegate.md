@@ -22,9 +22,9 @@ regent delegate [flags] [<task...>]
 | `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
 | `--wake` | `each \| all` | How a Batch's Replies reach you or the Parent: all, together once every Child has ended, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general. |
-| `--parent` | `string` | A Thread to be the Child's Parent, in any Project (name, project/name, or id): the Child is created in its Project and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent. |
+| `--parent` | `string` | A Thread to be the Child's Parent, in any Project or none (name, project/name, ~/name, or id): the Child is created in its Project, or outside any Project in its directory, and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent. |
 | `--name` | `string` | The Child's name, with one target only. Defaults to the Role name plus a counter. |
-| `--isolation` | `shared \| isolated` | shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's. |
+| `--isolation` | `shared \| isolated` | shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured); outside any Project, refused. Defaults to the Role's. |
 | `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
 | `--model` | `string` | Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |

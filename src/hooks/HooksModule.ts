@@ -47,8 +47,8 @@ import {
   toItemView,
 } from "../attention/attention.ts";
 import { ATTACH_RUNNING } from "../attach/AttachModule.ts";
-import { ATTACH_ENDED, attachViewOf, principalOf } from "../attach/detach.ts";
-import { type EndedAttach, HookAttach } from "../attach/operations.ts";
+import { AttachEnded, attachViewOf, principalOf } from "../attach/detach.ts";
+import { HookAttach } from "../attach/operations.ts";
 import * as Config from "../config/Config.ts";
 import * as Decisions from "../headless/decisions.ts";
 import {
@@ -60,13 +60,14 @@ import {
   HookPrincipal,
   type ModuleFactory,
   type NewEffect,
+  reaction,
   type StoredEvent,
 } from "../engine/Module.ts";
 import { CommandRejected, query } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
 import { REQUEST_ENDED } from "../requests/requests.ts";
-import { THREAD_ARCHIVED, THREAD_CREATED } from "../threads/ThreadsModule.ts";
+import { THREAD_CREATED, ThreadArchived } from "../threads/ThreadsModule.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import { WORKSPACE_READY } from "../workspaces/workspaces.ts";
 import { allHooks, threadHooks } from "./hookConfig.ts";
@@ -492,8 +493,9 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           byBen: rows[0].creator === "ben",
         });
       }),
-      [THREAD_ARCHIVED]: (event, cause) =>
+      [ThreadArchived.name]: reaction(ThreadArchived, (event, cause) =>
         hooksFor("post-archive", event.threadId ?? null, event, cause),
+      ),
       [REQUEST_ENDED]: Effect.fn("HooksModule.requestEnded")(function* (event, cause) {
         const { requestId, endedBy } = event.payload as {
           readonly requestId: string;
@@ -522,13 +524,13 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           principalOf(row.hook),
         );
       }),
-      [ATTACH_ENDED]: (event, cause) => {
-        const ended = (event.payload as { readonly attach?: EndedAttach }).attach;
+      [AttachEnded.name]: reaction(AttachEnded, (event, cause) => {
+        const ended = event.payload.attach;
         // An Attach whose TUI never ran changed no Mode a Hook follows.
-        if (event.threadId === undefined || ended?.ran !== true) return Effect.succeed([]);
+        if (event.threadId === undefined || !ended.ran) return Effect.succeed([]);
         const { ran: _ran, hook, ...attach } = ended;
         return modeChanged("detach", event.threadId, event, cause, attach, hook);
-      },
+      }),
       [ATTENTION_OPENED]: Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
         const itemId = (event.payload as { readonly itemId: string }).itemId;
         const rows = yield* sql<AttentionRow & { readonly label: string | null }>`
