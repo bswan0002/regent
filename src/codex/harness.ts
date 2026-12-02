@@ -32,6 +32,8 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     subagentTool: undefined,
     // The Driver sends regent's instructions as the thread's developer instructions.
     contextReinjection: "driver",
+    // Codex sets the calling thread in every model shell (and its root session beside it).
+    shellSession: { proof: "CODEX_THREAD_ID", marks: ["CODEX_THREAD_ID", "CODEX_SESSION_ID"] },
     roleLaunch: CODEX_ROLE_LAUNCH,
     doctor: { checks: codexChecks },
   };

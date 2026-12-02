@@ -136,8 +136,9 @@ describe("the Codex Driver", () => {
           clientInfo: { name: "regent" },
           capabilities: { experimentalApi: true },
         });
-        // The model and effort, the policy for `auto`, regent's instructions, and its Adapter
-        // with the launch's credentials.
+        // The model and effort, the policy for `auto`, regent's instructions, its Adapter with
+        // the launch's credentials, and the token for the agent's shells, which Codex's default
+        // shell policy drops (#234).
         expect(requests("thread/start")[0]).toMatchObject({
           model: "gpt-6-luna",
           cwd: dir,
@@ -147,6 +148,8 @@ describe("the Codex Driver", () => {
           developerInstructions: expect.stringContaining("regent_send"),
           config: {
             model_reasoning_effort: "low",
+            "shell_environment_policy.set.REGENT_THREAD": "thread-1",
+            "shell_environment_policy.set.REGENT_TOKEN": "token-1",
             [`mcp_servers.${CODEX_MCP_SERVER}`]: {
               command: "/usr/bin/true",
               args: ["adapter"],

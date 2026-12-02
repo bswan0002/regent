@@ -5,6 +5,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 
 /** This checkout's `regent` CLI. */
 export const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
@@ -15,19 +16,28 @@ export interface CliRun {
   readonly stderr: string;
 }
 
-/** Runs as Ben, even when the tests run inside a regent Thread's or Hook's shell. */
+/**
+ * Runs as Ben, even when the tests run inside a regent Thread's or Hook's shell, or a Harness's:
+ * a test that plays one Harness's shell must not also carry the session of the one running it.
+ */
 const asBen = (env: Record<string, string>) => ({
   ...process.env,
   REGENT_THREAD: "",
   REGENT_TOKEN: "",
   REGENT_HOOK_CREDENTIAL: "",
+  ...Object.fromEntries(
+    BUILT_IN_HARNESSES.flatMap((harness) => harness.shellSession?.marks ?? []).map((name) => [
+      name,
+      "",
+    ]),
+  ),
   ...env,
 });
 
 /**
  * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
- * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, and `REGENT_HOOK_CREDENTIAL` are cleared unless `env`
- * sets them.
+ * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the Harness session
+ * variables are cleared unless `env` sets them.
  */
 export const runCli = (
   args: ReadonlyArray<string>,

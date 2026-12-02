@@ -44,6 +44,8 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
     steersWhileAttached: false,
     subagentTool: "Agent",
     contextReinjection: "hook",
+    // Claude Code sets it in its tools' env, and gives a nested `claude` its own.
+    shellSession: { proof: "CLAUDE_CODE_SESSION_ID", marks: ["CLAUDE_CODE_SESSION_ID"] },
     roleLaunch: CLAUDE_ROLE_LAUNCH,
     doctor: { checks: claudeChecks, projectChecks: claudeTrustChecks },
   };

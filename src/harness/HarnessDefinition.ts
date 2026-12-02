@@ -150,6 +150,18 @@ export interface TranscriptReaders {
   readonly endedByBen: (spec: TranscriptSpec) => Effect.Effect<boolean>;
 }
 
+/**
+ * The environment variables a Harness sets in the shells its own tools run for the model, naming
+ * its session (#234, `../cli/shellIdentity.ts`). The Harness overwrites any value it inherited,
+ * so a Harness started inside another's shell names its own session.
+ */
+export interface ShellSession {
+  /** The variable whose value is the Thread's session ref, which the Daemon checks. */
+  readonly proof: string;
+  /** Variables whose presence shows the Harness, `proof` among them. */
+  readonly marks: ReadonlyArray<string>;
+}
+
 export interface HarnessDefinition {
   readonly name: HarnessName;
   /** Builds the Headless Driver, which runs the Harness's Headless processes. */
@@ -177,6 +189,8 @@ export interface HarnessDefinition {
    */
   readonly subagentTool: string | undefined;
   readonly contextReinjection: ContextReinjection;
+  /** Undefined: its shells name no session, so `regent` there cannot act for the Thread. */
+  readonly shellSession: ShellSession | undefined;
   /**
    * The Schema of a Role's `[launch]` table for this Harness (`./roleLaunch.ts`): it refuses
    * args that collide with regent's own flags, or that a launch of this Harness cannot carry.

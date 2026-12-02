@@ -22,6 +22,18 @@ describe("scrubbedEnv", () => {
     expect(env).toEqual({ PATH: "/usr/bin" });
   });
 
+  it("removes the ids of a pi or Codex session that started it (#234)", () => {
+    const env = scrubbedEnv({
+      PI_SESSION_ID: "p",
+      PI_SESSION_FILE: "/s.jsonl",
+      CODEX_THREAD_ID: "c",
+      CODEX_SESSION_ID: "c",
+      CODEX_TOOL_CALL_ID: "call",
+      PATH: "/usr/bin",
+    });
+    expect(env).toEqual({ PATH: "/usr/bin" });
+  });
+
   it("removes the artifact switches, which only the Claude Driver sets", () => {
     const env = scrubbedEnv({
       CLAUDE_CODE_ARTIFACT: "1",

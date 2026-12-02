@@ -14,6 +14,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { PeekEvent } from "../src/headless/operations.ts";
+import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { type HookRunner, processHookRunner } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { BIN, runCli } from "./cliProcess.ts";
@@ -567,9 +568,14 @@ describe("the Advisor", () => {
 describe("work in another Project", () => {
   const BETA = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-beta"\n`;
 
-  it.effect(
-    "regent delegate-to, from a Claude agent's shell, creates beta-main once and Delegates under it",
-    () =>
+  /** The variable a Harness names its session with in its model's shells (#234). */
+  const sessionVariable = (harness: string) =>
+    BUILT_IN_HARNESSES.find((definition) => definition.name === harness)!.shellSession!.proof;
+  const MODEL = { claude: "claude-haiku-5-5", pi: "openai-codex/gpt-6.2-sol", codex: "gpt-6-luna" };
+
+  it.effect.each(["claude", "pi", "codex"] as const)(
+    "regent delegate-to, from a %s agent's shell, creates beta-main once and Delegates under it",
+    (harness) =>
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
         const role = NodeFS.readFileSync(example("roles", "implementor.toml"), "utf8");
@@ -584,17 +590,18 @@ describe("work in another Project", () => {
           project: "alpha",
           name: "impl",
           role: "implementor",
-          model: "claude-haiku-5-5",
+          harness,
+          model: MODEL[harness],
         });
-        expect(impl.harness).toBe("claude");
-        const implProcess = yield* fixture.wake(fixture.claude, impl.id);
+        expect(impl.harness).toBe(harness);
+        const implProcess = yield* fixture.wake(fixture[harness], impl.id);
         const shell = {
           PATH: [bin, example("bin"), TEST_PATH].join(":"),
           REGENT_STATE_DIR: fixture.stateDir,
           REGENT_CONFIG_DIR: fixture.configDir,
           REGENT_THREAD: implProcess.spec.env["REGENT_THREAD"]!,
           REGENT_TOKEN: implProcess.spec.env["REGENT_TOKEN"]!,
-          CLAUDE_CODE_SESSION_ID: implProcess.sessionRef,
+          [sessionVariable(harness)]: implProcess.sessionRef,
         };
         const delegateTo = (task: string) =>
           Effect.promise(() =>
@@ -610,11 +617,10 @@ describe("work in another Project", () => {
           fixture
             .query("thread.list", { project: "beta" })
             .pipe(Effect.map((list) => list.threads.map((thread) => thread.name).sort()));
-
         // No beta-main yet: the script creates it, then Delegates under it.
         const first = yield* delegateTo("Fix the bug.");
         const main = yield* fixture.query("thread.show", { project: "beta", ref: "beta-main" });
-        // regent new in another Project takes that Project's defaults: beta's pi, not claude.
+        // regent new in another Project takes that Project's defaults: beta's pi.
         expect(main).toMatchObject({
           project: "beta",
           creator: impl.id,
@@ -639,6 +645,26 @@ describe("work in another Project", () => {
         yield* waitFor(() => mainProcess.prompts.length === 1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
         expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);
+
+        // The shell of a Harness started inside the agent's: one of the same kind names its own
+        // session, which the Daemon refuses; one of another kind leaves the agent's session
+        // beside its own, which the CLI refuses. Neither falls back to the human.
+        const send = (env: Record<string, string>) =>
+          Effect.promise(() =>
+            runCli(["send", "beta/beta-main", "hi", "--json"], { ...shell, ...env }, fixture.alpha),
+          ).pipe(
+            Effect.map((run) => {
+              expect(run.code).toBe(1);
+              return String(JSON.parse(run.stdout).error.message);
+            }),
+          );
+        expect(yield* send({ [sessionVariable(harness)]: "nested-session" })).toContain(
+          "cannot act for that agent's Thread",
+        );
+        const other = harness === "pi" ? "codex" : "pi";
+        expect(yield* send({ [sessionVariable(other)]: "nested-session" })).toContain(
+          "started inside another",
+        );
       }).pipe(Effect.scoped),
   );
 });

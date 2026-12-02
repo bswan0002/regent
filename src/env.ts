@@ -36,6 +36,10 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   "CODEX_THREAD_ID",
   "CODEX_SESSION_ID",
   "CODEX_TOOL_CALL_ID",
+  // A pi session's own ids, which its bash tool sets (#234). As with Codex's: a pi launched from
+  // that session's shell would otherwise read as part of it.
+  "PI_SESSION_ID",
+  "PI_SESSION_FILE",
 ];
 
 /**

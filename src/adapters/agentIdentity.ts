@@ -5,8 +5,9 @@
  * its hash (`launchToken.ts`). The token alone is not enough: a nested `claude` or `pi` started
  * from the agent's shell inherits the env, token included. So an Adapter also names its Harness
  * session, which a nested Harness cannot share: Claude gives every MCP server its session id in
- * `CLAUDE_CODE_SESSION_ID`, and a pi extension reads its session file. The Claude hooks prove
- * themselves the same way (`../claude/turns.ts`).
+ * `CLAUDE_CODE_SESSION_ID`, a pi extension reads its session file, and Codex names its thread in
+ * each MCP call. The Claude hooks prove themselves the same way (`../claude/turns.ts`), and so
+ * does the CLI in an agent's shell (`../cli/shellIdentity.ts`).
  *
  * t3code authenticates its MCP calls with a hashed per-session bearer token bound to the thread
  * and provider session (`apps/server/src/mcp/McpSessionRegistry.ts:122-221`, commit 73c1866).
@@ -25,7 +26,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 export const AgentCredentials = Schema.Struct({
   threadId: Schema.String,
   token: Schema.String,
-  /** The Harness session the Adapter runs in: a Claude session id or a pi session file. */
+  /** The Harness session the Adapter runs in: a Claude session id, a pi session file, or a Codex thread id. */
   session: Schema.String,
 });
 export type AgentCredentials = typeof AgentCredentials.Type;

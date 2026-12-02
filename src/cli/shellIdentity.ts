@@ -4,23 +4,43 @@
  * as `ben`: Ben speaking resets the Wake budget, and an agent could reset its own.
  *
  * - Neither variable set: Ben's own shell, so the CLI is `ben`.
- * - Both set, and the shell names its Claude session (`CLAUDE_CODE_SESSION_ID`, which Claude
- *   Code puts in its tools' env): the CLI sends as that Thread, with the credentials an Adapter
- *   would use (`agentIdentity.ts`). A nested `claude` started from the agent's shell has its own
- *   session, so the Daemon refuses it.
- * - Otherwise (a pi shell, which names no session, or one variable alone): it cannot prove which
- *   Thread it is, so it refuses rather than fall back to `ben`.
+ * - Both set, and the shell names its Harness session (the registry's `shellSession`): the CLI
+ *   sends as that Thread, with the credentials an Adapter would use (`agentIdentity.ts`). A
+ *   Harness of the same kind started inside the agent's shell names its own session, which the
+ *   Daemon refuses (#234).
+ * - Two Harnesses' sessions: one Harness started inside another's shell, such as a pi inside a
+ *   Claude agent's, where pi leaves `CLAUDE_CODE_SESSION_ID` as it found it. It refuses.
+ * - Otherwise (no session, or one variable alone): it cannot prove which Thread it is, so it
+ *   refuses rather than fall back to `ben`.
  * - A Hook's shell (ADR-0015) has the run's credential in `REGENT_HOOK_CREDENTIAL` and neither
  *   agent variable: the CLI sends the credential in its `hello`, and the Daemon takes its
  *   commands as `hook:<name>`. A shell with the credential and an agent's variables refuses, so an
  *   agent's shell cannot pass for a Hook.
  *
+ * Codex drops `*TOKEN*` variables from its shells, so the Codex Driver puts `REGENT_TOKEN` back
+ * with the thread's `shell_environment_policy.set`. Its `workspace-write` sandbox keeps the shell
+ * off the Daemon's socket (Codex spike, Q1 #1j): only a `bypassPermissions` Thread, or a command
+ * the agent escalates out of the sandbox, gets here. regent leaves the sandbox closed, because an
+ * open socket would also let the agent unset these variables and speak as `ben`.
+ *
  * This guards Ben's own CLI from an agent's shell. It is not authentication: the socket accepts
- * anything the user's processes send.
+ * anything the user's processes send, and a process that unsets the agent variables is `ben`.
+ * The proof covers the shells a Harness's own tools run. Gaps:
+ * - A nested Harness's other children, such as a pi extension's subprocesses or a Codex hook,
+ *   inherit the parent's session variables unchanged.
+ * - So do the shells of a Harness the registry does not know, or of a package's shell tool that
+ *   sets no session. Such a shell inside a Claude agent's shows only `CLAUDE_CODE_SESSION_ID`,
+ *   and passes for the Claude Thread. regent's pi extension does not export its session to close
+ *   this for pi: a nested pi whose shell tool sets none would then pass for the Thread.
+ * - A Codex stdio MCP server gets none of the agent's variables (Codex spike, Q3 #4), so a
+ *   command it runs is `ben`.
  *
  * Prior art, t3code at commit 73c1866: t3code's CLI has no agent-shell guard. Its agents act only
  * through MCP tools that carry a per-session bearer token
  * (`apps/server/src/mcp/McpSessionRegistry.ts:122-221`), so a shell command is always the user.
+ * Its latest main (fe0a648) reads `T3CODE_THREAD_ID`, which it puts in Codex shells with
+ * `shell_environment_policy.set` as regent does `REGENT_TOKEN`, only to name the sender of a
+ * `t3 workflow signal` (`apps/server/src/cli/workflow.ts:271`); it proves nothing.
  * Deviation: regent's agents can run `regent` from their shell, so the CLI reuses the Adapter's
  * credentials (`agentIdentity.ts`) rather than trust the shell.
  */
@@ -28,6 +48,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
 import type { ConnectOptions } from "../client/Connection.ts";
+import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
+import type { ShellSession } from "../harness/HarnessDefinition.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../hooks/HookRuns.ts";
 
 /** A command refused in an agent's shell, before anything reaches the Daemon. */
@@ -40,12 +62,8 @@ export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
   }
 }
 
-export interface ShellEnv {
-  readonly REGENT_THREAD?: string | undefined;
-  readonly REGENT_TOKEN?: string | undefined;
-  readonly CLAUDE_CODE_SESSION_ID?: string | undefined;
-  readonly [HOOK_CREDENTIAL_VARIABLE]?: string | undefined;
-}
+/** A shell's environment: the agent's and Hook's variables, and the Harnesses' sessions. */
+export type ShellEnv = Readonly<Record<string, string | undefined>>;
 
 export type ShellIdentity =
   | { readonly kind: "ben" }
@@ -55,6 +73,10 @@ export type ShellIdentity =
 
 const IN_AGENT_SHELL =
   "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
+const SHELL_SESSIONS: ReadonlyArray<ShellSession> = BUILT_IN_HARNESSES.flatMap((harness) =>
+  harness.shellSession === undefined ? [] : [harness.shellSession],
+);
+
 const IN_HOOK_SHELL = `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human.`;
 
 export const shellIdentity = (env: ShellEnv): ShellIdentity => {
@@ -70,7 +92,16 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
         };
   }
   if (threadId === "" && token === "") return { kind: "ben" };
-  const session = env.CLAUDE_CODE_SESSION_ID ?? "";
+  const present = SHELL_SESSIONS.filter(({ marks }) =>
+    marks.some((name) => (env[name] ?? "") !== ""),
+  );
+  if (present.length > 1) {
+    return {
+      kind: "refused",
+      reason: `${IN_AGENT_SHELL} It names the sessions of two Harnesses, so it belongs to one started inside another, which cannot act for the Thread.`,
+    };
+  }
+  const session = present[0] === undefined ? "" : (env[present[0].proof] ?? "");
   if (threadId !== "" && token !== "" && session !== "") {
     return { kind: "agent", from: { threadId, token, session } };
   }
