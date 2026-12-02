@@ -9,7 +9,7 @@ import type { ArchiveResult } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
+import { eventually, waitFor } from "./probe.ts";
 
 const ifIdle = (fixture: DelegateFixture, threadId: string) =>
   fixture.regent.archive(threadId, { ifIdle: true });
@@ -121,6 +121,46 @@ describe("archive --if-idle", () => {
       expect(result.outcome).toBe("busy");
       expect(result.busy.map((item) => item.kind)).toEqual(["attached"]);
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a Thread whose TUI closed mid-turn alone while its Continuation runs", () =>
+    Effect.gen(function* () {
+      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi, wrapper } = yield* attachRunning(thread.id);
+      yield* pi.benTypes;
+      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      // The block closed mid-turn: what a post-detach Hook runs right after.
+      yield* wrapper.exited(129);
+
+      const result = yield* regent.archive(thread.id, { ifIdle: true });
+      expect(result.outcome).toBe("busy");
+      for (const item of result.busy) expect(["inbox", "working"]).toContain(item.kind);
+      expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
+
+      // Once the Continuation's turn ends, the same command archives it.
+      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      yield* piTurn(fake.latest, "Finished.");
+      expect((yield* regent.archive(thread.id, { ifIdle: true })).outcome).toBe("archived");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves an idle Parent alone while a Child below it is Attached", () =>
+    Effect.gen(function* () {
+      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { thread: lead } = yield* idleThread;
+      const kid = yield* regent.delegate({ task: "Investigate.", name: "kid" }, lead.id);
+      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === kid.thread.id));
+      const kidProcess = fake.processes.findLast((p) => p.spec.threadId === kid.thread.id)!;
+      yield* waitFor(() => kidProcess.prompts.length === 1);
+      yield* piTurn(kidProcess, "Halfway.", "interrupted");
+      yield* attachRunning(kid.thread.id);
+
+      const result = yield* regent.archive(lead.id, { ifIdle: true });
+      expect(result.outcome).toBe("busy");
+      expect(busy(result)).toContainEqual(["alpha/kid", "attached"]);
+      expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
     }).pipe(Effect.scoped),
   );
 

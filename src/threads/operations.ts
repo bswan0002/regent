@@ -515,10 +515,7 @@ export type ArchiveResult = typeof ArchiveResult.Type;
 
 export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
   payload: Schema.Struct({
-    /**
-     * Archive only when the Thread and every Thread below it are idle and Headless, with
-     * nothing in their Inboxes and no open Requests either way; otherwise change nothing (#174).
-     */
+    /** `regent archive --if-idle` (#174). */
     ifIdle: Schema.optionalKey(Schema.Boolean),
   }),
   result: ArchiveResult,

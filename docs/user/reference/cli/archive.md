@@ -18,7 +18,7 @@ regent archive [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged. Off by default. |
+| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default. |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

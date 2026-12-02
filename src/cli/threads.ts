@@ -456,7 +456,7 @@ const archiveCommand = Command.make("archive", {
   thread: threadArgument,
   ifIdle: Flag.Boolean("if-idle").pipe(
     Flag.withDescription(
-      `Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged. Off by default.`,
+      `Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
     ),
     Flag.withDefault(false),
   ),

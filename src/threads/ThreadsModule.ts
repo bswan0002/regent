@@ -857,10 +857,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
   });
 
-  /**
-   * The work that keeps `archive --if-idle` from archiving these Threads (#174): a turn running
-   * or about to, Messages in the Inbox, open Requests either way, or an Attach.
-   */
+  /** What keeps `archive --if-idle` from archiving these Threads (#174). */
   const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
     threads: ReadonlyArray<ThreadRow>,
   ) {
@@ -880,12 +877,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const incoming = (yield* Requests.openIncoming(sql, id)).length;
       if (incoming > 0)
         add("incoming-requests", `has ${count(incoming, "open Request")} to answer`);
-      const [outgoing] = yield* sql<{ readonly count: number }>`
-        SELECT count(*) AS count FROM requests WHERE requester = ${id} AND state = 'open'
-      `;
-      if (outgoing !== undefined && outgoing.count > 0) {
-        add("outgoing-requests", `waits on ${count(outgoing.count, "open Request")} it sent`);
-      }
+      const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
+      if (outgoing > 0)
+        add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
       const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${id}`;
       if (attached.length > 0) add("attached", "is Attached");
     }
@@ -1267,13 +1261,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
             const row = yield* threadById(threadId);
             if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-            const nothing = { archived: [], failedMessages: [], busy: [] };
+            const empty = { archived: [], failedMessages: [], busy: [] };
             if (row.archived_at !== null) {
               // A Hook runs at least once, so its replay finds the work done (ADR-0015).
               if (payload.ifIdle === true) {
                 return {
                   events: [],
-                  result: { outcome: "already-archived", ...nothing } satisfies ArchiveResult,
+                  result: { outcome: "already-archived", ...empty } satisfies ArchiveResult,
                 };
               }
               return yield* reject(
@@ -1292,7 +1286,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               if (busy.length > 0) {
                 return {
                   events: [],
-                  result: { outcome: "busy", ...nothing, busy } satisfies ArchiveResult,
+                  result: { outcome: "busy", ...empty, busy } satisfies ArchiveResult,
                 };
               }
             }
