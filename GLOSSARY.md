@@ -48,12 +48,8 @@ The **Mode** in which the harness's native TUI runs in a Rex tab with an **Adapt
 _Avoid_: Interactive, foreground
 
 **Attach**:
-Moving a **Thread** from **Headless** to **Attached**, at the request of Ben, an agent Attaching its own descendant, or **Following**. Who asked is recorded: only Ben's Attach makes the TUI his.
+Moving a **Thread** from **Headless** to **Attached**, at the request of Ben, an agent Attaching its own descendant, or a **Hook**. Who asked is recorded: only Ben's Attach makes the TUI his.
 _Avoid_: Open, take over
-
-**Following**:
-A **Child** whose **Role** keeps it **Attached** while its **Parent** is Attached and **Headless** while its Parent is Headless, until Ben Attaches it or types in it himself.
-_Avoid_: Auto-attach, companion, mirror
 
 **Peek**:
 A read-only live view of a **Thread**, usually a **Headless** one. It sends no **Messages**, takes no **Lease**, and does not change the **Mode**.
@@ -172,8 +168,12 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, or a session whose **transcript tip** shows another writer.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
 _Avoid_: Notification, alert
+
+**Hook**:
+A command from Ben's own config that regent runs when something happens to a **Thread**: it is created, Attached, Detached, or archived, a **Request** it serves ends, an **Attention item** is raised, or its **Parent** Attaches or Detaches. A Hook acts as itself, neither Ben nor an agent. One kind runs before a Thread's first turn, and regent waits for it.
+_Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces
 
@@ -202,5 +202,5 @@ The command that places a **Thread**'s TUI in Rex when it is **Attached**, told 
 _Avoid_: Workspace, arrangement, template, preset
 
 **Origin**:
-The Rex block an **Attach** was asked from: where Ben ran the command or clicked, the agent's own block, or the **Parent**'s block for a **Following** **Child**.
+The Rex block an **Attach** was asked from: where Ben ran the command or clicked, the agent's own block, or the block a **Hook** names, such as the **Parent**'s.
 _Avoid_: Anchor, caller, source
