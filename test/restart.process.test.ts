@@ -77,6 +77,44 @@ interface Status {
   readonly build: string;
 }
 
+interface ShownThread {
+  readonly turnState: string;
+  readonly recentTurns: ReadonlyArray<unknown>;
+}
+
+/** Each check runs a CLI process, so it gets a second or so. */
+const POLL = { timeout: 15_000, interval: 200 };
+
+const showOne = async (env: Record<string, string>, bin?: string) =>
+  JSON.parse(
+    (await runCli(["show", "demo/one", "--json"], env, undefined, bin)).stdout,
+  ) as ShownThread;
+
+/**
+ * A config directory with one pi Project, `demo`, and a PATH whose `pi` is the scripted fake
+ * (`fixtures/fake-pi.ts`), whose run of a Message ending in `hang` lasts until it is aborted.
+ */
+const fakePiProject = () => {
+  const config = tempDir("rgc-");
+  NodeFS.mkdirSync(NodePath.join(config, "projects"));
+  NodeFS.writeFileSync(
+    NodePath.join(config, "projects", "demo.toml"),
+    `root = "${tempDir("rgp-")}"\n[defaults]\nharness = "pi"\nmodel = "fake/model"\n`,
+  );
+  const bin = tempDir("rgb-");
+  const pi = NodePath.join(bin, "pi");
+  NodeFS.writeFileSync(
+    pi,
+    `#!/bin/sh\nexec "${process.execPath}" "${NodePath.join(import.meta.dirname, "fixtures", "fake-pi.ts")}" "$@"\n`,
+  );
+  NodeFS.chmodSync(pi, 0o755);
+  return {
+    REGENT_CONFIG_DIR: config,
+    PATH: `${bin}:${process.env["PATH"] ?? ""}`,
+    FAKE_PI_LOG: NodePath.join(bin, "pi.log"),
+  };
+};
+
 describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older build", () => {
   it("stops the older idle Daemon, starts its own, and completes the command", async () => {
     const env = { REGENT_STATE_DIR: stateDir() };
@@ -104,6 +142,61 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     const stopped = await runCli(["daemon", "stop", "--json"], env);
     expect(JSON.parse(stopped.stdout)).toEqual({ stopped: true, pid: current.pid, via: "request" });
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
+  });
+
+  // After a `git pull`, every CLI is newer than a Daemon whose agents keep working (#210).
+  it("uses a busy older Daemon on the same protocol, and `daemon restart` moves it to this build", async () => {
+    const env = { ...fakePiProject(), REGENT_STATE_DIR: stateDir() };
+    const oldCli = olderCheckout();
+    await runCli(["new", "--project", "demo", "--name", "one", "--json"], env, undefined, oldCli);
+    await runCli(["send", "demo/one", "hang", "--json"], env, undefined, oldCli);
+    await expect.poll(async () => (await showOne(env, oldCli)).turnState, POLL).toBe("working");
+    const old = JSON.parse(
+      (await runCli(["daemon", "status", "--json"], env, undefined, oldCli)).stdout,
+    ) as Status;
+
+    const shown = await runCli(["show", "demo/one", "--json"], env);
+    expect(shown.code).toBe(0);
+    expect(JSON.parse(shown.stdout)).toMatchObject({ name: "one", turnState: "working" });
+    expect(shown.stderr).toMatch(
+      /^regent: the Daemon runs an older build \([0-9a-f]+ \(committed [^)]+\)\) than this CLI \([0-9a-f]+ \(committed [^)]+\)\) and did not restart, because 1 Thread has a Headless turn in progress\. Run `regent daemon restart` to move it to the new build\.\n$/,
+    );
+    const sent = await runCli(["send", "demo/one", "After the restart.", "--json"], env);
+    expect(sent.code).toBe(0);
+    expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([old.pid]);
+
+    const restarted = await runCli(["daemon", "restart"], env);
+
+    expect(restarted.stderr).toBe("");
+    expect(restarted.code).toBe(0);
+    expect(restarted.stdout).toContain(
+      `Restarting the regent Daemon (pid ${old.pid}) from version `,
+    );
+    expect(restarted.stdout).toContain(
+      "Headless turns cut, which the new Daemon continues: demo/one.",
+    );
+    const current = JSON.parse(
+      (await runCli(["daemon", "status", "--json"], env)).stdout,
+    ) as Status;
+    expect(current.build).toBe(BUILD_VERSION);
+    expect(restarted.stdout).toContain(`regent Daemon restarted: pid ${current.pid}, version `);
+    expect(isAlive(old.pid)).toBe(false);
+    expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([current.pid]);
+    // The new Daemon continues the cut turn, for free, with the Message sent meanwhile.
+    await expect.poll(async () => (await showOne(env)).recentTurns.length, POLL).toBe(2);
+    const prompts = NodeFS.readFileSync(env.FAKE_PI_LOG, "utf8")
+      .trim()
+      .split("\n")
+      .flatMap((line) => {
+        const command = (JSON.parse(line) as { command?: { type: string; message: string } })
+          .command;
+        return command?.type === "prompt" ? [command.message] : [];
+      });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("regent was restarted");
+    expect(prompts[1]).toContain("After the restart.");
+
+    await runCli(["daemon", "stop"], env);
   });
 
   // A live suite outlasts commits to its checkout: a later CLI would count as newer, and a busy

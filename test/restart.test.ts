@@ -9,8 +9,11 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
-import { ThreadPeek } from "../src/headless/operations.ts";
+import * as Console from "effect/Console";
+import { MessageSend, messagePayload, ThreadPeek } from "../src/headless/operations.ts";
+import { ThreadShow } from "../src/threads/operations.ts";
 import { connectOrStart, type DaemonLauncher, restartBlocker } from "../src/client/ensureDaemon.ts";
+import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts";
 import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
 import { bootDaemon, tempStateDir } from "./harness.ts";
@@ -53,31 +56,42 @@ const oldDaemon = (options: { readonly next: Versions }) =>
     return { ...rest, socketPath: old.socketPath };
   });
 
-/** An old Daemon with a pi Thread that has been sent a Message, so its process is live. */
-const busyOldDaemon = Effect.gen(function* () {
-  const { stateDir, oldScope, ...rest } = yield* restartable(NEW_BUILD);
-  // The root outlives the old Daemon's scope.
-  const root = yield* tempStateDir;
-  const old = yield* makeWorld({
-    root,
-    stateDir,
-    versions: OLD,
-    projects: { alpha: `[defaults]\nharness = "pi"\nmodel = "fake/model"\n` },
-    drivers: ({ pi }) => ({ pi: pi.driver }),
-  }).pipe(Scope.provide(oldScope));
-  const created = (yield* old.dispatch("thread.create", { cwd: old.dir("alpha") })) as {
-    id: string;
-  };
-  yield* old.regent.send(created.id, "Work.");
-  yield* waitFor(() => old.pi.prompts.length === 1);
-  return {
-    ...rest,
-    socketPath: old.socketPath,
-    fake: old.pi,
-    client: old.client,
-    threadId: created.id,
-  };
-});
+/**
+ * An old Daemon with a pi Thread that has been sent a Message, so its process is live, and a
+ * launcher that replaces it with one on `next`.
+ */
+const busyOldDaemon = (next: Versions = NEW_BUILD) =>
+  Effect.gen(function* () {
+    const { stateDir, oldScope, ...rest } = yield* restartable(next);
+    // The root outlives the old Daemon's scope.
+    const root = yield* tempStateDir;
+    const old = yield* makeWorld({
+      root,
+      stateDir,
+      versions: OLD,
+      projects: { alpha: `[defaults]\nharness = "pi"\nmodel = "fake/model"\n` },
+      drivers: ({ pi }) => ({ pi: pi.driver }),
+    }).pipe(Scope.provide(oldScope));
+    const created = (yield* old.dispatch("thread.create", { cwd: old.dir("alpha") })) as {
+      id: string;
+    };
+    yield* old.regent.send(created.id, "Work.");
+    yield* waitFor(() => old.pi.prompts.length === 1);
+    return {
+      ...rest,
+      socketPath: old.socketPath,
+      fake: old.pi,
+      client: old.client,
+      threadId: created.id,
+    };
+  });
+
+/** Runs `effect` with a console whose stderr lines it collects in `lines`. */
+const capturingStderr = (lines: Array<string>) =>
+  Effect.provideService(Console.Console, {
+    ...globalThis.console,
+    error: (...args: ReadonlyArray<unknown>) => lines.push(args.join(" ")),
+  });
 
 const statusOf = (daemon: DaemonClient) => daemon.status;
 
@@ -106,50 +120,79 @@ describe("a CLI newer than the Daemon", () => {
   );
 
   it.effect(
-    "refuses to restart a Daemon with a Headless turn in progress, and says what to run",
+    "uses a busy Daemon from an older build on the same protocol as is, and says how to restart it",
     () =>
       Effect.gen(function* () {
-        const { fake, paths, launcher, log, client } = yield* busyOldDaemon;
+        const { fake, paths, launcher, log, threadId } = yield* busyOldDaemon();
         yield* fake.latest.startTurn;
         yield* fake.latest.handled;
+        const stderr: Array<string> = [];
 
-        const refused = yield* Effect.flip(
-          connectOrStart(paths, { client: "cli", ...NEW_BUILD }, launcher),
+        const daemon = yield* connectOrStart(paths, { client: "cli", ...NEW_BUILD }, launcher).pipe(
+          capturingStderr(stderr),
         );
 
         expect(log).toEqual([]);
-        expect(refused._tag).toBe("DaemonRestartBlocked");
-        expect(refused.message).toBe(
-          `The regent Daemon runs an older version (protocol ${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build bbbbbbb (committed 1970-01-01T00:33:20Z)), and it cannot restart now: 1 Thread has a Headless turn in progress. Run \`regent daemon stop\` when no turn or background work is in progress and no Thread is Attached, then retry.`,
+        expect(daemon.welcome).toMatchObject({ build: "aaaaaaa@1000" });
+        expect(stderr).toEqual([
+          "regent: the Daemon runs an older build (aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (bbbbbbb (committed 1970-01-01T00:33:20Z)) and did not restart, because 1 Thread has a Headless turn in progress. Run `regent daemon restart` to move it to the new build.",
+        ]);
+        // An Attach wrapper uses it too, but keeps its TUI's pane clear of the line.
+        yield* connectOrStart(paths, { client: "wrapper", ...NEW_BUILD }, launcher).pipe(
+          capturingStderr(stderr),
         );
-        expect(refused.message).not.toContain("\n");
-        // The old Daemon still serves a client of its own version.
-        expect(yield* client.status).toMatchObject({ build: "aaaaaaa@1000" });
+        expect(stderr).toHaveLength(1);
+        // `regent show` and `regent send` work against it.
+        expect(yield* daemon.query(ThreadShow, { ref: threadId })).toMatchObject({ id: threadId });
+        yield* daemon.dispatch(MessageSend, messagePayload({ body: "More." }), { threadId });
       }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses to restart a Daemon whose idle Harness has background work pending", () =>
+  it.effect("refuses to restart a busy Daemon on an older protocol, and says what to run", () =>
     Effect.gen(function* () {
-      const { fake, paths, launcher, log, client, threadId } = yield* busyOldDaemon;
-      const peeked: Array<{ readonly type?: string }> = [];
-      yield* client.subscribe(ThreadPeek, { threadId }).pipe(
-        Stream.runForEach((event) => Effect.sync(() => peeked.push(event))),
-        Effect.forkScoped,
-      );
+      const { fake, paths, launcher, log, client } = yield* busyOldDaemon(NEW_PROTOCOL);
       yield* fake.latest.startTurn;
-      yield* fake.latest.endTurn();
-      yield* waitFor(() => peeked.some((event) => event.type === "turn-ended"));
-      fake.latest.pendingWork = true;
+      yield* fake.latest.handled;
 
       const refused = yield* Effect.flip(
-        connectOrStart(paths, { client: "cli", ...NEW_BUILD }, launcher),
+        connectOrStart(paths, { client: "cli", ...NEW_PROTOCOL }, launcher),
       );
 
       expect(log).toEqual([]);
-      expect(refused.message).toContain(
-        "cannot restart now: 1 Thread has Harness background work pending.",
+      expect(refused._tag).toBe("DaemonRestartBlocked");
+      expect(refused.message).toBe(
+        `The regent Daemon runs an older version (protocol ${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION + 1}, build aaaaaaa (committed 1970-01-01T00:16:40Z)), so this CLI cannot use it, and it did not restart, because 1 Thread has a Headless turn in progress. Run \`regent daemon restart\` to restart it anyway: interrupted Headless turns continue in the new Daemon.`,
       );
+      expect(refused.message).not.toContain("\n");
+      // The old Daemon still serves a client of its own version.
+      expect(yield* client.status).toMatchObject({ build: "aaaaaaa@1000" });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "refuses to restart a Daemon on an older protocol whose idle Harness has background work pending",
+    () =>
+      Effect.gen(function* () {
+        const { fake, paths, launcher, log, client, threadId } = yield* busyOldDaemon(NEW_PROTOCOL);
+        const peeked: Array<{ readonly type?: string }> = [];
+        yield* client.subscribe(ThreadPeek, { threadId }).pipe(
+          Stream.runForEach((event) => Effect.sync(() => peeked.push(event))),
+          Effect.forkScoped,
+        );
+        yield* fake.latest.startTurn;
+        yield* fake.latest.endTurn();
+        yield* waitFor(() => peeked.some((event) => event.type === "turn-ended"));
+        fake.latest.pendingWork = true;
+
+        const refused = yield* Effect.flip(
+          connectOrStart(paths, { client: "cli", ...NEW_PROTOCOL }, launcher),
+        );
+
+        expect(log).toEqual([]);
+        expect(refused.message).toContain(
+          "did not restart, because 1 Thread has Harness background work pending.",
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.live("leaves a Daemon from a newer build or protocol alone", () =>
@@ -178,6 +221,54 @@ describe("a CLI newer than the Daemon", () => {
           build: "aaaaaaa@1000",
           activity: { turns: 0, attached: 0, background: 0 },
         },
+      });
+      expect(log).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent daemon restart against a Daemon on another protocol", () => {
+  it.live("restarts it when its handshake reports nothing Attached", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* oldDaemon({ next: NEW_PROTOCOL });
+      const plans: Array<RestartPlan> = [];
+
+      const outcome = yield* restartDaemon(
+        paths,
+        { client: "cli", ...NEW_PROTOCOL },
+        (plan) => Effect.sync(() => plans.push(plan)),
+        launcher,
+      );
+
+      expect(log).toEqual(["stop", "spawn"]);
+      expect(plans).toEqual([
+        {
+          daemon: { pid: process.pid, protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" },
+          turns: 0,
+          continued: [],
+          approvals: [],
+          attached: [],
+          background: 0,
+        },
+      ]);
+      expect(outcome).toMatchObject({ _tag: "Restarted", to: { protocol: PROTOCOL_VERSION + 1 } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refuses to move a Daemon to an older build or protocol", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* oldDaemon({ next: NEW_BUILD });
+      const restart = (versions: Versions) =>
+        Effect.flip(
+          restartDaemon(paths, { client: "cli", ...versions }, () => Effect.void, launcher),
+        );
+
+      expect((yield* restart({ protocol: OLD.protocol, build: "ccccccc@999" })).message).toBe(
+        "regent did not restart the Daemon, which keeps running: it runs a newer version (protocol " +
+          `${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build ccccccc (committed 1970-01-01T00:16:39Z)). Run \`regent daemon restart\` from its checkout.`,
+      );
+      expect(yield* restart({ protocol: OLD.protocol - 1, build: "ddddddd@9000" })).toMatchObject({
+        _tag: "DaemonRestartRefused",
       });
       expect(log).toEqual([]);
     }).pipe(Effect.scoped),

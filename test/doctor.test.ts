@@ -606,7 +606,7 @@ describe("regent doctor", () => {
       expect(BUILD_VERSION).toMatch(/@\d+$/);
       expect(check(yield* runDoctor(machine.host), "daemon")).toMatchObject({
         status: "warn",
-        fix: "regent daemon stop",
+        fix: "regent daemon restart",
       });
     }),
   );
@@ -620,7 +620,7 @@ describe("regent doctor", () => {
       });
       const daemon = check(yield* runDoctor(machine.host), "daemon");
       expect(daemon.status).toBe("fail");
-      expect(daemon.fix).toBe("regent daemon stop");
+      expect(daemon.fix).toBe("regent daemon restart");
     }),
   );
 
