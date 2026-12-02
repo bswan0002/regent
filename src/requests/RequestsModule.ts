@@ -745,15 +745,15 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         openStalled(sql, commandId, now, stalledAfterMs(options.configDir)),
       ),
     },
-    projectors: {
-      [BatchOpened.name]: projector(BatchOpened, (event) => {
+    projectors: [
+      projector(BatchOpened, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO batches (batch_id, requester, wake_policy, created_at)
           VALUES (${p.batchId}, ${p.requester}, ${p.wake}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [RequestOpened.name]: projector(RequestOpened, (event) => {
+      projector(RequestOpened, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO requests (
@@ -763,7 +763,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             ${p.batchId ?? null}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [RequestEnded.name]: projector(RequestEnded, (event) => {
+      projector(RequestEnded, (event) => {
         const p = event.payload;
         // Whichever ending commits first wins (#44, "Requests").
         return sql`
@@ -773,7 +773,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           WHERE request_id = ${p.requestId} AND state = 'open'
         `.pipe(Effect.asVoid);
       }),
-    },
+    ],
     effects: {
       [REQUEST_ENDINGS_EFFECT]: effect(Schema.Struct({}), {
         processBound: false,

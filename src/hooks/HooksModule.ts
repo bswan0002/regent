@@ -464,8 +464,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
 
   return {
     name: "hooks",
-    reactions: {
-      [ThreadCreated.name]: reaction(
+    reactions: [
+      reaction(
         ThreadCreated,
         Effect.fn("HooksModule.threadCreated")(function* (event, cause) {
           const created = event.payload;
@@ -481,7 +481,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           ];
         }),
       ),
-      [WorkspaceReady.name]: reaction(
+      reaction(
         WorkspaceReady,
         Effect.fn("HooksModule.workspaceReady")(function* (event, cause) {
           const threadId = event.payload.threadId;
@@ -497,10 +497,10 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           });
         }),
       ),
-      [ThreadArchived.name]: reaction(ThreadArchived, (event, cause) =>
+      reaction(ThreadArchived, (event, cause) =>
         hooksFor("post-archive", event.threadId ?? null, event, cause),
       ),
-      [RequestEnded.name]: reaction(
+      reaction(
         RequestEnded,
         Effect.fn("HooksModule.requestEnded")(function* (event, cause) {
           const { requestId, endedBy } = event.payload;
@@ -515,7 +515,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           });
         }),
       ),
-      [AttachRunning.name]: reaction(
+      reaction(
         AttachRunning,
         Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
           if (event.threadId === undefined) return [];
@@ -531,14 +531,14 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           );
         }),
       ),
-      [AttachEnded.name]: reaction(AttachEnded, (event, cause) => {
+      reaction(AttachEnded, (event, cause) => {
         const ended = event.payload.attach;
         // An Attach whose TUI never ran changed no Mode a Hook follows.
         if (event.threadId === undefined || !ended.ran) return Effect.succeed([]);
         const { ran: _ran, hook, ...attach } = ended;
         return modeChanged("detach", event.threadId, event, cause, attach, hook);
       }),
-      [AttentionOpened.name]: reaction(
+      reaction(
         AttentionOpened,
         Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
           const itemId = event.payload.itemId;
@@ -558,7 +558,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           });
         }),
       ),
-    },
+    ],
     queries: {
       [HOOK_LIST]: query(HookList, (input) =>
         Effect.gen(function* () {

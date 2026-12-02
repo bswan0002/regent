@@ -8,7 +8,7 @@
  * close over it and over any ports they need.
  */
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -104,6 +104,10 @@ export interface NewEffect {
 }
 
 export interface Decision<Result = never> {
+  /**
+   * Inserted after every staged event. Deciders not yet converted to `stage` still return events
+   * here; the last PR of #283 removes it.
+   */
   readonly events?: ReadonlyArray<NewEvent>;
   readonly effects?: ReadonlyArray<NewEffect>;
   /**
@@ -126,6 +130,42 @@ export interface Decision<Result = never> {
   /** What the client gets back. Stored with the receipt so a replay returns the same value. */
   readonly result?: Result;
 }
+
+/**
+ * The engine's staging for one dispatch (#283). The engine inserts and projects each staged event
+ * at once, in the write transaction it holds, so a later read in the same decision sees it. Only a
+ * command's `decide` has it: a helper the decider calls returns what it plans, so the decider can
+ * still discard it.
+ */
+export class Staging extends Context.Service<
+  Staging,
+  {
+    readonly stage: (
+      events: ReadonlyArray<NewEvent>,
+    ) => Effect.Effect<void, CommandRejected | SqlError>;
+  }
+>()("regent/engine/Module/Staging") {}
+
+/**
+ * Records events in the deciding command. Reads before it see the state as the command found it;
+ * reads after it see these events projected.
+ */
+export const stage = Effect.fn("Staging.stage")(function* (events: ReadonlyArray<NewEvent>) {
+  if (events.length === 0) return;
+  const staging = yield* Staging;
+  yield* staging.stage(events);
+});
+
+/**
+ * Helpers that deciders call, such as the Inbox: each returns what it plans and never stages, so
+ * the type checker refuses one that tries.
+ */
+export const planners = <
+  // `any`: a planner may take and return anything; only its requirements are checked.
+  const Planners extends Record<string, (...args: any) => Effect.Effect<any, any, never>>,
+>(
+  helpers: Planners,
+): Planners => helpers;
 
 export interface DecideContext {
   /** Epoch milliseconds from the Daemon clock. */
@@ -157,12 +197,13 @@ export interface CommandHandler {
    * dispatches (that would deadlock on the writer). One exception reads more: an isolated
    * Delegate plans its Workspace with quick synchronous git reads (`workspaces/providers.ts`
    * `planWorkspace`), which block the event loop anyway, so its branch and base are fixed at
-   * commit. No side effects: those go in `effects`.
+   * commit. No side effects: those go in `effects`. It records events with `stage`, after reading
+   * the state as the command found it (#283).
    */
   readonly decide: (
     command: Command,
     context: DecideContext,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError>;
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging>;
 }
 
 /** A command an effect reports back with. Its id is derived from the effect id by the worker. */
@@ -224,10 +265,7 @@ export type Reaction = (
   command: Command,
 ) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>;
 
-/**
- * A projector or reaction registered against an event's definition. The engine checks it sits
- * under the definition's name.
- */
+/** A projector or reaction registered against an event's definition. */
 export interface Defined<Handler> {
   readonly event: EventDefinition;
   readonly handle: Handler;
@@ -252,17 +290,17 @@ export interface Module {
   readonly name: string;
   readonly commands?: Readonly<Record<string, CommandHandler>>;
   /**
-   * Applied in the command's transaction, in event order, keyed by event type. A projector
-   * that fails with `CommandRejected` rolls the whole command back and records the rejection,
-   * for invariants only the database can see, such as a unique index losing a race.
+   * Applied in the command's transaction, as each event is staged. A projector that fails with
+   * `CommandRejected` rolls the whole command back and records the rejection, for invariants only
+   * the database can see, such as a unique index losing a race.
    */
-  readonly projectors?: Readonly<Record<string, Defined<Projector>>>;
+  readonly projectors?: ReadonlyArray<Defined<Projector>>;
   /**
-   * Effects to enqueue for an event, keyed by event type: run in the command's transaction after
-   * its projectors, so a module can react to another module's events durably without its
+   * Effects to enqueue for an event: run in the command's transaction after the decision and
+   * every projector, so a module can react to another module's events durably without its
    * deciders calling it. Reads only, like a decider.
    */
-  readonly reactions?: Readonly<Record<string, Defined<Reaction>>>;
+  readonly reactions?: ReadonlyArray<Defined<Reaction>>;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;
   readonly streams?: Readonly<Record<string, StreamHandler>>;
@@ -290,7 +328,7 @@ const isOperation = (
 type Decide<A, R> = (
   command: Command<A>,
   context: DecideContext,
-) => Effect.Effect<Decision<R>, CommandRejected | SqlError>;
+) => Effect.Effect<Decision<R>, CommandRejected | SqlError, Staging>;
 interface CommandOptions<A> {
   readonly lockThreads?: (command: Command<A>) => Effect.Effect<ReadonlyArray<string>, SqlError>;
 }

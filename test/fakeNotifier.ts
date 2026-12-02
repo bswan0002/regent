@@ -33,8 +33,8 @@ export const makeFakeNotifier = (): FakeNotifier => {
     const sql = yield* SqlClient.SqlClient;
     return {
       name: "probe-notifier",
-      reactions: {
-        [AttentionOpened.name]: reaction(AttentionOpened, (event) =>
+      reactions: [
+        reaction(AttentionOpened, (event) =>
           sql<AttentionRow & { readonly label: string | null }>`
             SELECT a.*, t.project || '/' || t.name AS label FROM attention_items a
             LEFT JOIN threads t ON t.thread_id = a.thread_id
@@ -49,7 +49,7 @@ export const makeFakeNotifier = (): FakeNotifier => {
             ),
           ),
         ),
-      },
+      ],
       effects: {
         [NOTIFIED]: effect(Schema.Unknown, {
           processBound: false,

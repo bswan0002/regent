@@ -366,8 +366,8 @@ export const approvalProjectors = (sql: SqlClient.SqlClient) => {
         WHERE approval_id = ${event.payload.approvalId}
       `.pipe(Effect.asVoid),
     );
-  return {
-    [ApprovalOpened.name]: projector(ApprovalOpened, (event) => {
+  return [
+    projector(ApprovalOpened, (event) => {
       const p = event.payload;
       return sql`
         INSERT INTO approvals (
@@ -380,7 +380,7 @@ export const approvalProjectors = (sql: SqlClient.SqlClient) => {
         )
       `.pipe(Effect.asVoid);
     }),
-    [ApprovalAnswered.name]: projector(ApprovalAnswered, (event) => {
+    projector(ApprovalAnswered, (event) => {
       const p = event.payload;
       return sql`
         UPDATE approvals SET
@@ -390,20 +390,20 @@ export const approvalProjectors = (sql: SqlClient.SqlClient) => {
         WHERE approval_id = ${p.approvalId} AND status = 'pending'
       `.pipe(Effect.asVoid);
     }),
-    [ApprovalDelivered.name]: projector(ApprovalDelivered, (event) =>
+    projector(ApprovalDelivered, (event) =>
       sql`
         UPDATE approvals SET delivered_at = ${event.occurredAt}
         WHERE approval_id = ${event.payload.approvalId}
       `.pipe(Effect.asVoid),
     ),
-    [ApprovalExpired.name]: settle(ApprovalExpired, "expired"),
-    [ApprovalSuperseded.name]: settle(ApprovalSuperseded, "superseded"),
-    [ApprovalCancelled.name]: settle(ApprovalCancelled, "cancelled"),
-    [ApprovalAcknowledged.name]: projector(ApprovalAcknowledged, (event) =>
+    settle(ApprovalExpired, "expired"),
+    settle(ApprovalSuperseded, "superseded"),
+    settle(ApprovalCancelled, "cancelled"),
+    projector(ApprovalAcknowledged, (event) =>
       sql`
         UPDATE approvals SET acknowledged_at = ${event.occurredAt}
         WHERE ${sql.in("approval_id", event.payload.approvalIds)}
       `.pipe(Effect.asVoid),
     ),
-  };
+  ];
 };

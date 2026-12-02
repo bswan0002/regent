@@ -180,13 +180,13 @@ export const makeProbe = () => {
           }),
         ),
       },
-      projectors: {
-        [ProbeStarted.name]: projector(ProbeStarted, (event) =>
+      projectors: [
+        projector(ProbeStarted, (event) =>
           event.payload.poison === true
             ? sql`INSERT INTO no_such_table VALUES (1)`.pipe(Effect.asVoid)
             : Effect.void,
         ),
-      },
+      ],
       effects: {
         "probe.effect": effect(EffectPayload, { processBound: false, execute }),
         "probe.bound-effect": effect(EffectPayload, { processBound: true, execute }),

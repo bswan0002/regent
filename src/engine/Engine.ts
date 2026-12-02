@@ -3,11 +3,16 @@
  *
  * Follows t3code `apps/server/src/orchestration-v2/EventSink.ts` `commitCommand` and
  * `Orchestrator.ts` receipt handling (commit 73c1866). Per Thread, one command at a time,
- * one transaction decides with no side effects, reserves the receipt, appends events, applies
- * projectors, enqueues effects, and cancels unsettled effects. Cancellation signals and worker
- * wake-ups go out only after commit.
+ * one transaction reserves the receipt, decides with no side effects while appending and
+ * projecting the events the decider stages, enqueues effects, and cancels unsettled effects.
+ * Cancellation signals and worker wake-ups go out only after commit.
  *
  * Deviations from t3code:
+ * - t3code's decider emits events into a list and folds them over its projection in memory
+ *   (`Orchestrator.ts` `getProjectionWithPendingEvents`), so a later read sees them. regent's
+ *   projections are SQL tables its deciders already read, so `stage` inserts and projects each
+ *   event at once, inside the write transaction, and a rejection rolls them back (#283). A read's
+ *   meaning then depends on whether it comes before or after a stage.
  * - t3code plans a command before its transaction and rechecks inside it the few facts a plan
  *   can lose meanwhile (a fork's source Thread). regent decides inside the write transaction,
  *   so a decision that reads other Threads (a Parent chain, a live-children count, a Batch's
@@ -57,10 +62,12 @@ import {
   type EffectHandler,
   type HookPrincipal,
   type NewEffect,
+  type NewEvent,
   type Module,
   type Projector,
   type QueryHandler,
   type Reaction,
+  Staging,
   type StoredEvent,
   type StreamHandler,
 } from "./Module.ts";
@@ -216,23 +223,15 @@ const collect = <H extends { readonly operation?: { readonly name: string } } | 
   return merged;
 };
 
-/**
- * Every module's handlers for each event type, in module order. Each is registered against a
- * definition and must sit under that definition's name.
- */
+/** Every module's handlers for each event type, in module order. */
 const byEvent = <Handler>(
   modules: ReadonlyArray<Module>,
-  role: string,
-  pick: (module: Module) => Readonly<Record<string, Defined<Handler>>> | undefined,
+  pick: (module: Module) => ReadonlyArray<Defined<Handler>> | undefined,
 ) => {
   const merged = new Map<string, Array<Handler>>();
   for (const module of modules) {
-    for (const [eventType, registered] of Object.entries(pick(module) ?? {})) {
-      if (registered.event.name !== eventType) {
-        throw new Error(
-          `${module.name} registers a ${role} for ${registered.event.name} as ${eventType}.`,
-        );
-      }
+    for (const registered of pick(module) ?? []) {
+      const eventType = registered.event.name;
       merged.set(eventType, [...(merged.get(eventType) ?? []), registered.handle]);
     }
   }
@@ -250,8 +249,8 @@ export const make: (
   const queries = collect<QueryHandler>(modules, (module) => module.queries);
   const streams = collect<StreamHandler>(modules, (module) => module.streams);
   const committed = yield* PubSub.unbounded<StoredEvent>();
-  const projectors = byEvent<Projector>(modules, "projector", (module) => module.projectors);
-  const reactions = byEvent<Reaction>(modules, "reaction", (module) => module.reactions);
+  const projectors = byEvent<Projector>(modules, (module) => module.projectors);
+  const reactions = byEvent<Reaction>(modules, (module) => module.reactions);
   const lock = yield* KeyedLock.make<string>();
   const outbox = yield* Outbox.make(sql);
 
@@ -321,15 +320,14 @@ export const make: (
     const transaction = yield* Effect.result(
       sql.withTransaction(
         Effect.gen(function* () {
-          const decision = yield* handler.decide(command, { now });
-          const result = decision.result ?? null;
-          const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
+          // Reserved before the decision, so a command id another dispatch already committed
+          // stages nothing. The result is filled in once the decision returns.
           const reserved = yield* sql`
               INSERT INTO command_receipts (
                 command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
               ) VALUES (
                 ${envelope.commandId}, ${envelope.threadId ?? null}, ${envelope.type}, ${hash},
-                'accepted', ${resultJson}, ${now}
+                'accepted', NULL, ${now}
               )
               ON CONFLICT (command_id) DO NOTHING
               RETURNING command_id
@@ -345,27 +343,39 @@ export const make: (
           const storedEvents: Array<StoredEvent> = [];
           const reacted: Array<NewEffect> = [];
 
-          let lastSequence: number | undefined;
-          for (const event of decision.events ?? []) {
-            const payloadJson = yield* encodeJson(event.payload ?? null).pipe(Effect.orDie);
-            const rows = yield* sql<{ readonly sequence: number }>`
-                INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
-                VALUES (${envelope.commandId}, ${event.threadId ?? envelope.threadId ?? null}, ${event.type},
-                        ${payloadJson}, ${now})
-                RETURNING sequence
-              `;
-            const sequence = rows[0]!.sequence;
-            lastSequence = sequence;
-            const stored: StoredEvent = {
-              ...event,
-              sequence,
-              commandId: envelope.commandId,
-              threadId: event.threadId ?? envelope.threadId,
-              occurredAt: now,
-            };
-            storedEvents.push(stored);
-            for (const project of projectors.get(event.type) ?? []) yield* project(stored);
-          }
+          const insertAndProject = Effect.fn("Engine.stage")(function* (
+            events: ReadonlyArray<NewEvent>,
+          ) {
+            for (const event of events) {
+              const payloadJson = yield* encodeJson(event.payload ?? null).pipe(Effect.orDie);
+              const rows = yield* sql<{ readonly sequence: number }>`
+                  INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
+                  VALUES (${envelope.commandId}, ${event.threadId ?? envelope.threadId ?? null}, ${event.type},
+                          ${payloadJson}, ${now})
+                  RETURNING sequence
+                `;
+              const stored: StoredEvent = {
+                ...event,
+                sequence: rows[0]!.sequence,
+                commandId: envelope.commandId,
+                threadId: event.threadId ?? envelope.threadId,
+                occurredAt: now,
+              };
+              storedEvents.push(stored);
+              for (const project of projectors.get(event.type) ?? []) yield* project(stored);
+            }
+          });
+          const decision = yield* handler
+            .decide(command, { now })
+            .pipe(Effect.provideService(Staging, { stage: insertAndProject }));
+          yield* insertAndProject(decision.events ?? []);
+          const result = decision.result ?? null;
+          const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
+          const lastSequence = storedEvents.at(-1)?.sequence ?? null;
+          yield* sql`
+              UPDATE command_receipts SET result_json = ${resultJson}, sequence = ${lastSequence}
+              WHERE command_id = ${envelope.commandId}
+            `;
           // After every projector, so a reaction reads the whole command's state.
           for (const stored of storedEvents) {
             for (const react of reactions.get(stored.type) ?? []) {
@@ -378,9 +388,6 @@ export const make: (
             effects: [...(decision.effects ?? []), ...reacted],
             now,
           });
-          if (lastSequence !== undefined) {
-            yield* sql`UPDATE command_receipts SET sequence = ${lastSequence} WHERE command_id = ${envelope.commandId}`;
-          }
           const cancelled =
             decision.cancelUnsettledEffects === undefined
               ? []

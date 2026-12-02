@@ -199,8 +199,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
         }),
       ),
     ),
-    projectors: {
-      [AttentionOpened.name]: projector(AttentionOpened, (event) => {
+    projectors: [
+      projector(AttentionOpened, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO attention_items (item_id, kind, thread_id, cause_key, summary, hint, created_at)
@@ -208,27 +208,27 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
                   ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [AttentionResolved.name]: projector(AttentionResolved, (event) => {
+      projector(AttentionResolved, (event) => {
         const p = event.payload;
         return sql`
           UPDATE attention_items SET resolved_at = ${event.occurredAt}, resolution = ${p.resolution}
           WHERE item_id = ${p.itemId} AND resolved_at IS NULL
         `.pipe(Effect.asVoid);
       }),
-      [BenMessageReceived.name]: projector(BenMessageReceived, (event) => {
+      projector(BenMessageReceived, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO ben_messages (message_id, sender_thread_id, body, created_at)
           VALUES (${p.messageId}, ${p.senderThreadId}, ${p.body}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [BenMessagesRead.name]: projector(BenMessagesRead, (event) =>
+      projector(BenMessagesRead, (event) =>
         sql`
           UPDATE ben_messages SET read_at = ${event.occurredAt}
           WHERE ${sql.in("message_id", event.payload.messageIds)} AND read_at IS NULL
         `.pipe(Effect.asVoid),
       ),
-    },
+    ],
     queries: {
       [ATTENTION_LIST]: query(AttentionList, ({ all }) =>
         listItems(sql, all === true).pipe(Effect.map((items) => ({ items }))),

@@ -240,8 +240,8 @@ export const benSpokeTo = Effect.fn("wakeBudget.benSpokeTo")(function* (
 });
 
 /** Projectors for the budget's events. */
-export const projectors = (sql: SqlClient.SqlClient) => ({
-  [WakeSpent.name]: projector(
+export const projectors = (sql: SqlClient.SqlClient) => [
+  projector(
     WakeSpent,
     Effect.fn("wakeBudget.projectSpent")(function* (event) {
       const p = event.payload;
@@ -254,7 +254,7 @@ export const projectors = (sql: SqlClient.SqlClient) => ({
       }
     }),
   ),
-  [WakeReset.name]: projector(
+  projector(
     WakeReset,
     Effect.fn("wakeBudget.projectReset")(function* (event) {
       const p = event.payload;
@@ -265,10 +265,10 @@ export const projectors = (sql: SqlClient.SqlClient) => ({
       `;
     }),
   ),
-  [MessagesHeld.name]: projector(MessagesHeld, (event) =>
+  projector(MessagesHeld, (event) =>
     sql`
       UPDATE messages SET status = 'held', outcome = 'held', delivery_id = NULL
       WHERE ${sql.in("message_id", event.payload.messageIds)}
     `.pipe(Effect.asVoid),
   ),
-});
+];

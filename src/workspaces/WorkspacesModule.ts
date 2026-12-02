@@ -377,8 +377,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         }),
       ),
     },
-    projectors: {
-      [WorkspaceReady.name]: projector(WorkspaceReady, (event) => {
+    projectors: [
+      projector(WorkspaceReady, (event) => {
         const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'ready', cwd = ${p.path},
@@ -386,34 +386,34 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
       }),
-      [WorkspaceFailed.name]: projector(WorkspaceFailed, (event) => {
+      projector(WorkspaceFailed, (event) => {
         const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'failed', workspace_reason = ${p.reason}
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
       }),
-      [WorkspaceRemoving.name]: projector(WorkspaceRemoving, (event) => {
+      projector(WorkspaceRemoving, (event) => {
         const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'removing' WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
       }),
-      [WorkspaceRemoved.name]: projector(WorkspaceRemoved, (event) => {
+      projector(WorkspaceRemoved, (event) => {
         const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'removed', workspace_reason = NULL
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
       }),
-      [WorkspaceKept.name]: projector(WorkspaceKept, (event) => {
+      projector(WorkspaceKept, (event) => {
         const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'kept', workspace_reason = ${p.reason}
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
       }),
-    },
+    ],
     effects: {
       [WORKSPACE_START_EFFECT]: effect(
         Schema.Struct({ threadId: Schema.String, plan: WorkspacePlan }),

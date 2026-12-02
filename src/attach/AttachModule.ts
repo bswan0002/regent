@@ -1066,8 +1066,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         }),
       ),
     },
-    projectors: {
-      [AttachRequested.name]: projector(AttachRequested, (event) => {
+    projectors: [
+      projector(AttachRequested, (event) => {
         const p = event.payload;
         const shared = p.shared === true;
         return sql`
@@ -1083,7 +1083,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           )
         `.pipe(Effect.asVoid);
       }),
-      [AttachClosing.name]: projector(AttachClosing, (event) => {
+      projector(AttachClosing, (event) => {
         const p = event.payload;
         return sql`
           UPDATE attachments SET closing_by = ${p.requestedBy},
@@ -1091,25 +1091,25 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),
-      [AttachHere.name]: projector(AttachHere, (event) =>
+      projector(AttachHere, (event) =>
         sql`UPDATE attachments SET here = 1 WHERE thread_id = ${event.threadId!}`.pipe(
           Effect.asVoid,
         ),
       ),
-      [AttachServing.name]: projector(AttachServing, (event) =>
+      projector(AttachServing, (event) =>
         sql`
           UPDATE attachments SET endpoint = ${event.payload.endpoint}
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid),
       ),
-      [AttachOpening.name]: projector(AttachOpening, (event) => {
+      projector(AttachOpening, (event) => {
         const p = event.payload;
         return sql`
           UPDATE attachments SET status = 'opening', cut_turn_id = ${p.cutTurnId}
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),
-      [AttachReady.name]: projector(AttachReady, (event) => {
+      projector(AttachReady, (event) => {
         const p = event.payload;
         return sql`
           UPDATE attachments SET block = ${p.block}, token_hash = ${p.tokenHash ?? null},
@@ -1117,7 +1117,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),
-      [AttachRunning.name]: projector(AttachRunning, (event) => {
+      projector(AttachRunning, (event) => {
         const p = event.payload;
         return sql`
           UPDATE attachments SET status = 'running', pid = ${p.pid},
@@ -1125,21 +1125,21 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),
-      [AttachAdapter.name]: projector(AttachAdapter, (event) =>
+      projector(AttachAdapter, (event) =>
         sql`
           UPDATE attachments SET adapter = ${event.payload.connection}
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid),
       ),
-      [AttachContinued.name]: projector(AttachContinued, (event) =>
+      projector(AttachContinued, (event) =>
         sql`UPDATE attachments SET continued = 1 WHERE thread_id = ${event.threadId!}`.pipe(
           Effect.asVoid,
         ),
       ),
-      [AttachEnded.name]: projector(AttachEnded, (event) =>
+      projector(AttachEnded, (event) =>
         sql`DELETE FROM attachments WHERE thread_id = ${event.threadId!}`.pipe(Effect.asVoid),
       ),
-    },
+    ],
     effects: {
       // Replay-safe: it runs the Layout only while no wrapper has taken the Attach.
       [ATTACH_OPEN_EFFECT]: effect(AttachIdPayload, {

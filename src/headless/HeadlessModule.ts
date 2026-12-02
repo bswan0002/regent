@@ -1456,10 +1456,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
     },
-    projectors: {
+    projectors: [
       ...WakeBudget.projectors(sql),
       ...approvalProjectors(sql),
-      [ThreadNoted.name]: projector(ThreadNoted, (event) => {
+      projector(ThreadNoted, (event) => {
         const { note } = event.payload;
         return sql`
           UPDATE threads
@@ -1468,20 +1468,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),
-      [InboxHeld.name]: projector(InboxHeld, (event) =>
+      projector(InboxHeld, (event) =>
         sql`
           INSERT INTO inbox_holds (thread_id, held_at, reason)
           VALUES (${event.threadId!}, ${event.occurredAt}, ${event.payload.reason ?? "ben-stopped"})
           ON CONFLICT (thread_id) DO NOTHING
         `.pipe(Effect.asVoid),
       ),
-      [ContinuationCounted.name]: projector(ContinuationCounted, (event) =>
+      projector(ContinuationCounted, (event) =>
         sql`
           INSERT INTO automatic_continuations (thread_id, cause, created_at)
           VALUES (${event.threadId!}, ${event.payload.cause}, ${event.occurredAt})
         `.pipe(Effect.asVoid),
       ),
-      [ResumePlanned.name]: projector(ResumePlanned, (event) =>
+      projector(ResumePlanned, (event) =>
         sql`
           INSERT INTO planned_resumes (thread_id, turn_id, created_at)
           VALUES (${event.threadId!}, ${event.payload.turnId}, ${event.occurredAt})
@@ -1489,13 +1489,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             turn_id = excluded.turn_id, created_at = excluded.created_at
         `.pipe(Effect.asVoid),
       ),
-      [ResumeTaken.name]: projector(ResumeTaken, (event) =>
+      projector(ResumeTaken, (event) =>
         sql`DELETE FROM planned_resumes WHERE thread_id = ${event.threadId!}`.pipe(Effect.asVoid),
       ),
-      [InboxReleased.name]: projector(InboxReleased, (event) =>
+      projector(InboxReleased, (event) =>
         sql`DELETE FROM inbox_holds WHERE thread_id = ${event.threadId!}`.pipe(Effect.asVoid),
       ),
-      [MessageQueued.name]: projector(MessageQueued, (event) => {
+      projector(MessageQueued, (event) => {
         const p = event.payload;
         return sql`
             INSERT INTO messages (
@@ -1508,7 +1508,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             )
           `.pipe(Effect.asVoid);
       }),
-      [DeliveryScheduled.name]: projector(
+      projector(
         DeliveryScheduled,
         Effect.fn("HeadlessModule.projectDeliveryScheduled")(function* (event) {
           const p = event.payload;
@@ -1525,7 +1525,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
-      [DeliverySent.name]: projector(
+      projector(
         DeliverySent,
         Effect.fn("HeadlessModule.projectDeliverySent")(function* (event) {
           const p = event.payload;
@@ -1541,7 +1541,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
         }),
       ),
-      [DeliveryFailed.name]: projector(
+      projector(
         DeliveryFailed,
         Effect.fn("HeadlessModule.projectDeliveryFailed")(function* (event) {
           const p = event.payload;
@@ -1557,7 +1557,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
         }),
       ),
-      [DeliveryCancelled.name]: projector(
+      projector(
         DeliveryCancelled,
         Effect.fn("HeadlessModule.projectDeliveryCancelled")(function* (event) {
           const p = event.payload;
@@ -1580,13 +1580,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
         }),
       ),
-      [MessageOutcomeChanged.name]: projector(MessageOutcomeChanged, (event) => {
+      projector(MessageOutcomeChanged, (event) => {
         const p = event.payload;
         return sql`
             UPDATE messages SET outcome = ${p.outcome} WHERE ${sql.in("message_id", p.messageIds)}
           `.pipe(Effect.asVoid);
       }),
-      [MessageFailed.name]: projector(
+      projector(
         MessageFailed,
         Effect.fn("HeadlessModule.projectMessageFailed")(function* (event) {
           const p = event.payload;
@@ -1596,7 +1596,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
-      [LeaseAcquired.name]: projector(LeaseAcquired, (event) => {
+      projector(LeaseAcquired, (event) => {
         const p = event.payload;
         return sql`
             INSERT INTO leases (
@@ -1611,7 +1611,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               token_hash = excluded.token_hash
           `.pipe(Effect.asVoid);
       }),
-      [LeaseReleased.name]: projector(
+      projector(
         LeaseReleased,
         Effect.fn("HeadlessModule.projectLeaseReleased")(function* (event) {
           const p = event.payload;
@@ -1626,7 +1626,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           `;
         }),
       ),
-      [SessionChanged.name]: projector(
+      projector(
         SessionChanged,
         Effect.fn("HeadlessModule.projectSessionChanged")(function* (event) {
           const p = event.payload;
@@ -1644,26 +1644,26 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
-      [SessionEnding.name]: projector(SessionEnding, (event) => {
+      projector(SessionEnding, (event) => {
         const p = event.payload;
         return sql`
             UPDATE threads SET session_ending = ${p.sessionRef}, session_ending_generation = ${p.generation}
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       }),
-      [SessionHeld.name]: projector(SessionHeld, (event) =>
+      projector(SessionHeld, (event) =>
         sql`
             UPDATE threads SET session_held = ${event.payload.sessionRef}
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
       ),
-      [SessionReleased.name]: projector(SessionReleased, (event) =>
+      projector(SessionReleased, (event) =>
         sql`
             UPDATE threads SET session_held = NULL, session_released = ${event.payload.sessionRef}
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
       ),
-      [SessionReplaced.name]: projector(
+      projector(
         SessionReplaced,
         Effect.fn("HeadlessModule.projectSessionReplaced")(function* (event) {
           const p = event.payload;
@@ -1682,14 +1682,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // The next prompt opens with it, as with a replacement session's seed, and the turn it
       // starts clears it. A second compaction before then replaces the first's reminder; a
       // replacement session's seed, which carries its own, stays.
-      [ContextOwed.name]: projector(ContextOwed, (event) =>
+      projector(ContextOwed, (event) =>
         sql`
           UPDATE threads SET session_seed = ${event.payload.text}
           WHERE thread_id = ${event.threadId!}
             AND (session_seed IS NULL OR session_seed LIKE '<regent-context>%')
         `.pipe(Effect.asVoid),
       ),
-      [TurnStartedEvent.name]: projector(
+      projector(
         TurnStartedEvent,
         Effect.fn("HeadlessModule.projectTurnStarted")(function* (event) {
           const p = event.payload;
@@ -1721,12 +1721,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
-      [TurnOriginCorrected.name]: projector(TurnOriginCorrected, (event) =>
+      projector(TurnOriginCorrected, (event) =>
         sql`UPDATE turns SET origin = ${event.payload.origin} WHERE turn_id = ${event.payload.turnId}`.pipe(
           Effect.asVoid,
         ),
       ),
-      [TurnEndedEvent.name]: projector(TurnEndedEvent, (event) => {
+      projector(TurnEndedEvent, (event) => {
         const p = event.payload;
         return sql`
             UPDATE turns SET status = ${p.outcome}, ended_at = COALESCE(ended_at, ${event.occurredAt}),
@@ -1741,25 +1741,25 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             WHERE turn_id = ${p.turnId}
           `.pipe(Effect.asVoid);
       }),
-      [TurnChecked.name]: projector(TurnChecked, (event) =>
+      projector(TurnChecked, (event) =>
         sql`UPDATE turns SET result_checked = 1 WHERE turn_id = ${event.payload.turnId}`.pipe(
           Effect.asVoid,
         ),
       ),
-      [SubagentStarted.name]: projector(SubagentStarted, (event) => {
+      projector(SubagentStarted, (event) => {
         const p = event.payload;
         return sql`
             INSERT INTO subagents (thread_id, agent_id, agent_type, started_at)
             VALUES (${event.threadId!}, ${p.agentId}, ${p.agentType}, ${event.occurredAt})
           `.pipe(Effect.asVoid);
       }),
-      [SubagentEnded.name]: projector(SubagentEnded, (event) =>
+      projector(SubagentEnded, (event) =>
         sql`
             UPDATE subagents SET ended_at = ${event.occurredAt}
             WHERE thread_id = ${event.threadId!} AND agent_id = ${event.payload.agentId}
           `.pipe(Effect.asVoid),
       ),
-    },
+    ],
     effects: {
       ...approvals.effects,
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
