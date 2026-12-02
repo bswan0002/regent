@@ -1,6 +1,6 @@
 /**
- * Attention items and Ben's Inbox (ticket #6): the read models, the notify effect, `ben` as a
- * real recipient, and the queries behind `regent attention` and `regent inbox`.
+ * Attention items and Ben's Inbox (ticket #6): the read models, `ben` as a real recipient, and
+ * the queries behind `regent attention` and `regent inbox`.
  *
  * `ben` is a real sender and recipient (#1, story 61): a Thread's Message to `ben` is stored in
  * Ben's Inbox and opens an Attention item at once, so an agent never sees Ben as offline (the
@@ -21,21 +21,17 @@ import {
   command,
   CommandRejected,
   DaemonEngine,
-  effect,
   type ModuleFactory,
   query,
 } from "../engine/Module.ts";
 import {
-  ATTENTION_NOTIFY_EFFECT,
   ATTENTION_OPENED,
   ATTENTION_RESOLVED,
-  type AttentionItemView,
   combine,
   openAttention,
   listItems,
   resolveAttention,
 } from "./attention.ts";
-import type { Notifier } from "./notify.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import {
   ATTENTION_LIST,
@@ -120,17 +116,9 @@ export const benReceives = Effect.fn("AttentionModule.benReceives")(function* (
   );
 });
 
-export interface AttentionModuleOptions {
-  readonly configDir: string;
-  readonly notify: Notifier;
-}
-
-export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFactory = Effect.fn(
-  "AttentionModule.makeAttentionModule",
-)(function* (options) {
+export const attentionModule: ModuleFactory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
-  const { notify } = options;
 
   return {
     name: "attention",
@@ -154,11 +142,23 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
         }),
       ),
       [ATTENTION_DAEMON_STARTED]: command(AttentionDaemonStarted, () =>
-        resolveAttention(
-          sql,
-          { threadId: null, kinds: ["effect-failed"] },
-          "The Daemon restarted.",
-        ).pipe(Effect.map((events) => ({ events }))),
+        Effect.gen(function* () {
+          const events = [
+            ...(yield* resolveAttention(
+              sql,
+              { threadId: null, kinds: ["effect-failed"] },
+              "The Daemon restarted.",
+            )),
+            // A Hook's item can concern a Thread that will see no more events, such as an
+            // archived one, so a restart is its way out.
+            ...(yield* resolveAttention(
+              sql,
+              { kinds: ["hook-failed", "hook-chain"] },
+              "The Daemon restarted.",
+            )),
+          ];
+          return { events };
+        }),
       ),
       [BEN_INBOX_READ]: command(BenInboxRead, ({ payload }) =>
         Effect.gen(function* () {
@@ -231,13 +231,6 @@ export const makeAttentionModule: (options: AttentionModuleOptions) => ModuleFac
           WHERE ${sql.in("message_id", p.messageIds)} AND read_at IS NULL
         `.pipe(Effect.asVoid);
       },
-    },
-    effects: {
-      // Replay-safe: after a crash the command may run twice, which beats never.
-      [ATTENTION_NOTIFY_EFFECT]: effect(Schema.Unknown, {
-        processBound: false,
-        execute: ({ payload }) => notify(payload as AttentionItemView),
-      }),
     },
     queries: {
       [ATTENTION_LIST]: query(AttentionList, ({ all }) =>

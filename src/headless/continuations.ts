@@ -117,7 +117,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     );
     return {
       events: [...held, ...raised.events, ...failed.events],
-      effects: [...raised.effects, ...failed.effects],
+      effects: [...failed.effects],
     };
   });
 

@@ -185,6 +185,17 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
     : `[regent: Your Question ${id} ("${task}") was ${question.state}.]`;
 };
 
+/** A Hook's Messages are from `hook:<name>` (ADR-0015). */
+const HOOK_SENDER_PREFIX = "hook:";
+
+/** The principal a Hook's Messages and Attaches are recorded under. */
+export const hookSenderOf = (name: string): `hook:${string}` => `${HOOK_SENDER_PREFIX}${name}`;
+
+const answerWith = (reply: string | undefined) =>
+  reply === undefined
+    ? "It is a command, not an agent, and reads no answer."
+    : `Answer it with regent_send to "${reply}".`;
+
 export interface SenderLabel {
   readonly project: string;
   readonly name: string;
@@ -201,6 +212,10 @@ const describeSender = (
 ) => {
   // Ben's text reads as typed; a Continuation from regent carries its own note.
   if (message.sender === "ben" || message.sender === "regent") return undefined;
+  if (message.sender.startsWith(HOOK_SENDER_PREFIX)) {
+    const name = message.sender.slice(HOOK_SENDER_PREFIX.length);
+    return { who: `the human's Hook "${name}"`, reply: undefined };
+  }
   const sender = senders.get(message.sender);
   const mode =
     message.requested_mode === undefined || message.requested_mode === "queue"
@@ -235,7 +250,7 @@ export const formatPrompt = (
     }
     const sender = describeSender(message, senders, recipientProject);
     if (sender === undefined || LEADING_COMMAND.test(message.body)) return message.body;
-    return `[regent: ${sender.who} sent this Message, not the human. Answer it with regent_send to "${sender.reply}".]\n\n${message.body}`;
+    return `[regent: ${sender.who} sent this Message, not the human. ${answerWith(sender.reply)}]\n\n${message.body}`;
   }
   return [
     `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
@@ -247,7 +262,9 @@ export const formatPrompt = (
       const from =
         sender === undefined
           ? `From ${message.sender === "regent" ? "regent" : "the human"}`
-          : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;
+          : sender.reply === undefined
+            ? `From ${sender.who} (not the human; it reads no answer)`
+            : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;
       return `[${index + 1}] ${from}:\n${message.body}`;
     }),
   ].join("\n\n");

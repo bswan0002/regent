@@ -19,6 +19,7 @@ import { App } from "../tui/App.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { peekInRex } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
+import { cliConnectOptions } from "./shellIdentity.ts";
 
 /**
  * This regent, as the Peek split runs it. Rex starts a split's command in a login shell's
@@ -46,7 +47,10 @@ export const tuiCommand = Command.make("tui", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const daemon = yield* connectOrStart(
+        statePaths(defaultStateDir()),
+        cliConnectOptions(process.env),
+      );
       if (json) {
         const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);
         return yield* printJson(first._tag === "Some" ? first.value : null);

@@ -106,6 +106,7 @@ import { REGENT_ROOT } from "../paths.ts";
 import { ancestorsOf } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
+import { hookSenderOf } from "../headless/envelope.ts";
 import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
@@ -485,13 +486,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   return {
     name: "attach",
     commands: {
-      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload }, { now }) =>
+      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
           const agent =
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
-          const requestedBy: RequestedBy = agent === undefined ? "ben" : "agent";
-          if (payload.here === true && agent !== undefined) {
+          const requestedBy: RequestedBy =
+            agent !== undefined ? "agent" : hook !== undefined ? hookSenderOf(hook.name) : "ben";
+          if (payload.here === true && requestedBy !== "ben") {
             return yield* reject(
               "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
             );
