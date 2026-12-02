@@ -39,15 +39,17 @@ One Delegate can hand out several tasks. Each gets its own Child, and their Requ
 - `all`, the default, delivers them together once every Child has ended. The Parent Wakes once, or you get one Inbox Message.
 - `each` delivers each Reply as it comes.
 
+Every Request in a Batch ends, so an `all` Batch never waits forever.
+
 ## A Child can ask a Question
 
-A Child that needs information asks a Question. Its Parent or you can answer, and the first answer wins. A Thread with no Parent asks you. Answer with `regent answer` and the id `regent requests` shows.
+A Child that needs information asks a Question. Its Parent or you can answer, and the first answer wins. A Thread with no Parent asks you. Answer with `regent answer`, using the id that `regent requests` or `regent attention` shows.
 
 ## The Wake budget stops runaway loops
 
 The Wake budget limits how many times Messages from other Threads can Wake a Thread before you next speak to it. Replies don't count.
 
-When the budget runs out, new Messages wait in the Thread's Inbox, and you get an Attention item. It refills when you speak to the Thread or a Thread above it. Set its size with `wake_budget` in the [config file](../reference/config.md).
+When the budget runs out, new Messages wait in the Thread's Inbox, and you get an Attention item. It refills when you speak to the Thread or a Thread above it, by a Message or in its TUI. Set its size with `wake_budget` in the [config file](../reference/config.md).
 
 ## What you'll see
 

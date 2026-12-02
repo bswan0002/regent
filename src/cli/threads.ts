@@ -1231,9 +1231,18 @@ const delegateCommand = Command.make("delegate", {
         Effect.gen(function* () {
           // An agent's shell delegates as that agent, capped: under itself, or under the
           // Thread --parent names in any Project, within that Parent's limits (#226).
+          // An agent's bare name is found in its own Project, as regent_delegate finds it,
+          // wherever its Workspace is.
+          const resolveScope = Effect.gen(function* () {
+            if (identity.kind !== "agent" || Option.isSome(flags.project)) {
+              return scopeOf(flags.project);
+            }
+            const own = yield* daemon.query(ThreadResolve, { ref: identity.from.threadId });
+            return { project: own.project };
+          });
           const parentId = Option.isSome(flags.parent)
             ? (yield* daemon.query(ThreadResolve, {
-                ...scopeOf(flags.project),
+                ...(yield* resolveScope),
                 ref: flags.parent.value,
               })).id
             : identity.kind === "agent"

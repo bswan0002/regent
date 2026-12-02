@@ -1077,7 +1077,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           // An agent naming another Thread as Parent (#226). The Parent is the Child's requester
           // and its limits apply; the caller is only the Creator, which caps the Child's mode.
-          // #227's notice to the Parent goes with this Delegate's events.
+          // A notice to the Parent of who delegated (#227) belongs with this Delegate's events.
           const underParent =
             caller !== undefined && parent !== undefined && parent.thread_id !== caller.thread_id
               ? parent

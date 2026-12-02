@@ -29,8 +29,8 @@ import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry
 import {
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
-  isNoBroaderThan,
   NAME_PATTERN,
+  narrowerMode,
   PermissionMode,
 } from "../threads/vocabulary.ts";
 
@@ -483,28 +483,27 @@ export const resolveRole = (
     fromCreator?.permissionMode ??
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
-  const capped = capPermissionMode(
+  // Under another Parent the Role's default caps too: the caller may not widen it (#226).
+  const cap: { readonly mode: PermissionMode | "ben"; readonly is?: string } =
     creator === "ben"
-      ? { creator, inherited, explicit: overrides.permissionMode }
+      ? { mode: "ben" }
       : "hook" in creator
         ? {
-            creator: creator.permissionMode,
-            inherited,
-            explicit: overrides.permissionMode,
-            capIs: `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
+            mode: creator.permissionMode,
+            is: `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
           }
         : "underParent" in creator
           ? {
-              // Under another Parent the Role's default caps too: the caller may not widen it.
-              creator: isNoBroaderThan(inherited, creator.permissionMode)
-                ? inherited
-                : creator.permissionMode,
-              inherited,
-              explicit: overrides.permissionMode,
-              capIs: `the narrower of your mode (${creator.permissionMode}) and Role "${name}"'s default (${inherited})`,
+              mode: narrowerMode(inherited, creator.permissionMode),
+              is: `the narrower of your mode (${creator.permissionMode}) and Role "${name}"'s default (${inherited})`,
             }
-          : { creator: creator.permissionMode, inherited, explicit: overrides.permissionMode },
-  );
+          : { mode: creator.permissionMode };
+  const capped = capPermissionMode({
+    creator: cap.mode,
+    inherited,
+    explicit: overrides.permissionMode,
+    capIs: cap.is,
+  });
   if ("refused" in capped) return { refused: capped.refused };
 
   // An override is a script path only: an agent's override must not name a command line.

@@ -114,6 +114,24 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("in the caller's own Project, the Parent's Child takes the Project's defaults", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const lead = yield* agent(fixture, "alpha", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl", { model: "openai-codex/own-model" });
+      const reply = yield* impl.link.delegate({ task: "Go.", parent: "lead" });
+      expect(reply.isError, reply.text).toBe(false);
+      expect(field(reply.text, "thread")).toBe("general-1");
+      expect(field(reply.text, "next")).toContain("Its Reply goes to alpha/lead, its Parent");
+      expect(yield* fixture.regent.show("general-1")).toMatchObject({
+        parent: lead.thread.id,
+        creator: impl.thread.id,
+        // alpha's default model, not the caller's.
+        model: lead.thread.model,
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a Batch belongs to the Parent, and Wakes it once with every Reply", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
@@ -317,6 +335,22 @@ describe("regent delegate --parent from an agent's shell", () => {
       expect(JSON.parse(run.stdout)).toMatchObject({
         status: "started",
         thread: { project: "beta", parent: lead.thread.id, creator: thread.id },
+      });
+      // A bare name is found in the agent's own Project, wherever the shell's cwd is, though
+      // another Project has a Thread of that name too.
+      const peer = yield* agent(fixture, "alpha", "peer");
+      yield* agent(fixture, "beta", "peer");
+      const bare = yield* Effect.promise(() =>
+        runCli(
+          ["delegate", "--parent", "peer", "Help.", "--json"],
+          env,
+          NodePath.dirname(fixture.alpha),
+        ),
+      );
+      expect(bare.stderr).toBe("");
+      expect(JSON.parse(bare.stdout)).toMatchObject({
+        status: "started",
+        thread: { project: "alpha", parent: peer.thread.id, creator: thread.id },
       });
     }).pipe(Effect.scoped),
   );

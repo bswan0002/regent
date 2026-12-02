@@ -48,6 +48,10 @@ const PERMISSION_RANK: Record<PermissionMode, number> = {
 export const isNoBroaderThan = (child: PermissionMode, creator: PermissionMode): boolean =>
   child === creator || PERMISSION_RANK[child] < PERMISSION_RANK[creator];
 
+/** The narrower of two Permission modes. */
+export const narrowerMode = (a: PermissionMode, b: PermissionMode): PermissionMode =>
+  isNoBroaderThan(a, b) ? a : b;
+
 export type CappedPermissionMode =
   | { readonly mode: PermissionMode; readonly steppedDownFrom?: PermissionMode }
   | { readonly refused: string };
