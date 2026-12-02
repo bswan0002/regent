@@ -357,22 +357,17 @@ export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
   `;
 
 /**
- * The open Requests the Thread serves when a turn ends: those whose Message it has received, or
- * that a delivery this turn read carries. A Question is never served this way: only
- * `regent_answer` or `regent answer` ends it, so a Parent's final message never answers one.
+ * The open Requests the Thread serves: those whose Message it has received. A turn's end stages
+ * the deliveries the turn read before it asks, so they count. A Question is never served this
+ * way: only `regent_answer` or `regent answer` ends it, so a Parent's final message never
+ * answers one.
  */
-export const servedRequests = (
-  sql: SqlClient.SqlClient,
-  threadId: string,
-  deliveryIds: ReadonlyArray<string>,
-) =>
+export const servedRequests = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
     SELECT r.* FROM requests r
     JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
     WHERE r.responder = ${threadId} AND r.state = 'open' AND r.kind = 'delegate'
-      AND (m.status = 'delivered' OR (m.status = 'delivering' AND ${
-        deliveryIds.length === 0 ? sql`0 = 1` : sql.in("m.delivery_id", deliveryIds)
-      }))
+      AND m.status = 'delivered'
     ORDER BY r.rowid
   `;
 
@@ -381,11 +376,6 @@ export interface EndingTurn {
   readonly turnId: string;
   readonly outcome: "completed" | "interrupted" | "failed";
   readonly origin: TurnRow["origin"];
-  /**
-   * The deliveries this turn read: the one that started it, and on pi any prompt it accepted
-   * that folded into it instead of starting its own.
-   */
-  readonly deliveryIds: ReadonlyArray<string>;
   readonly finalText: string | null;
   /** The Harness reported background work that holds a Reply (`backgroundHolds`). */
   readonly backgroundPending: boolean;
@@ -394,7 +384,9 @@ export interface EndingTurn {
 /**
  * The implicit Reply (#44, "Requests"; ADR-0006's amendment): the ending turn's final message
  * becomes the Reply when all of these hold:
- * - the Thread serves exactly one open Request;
+ * - the Thread serves exactly one open Request (`servedRequests`): the caller stages the
+ *   deliveries the turn read first, the one that started it and on pi any prompt it accepted that
+ *   folded into it, so their Requests count;
  * - the turn completed (not interrupted, failed, or cut off) with a final message;
  * - Ben did not start it;
  * - the Thread has no open outgoing Requests (Delegates or Questions);
@@ -414,7 +406,7 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
   // A turn that said nothing is no answer: a `/compact` or other local command runs as a turn
   // that completes without an assistant message (#44, story 49).
   if (turn.finalText === null || turn.finalText.trim() === "") return NOTHING();
-  const served = yield* servedRequests(sql, threadId, turn.deliveryIds);
+  const served = yield* servedRequests(sql, threadId);
   if (served.length !== 1) return NOTHING();
   if ((yield* openOutgoing(sql, threadId)).length > 0) return NOTHING();
   // A Claude subagent started and not yet stopped runs in the background: its hand-back starts
@@ -460,8 +452,6 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
   now: number,
   threadId: string,
   reason: string,
-  /** Requests an archive cascade already ended, which this read cannot see yet (#50). */
-  skip: ReadonlySet<string> = new Set(),
 ) {
   const planned: Planned = { events: [], effects: [] };
   const add = (part: {
@@ -471,12 +461,12 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
     planned.events.push(...part.events);
     planned.effects.push(...(part.effects ?? []));
   };
-  const open = (yield* sql<RequestRow>`
+  const open = yield* sql<RequestRow>`
     SELECT * FROM requests
     WHERE (responder = ${threadId} OR (requester = ${threadId} AND kind = 'question'))
       AND state = 'open'
     ORDER BY rowid
-  `).filter((request) => !skip.has(request.request_id));
+  `;
   const failing = open.filter((request) => request.kind === "delegate");
   if (failing.length > 0) {
     const outcome = yield* withLastMessage(sql, threadId, reason);
@@ -505,7 +495,7 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
       add(yield* questionUnanswered(sql, commandId, now, question, "its Parent was archived"));
     }
   }
-  return { ...planned, handled: open.map((request) => request.request_id) };
+  return planned;
 });
 
 /** A failure's outcome: the reason, then the Thread's last assistant message, if it has one. */
@@ -629,13 +619,9 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
     readonly endedBy: string;
     readonly outcome: string;
     readonly quiet: ReadonlySet<string>;
-    /** Requests this same cascade already ended, which its read cannot see yet. */
-    readonly skip: ReadonlySet<string>;
   },
 ) {
-  const open = (yield* openIncoming(sql, threadId)).filter(
-    (request) => !input.skip.has(request.request_id),
-  );
+  const open = yield* openIncoming(sql, threadId);
   const planned: Planned = { events: [], effects: [] };
   for (const request of open) {
     const ended = yield* endRequest(sql, commandId, now, {
@@ -654,10 +640,10 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
   );
   // Its own open Questions (#51): nobody waits for their answers now. It asked them, so it is
   // never told; the Parent asked sees them end.
-  const asked = (yield* sql<RequestRow>`
+  const asked = yield* sql<RequestRow>`
     SELECT * FROM requests
     WHERE requester = ${threadId} AND kind = 'question' AND state = 'open' ORDER BY rowid
-  `).filter((question) => !input.skip.has(question.request_id));
+  `;
   for (const question of asked) {
     const ended = yield* endRequest(sql, commandId, now, {
       request: question,
@@ -673,7 +659,7 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
     sql,
     asked.map((question) => question.request_id),
   );
-  return { ...planned, cancelled: open, asked, waiting: [...waiting, ...unasked] };
+  return { ...planned, cancelled: open, waiting: [...waiting, ...unasked] };
 });
 
 /**

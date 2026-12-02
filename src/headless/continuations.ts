@@ -222,7 +222,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     if (latest === undefined || latest.origin !== "ben" || latest.status === "open") {
       return undefined;
     }
-    const served = yield* servedRequests(sql, threadId, []);
+    const served = yield* servedRequests(sql, threadId);
     if (served.length !== 1) return undefined;
     if (
       (yield* inbox.holdOf(threadId)) !== undefined ||
