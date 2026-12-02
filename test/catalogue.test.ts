@@ -12,7 +12,7 @@ import { ThreadCreate } from "../src/threads/operations.ts";
 import { accepted } from "./harness.ts";
 import { makeWorld } from "./world.ts";
 
-/** Compiles only while `SendResult` has no `deliveredAt`: `pnpm typecheck` runs the check. */
+/** Compiles only while `SendResult` has no `deliveredAt`: `vp run typecheck` runs the check. */
 export const readsAFieldTheResultLacks = (daemon: DaemonClient) =>
   daemon.dispatch(MessageSend, { body: "Hi." }, { threadId: "t" }).pipe(
     Effect.map((sent) => {

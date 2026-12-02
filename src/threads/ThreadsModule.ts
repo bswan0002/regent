@@ -70,9 +70,11 @@ import {
   DaemonEngine,
   hookSenderOf,
   type ModuleFactory,
+  projector,
   query,
   stream,
 } from "../engine/Module.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import {
@@ -288,8 +290,8 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
 
 export const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
-/** @public The Workspaces module archives a Child whose Workspace could not be made. */
-export const THREAD_ARCHIVED = "thread.archived";
+/** The Workspaces module also archives a Child whose Workspace could not be made. */
+export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 const THREAD_SETTINGS_CHANGED = "thread.settings-changed";
 
 const CreatedEvent = Schema.Struct({
@@ -989,7 +991,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const workspace = archiveCleanup(key, thread);
     return {
       events: [
-        { type: THREAD_ARCHIVED, payload: {} },
+        newEvent(ThreadArchived, {}),
         ...headless.events,
         ...resolved,
         ...ended.events,
@@ -1599,10 +1601,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       },
-      [THREAD_ARCHIVED]: (event) =>
+      [ThreadArchived.name]: projector(ThreadArchived, (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
+      ),
     },
     queries: {
       [ROLE_LIST]: query(RoleListQuery, (input) =>
