@@ -24,9 +24,13 @@ To Delegate is to create a new Thread with only its task, and send it that task 
 
 - The Child starts from a [Role](./roles.md), which sets its Harness, model, and Permission mode.
 - The Child shares its Parent's Workspace or gets an isolated one. See [Projects and Workspaces](./projects-and-workspaces.md).
-- An agent's Child never gets a broader Permission mode than the agent has. Your own Delegates aren't capped, even with `--parent`.
+- An agent's Child never gets a broader Permission mode than the agent has. Yours aren't capped.
 - Stopping a Parent stops every Child below it.
 - Without `--parent`, your Child has no Parent, and its Reply comes to your Inbox.
+
+## A Child can answer to another Thread
+
+A Delegate can name any live Thread, in any Project, as the Child's Parent. The Child is created in the Parent's Project, from its Roles, and its Reply goes to the Parent, not to the Thread that delegated. The Parent's limits on Children apply. The Child's Permission mode is no broader than the delegating agent's or its Role's default.
 
 ## Several tasks make a Batch
 
@@ -57,7 +61,7 @@ When the budget runs out, new Messages wait in the Thread's Inbox, and you get a
 | --------------------------------- | ------------------------------------------ |
 | Message a Thread                  | `regent send <thread> <text>`              |
 | Hand off a task                   | `regent delegate <task>`                   |
-| Give an existing Thread a Child   | `regent delegate --parent <thread> <task>` |
+| Give any Thread a Child           | `regent delegate --parent <thread> <task>` |
 | Hand off several tasks as a Batch | `regent delegate <task> <task>…`           |
 | Answer a Question                 | `regent answer <question> <answer>`        |
 | Check a Wake budget, or refill it | `regent budget <thread> [--reset]`         |

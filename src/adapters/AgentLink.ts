@@ -172,7 +172,12 @@ const DELEGATE_INPUT_SCHEMA = {
       type: "string",
       enum: ["all", "each"],
       description:
-        "How a Batch's Replies Wake you. all (the default): once, when every Child has ended, with every Reply. each: one Wake per Reply.",
+        "How a Batch's Replies Wake its Parent (you, by default). all (the default): once, when every Child has ended, with every Reply. each: one Wake per Reply.",
+    },
+    parent: {
+      type: "string",
+      description:
+        "Another Thread to be the Child's Parent, in any Project: a name, project/name, or id. The Child is created in the Parent's Project, from its Roles, and its Reply goes to the Parent, not to you. Defaults to you.",
     },
     client_request_id: {
       type: "string",
@@ -616,13 +621,32 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (wake !== undefined && typeof wake !== "string") {
       return failed("regent_delegate's wake must be a string.");
     }
+    const parentRef = args["parent"];
+    if (parentRef !== undefined && typeof parentRef !== "string") {
+      return failed("regent_delegate's parent must be a string.");
+    }
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const scope = yield* ownProject;
+    if (!scope.ok) return failed(scope.text);
+    // A named Parent is found as regent_send finds a Thread; the Delegate is addressed to it (#226).
+    let parentId = options.threadId;
+    if (parentRef !== undefined && parentRef.trim() !== "") {
+      const resolved = yield* call((daemon) =>
+        daemon.query(ThreadResolve, { project: scope.value, ref: parentRef }),
+      );
+      if (!resolved.ok) {
+        return failed(
+          `regent_delegate's parent "${parentRef}" names no live Thread, so no Child was created. ${resolved.text}`,
+        );
+      }
+      parentId = resolved.value.id;
+    }
     const clientRequestId = args["client_request_id"];
     const sent = yield* call((daemon) =>
       daemon.dispatch(ThreadDelegate, delegatePayload({ ...defaults, targets, wake, from }), {
         commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
-        threadId: options.threadId,
+        threadId: parentId,
       }),
     );
     if (!sent.ok) return failed(sent.text);
@@ -651,7 +675,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const describeChild = (child: DelegatedChild, indent: string) => {
       const thread = child.thread;
       return [
-        `thread: ${thread.name}`,
+        `thread: ${thread.project === scope.value ? thread.name : `${thread.project}/${thread.name}`}`,
         `request_id: ${child.requestId}`,
         `role: ${thread.role ?? "none"} (${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
         `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,

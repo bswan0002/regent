@@ -19,6 +19,8 @@
  *   item: the trust dialog only ever blocked a TUI.
  * - After `/compact`, a Child serving a Request gets regent's context reminder from the
  *   `SessionStart` hook (#52), and its Request stays open.
+ * - An agent in one Project calls `regent_delegate` with `parent` naming a Thread in another
+ *   (#226): the Child is created there, and its Reply Wakes that Parent, not the caller.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
@@ -273,6 +275,53 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect((await live.regent("requests")).requests).toEqual([
         expect.objectContaining({ id: delegated.requestId, state: "open" }),
       ]);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "delegates under another Project's Thread, whose Reply Wakes that Parent",
+    async () => {
+      live.project("from", CLAUDE);
+      live.project("to", CLAUDE);
+      const lead = await live.regent("new", "--project", "to", "--name", "lead");
+      const impl = await live.regent(
+        "new",
+        "--project",
+        "from",
+        "--name",
+        "impl",
+        'Call your regent_delegate tool exactly once, with parent "to/lead" and task "Reply with just: hello from the child". Then reply with just: delegated',
+      );
+      await live.turnEnded("from/impl", undefined);
+      const implTurns = (await live.show("from/impl")).recentTurns.length;
+
+      // The Child is created in the Parent's Project, and the caller is its Creator.
+      const childOf = async () =>
+        (await live.regent("list", "--project", "to")).threads.find(
+          (thread: any) => thread.parent === lead.id,
+        );
+      await expect.poll(childOf, POLL).toBeDefined();
+      const child = await childOf();
+      expect(child).toMatchObject({ project: "to", creator: impl.id, harness: "claude" });
+
+      // Its Reply Wakes the Parent.
+      await live.turnEnded("to/lead", undefined);
+      const woken = await live.show("to/lead");
+      expect(woken.recentTurns[0]).toMatchObject({ status: "completed", origin: "regent" });
+      expect(woken.recentMessages).toContainEqual(
+        expect.objectContaining({
+          senderThreadId: child.id,
+          body: expect.stringContaining("hello from the child"),
+          status: "delivered",
+        }),
+      );
+      const requests = (await live.regent("requests", "--all")).requests;
+      expect(requests).toContainEqual(
+        expect.objectContaining({ requester: "to/lead", state: "replied" }),
+      );
+      // The caller gets nothing.
+      expect((await live.show("from/impl")).recentTurns.length).toBe(implTurns);
     },
     SCENARIO_TIMEOUT,
   );

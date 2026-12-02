@@ -30,6 +30,7 @@ import {
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
   NAME_PATTERN,
+  narrowerMode,
   PermissionMode,
 } from "../threads/vocabulary.ts";
 
@@ -113,8 +114,10 @@ export interface ResolvedRole {
 }
 
 /**
- * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; or a
- * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187).
+ * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; a
+ * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187);
+ * or a Thread delegating under another Parent (#226), with Ben's defaults and capped by the
+ * narrower of its mode and the Role's default.
  */
 export type RoleCreator =
   | "ben"
@@ -123,7 +126,8 @@ export type RoleCreator =
       readonly model: string;
       readonly permissionMode: PermissionMode;
     }
-  | { readonly hook: string; readonly permissionMode: PermissionMode };
+  | { readonly hook: string; readonly permissionMode: PermissionMode }
+  | { readonly underParent: true; readonly permissionMode: PermissionMode };
 
 /** Per-Thread choices over the Role's fields: Ben's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
@@ -439,7 +443,7 @@ export const resolveRole = (
     }
   }
 
-  const fromCreator = creator === "ben" || "hook" in creator ? undefined : creator;
+  const fromCreator = creator === "ben" || !("harness" in creator) ? undefined : creator;
   const harness =
     overrides.harness ??
     value<string>("harness") ??
@@ -479,14 +483,26 @@ export const resolveRole = (
     fromCreator?.permissionMode ??
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
+  // Under another Parent the Role's default caps too: the caller may not widen it (#226).
+  const cap: { readonly mode: PermissionMode | "ben"; readonly is?: string } =
+    creator === "ben"
+      ? { mode: "ben" }
+      : "hook" in creator
+        ? {
+            mode: creator.permissionMode,
+            is: `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
+          }
+        : "underParent" in creator
+          ? {
+              mode: narrowerMode(inherited, creator.permissionMode),
+              is: `the narrower of your mode (${creator.permissionMode}) and Role "${name}"'s default (${inherited})`,
+            }
+          : { mode: creator.permissionMode };
   const capped = capPermissionMode({
-    creator: creator === "ben" ? "ben" : creator.permissionMode,
+    creator: cap.mode,
     inherited,
     explicit: overrides.permissionMode,
-    capIs:
-      creator !== "ben" && "hook" in creator
-        ? `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`
-        : undefined,
+    capIs: cap.is,
   });
   if ("refused" in capped) return { refused: capped.refused };
 

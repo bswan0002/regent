@@ -34,6 +34,8 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export interface DelegateFixtureOptions {
   /** Extra lines for alpha's Project file. */
   readonly project?: string;
+  /** Other Projects' files, by name, each under its own directory beside alpha. */
+  readonly projects?: Readonly<Record<string, string>>;
   /** Role files, by name. */
   readonly roles?: Readonly<Record<string, string>>;
   /** Extra lines for `config.toml`. */
@@ -69,7 +71,7 @@ export const gitIn = (cwd: string, ...args: ReadonlyArray<string>) =>
     },
   }).trim();
 
-const initRepo = (dir: string) => {
+export const initRepo = (dir: string) => {
   NodeFS.mkdirSync(dir, { recursive: true });
   gitIn(dir, "init", "-q", "-b", "main");
   NodeFS.writeFileSync(NodePath.join(dir, "README.md"), "hello\n");
@@ -116,6 +118,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       root,
       ...(options.dirs === undefined ? {} : { stateDir: options.dirs.stateDir }),
       projects: {
+        ...options.projects,
         alpha: `${repos === undefined ? "" : `repos = [${repos.map((repo) => `"${repo}"`).join(", ")}]\n`}${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
       },
       ...(options.config === undefined ? {} : { config: options.config }),

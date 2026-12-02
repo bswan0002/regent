@@ -27,7 +27,14 @@
  * Deviation: Ben's `--parent` makes the Parent the requester and Ben the Creator, so the Reply
  * goes to the Parent while Ben's Delegate stays uncapped. A Hook is the Creator of what it makes
  * (`hook:<name>`), capped by its principal's `cap`, and its Delegate counts against the Parent
- * it names as if that Parent had delegated (#187).
+ * it names as if that Parent had delegated (#187). An agent may name another Thread, in any
+ * Project, as the Parent (#226): the Child is created in the Parent's Project from its Roles and
+ * Workspace provider, the Parent is the requester and its limits apply, and the agent is the
+ * Creator, capping the mode at the narrower of its own and the Role's default. t3code's nearest
+ * counterpart, `t3_thread_launch` (`apps/server/src/mcp/toolkits/project/handlers.ts`), launches
+ * a top-level thread with nothing coming back, inherits the caller's model, and caps modes at the
+ * caller's only; regent gives the Child a Parent that gets its Reply, takes the Parent Project's
+ * defaults, and lets its Role's default cap too, so a caller cannot widen another Project's Role.
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -128,6 +135,7 @@ import {
   ThreadSet,
   ThreadShow,
   type ThreadView,
+  type WakePolicy,
 } from "./operations.ts";
 import {
   didYouMean,
@@ -153,6 +161,16 @@ const DELEGATE_EACH_NEXT =
 /** What a Delegate with several targets under `all` tells its caller (#144, story 52). */
 const delegateAllNext = (count: number) =>
   `Their Replies Wake you once, when all ${count} have ended. Do not poll or wait. Continue other work, and end your turn when none is left.`;
+
+const ELSEWHERE = "Nothing comes back to you; carry on with your own work.";
+
+/** What a Delegate under another Parent tells its caller (#226): the Parent gets the Replies. */
+const underParentNext = (parent: string, count: number, wake: WakePolicy) =>
+  count === 1
+    ? `Its Reply goes to ${parent}, its Parent, not to you. ${ELSEWHERE}`
+    : wake === "all"
+      ? `Their Replies go to ${parent}, their Parent, once all ${count} have ended, not to you. ${ELSEWHERE}`
+      : `Each of their Replies goes to ${parent}, their Parent, as it comes, not to you. ${ELSEWHERE}`;
 
 /** How a refusal names a target: its place in the list, and its name if the call gave one. */
 const targetLabel = (index: number, name: string | undefined) =>
@@ -731,7 +749,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const { project, caller, parent, hook } = input;
     const creator: RoleCreator =
       caller !== undefined
-        ? { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
+        ? parent !== undefined && parent.thread_id !== caller.thread_id
+          ? // Under another Parent the caller only caps (#226): the defaults are the Project's.
+            { underParent: true, permissionMode: caller.permission_mode }
+          : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
         : hook?.cap !== undefined
           ? { hook: hook.name, permissionMode: hook.cap }
           : "ben";
@@ -1039,19 +1060,30 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
-          // An agent delegates as itself, under its own lock; Ben with --parent under the
-          // Parent's; Ben alone, Daemon-wide.
+          // A Delegate runs under its Parent's lock: an agent's own, or the Thread it names
+          // (#226); Ben's or a Hook's with no Parent, Daemon-wide.
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
-          if (caller !== undefined && caller.thread_id !== threadId) {
-            return yield* reject("An agent delegates from its own Thread.");
+          if (caller !== undefined && threadId === undefined) {
+            return yield* reject("An agent's Delegate is addressed to its Parent's Thread.");
           }
           const parent = threadId === undefined ? undefined : yield* threadById(threadId);
-          if (threadId !== undefined && (parent === undefined || parent.archived_at !== null)) {
+          if (threadId !== undefined && parent === undefined) {
+            return yield* reject(`No Thread has id ${threadId}, so it cannot be a Parent.`);
+          }
+          if (parent !== undefined && parent.archived_at !== null) {
             return yield* reject(
-              `Thread ${threadId} is unknown or archived, so it cannot be a Parent.`,
+              `${parent.project}/${parent.name} is archived, so it cannot be a Parent.`,
             );
           }
-          // A Child belongs to its Parent's Project in this step (#44, story 16).
+          // An agent naming another Thread as Parent (#226). The Parent is the Child's requester
+          // and its limits apply; the caller is only the Creator, which caps the Child's mode.
+          // A notice to the Parent of who delegated (#227) belongs with this Delegate's events.
+          const underParent =
+            caller !== undefined && parent !== undefined && parent.thread_id !== caller.thread_id
+              ? parent
+              : undefined;
+          // A Child belongs to its Parent's Project (#44, story 16), whichever Project its caller
+          // is in (#226).
           const project =
             parent === undefined
               ? yield* projectForNewThread(config, payload)
@@ -1063,18 +1095,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // Several targets Wake their sender once, when all have ended, unless it asks for each.
           const wake = payload.wake ?? "all";
           const limits = { ...settings.limits, ...project.limits };
-          // An agent's Delegate counts against itself; a Hook's against the Parent it names, as
-          // if that Parent had delegated (#187). Ben's, and a Hook's with no Parent, are unlimited.
-          const limited = caller ?? (hook === undefined ? undefined : parent);
-          const hooksParent =
-            limited === undefined || caller !== undefined
+          // An agent's Delegate counts against its Parent: itself, or the Thread it names
+          // (#226). A Hook's counts against the Parent it names, as if that Parent had delegated
+          // (#187). Ben's, and a Hook's with no Parent, are unlimited.
+          const limited = caller === undefined ? (hook === undefined ? undefined : parent) : parent;
+          const namedParent =
+            limited === undefined || limited.thread_id === caller?.thread_id
               ? undefined
               : `${limited.project}/${limited.name}`;
           if (limited !== undefined) {
             const depth = (yield* ancestorsOf(limited.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
               return yield* reject(
-                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. ${hooksParent === undefined ? "Do the work yourself, or ask the human." : `Name a Parent higher up, or none.`}`,
+                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. ${namedParent === undefined ? "Do the work yourself, or ask the human." : caller === undefined ? "Name a Parent higher up, or none." : "Name a Parent higher up, or leave parent out."}`,
               );
             }
           }
@@ -1109,7 +1142,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }
               const isolated =
                 planned.isolation === "isolated"
-                  ? yield* planIsolated({ project, caller, planned, claimedBranches })
+                  ? yield* planIsolated({
+                      project,
+                      // Under another Parent, as under Ben's --parent: from the Project's HEAD.
+                      caller: underParent === undefined ? caller : undefined,
+                      planned,
+                      claimedBranches,
+                    })
                   : undefined;
               return { task: target.task, planned, isolated };
             });
@@ -1135,11 +1174,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ? `, and its ${plans.length} targets would make ${live.length + plans.length}`
                 : "";
               return yield* reject(
-                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: ${hooksParent === undefined ? "you already have" : `${hooksParent} already has`} ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
+                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
               );
             }
           }
-          // The requester is always the Parent in this step: Ben without one.
+          // The requester is always the Parent: Ben without one. So a named Parent's Batch is
+          // its own, and Wakes it by its policy (#226).
           const requester = parent?.thread_id ?? "ben";
           const batchId = batched ? `batch-${SecureRandom.uuidV4Unsafe()}` : undefined;
           const events: Array<NewEvent> =
@@ -1177,6 +1217,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 } satisfies DelegateWorkspace),
             } satisfies DelegatedChild;
           });
+          const elsewhere =
+            underParent === undefined
+              ? undefined
+              : underParentNext(
+                  `${underParent.project}/${underParent.name}`,
+                  children.length,
+                  wake,
+                );
           return {
             events,
             effects,
@@ -1185,14 +1233,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ? ({
                     status: "started",
                     ...children[0]!,
-                    next: DELEGATE_NEXT,
+                    next: elsewhere ?? DELEGATE_NEXT,
                   } satisfies DelegateResult)
                 : ({
                     status: "started",
                     batchId,
                     wake,
                     children,
-                    next: wake === "all" ? delegateAllNext(children.length) : DELEGATE_EACH_NEXT,
+                    next:
+                      elsewhere ??
+                      (wake === "all" ? delegateAllNext(children.length) : DELEGATE_EACH_NEXT),
                   } satisfies DelegateResult),
           };
         }),
