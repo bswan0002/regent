@@ -4,7 +4,7 @@ regent has no supported install path yet. There's no release, package, or instal
 
 To try it now, follow the [development setup in the README](https://github.com/bswan0002/regent#development). You need:
 
-- [Vite+](https://viteplus.dev/guide/) (`vp`), which provides Node and pnpm.
+- [Vite+](https://viteplus.dev/guide/) (`vp`), which provides pnpm and the Node version pinned in `.node-version`.
 - Rex, the terminal regent opens TUIs in.
 - At least one Harness: Claude Code, pi, or Codex.
 

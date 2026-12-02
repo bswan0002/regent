@@ -27,28 +27,18 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { BenReceive } from "../attention/operations.ts";
 import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
 import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
-import {
-  DeliveryMode,
-  MessageSend,
-  messagePayload,
-  type SendResult,
-} from "../headless/operations.ts";
+import { DeliveryMode, type SendResult } from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
   type DelegatedChild,
-  delegatedChildren,
-  delegatePayload,
   parseDelegateArgs,
   RoleList,
-  ThreadDelegate,
   ThreadList,
-  ThreadResolve,
 } from "../threads/operations.ts";
 import {
   QuestionAsk,
@@ -60,10 +50,8 @@ import {
   type BatchView,
   type RequestView,
   type StoppedThread,
-  ThreadStop,
 } from "../requests/operations.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
-import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
 import { ageOf } from "../fleet/age.ts";
 import { modelLabel, scopePhrase } from "../threads/vocabulary.ts";
 
@@ -502,7 +490,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
   let inert: string | undefined;
-  let project: string | undefined;
 
   const drop = Effect.suspend(() => {
     const held = current;
@@ -580,21 +567,35 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       : { threadId: options.threadId, token: options.token, session };
   };
 
-  const ownProject = Effect.gen(function* () {
-    if (project !== undefined) return { ok: true as const, value: project };
-    const resolved = yield* call((daemon) =>
-      daemon.query(ThreadResolve, { ref: options.threadId }),
-    );
-    if (!resolved.ok) return resolved;
-    project = resolved.value.project;
-    return { ok: true as const, value: project };
-  });
+  const verbs = Verbs.make(
+    { kind: "agent", threadId: options.threadId, credentials },
+    () => connected,
+  );
+
+  /** A lost connection is dropped, to reopen next time. */
+  const dropIfLost = (error: { readonly _tag: string }) =>
+    error._tag === "ConnectionLost" ? drop : Effect.void;
+
+  /** A verb's failure as the tool's text. */
+  const failure = (
+    error: { readonly _tag: string; readonly message: string },
+    text = error.message,
+  ) => Effect.as(dropIfLost(error), failed(text));
+
+  const ownProject = verbs.home.pipe(
+    Effect.map((value) => ({ ok: true as const, value })),
+    Effect.catch((error) =>
+      Effect.as(dropIfLost(error), { ok: false as const, text: error.message }),
+    ),
+  );
 
   const send = Effect.fn("AgentLink.send")(function* (args: Readonly<Record<string, unknown>>) {
     const input = parseSendInput(args);
     if (input === undefined) return failed("regent_send needs `to` and `body` as strings.");
-    const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    // An Adapter that does not know its session says so before it checks the Message.
+    if (options.session() === undefined) {
+      return failed("The Adapter does not know its Harness session yet.");
+    }
     if (input.body.length === 0) return failed("The Message is empty.");
     const mode = input.mode;
     if (mode !== undefined && !isDeliveryMode(mode)) {
@@ -602,35 +603,21 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     }
     const commandId = `agent:${options.threadId}:${input.client_request_id ?? SecureRandom.uuidV4Unsafe()}`;
     if (isHumanAddress(input.to)) {
-      const sent = yield* call((daemon) =>
-        daemon.dispatch(
-          BenReceive,
-          { from, body: input.body },
-          { commandId, threadId: options.threadId },
-        ),
-      );
-      if (!sent.ok) return failed(sent.text);
-      const result = sent.value;
+      const sent = yield* verbs.messageHuman({ body: input.body, commandId }).pipe(Effect.result);
+      if (sent._tag === "Failure") return yield* failure(sent.failure);
       return ok(
-        `Delivered to the human's Inbox (${result.messageId}). The human is notified now and reads it with \`regent inbox\`.`,
+        `Delivered to the human's Inbox (${sent.success.messageId}). The human is notified now and reads it with \`regent inbox\`.`,
       );
     }
+    const sent = yield* verbs
+      .send({ to: { ref: input.to }, body: input.body, mode, commandId })
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") return yield* failure(sent.failure);
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const resolved = yield* call((daemon) =>
-      daemon.query(ThreadResolve, { project: scope.value, ref: input.to }),
-    );
-    if (!resolved.ok) return failed(resolved.text);
-    const target = resolved.value;
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(MessageSend, messagePayload({ body: input.body, mode, from }), {
-        commandId,
-        threadId: target.id,
-      }),
-    );
-    if (!sent.ok) return failed(sent.text);
+    const target = sent.success.thread;
     const label = target.project === scope.value ? target.name : `${target.project}/${target.name}`;
-    return ok(describeOutcome(label, sent.value));
+    return ok(describeOutcome(label, sent.success.sent));
   });
 
   const delegate = Effect.fn("AgentLink.delegate")(function* (
@@ -650,53 +637,39 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (parentRef !== undefined && typeof parentRef !== "string") {
       return failed("regent_delegate's parent must be a string.");
     }
-    const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const clientRequestId = args["client_request_id"];
+    // A named Parent is found as regent_send finds a Thread; the Delegate is addressed to it (#226).
+    const sent = yield* verbs
+      .delegate({
+        ...defaults,
+        targets,
+        wake,
+        parent: parentRef !== undefined && parentRef.trim() !== "" ? { ref: parentRef } : undefined,
+        commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
+      })
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") {
+      const error = sent.failure;
+      switch (error._tag) {
+        case "ParentUnresolved":
+          return yield* failure(
+            error.error,
+            `regent_delegate's parent "${error.reference}" names no live Thread, so no Child was created. ${error.message}`,
+          );
+        case "DelegateUnfinished":
+          return yield* failure(
+            error.error,
+            `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`,
+          );
+        case "WorkspaceFailed":
+          return failed(`regent_delegate failed, and no Child was created: ${error.reason}`);
+        default:
+          return yield* failure(error);
+      }
+    }
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    // A named Parent is found as regent_send finds a Thread; the Delegate is addressed to it (#226).
-    let parentId = options.threadId;
-    if (parentRef !== undefined && parentRef.trim() !== "") {
-      const resolved = yield* call((daemon) =>
-        daemon.query(ThreadResolve, { project: scope.value, ref: parentRef }),
-      );
-      if (!resolved.ok) {
-        return failed(
-          `regent_delegate's parent "${parentRef}" names no live Thread, so no Child was created. ${resolved.text}`,
-        );
-      }
-      parentId = resolved.value.id;
-    }
-    const clientRequestId = args["client_request_id"];
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(ThreadDelegate, delegatePayload({ ...defaults, targets, wake, from }), {
-        commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
-        threadId: parentId,
-      }),
-    );
-    if (!sent.ok) return failed(sent.text);
-    const started = sent.value;
-    // An isolated Workspace is made after the Delegate commits: wait for it, or for why it failed.
-    const link = yield* connection;
-    const creating = delegatedChildren(started).some(
-      (child) => child.workspace.state === "creating",
-    );
-    if (creating && link.state !== "connected") return failed(unavailable(link));
-    const finished = yield* (
-      link.state === "connected"
-        ? finishDelegate(link.daemon.subscribe, started)
-        : Effect.succeed(started)
-    ).pipe(Effect.result);
-    if (finished._tag === "Failure") {
-      const error = finished.failure;
-      if (error._tag === "ConnectionLost") yield* drop;
-      return failed(
-        error._tag !== "WorkspaceFailed"
-          ? `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`
-          : `regent_delegate failed, and no Child was created: ${error.reason}`,
-      );
-    }
-    const result = finished.success;
+    const result = sent.success.delegated;
     const describeChild = (child: DelegatedChild, indent: string) => {
       const thread = child.thread;
       return [
@@ -832,8 +805,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
-  const verbs = Verbs.make({ kind: "agent", credentials }, connected);
-
   const answer = Effect.fn("AgentLink.answer")(function* (args: Readonly<Record<string, unknown>>) {
     const questionId = args["question_id"];
     const text = args["answer"];
@@ -853,18 +824,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
       );
     }
-    const error = answered.failure;
-    switch (error._tag) {
-      case "SessionUnknown":
-        return failed("The Adapter does not know its Harness session yet.");
-      case "NoSuchQuestion":
-        return failed(`${questionId} is not a Question.`);
-      case "ConnectionLost":
-        yield* drop;
-        return failed(error.message);
-      default:
-        return failed(error.message);
-    }
+    // SessionUnknown and NoSuchQuestion read as the tool's own refusals did.
+    return yield* failure(answered.failure);
   });
 
   const contextReminder = Effect.fn("AgentLink.contextReminder")(function* (
@@ -941,28 +902,15 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const stop = Effect.fn("AgentLink.stop")(function* (args: Readonly<Record<string, unknown>>) {
     const ref = nonEmpty(args["thread"]);
     if (ref === undefined) return failed("regent_stop needs a `thread` string.");
-    const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
-    const scope = yield* ownProject;
-    if (!scope.ok) return failed(scope.text);
-    const resolved = yield* call((daemon) =>
-      daemon.query(ThreadResolve, { project: scope.value, ref }),
-    );
-    if (!resolved.ok) return failed(resolved.text);
-    const target = resolved.value;
-    const reason = nonEmpty(args["reason"]);
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(
-        ThreadStop,
-        { from, ...(reason === undefined ? {} : { reason }) },
-        {
-          commandId: `agent:${options.threadId}:stop:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
-          threadId: target.id,
-        },
-      ),
-    );
-    if (!sent.ok) return failed(sent.text);
-    const result = sent.value;
+    const sent = yield* verbs
+      .stop({
+        thread: { ref },
+        reason: nonEmpty(args["reason"]),
+        commandId: `agent:${options.threadId}:stop:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+      })
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") return yield* failure(sent.failure);
+    const result = sent.success.stopped;
     return ok(
       [
         ...stoppedLine(result.stopped),
