@@ -22,6 +22,15 @@ describe("scrubbedEnv", () => {
     expect(env).toEqual({ PATH: "/usr/bin" });
   });
 
+  it("removes the artifact switches, which only the Claude Driver sets", () => {
+    const env = scrubbedEnv({
+      CLAUDE_CODE_ARTIFACT: "1",
+      CLAUDE_CODE_BRIDGE_CHILD_ARTIFACT: "1",
+      PATH: "/usr/bin",
+    });
+    expect(env).toEqual({ PATH: "/usr/bin" });
+  });
+
   it("keeps Claude configuration the user set, such as CLAUDE_CONFIG_DIR", () => {
     const env = scrubbedEnv({
       CLAUDE_CONFIG_DIR: "/Users/me/.claude-work",
