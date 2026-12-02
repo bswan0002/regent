@@ -80,6 +80,7 @@ import {
   benOnly,
   cliConnectOptions,
   partyNamer,
+  refuseUnless,
   shellIdentity,
 } from "./shellIdentity.ts";
 
@@ -214,9 +215,6 @@ export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
     )
     .join("\n");
 };
-
-const refuseUnless = (reason: string | undefined) =>
-  reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
 
 /** Who this shell sends as, or why it may not send, checked before the Daemon is started. */
 const sender = Effect.suspend(() => {
