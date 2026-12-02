@@ -211,6 +211,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       readonly hook?: HookPrincipal | undefined;
       /** Ben caused the event, as the record shows: his create, Attach, Detach, or stop. */
       readonly byBen?: boolean;
+      /** The Thread whose event it is, when not the one the Hooks run for: a Child's Parent. */
+      readonly eventThread?: string;
     } = {},
   ) {
     const set = threadHooks(Config.load(options.configDir), yield* hookScopeOf(threadId));
@@ -233,7 +235,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         ? principal.cap
         : how.byBen === true
           ? undefined
-          : yield* modeOf(threadId);
+          : yield* modeOf(how.eventThread ?? threadId);
     if (principal !== undefined && depth > MAX_HOOK_DEPTH) {
       return [
         {
@@ -448,7 +450,10 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const followers = [];
     for (const child of children) {
       followers.push(
-        ...(yield* hooksFor(`post-parent-${change}`, child.thread_id, stored, cause, how)),
+        ...(yield* hooksFor(`post-parent-${change}`, child.thread_id, stored, cause, {
+          ...how,
+          eventThread: threadId,
+        })),
       );
     }
     return [...own, ...followers];

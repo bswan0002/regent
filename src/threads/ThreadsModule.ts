@@ -1066,7 +1066,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // An agent's Delegate counts against itself; a Hook's against the Parent it names, as
           // if that Parent had delegated (#187). Ben's, and a Hook's with no Parent, are unlimited.
           const limited = caller ?? (hook === undefined ? undefined : parent);
-          const limitedLabel =
+          const hooksParent =
             limited === undefined || caller !== undefined
               ? undefined
               : `${limited.project}/${limited.name}`;
@@ -1074,7 +1074,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const depth = (yield* ancestorsOf(limited.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
               return yield* reject(
-                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. ${limitedLabel === undefined ? "Do the work yourself, or ask the human." : `Name a Parent higher up, or none.`}`,
+                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. ${hooksParent === undefined ? "Do the work yourself, or ask the human." : `Name a Parent higher up, or none.`}`,
               );
             }
           }
@@ -1135,7 +1135,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ? `, and its ${plans.length} targets would make ${live.length + plans.length}`
                 : "";
               return yield* reject(
-                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: ${limitedLabel === undefined ? "you already have" : `${limitedLabel} already has`} ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
+                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: ${hooksParent === undefined ? "you already have" : `${hooksParent} already has`} ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
               );
             }
           }

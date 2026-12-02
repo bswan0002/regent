@@ -20,12 +20,12 @@ const OK: HookOutcome = { ok: true };
 const reasonOf = (reply: unknown) => (isRejection(reply) ? reply.error.message : undefined);
 
 /** Plays each run through `act`, as a Hook's `regent` calls with the run's credential. */
-const playAsHook = (
+const playAsHook = <E>(
   fixture: DelegateFixture,
   act: (
     client: Effect.Success<ReturnType<typeof connect>>,
     run: FakeHookRun,
-  ) => Effect.Effect<void, unknown>,
+  ) => Effect.Effect<void, E>,
 ) =>
   fixture.hooks.play((run) =>
     Effect.scoped(

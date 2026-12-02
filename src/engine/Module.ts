@@ -54,7 +54,6 @@ export const hookSenderOf = (name: string): `hook:${string}` => `${HOOK_SENDER_P
 /** Whether a recorded principal (a sender, Creator, or canceller) is a Hook. */
 export const isHookSender = (id: string): boolean => id.startsWith(HOOK_SENDER_PREFIX);
 
-/** A Hook principal's name. */
 export const hookNameOf = (id: string): string => id.slice(HOOK_SENDER_PREFIX.length);
 
 export interface Command<P = unknown> {

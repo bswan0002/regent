@@ -168,7 +168,7 @@ Something only Ben can unblock or should know, surfaced rather than left silent:
 _Avoid_: Notification, alert
 
 **Hook**:
-A command from Ben's own config that regent runs when something happens to a **Thread**: it is created, Attached, Detached, or archived, a **Request** it serves ends, an **Attention item** is raised, or its **Parent** Attaches or Detaches. A Hook acts as itself, neither Ben nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless Ben caused that event, and its Delegate counts against the Parent it names. One kind runs before a Thread's first turn, and regent waits for it.
+A command from Ben's own config that regent runs when something happens to a **Thread**: it is created, Attached, Detached, or archived, a **Request** it serves ends, an **Attention item** is raised, or its **Parent** Attaches or Detaches. A Hook acts as itself, neither Ben nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless Ben caused that event. One kind runs before a Thread's first turn, and regent waits for it.
 _Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces

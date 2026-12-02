@@ -18,8 +18,8 @@
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
  * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
  *   requester's Thread through the same effect. Ben is not told of a Reply to a Request a Hook
- *   opened for him. An ending of an `all` Batch always goes through
- *   the effect, even one nobody is told of, since it may complete the Batch (#147).
+ *   opened for him. An ending of an `all` Batch always goes through the effect, even one nobody
+ *   is told of, since it may complete the Batch (#147).
  * - `batchAwaits` is the rule that holds an `all` Batch's endings: until every Request in it has
  *   ended and every ending its requester is told of has reached its Inbox.
  *
@@ -44,7 +44,6 @@ import { benReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
 import { MESSAGE_FAILED } from "../headless/decisions.ts";
-
 import type { TurnRow } from "../headless/readModel.ts";
 import type { WakePolicy } from "../threads/operations.ts";
 

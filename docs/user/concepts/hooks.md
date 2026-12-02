@@ -13,7 +13,7 @@ Each Hook names the event it runs on:
 - **`post-attention`** runs after an Attention item opens.
 - **`pre-start`** runs before a new Thread's first turn, and the turn waits for it. It can't stop the Thread. If it Attaches the Thread, the first turn runs in that TUI, where you can see it.
 
-A Hook reads JSON about the event on stdin and runs in the Thread's Workspace. [Config files](../reference/config.md#hooks) gives each event's JSON.
+A Hook reads JSON about the event on stdin: the Thread and its Parent as `regent show --json` gives them, and the event's details. It runs in the Thread's Workspace. [Config files](../reference/config.md#hooks) gives each event's JSON.
 
 Hooks come from `config.toml` for every Thread, a Project file for that Project's Threads, and a Role for the Threads started from it. All of them run. A repository's `.regent.toml` can't define a Hook, so cloning a repository never makes regent run its code.
 

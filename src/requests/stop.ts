@@ -92,9 +92,8 @@ const cascadeOrder = Effect.fn("stop.cascadeOrder")(function* (
 
 /**
  * Stops each root and every live Thread below it, for `by` (`ben`, `hook:<name>`, or the stopping
- * Thread's id),
- * in one command: several roots for a Batch's cancel (#148). The caller checks that `by` may stop
- * every root, and locks their subtrees.
+ * Thread's id), in one command: several roots for a Batch's cancel (#148). The caller checks that
+ * `by` may stop every root, and locks their subtrees.
  */
 export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   sql: SqlClient.SqlClient,
