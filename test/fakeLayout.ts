@@ -5,7 +5,7 @@ import {
   type LayoutExecutor,
   LayoutFailed,
   type LayoutRequest,
-  type SplitRequest,
+  type PeekRequest,
 } from "../src/attach/Layout.ts";
 
 export interface FakeLayout {
@@ -15,10 +15,13 @@ export interface FakeLayout {
     readonly layout: LayoutCommand | undefined;
   }>;
   readonly focuses: Array<string>;
-  readonly splits: Array<SplitRequest>;
+  readonly peeks: Array<{
+    readonly request: PeekRequest;
+    readonly layout: LayoutCommand | undefined;
+  }>;
   /** Runs at each open, before it returns, to look at the world as the Layout sees it. */
   onOpen: (() => void) | undefined;
-  /** Set to make each open fail as a Layout that exits with an error does. */
+  /** Set to make each open and Peek fail as a Layout that exits with an error does. */
   failWith: string | undefined;
   /** Runs inside each open, before it fails or returns: a Layout starting its `command`. */
   whileOpen: ((request: LayoutRequest) => Effect.Effect<void>) | undefined;
@@ -28,7 +31,7 @@ export const makeFakeLayout = (): FakeLayout => {
   const fake: FakeLayout = {
     opens: [],
     focuses: [],
-    splits: [],
+    peeks: [],
     onOpen: undefined,
     failWith: undefined,
     whileOpen: undefined,
@@ -50,9 +53,13 @@ export const makeFakeLayout = (): FakeLayout => {
         Effect.sync(() => {
           fake.focuses.push(block);
         }),
-      split: (request) =>
-        Effect.sync(() => {
-          fake.splits.push(request);
+      peek: (request, layout) =>
+        Effect.suspend(() => {
+          fake.peeks.push({ request, layout });
+          const failWith = fake.failWith;
+          return failWith === undefined
+            ? Effect.void
+            : Effect.fail(new LayoutFailed({ detail: failWith }));
         }),
     },
   };

@@ -46,7 +46,7 @@ export interface AppProps {
   readonly feed: FleetFeed;
   /** Attaches the Thread, resolving with what the status line says. */
   readonly attach: (thread: FleetThread) => Promise<AttachStatus>;
-  /** Opens Peek on the Thread beside the TUI. Resolves with a status line, or rejects. */
+  /** Opens Peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
   /** The TUI's own Project: `--project`, or the one whose directory holds its cwd. */
   readonly home: string | null;

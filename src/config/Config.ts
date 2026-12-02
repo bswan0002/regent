@@ -56,10 +56,14 @@ export const HookEvent = Schema.Literals([
 ]);
 export type HookEvent = typeof HookEvent.Type;
 
+/** A `layout` as written: a script path, or an argv. */
+export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
+
 const SettingsFile = Schema.Struct({
   wake_budget: Schema.optionalKey(PositiveInt),
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
   hooks: Schema.optionalKey(Schema.Unknown),
+  peek_layout: Schema.optionalKey(LayoutValue),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
@@ -76,6 +80,8 @@ export interface DaemonSettings {
    * entry disables only itself, never `config.toml`.
    */
   readonly hooks: unknown;
+  /** The command that places Peek for `regent tui` (#164), or undefined for a floating layer. */
+  readonly peekLayout: ReadonlyArray<string> | undefined;
   /** Delegation limits, unless a Project sets its own (#44, "Delegation limits"). */
   readonly limits: DelegationLimits;
   /** How long a Question waits unanswered before it becomes an Attention item. */
@@ -99,6 +105,7 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
   hooks: undefined,
+  peekLayout: undefined,
   limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
@@ -150,9 +157,6 @@ export interface WorkspaceKeys {
   readonly branchPrefix?: string;
   readonly base?: string;
 }
-
-/** A `layout` as written: a script path, or an argv. */
-export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
 const ProjectFile = Schema.Struct({
   root: NonEmptyString,
@@ -287,6 +291,19 @@ export const layoutPath = (value: string | ReadonlyArray<string>): string | unde
 };
 
 /**
+ * A `layout` value as an argv, its path resolved against `base`, whether or not it exists. A
+ * missing `peek_layout` script fails when Peek runs it, as a Hook's does.
+ */
+const commandArgv = (
+  value: string | ReadonlyArray<string>,
+  base: string,
+): ReadonlyArray<string> => {
+  const program = layoutPath(value);
+  if (program === undefined) return value as ReadonlyArray<string>;
+  return [NodePath.resolve(base, program), ...(typeof value === "string" ? [] : value.slice(1))];
+};
+
+/**
  * A `layout` value as the argv a Layout runs (ADR-0013). A string is a script path. In an argv,
  * a first element with a `/` or a leading `~` is a path too; otherwise PATH finds it. A path
  * is absolute, `~/`, or relative to `root`, and must exist.
@@ -295,13 +312,10 @@ export const resolveLayout = (
   value: string | ReadonlyArray<string>,
   root: string,
 ): { readonly argv: ReadonlyArray<string> } | { readonly problem: string } => {
-  const program = layoutPath(value);
-  if (program === undefined) return { argv: value as ReadonlyArray<string> };
-  const args = typeof value === "string" ? [] : value.slice(1);
-  const path = NodePath.resolve(root, program);
-  return NodeFS.existsSync(path)
-    ? { argv: [path, ...args] }
-    : { problem: `${path} does not exist` };
+  const argv = commandArgv(value, root);
+  return layoutPath(value) === undefined || NodeFS.existsSync(argv[0]!)
+    ? { argv }
+    : { problem: `${argv[0]} does not exist` };
 };
 
 const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
@@ -316,6 +330,10 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
     headlessIdleTimeoutSeconds:
       decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
     hooks: decoded.value.hooks,
+    peekLayout:
+      decoded.value.peek_layout === undefined
+        ? undefined
+        : commandArgv(decoded.value.peek_layout, configDir),
     limits: {
       maxDelegateDepth:
         decoded.value.max_delegate_depth ?? DEFAULT_SETTINGS.limits.maxDelegateDepth,

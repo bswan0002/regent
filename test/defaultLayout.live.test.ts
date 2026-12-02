@@ -1,7 +1,8 @@
 /**
- * The default Layout against real Rex (#159): its tab goes right after the Origin's tab when the
- * Origin is in the Project's Rex session, and at the end otherwise. Runs in scratch Rex sessions
- * it creates and kills by id. Needs a running Rex server:
+ * The Rex executor against real Rex. The default Layout (#159): its tab goes right after the
+ * Origin's tab when the Origin is in the Project's Rex session, and at the end otherwise. Peek
+ * (#164): a focused floating layer over the Origin's window, closed by Ctrl-C. Runs in scratch
+ * Rex sessions it creates and kills by id. Needs a running Rex server:
  * `REGENT_LIVE=1 pnpm vp test run test/defaultLayout.live.test.ts`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI.
@@ -9,7 +10,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { type LayoutRequest, makeRexLayout } from "../src/attach/Layout.ts";
+import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
+import { waitFor } from "./probe.ts";
 
 const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -108,6 +110,59 @@ describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
       yield* makeRexLayout().open(request(label, null, false), undefined);
       const id = sessionId(label)!;
       expect(windows(id).labels).toEqual(["worker"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+interface SessionView {
+  readonly windows: ReadonlyArray<{
+    readonly label: string;
+    readonly focused_block_id: string;
+    readonly layers: ReadonlyArray<{
+      readonly kind: string;
+      readonly blocks: ReadonlyArray<{ readonly block_id: string; readonly label: string }>;
+    }>;
+  }>;
+}
+
+const sessionView = (session: string) =>
+  JSON.parse(rex("api", "call", "-s", session, "session.view")) as SessionView;
+
+/** Each window's floating layers, as their blocks' labels, and its focused block's label. */
+const floating = (session: string) =>
+  sessionView(session).windows.map((window) => {
+    const blocks = window.layers.flatMap((layer) => layer.blocks);
+    return {
+      window: window.label,
+      layers: window.layers
+        .filter((layer) => layer.kind === "floating")
+        .map((layer) => layer.blocks.map((block) => block.label)),
+      focused: blocks.find((block) => block.block_id === window.focused_block_id)?.label,
+    };
+  });
+
+describe.skipIf(!LIVE)("Peek in real Rex", () => {
+  it.effect("floats over the Origin's window, focused, and closes on Ctrl-C", () =>
+    Effect.gen(function* () {
+      const project = yield* scratchSession(["orchestrator", "tui"]);
+      const tuiWindow = () => sessionView(project.id).windows.find((w) => w.label === "tui")!;
+      const request: PeekRequest = {
+        version: 1,
+        thread: { id: "t-live", name: "worker" },
+        project: { name: "alpha", root: "/tmp", rexSession: project.label },
+        cwd: "/tmp",
+        origin: { block: tuiWindow().layers[0]!.blocks[0]!.block_id },
+        command: ["/bin/cat"],
+      };
+      yield* makeRexLayout().peek(request, undefined);
+      expect(floating(project.id)).toEqual([
+        { window: "orchestrator", layers: [], focused: "shell" },
+        { window: "tui", layers: [["peek worker"]], focused: "peek worker" },
+      ]);
+
+      const peek = tuiWindow().focused_block_id;
+      rex("send-key", "-s", peek, "-b", peek, "ctrl+c");
+      yield* waitFor(() => floating(project.id)[1]!.layers.length === 0);
     }).pipe(Effect.scoped),
   );
 });
