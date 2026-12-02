@@ -15,7 +15,11 @@ regent is composable primitives, in the Unix tradition. What a user wants to hap
 
 ## Commands
 
-Run the toolchain through Vite+ (`vp`), not pnpm, which `vp` delegates to. In a fresh worktree, run `vp i` first. Iterate with `vp test run <files>` and `vp run typecheck`; `vp check` checks format and lint, and `vp check --fix` fixes what it can. Run any other package.json script as `vp run <script>`.
+Run the toolchain through Vite+ (`vp`), not pnpm, which `vp` delegates to. In a fresh worktree, run `vp i` first. `vp check` checks format and lint, and `vp check --fix` fixes what it can. Run any other package.json script as `vp run <script>`.
+
+CI owns the full test suite. While you work, run the test files your change touches, `vp test run <files>` (add `-t "<name>"` for a large file), and `vp run typecheck`; the pre-commit hook formats, lints, and runs knip. Then push to the pull request and read CI's result. This replaces the `implement` skill's full-suite run at the end; run the whole suite locally only when Ben asks.
+
+The full suite is about seven minutes of CPU, which CI splits across runners, and a Mac shares with other agents' suites. regent has no counterpart to t3code's `check:changed`: most source files are imported by most test files, so picking tests by import graph runs nearly the whole suite again (#266).
 
 ## Agent skills
 
