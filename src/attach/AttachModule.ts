@@ -376,7 +376,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       Stream.filter(
         (event) =>
           event.threadId === threadId &&
-          (event.type === ATTACH_RUNNING || event.type === AttachEnded.name),
+          (event.type === ATTACH_RUNNING || isEvent(AttachEnded, event)),
       ),
       Stream.runHead,
       Effect.timeoutOption(within),
@@ -1266,10 +1266,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             Stream.filter(
               (event) =>
                 event.threadId === threadId &&
-                (event.type === ATTACH_CLOSING || event.type === AttachEnded.name),
+                (event.type === ATTACH_CLOSING || isEvent(AttachEnded, event)),
             ),
             Stream.mapEffect((event) =>
-              event.type === AttachEnded.name
+              isEvent(AttachEnded, event)
                 ? Effect.succeed<Instruction | undefined>({ instruction: "over" })
                 : attachmentById(threadId, attachId).pipe(Effect.orDie, Effect.map(next)),
             ),
