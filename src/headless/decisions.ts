@@ -48,8 +48,10 @@ export type SendOutcome = typeof SendOutcome.Type;
 export const MessageOutcome = Schema.Literals([...SendOutcome.literals, "steered", "interrupted"]);
 export type MessageOutcome = typeof MessageOutcome.Type;
 
-const DeliveryKind = Schema.Literals(["prompt", "steer"]);
-const TurnOrigin = Schema.Literals(["ben", "regent", "continuation", "subagent", "harness"]);
+export const DeliveryKind = Schema.Literals(["prompt", "steer"]);
+export type DeliveryKind = typeof DeliveryKind.Type;
+export const TurnOrigin = Schema.Literals(["ben", "regent", "continuation", "subagent", "harness"]);
+export type TurnOrigin = typeof TurnOrigin.Type;
 const MessageIds = Schema.Array(Schema.String);
 
 // Events. Each carries what its projector (in the Headless module) writes.
@@ -163,7 +165,6 @@ export const TurnEndedEvent = eventDefinition("turn.ended", {
     turnId: Schema.String,
     outcome: Schema.Literals(["completed", "interrupted", "failed"]),
     finalText: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    /** Why the turn was cut. */
     detail: Schema.optionalKey(Schema.String),
     /** A Claude Stop hook listed background work that holds a Reply (#48). */
     backgroundPending: Schema.optionalKey(Schema.Boolean),

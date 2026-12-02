@@ -11,6 +11,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { batchAwaits } from "../requests/requests.ts";
+import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
 
 /** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
 export type TurnState = "idle" | "waiting" | "working" | "cut-off" | "blocked-on-approval";
@@ -39,7 +40,7 @@ export interface MessageRow {
 export interface TurnRow {
   readonly turn_id: string;
   readonly thread_id: string;
-  readonly origin: "ben" | "regent" | "continuation" | "subagent" | "harness";
+  readonly origin: TurnOrigin;
   readonly delivery_id: string | null;
   readonly status: "open" | "completed" | "interrupted" | "failed";
   readonly started_at: number;
@@ -64,7 +65,7 @@ export interface LeaseRow {
 }
 
 /** Whether a delivery's prompt goes after the running turn or into it. */
-export type DeliveryKind = "prompt" | "steer";
+export type { DeliveryKind } from "./decisions.ts";
 
 export interface DeliveryRow {
   readonly delivery_id: string;
