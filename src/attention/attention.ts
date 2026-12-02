@@ -8,8 +8,8 @@
  * `archiveContribution`. t3code has no Attention model (prior-art comment on #1, section 17).
  *
  * Each item has a cause key, and at most one item per cause key is open, so a repeated cause
- * (a second failed delivery, a second mismatched Adapter) never stacks items. Opening an item
- * enqueues one notify effect, so the notify command runs once per new item (#1, story 92).
+ * (a second failed delivery, a second mismatched Adapter) never stacks items. A new item runs
+ * the `post-attention` Hooks once (`../hooks/HooksModule.ts`), which replaced `notify_command`.
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,6 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 
 export const ATTENTION_OPENED = "attention.opened";
 export const ATTENTION_RESOLVED = "attention.resolved";
-export const ATTENTION_NOTIFY_EFFECT = "attention.notify";
 
 /**
  * The kinds raised so far.
@@ -98,12 +97,21 @@ const AttentionKind = Schema.Literals([
    */
   "question-unanswered",
   /**
-
    * Archiving a Thread kept its isolated Workspace, because it has uncommitted files or its branch
    * is neither merged nor pushed, or because removing it failed (#53). Resolved when `regent
    * workspace rm` removes it.
    */
   "workspace-kept",
+  /**
+   * A Hook exited non-zero or ran past its timeout (ADR-0015). One per Hook and Thread, resolved
+   * when that Hook next succeeds for that Thread.
+   */
+  "hook-failed",
+  /**
+   * A chain of Hooks, each acting on what the one before caused, went past the causation depth
+   * cap, so regent ran no more of it (ADR-0015). Resolved when Ben archives the Thread.
+   */
+  "hook-chain",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 
@@ -136,7 +144,7 @@ export interface AttentionRow {
   readonly resolution: string | null;
 }
 
-const toItemView = (row: AttentionRow, thread: string | null): AttentionItemView => ({
+export const toItemView = (row: AttentionRow, thread: string | null): AttentionItemView => ({
   id: row.item_id,
   kind: row.kind,
   threadId: row.thread_id,
@@ -178,10 +186,9 @@ export interface OpenAttention {
 
 export interface AttentionContribution {
   readonly events: ReadonlyArray<NewEvent>;
-  readonly effects: ReadonlyArray<NewEffect>;
 }
 
-const NONE: AttentionContribution = { events: [], effects: [] };
+const NONE: AttentionContribution = { events: [] };
 
 /** `project/name` for a Thread id, or null when there is none. */
 export const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =>
@@ -194,8 +201,8 @@ export const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =
       );
 
 /**
- * Opens an item unless one with the same cause key is already open. `commandId` makes the item
- * id, and so the notify effect's id, deterministic.
+ * Opens an item unless one with the same cause key is already open. `commandId` makes the item id
+ * deterministic.
  */
 export const openAttention = Effect.fn("attention.openAttention")(function* (
   sql: SqlClient.SqlClient,
@@ -208,17 +215,6 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
   `;
   if (open.length > 0) return NONE;
   const itemId = `attention:${commandId}:${spec.causeKey}`;
-  const item: AttentionItemView = {
-    id: itemId,
-    kind: spec.kind,
-    threadId: spec.threadId,
-    thread: yield* threadLabel(sql, spec.threadId),
-    summary: spec.summary,
-    hint: spec.hint,
-    createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-    resolvedAt: null,
-    resolution: null,
-  };
   return {
     events: [
       {
@@ -233,7 +229,6 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
         },
       },
     ],
-    effects: [{ id: `effect:notify:${itemId}`, type: ATTENTION_NOTIFY_EFFECT, payload: item }],
   } satisfies AttentionContribution;
 });
 

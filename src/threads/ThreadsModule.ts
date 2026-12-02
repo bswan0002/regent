@@ -193,7 +193,7 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
   return { list: targets };
 };
 
-const THREAD_CREATED = "thread.created";
+export const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
 /** @public The Workspaces module archives a Child whose Workspace could not be made. */
 export const THREAD_ARCHIVED = "thread.archived";

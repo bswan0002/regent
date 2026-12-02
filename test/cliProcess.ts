@@ -17,7 +17,8 @@ export interface CliRun {
 
 /**
  * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
- * as Ben: `REGENT_THREAD` and `REGENT_TOKEN` are cleared unless `env` sets them.
+ * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, and `REGENT_HOOK_CREDENTIAL` are cleared unless `env`
+ * sets them.
  */
 export const runCli = (
   args: ReadonlyArray<string>,
@@ -29,7 +30,13 @@ export const runCli = (
     const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
       ...(cwd === undefined ? {} : { cwd }),
       // Run as Ben, even when the tests run inside a regent Thread's shell.
-      env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env },
+      env: {
+        ...process.env,
+        REGENT_THREAD: "",
+        REGENT_TOKEN: "",
+        REGENT_HOOK_CREDENTIAL: "",
+        ...env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

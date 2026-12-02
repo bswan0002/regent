@@ -10,6 +10,8 @@
  * Deviation: t3code overwrites `CLAUDE_CODE_ENTRYPOINT` with its own name. regent removes
  * it, so each launch (Agent SDK or TUI) reports its own entrypoint instead of the pane's.
  */
+import { HOOK_CREDENTIAL_VARIABLE } from "./hooks/HookRuns.ts";
+
 const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   "CLAUDECODE",
   "CLAUDE_CODE_SESSION_ID",
@@ -98,9 +100,16 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
  */
 const REX_SERVER = "REX_SERVER";
 
+/**
+ * A Hook run's credential (`hooks/HookRuns.ts`): a Daemon a Hook's shell started must not hand it
+ * to the processes it launches.
+ */
+const HOOK_VARIABLES: ReadonlyArray<string> = [HOOK_CREDENTIAL_VARIABLE];
+
 const DAEMON_DENY: ReadonlySet<string> = new Set([
   ...CLAUDE_HOST_SESSION_VARIABLES,
   ...TERMINAL_PANE_VARIABLES,
+  ...HOOK_VARIABLES,
 ]);
 const LAUNCH_DENY: ReadonlySet<string> = new Set([...DAEMON_DENY, REX_SERVER]);
 

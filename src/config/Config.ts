@@ -42,10 +42,35 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
 
+/** The events a Hook runs after (ADR-0015). */
+export const HookEvent = Schema.Literals([
+  "post-create",
+  "post-archive",
+  "post-request-end",
+  "post-attention",
+]);
+export type HookEvent = typeof HookEvent.Type;
+
+/** An argv, or a script path: absolute, under `~/`, or relative to the config directory. */
+const HookCommand = Schema.Union([
+  Schema.Array(NonEmptyString).check(Schema.isMinLength(1)),
+  NonEmptyString,
+]);
+type HookCommand = typeof HookCommand.Type;
+const HookEntry = Schema.Union([
+  HookCommand,
+  Schema.Record(Schema.String.check(Schema.isPattern(NAME_PATTERN)), HookCommand),
+]);
+const HooksTable = Schema.Struct(
+  Object.fromEntries(
+    HookEvent.literals.map((event) => [event, Schema.optionalKey(HookEntry)] as const),
+  ) as Record<HookEvent, Schema.optionalKey<typeof HookEntry>>,
+);
+
 const SettingsFile = Schema.Struct({
   wake_budget: Schema.optionalKey(PositiveInt),
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
-  notify_command: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
+  hooks: Schema.optionalKey(HooksTable),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
@@ -57,14 +82,23 @@ export interface DaemonSettings {
   readonly wakeBudget: number;
   /** How long a Headless process stays warm after a turn. */
   readonly headlessIdleTimeoutSeconds: number;
-  /** argv run with each new Attention item as JSON on stdin. */
-  readonly notifyCommand: ReadonlyArray<string> | undefined;
+  /** The Hooks `config.toml` defines, in the order they run for their event. */
+  readonly hooks: ReadonlyArray<ConfiguredHook>;
   /** Delegation limits, unless a Project sets its own (#44, "Delegation limits"). */
   readonly limits: DelegationLimits;
   /** How long a Question waits unanswered before it becomes an Attention item. */
   readonly questionAttentionAfterSeconds: number;
   /** How long a Request stays open before it becomes an Attention item. */
   readonly requestAttentionAfterSeconds: number;
+}
+
+/** One command a Hook runs, and the file that defines it. */
+export interface ConfiguredHook {
+  readonly event: HookEvent;
+  /** Its key in a named table, or its event's name. Its commands act as `hook:<name>`. */
+  readonly name: string;
+  readonly argv: ReadonlyArray<string>;
+  readonly source: string;
 }
 
 export interface DelegationLimits {
@@ -81,7 +115,7 @@ export interface DelegationLimits {
 export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
-  notifyCommand: undefined,
+  hooks: [],
   limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
@@ -255,6 +289,40 @@ export const decode = <A>(
 export const expandHome = (path: string) =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
 
+/** A Hook command's argv: an argv as given, or a script path resolved against `configDir`. */
+const hookArgv = (
+  configDir: string,
+  command: HookCommand,
+): ReadonlyArray<string> | { readonly problem: string } => {
+  if (typeof command !== "string") return command;
+  const script = NodePath.resolve(configDir, expandHome(command));
+  return NodeFS.existsSync(script) ? [script] : { problem: `${script} does not exist` };
+};
+
+/** The `[hooks]` table as a list, in event order and, within a named table, in key order. */
+const resolveHooks = (
+  configDir: string,
+  file: string,
+  table: Partial<Record<HookEvent, typeof HookEntry.Type>>,
+): ReadonlyArray<ConfiguredHook> | ConfigProblem => {
+  const hooks: Array<ConfiguredHook> = [];
+  for (const event of HookEvent.literals) {
+    const entry = table[event];
+    if (entry === undefined) continue;
+    const named: ReadonlyArray<readonly [string, HookCommand]> =
+      typeof entry === "string" || Array.isArray(entry)
+        ? [[event, entry as HookCommand]]
+        : Object.entries(entry);
+    for (const [name, command] of named) {
+      const argv = hookArgv(configDir, command);
+      const key = name === event ? `hooks.${event}` : `hooks.${event}.${name}`;
+      if ("problem" in argv) return { file, key, problem: argv.problem };
+      hooks.push({ event, name, argv, source: file });
+    }
+  }
+  return hooks;
+};
+
 const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   const file = NodePath.join(configDir, "config.toml");
   if (!NodeFS.existsSync(file)) return DEFAULT_SETTINGS;
@@ -262,11 +330,13 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   if (!parsed.ok) return parsed.problem;
   const decoded = decode(SettingsFile, file, parsed.value);
   if (!decoded.ok) return decoded.problem;
+  const hooks = resolveHooks(configDir, file, decoded.value.hooks ?? {});
+  if (!Array.isArray(hooks)) return hooks as ConfigProblem;
   return {
     wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
     headlessIdleTimeoutSeconds:
       decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
-    notifyCommand: decoded.value.notify_command,
+    hooks,
     limits: {
       maxDelegateDepth:
         decoded.value.max_delegate_depth ?? DEFAULT_SETTINGS.limits.maxDelegateDepth,

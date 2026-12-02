@@ -16,6 +16,7 @@ import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { doctorCommand } from "./doctor.ts";
 import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
+import { cliConnectOptions } from "./shellIdentity.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { threadCommands } from "./threads.ts";
@@ -27,7 +28,10 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const daemon = yield* connectOrStart(
+        statePaths(defaultStateDir()),
+        cliConnectOptions(process.env),
+      );
       const status = yield* daemon.status;
       const { type: _type, ...fields } = status;
       yield* json

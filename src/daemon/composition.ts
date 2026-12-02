@@ -7,13 +7,14 @@ import { makeAdapterModule } from "../adapters/AdapterModule.ts";
 import { attachedPiTurns } from "../adapters/pi/attachedTurns.ts";
 import { makeAttachModule } from "../attach/AttachModule.ts";
 import { type LayoutExecutor, makeRexLayout } from "../attach/Layout.ts";
-import { makeAttentionModule } from "../attention/AttentionModule.ts";
-import { configuredNotifier, type Notifier } from "../attention/notify.ts";
+import { attentionModule } from "../attention/AttentionModule.ts";
 import { type HiddenTui, makeRexHiddenTui } from "../birth/HiddenTui.ts";
 import { claudeTurns } from "../claude/turns.ts";
 import type { ModuleFactory } from "../engine/Module.ts";
 import { type HarnessRegistry, loadHarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
+import { type HookRunner, processHookRunner } from "../hooks/HookRunner.ts";
+import { makeHooksModule } from "../hooks/HooksModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import {
@@ -27,7 +28,8 @@ export interface DaemonPorts {
   readonly harnesses: HarnessRegistry;
   readonly layout: LayoutExecutor;
   readonly hiddenTui: HiddenTui;
-  readonly notify: Notifier;
+  /** Runs Hook commands (ADR-0015). */
+  readonly hooks: HookRunner;
   /** The Workspace command timeout and extra command environment. */
   readonly workspaces?: Omit<WorkspacesModuleOptions, "configDir">;
 }
@@ -41,6 +43,7 @@ export interface DaemonModuleSet {
   readonly attach: ModuleFactory;
   readonly requests: ModuleFactory;
   readonly workspaces: ModuleFactory;
+  readonly hooks: ModuleFactory;
 }
 
 /**
@@ -54,7 +57,7 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
   const adapters = AdapterHub.make();
   return {
     threads: makeThreadsModule({ configDir, harnesses }),
-    attention: makeAttentionModule({ configDir, notify: ports.notify }),
+    attention: attentionModule,
     adapter: makeAdapterModule,
     headless: makeHeadlessModule({
       configDir,
@@ -66,6 +69,7 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     attach: makeAttachModule({ configDir, harnesses, layout: ports.layout, adapters }),
     requests: makeRequestsModule({ configDir, harnesses }),
     workspaces: makeWorkspacesModule({ configDir, ...ports.workspaces }),
+    hooks: makeHooksModule({ configDir, runner: ports.hooks }),
   };
 };
 
@@ -78,13 +82,14 @@ export const moduleList = (set: DaemonModuleSet): ReadonlyArray<ModuleFactory> =
   set.attach,
   set.requests,
   set.workspaces,
+  set.hooks,
 ];
 
-/** The production ports: Rex, the configured notify command, and every built-in Driver. */
+/** The production ports: Rex, real Hook processes, and every built-in Driver. */
 export const productionPorts = async (configDir: string): Promise<DaemonPorts> => ({
   configDir,
   harnesses: await loadHarnessRegistry(),
   layout: makeRexLayout(),
   hiddenTui: makeRexHiddenTui(),
-  notify: configuredNotifier(configDir),
+  hooks: processHookRunner,
 });

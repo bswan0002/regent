@@ -23,6 +23,7 @@ import type { HarnessDefinition, HarnessName } from "../src/harness/HarnessDefin
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makePiHarness } from "../src/pi/harness.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
+import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { type DeliveryMode, messagePayload } from "../src/headless/operations.ts";
 import type {
   CommandOperation,
@@ -34,6 +35,7 @@ import type {
 import type { Versions } from "../src/protocol.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { type FakeHiddenTuiOptions, makeFakeHiddenTui } from "./fakeHiddenTui.ts";
+import { makeFakeHookRunner } from "./fakeHookRunner.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
 import { catalogue } from "./catalogue.ts";
@@ -87,6 +89,8 @@ export interface WorldOptions {
   readonly instrument?: (modules: DaemonModuleSet) => DaemonModuleSet;
   /** Test probe modules, run after the Daemon's own. */
   readonly probes?: ReadonlyArray<ModuleFactory>;
+  /** Runs Hooks for real instead of on the fake runner, which then records nothing. */
+  readonly hookRunner?: HookRunner;
   /** Plays an older or newer Daemon, and connects as a client of the same versions. */
   readonly versions?: Versions;
   /** A smaller engine stream buffer, for a reader that falls behind. */
@@ -196,12 +200,13 @@ export const makeWorld = (options: WorldOptions = {}) =>
     const layout = makeFakeLayout();
     const tui = makeFakeHiddenTui(options.hiddenTui);
     const notifier = makeFakeNotifier();
+    const hooks = makeFakeHookRunner();
     const composed = composeDaemon({
       configDir,
       harnesses: makeHarnessRegistry({ definitions, drivers }),
       layout: layout.layout,
       hiddenTui: tui.hiddenTui,
-      notify: notifier.notify,
+      hooks: options.hookRunner ?? hooks.runner,
       ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
     });
     const modules = [
@@ -211,7 +216,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
     const versions = options.versions === undefined ? {} : { versions: options.versions };
     const daemon = yield* bootDaemon({
       stateDir,
-      modules,
+      modules: [...modules, notifier.module],
       ...versions,
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
     });
@@ -338,6 +343,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       layout,
       tui,
       notifier,
+      hooks,
       /** The module factories the Daemon booted with, in order. */
       modules,
       client,

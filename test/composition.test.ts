@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { composeDaemon, moduleList, productionPorts } from "../src/daemon/composition.ts";
 import * as Database from "../src/daemon/Database.ts";
 import { DaemonEngine, DaemonSocketPath, type ModuleFactory } from "../src/engine/Module.ts";
+import { HookRuns, makeHookRuns } from "../src/hooks/HookRuns.ts";
 import { catalogue } from "./catalogue.ts";
 import { tempStateDir } from "./harness.ts";
 import { makeWorld } from "./world.ts";
@@ -19,12 +20,17 @@ const build = (factories: ReadonlyArray<ModuleFactory>) =>
   Effect.gen(function* () {
     const dir = yield* tempStateDir;
     const sql = yield* Database.open(NodePath.join(dir, "regent.db"), () => {});
-    const engine = DaemonEngine.of({ dispatch: () => Effect.never, subscribe: Effect.never });
+    const engine = DaemonEngine.of({
+      dispatch: () => Effect.never,
+      query: () => Effect.never,
+      subscribe: Effect.never,
+    });
     const modules = yield* Effect.forEach(factories, (factory) =>
       factory.pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.provideService(DaemonEngine, engine),
         Effect.provideService(DaemonSocketPath, NodePath.join(dir, "daemon.sock")),
+        Effect.provideService(HookRuns, makeHookRuns()),
       ),
     );
     return modules;
@@ -48,6 +54,7 @@ describe("the test world", () => {
         "attach",
         "requests",
         "workspaces",
+        "hooks",
       ]);
       expect(yield* namesOf(world.modules)).toEqual(production);
     }).pipe(Effect.scoped),
@@ -77,6 +84,19 @@ describe("the command catalogue", () => {
       );
       expect(benOnly.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
+        "thread.set",
+        "wake.budget.reset",
+        "workspace.remove",
+      ]);
+      // A Hook may send none of those, nor answer a Question (ADR-0015).
+      const hookForbidden = modules.flatMap((module) =>
+        Object.entries(module.commands ?? {}).filter(
+          ([, handler]) => handler.operation?.hookForbidden,
+        ),
+      );
+      expect(hookForbidden.map(([name]) => name).toSorted()).toEqual([
+        "approval.answer",
+        "question.answer",
         "thread.set",
         "wake.budget.reset",
         "workspace.remove",

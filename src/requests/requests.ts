@@ -429,10 +429,10 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
   const planned: Planned = { events: [], effects: [] };
   const add = (part: {
     readonly events: ReadonlyArray<NewEvent>;
-    readonly effects: ReadonlyArray<NewEffect>;
+    readonly effects?: ReadonlyArray<NewEffect>;
   }) => {
     planned.events.push(...part.events);
-    planned.effects.push(...part.effects);
+    planned.effects.push(...(part.effects ?? []));
   };
   const open = (yield* sql<RequestRow>`
     SELECT * FROM requests
@@ -728,7 +728,6 @@ export const openStalled = Effect.fn("requests.openStalled")(function* (
       hint: `See where it stopped with \`regent show ${responder}\`, then nudge it with \`regent send ${responder} "..."\`. This clears when it starts a turn or the Request ends.`,
     });
     planned.events.push(...raised.events);
-    planned.effects.push(...raised.effects);
   }
   return planned;
 });

@@ -986,7 +986,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         hint: `Close any other process using that session, then check \`regent show ${describe(thread)}\`. Messaging the Thread clears this.`,
       });
       events.push(...raised.events);
-      effects.push(...raised.effects);
     }
     // A fresh process for the Thread is up, so an effect that failed for good on the last
     // one (a stop that never finished) no longer matters.
@@ -1184,12 +1183,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     name: "headless",
     commands: {
       ...approvals.commands,
-      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload }) =>
+      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
-          // An agent proves which Thread it speaks for; anything else is Ben.
+          // An agent proves which Thread it speaks for, and a Hook is itself (ADR-0015); anything
+          // else is Ben.
           const sender =
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
+          const hookSender =
+            sender === undefined && hook !== undefined ? `hook:${hook.name}` : undefined;
           if (sender?.thread_id === threadId) {
             return yield* reject("A Thread cannot send a Message to itself.");
           }
@@ -1211,15 +1213,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // replaces a session held as lost (#7, #14, amendment 11 of #1).
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
-            sender: sender?.thread_id ?? "ben",
-            senderName: sender === undefined ? "ben" : `${sender.project}/${sender.name}`,
+            sender: sender?.thread_id ?? hookSender ?? "ben",
+            senderName:
+              sender === undefined ? (hookSender ?? "ben") : `${sender.project}/${sender.name}`,
             body: payload.body,
             deliveryMode,
           });
           // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
           // him stay open until he reads them, so `attention` and `inbox` always agree.
           const answered =
-            sender === undefined
+            sender === undefined && hookSender === undefined
               ? [
                   ...(yield* resolveAttention(
                     sql,

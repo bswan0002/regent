@@ -16,6 +16,7 @@ import { AttentionList, BenInbox, BenInboxRead } from "../attention/operations.t
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
+import { cliConnectOptions } from "./shellIdentity.ts";
 
 /** An Attention item as `regent attention` prints it. `--json` keeps the kind's id. */
 export const formatAttentionItem = (item: AttentionItemView): string =>
@@ -37,7 +38,10 @@ const attentionCommand = Command.make("attention", {
   ),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const daemon = yield* connectOrStart(
+        statePaths(defaultStateDir()),
+        cliConnectOptions(process.env),
+      );
       const { items } = yield* daemon.query(AttentionList, { all });
       if (json) return yield* printJson({ items });
       if (items.length === 0) return yield* Console.log("Nothing needs your attention.");
@@ -55,7 +59,10 @@ const inboxCommand = Command.make("inbox", {
   Command.withDescription("Read the Messages Threads sent you, oldest first, and mark them read."),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+      const daemon = yield* connectOrStart(
+        statePaths(defaultStateDir()),
+        cliConnectOptions(process.env),
+      );
       const { messages } = yield* daemon.query(BenInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
       if (unread.length > 0) {
