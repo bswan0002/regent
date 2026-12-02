@@ -65,6 +65,7 @@ import {
 import { delegateGuidance } from "../requests/guidance.ts";
 import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
 import { ageOf } from "../fleet/age.ts";
+import { NO_PROJECT } from "../threads/vocabulary.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -85,7 +86,7 @@ const party = (id: string) => (id === "ben" ? "the human" : id);
 const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to the human as "human". An idle Thread wakes to read it. Reports how it was actually delivered.';
 const THREADS_DESCRIPTION =
-  'List the Threads in your Project you can message with regent_send, with each one\'s Harness, Mode, and turn state. The human ("human") is always reachable.';
+  'List the Threads in your Project (or, outside any Project, those outside one) you can message with regent_send, with each one\'s Harness, Mode, and turn state. The human ("human") is always reachable.';
 
 /** Shown to the agent by both Harnesses, before the Delegate guidance. */
 const AGENT_INSTRUCTIONS =
@@ -101,7 +102,7 @@ const SEND_INPUT_SCHEMA = {
     to: {
       type: "string",
       description:
-        'A Thread name from regent_threads, project/name for another Project, or "human".',
+        'A Thread name from regent_threads, project/name for another Project, ~/name for one outside any Project, or "human".',
     },
     body: { type: "string", description: "The Message." },
     mode: {
@@ -177,7 +178,7 @@ const DELEGATE_INPUT_SCHEMA = {
     parent: {
       type: "string",
       description:
-        "Another Thread to be the Child's Parent, in any Project: a name, project/name, or id. The Child is created in the Parent's Project, from its Roles, and its Reply goes to the Parent, not to you. Defaults to you.",
+        "Another Thread to be the Child's Parent, in any Project or none: a name, project/name, ~/name, or id. The Child is created in the Parent's Project, from its Roles, or outside any Project in the Parent's directory, and its Reply goes to the Parent, not to you. Defaults to you.",
     },
     client_request_id: {
       type: "string",
@@ -720,7 +721,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const field = (role: (typeof list.roles)[number], key: string) => role.fields[key]?.value;
     return ok(
       [
-        `Roles in Project ${scope.value} (default: ${list.defaultRole}):`,
+        `${scope.value === NO_PROJECT ? "Roles outside any Project, global only" : `Roles in Project ${scope.value}`} (default: ${list.defaultRole}):`,
         ...list.roles.map((role) => {
           const description = field(role, "description");
           const harness = field(role, "harness") ?? "yours";
@@ -954,7 +955,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const now = yield* Clock.currentTimeMillis;
     return ok(
       [
-        `Threads in Project ${scope.value}:`,
+        `${scope.value === NO_PROJECT ? "Threads outside any Project" : `Threads in Project ${scope.value}`}:`,
         `- ${HUMAN_ADDRESS}: the human. Always reachable: a Message to ${HUMAN_ADDRESS} goes to the human's Inbox and notifies them.`,
         ...list.threads.map((thread) =>
           [

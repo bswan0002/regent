@@ -92,6 +92,23 @@ export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 /** Thread and Project names. No "/", which separates them in `project/name`. */
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/**
+ * The built-in Project that holds every Thread outside any Project (ADR-0016), so `~/name`
+ * addresses one. `NAME_PATTERN` keeps it from being a Project's name. Text never calls it a
+ * Project: it says "no Project" or "outside any Project".
+ */
+export const NO_PROJECT = "~";
+
+/** Where a Thread is, for a sentence: `in Project "x"`, or `outside any Project`. */
+export const inProject = (project: string): string =>
+  project === NO_PROJECT ? "outside any Project" : `in Project "${project}"`;
+
+/** A Thread as a note names it: `Thread "a" in Project "x"`, or `Thread "a" (no Project)`. */
+export const threadLabel = (thread: { readonly project: string; readonly name: string }) =>
+  thread.project === NO_PROJECT
+    ? `Thread "${thread.name}" (no Project)`
+    : `Thread "${thread.name}" in Project "${thread.project}"`;
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Thread ids are UUIDs, so an id never parses as a name and the reverse. */

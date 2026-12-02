@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Config from "../config/Config.ts";
 import type { ConfiguredHook, HookProblem } from "../hooks/hookConfig.ts";
 import { HookList, HookTest } from "../hooks/operations.ts";
+import { NO_PROJECT } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { projectFlag, scopeOf, table, threadArgument, withDaemon } from "./threads.ts";
 
@@ -38,7 +39,9 @@ const listCommand = Command.make("hooks", { project: projectFlag, json: jsonFlag
         const lines = [
           list.project === null
             ? "Global Hooks (run inside a Project's directory, or pass --project, to see its Hooks):"
-            : `Hooks in Project ${list.project}:`,
+            : list.project === NO_PROJECT
+              ? "Hooks outside any Project, global only:"
+              : `Hooks in Project ${list.project}:`,
         ];
         if (list.hooks.length === 0) lines.push("", "(none)");
         for (const event of Config.HookEvent.literals) {
