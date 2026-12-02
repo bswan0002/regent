@@ -60,8 +60,8 @@ const RoleFile = Schema.Struct({
   permission_mode: Schema.optionalKey(PermissionMode),
   born: Schema.optionalKey(Born),
   isolation: Schema.optionalKey(Isolation),
-  /** A Rex Layout script, as a Project's `layout`: absolute, `~/`, or relative to the Project root. */
-  layout: Schema.optionalKey(NonEmptyString),
+  /** A Layout command, as a Project's `layout`: paths are absolute, `~/`, or relative to the Project root. */
+  layout: Schema.optionalKey(Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)])),
   /** Standing instructions, sent as a `<regent-role>` block ahead of the first Message. */
   instructions: Schema.optionalKey(Schema.String),
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
@@ -113,8 +113,8 @@ export interface ResolvedRole {
   readonly steppedDownFrom?: PermissionMode;
   readonly born: Born;
   readonly isolation: Isolation;
-  /** The Layout script, absolute, or undefined for the Project's Layout. */
-  readonly layout: string | undefined;
+  /** The Layout command, or undefined for the Project's Layout. */
+  readonly layout: ReadonlyArray<string> | undefined;
   readonly instructions: string | undefined;
   /** The Role's `[launch]` table, checked against its Harness. Empty when it sets none. */
   readonly launch: Readonly<Record<string, unknown>>;
@@ -479,25 +479,28 @@ export const resolveRole = (
     return { refused: `${harness} Threads ${can}. Leave out --born ${born}.` };
   }
 
-  const layoutPath = overrides.layout ?? value<string>("layout");
-  let layout: string | undefined;
-  if (layoutPath !== undefined) {
-    const expanded = Config.expandHome(layoutPath);
-    if (!NodePath.isAbsolute(expanded) && project === undefined) {
+  // An override is a script path only: an agent's override must not name a command line.
+  const layoutValue = overrides.layout ?? value<string | ReadonlyArray<string>>("layout");
+  let layout: ReadonlyArray<string> | undefined;
+  if (layoutValue !== undefined) {
+    const program = typeof layoutValue === "string" ? layoutValue : layoutValue[0]!;
+    const expanded = Config.expandHome(program);
+    if (expanded.includes("/") && !NodePath.isAbsolute(expanded) && project === undefined) {
       return {
-        refused: `Role "${name}"'s layout ${layoutPath} is relative, and no Project holds it.`,
+        refused: `Role "${name}"'s layout ${program} is relative, and no Project holds it.`,
       };
     }
-    layout = NodePath.resolve(project?.root ?? "/", expanded);
-    if (!NodeFS.existsSync(layout)) {
+    const resolved = Config.resolveLayout(layoutValue, project?.root ?? "/");
+    if ("problem" in resolved) {
       const where = merged.layout;
       return {
         refused:
           overrides.layout === undefined && where !== undefined
-            ? roleRefusal(problemAt(name, where, `${layout} does not exist`))
-            : `The Layout ${layout} does not exist.`,
+            ? roleRefusal(problemAt(name, where, resolved.problem))
+            : `The Layout ${resolved.problem}.`,
       };
     }
+    layout = resolved.argv;
   }
 
   const instructions = value<string>("instructions")?.trim();

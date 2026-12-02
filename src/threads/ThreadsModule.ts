@@ -87,6 +87,8 @@ import {
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { decodeLayout } from "../attach/Layout.ts";
+import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants } from "./tree.ts";
 import {
   type CreateResult,
@@ -211,7 +213,8 @@ const CreatedEvent = Schema.Struct({
   born: Schema.optionalKey(Born),
   // Absent on Threads created before Roles (#47).
   role: Schema.optionalKey(Schema.String),
-  layout: Schema.optionalKey(Schema.String),
+  // A script path before Layouts as commands (#157), an argv since.
+  layout: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   instructions: Schema.optionalKey(Schema.String),
   // Absent on Threads created before Delegate (#48).
@@ -228,6 +231,10 @@ const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
 const decodeRenamedEvent = Schema.decodeUnknownEffect(RenamedEvent);
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
+
+/** A created Thread's Layout as `threads.layout` keeps it: a JSON argv. */
+const layoutJson = (layout: string | ReadonlyArray<string> | undefined) =>
+  layout === undefined ? null : JSON.stringify(typeof layout === "string" ? [layout] : layout);
 
 interface ThreadRow {
   readonly thread_id: string;
@@ -294,7 +301,7 @@ const toView = (
   permissionMode: row.permission_mode,
   cwd: row.cwd,
   role: row.role,
-  layout: row.layout,
+  layout: decodeLayout(row.layout) ?? null,
   parent: row.parent,
   creator: row.creator,
   workspace: {
@@ -420,8 +427,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       readonly block: string | null;
       readonly adapter: string | null;
       readonly shared: number;
+      readonly requested_by: RequestedBy;
+      readonly origin: string | null;
     }>`
-      SELECT status, block, adapter, shared FROM attachments WHERE thread_id = ${row.thread_id}
+      SELECT status, block, adapter, shared, requested_by, origin FROM attachments
+      WHERE thread_id = ${row.thread_id}
     `)[0];
     const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
@@ -469,6 +479,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               block: attachment.block,
               adapter: attachment.adapter !== null,
               shared: attachment.shared === 1,
+              requestedBy: attachment.requested_by,
+              origin: attachment.origin,
             },
       recentTurns: turns.map((turn) => ({
         id: turn.turn_id,
@@ -771,7 +783,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       permission_mode: created.permissionMode,
       cwd: created.cwd,
       role: created.role,
-      layout: created.layout ?? null,
+      layout: layoutJson(created.layout),
       parent: parent?.thread_id ?? null,
       creator: created.creator,
       workspace_provider: "shared",
@@ -1308,7 +1320,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
-                ${created.born ?? "headless"}, ${created.role ?? null}, ${created.layout ?? null},
+                ${created.born ?? "headless"}, ${created.role ?? null}, ${layoutJson(created.layout)},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator ?? null},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},

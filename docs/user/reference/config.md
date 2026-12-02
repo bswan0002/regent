@@ -34,16 +34,16 @@ notify_command = ["terminal-notifier", "-title", "regent", "-message", "A Thread
 
 The file name is the Project's name. [Projects and Workspaces](../concepts/projects-and-workspaces.md) explains what a Project is.
 
-| Key                  | Default                      | What it sets                                                                      |
-| -------------------- | ---------------------------- | --------------------------------------------------------------------------------- |
-| `root`               | required                     | The Project's directory: an absolute path, or one that starts with `~/`           |
-| `repos`              | `["."]`, the root itself     | Each Repo's directory: absolute, `~/`, or relative to `root`                      |
-| `rex_session`        | the Project's name           | The Rex session that Attached TUIs open in                                        |
-| `layout`             | a new tab in the Rex session | A Rex script that arranges an Attached TUI: absolute, `~/`, or relative to `root` |
-| `default_role`       | `general`                    | The Role a Delegate starts from when it names none                                |
-| `max_delegate_depth` | the value in `config.toml`   | This Project's own delegation depth limit                                         |
-| `max_live_children`  | the value in `config.toml`   | This Project's own limit on Children for each Thread                              |
-| `workspace_provider` | `git-worktree`               | How isolated Workspaces are made: `git-worktree`, `command`, or `shared`          |
+| Key                  | Default                      | What it sets                                                             |
+| -------------------- | ---------------------------- | ------------------------------------------------------------------------ |
+| `root`               | required                     | The Project's directory: an absolute path, or one that starts with `~/`  |
+| `repos`              | `["."]`, the root itself     | Each Repo's directory: absolute, `~/`, or relative to `root`             |
+| `rex_session`        | the Project's name           | The Rex session that Attached TUIs open in                               |
+| `layout`             | a new tab in the Rex session | The [Layout](#layouts) that opens an Attached TUI                        |
+| `default_role`       | `general`                    | The Role a Delegate starts from when it names none                       |
+| `max_delegate_depth` | the value in `config.toml`   | This Project's own delegation depth limit                                |
+| `max_live_children`  | the value in `config.toml`   | This Project's own limit on Children for each Thread                     |
+| `workspace_provider` | `git-worktree`               | How isolated Workspaces are made: `git-worktree`, `command`, or `shared` |
 
 The `[defaults]` table sets what a new Thread uses when its Role and its creator set nothing:
 
@@ -90,7 +90,7 @@ The file name is the Role's name. [Write a Role](../guides/write-a-role.md) buil
 | `permission_mode` | the creating Thread's, then the Project's                            | What the Thread may do without asking                                                                                   |
 | `born`            | `tui` for Claude Code, `headless` for pi and Codex                   | `tui` or `headless`. See [Harnesses](../concepts/harnesses.md)                                                          |
 | `isolation`       | `shared`                                                             | `shared` or `isolated` Workspace for a Child                                                                            |
-| `layout`          | the Project's                                                        | A Rex script: absolute, `~/`, or relative to the Project's root                                                         |
+| `layout`          | the Project's                                                        | The [Layout](#layouts) that opens the Thread's TUI. An agent's override must be a script path                           |
 | `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                         |
 | `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `born`, `isolation`, and `layout` an agent may change when it Delegates |
 
@@ -102,6 +102,12 @@ The `[launch]` table passes extra settings to the Harness:
 | `env`  | none    | Extra environment variables. Names that start with `REGENT_` are refused                  |
 
 The built-in `general` Role sets `isolation = "shared"` and lets an agent override every field. A global `general.toml` replaces it.
+
+## Layouts
+
+A Layout is a command that places an Attached TUI in Rex. Write it as a script path (`layout = "layouts/float.sh"`) or an argv (`layout = ["rex-float", "--minimized"]`). A path is absolute, `~/`, or relative to the Project's root; a bare command is found on `PATH`.
+
+regent runs the Layout with a JSON request on stdin. The request names the Thread, its Project and Rex session, the Rex block you asked from (`origin`), the Parent and its block when the Parent is Attached, who asked (`ben`, `agent`, or `hook:<name>`), and whether to take focus. Its `command` is the `regent attach <thread> --here` line to run: start it in the block you choose, as is, with no shell. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why.
 
 ## `.regent.toml`
 

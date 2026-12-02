@@ -105,7 +105,7 @@ export interface ThreadRow {
   /** The Role the Thread was created from; null before Roles (#47). */
   readonly role: string | null;
   readonly role_instructions: string | null;
-  /** The Role's Layout script, which Attach opens instead of the Project's. */
+  /** The Role's Layout command, a JSON argv, which Attach runs instead of the Project's. */
   readonly layout: string | null;
 }
 
@@ -137,6 +137,14 @@ export interface AttachmentRow {
   readonly token_hash: string | null;
   readonly pid: number | null;
   readonly process_start: string | null;
+  /** Who asked: `ben`, `agent`, or `hook:<name>`. */
+  readonly requested_by: string;
+  /** The Rex block the Attach was asked from. */
+  readonly origin: string | null;
+  /** 1: the Layout takes focus. */
+  readonly focus: number;
+  /** 1: `regent attach --here` runs the TUI, so no Layout opens. */
+  readonly here: number;
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

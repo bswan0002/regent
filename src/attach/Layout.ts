@@ -2,33 +2,57 @@
  * The Layout executor port, regent's one port onto Rex: how an Attach opens the native TUI in
  * Rex, how a second Attach focuses it (#1, "Attach / Detach and the attached-run wrapper"), and
  * how `regent tui` opens Peek in a split beside itself (#54). Tests swap in a fake that records
- * the calls and plays the wrapper.
+ * the calls and plays `regent attach --here`.
  *
- * The default Layout opens a new Rex tab named after the Thread in the Project's Rex session,
- * creating the session if it does not exist. A Project may name a script as its Layout instead:
- * it gets the attach request as JSON on stdin and must run `argv` in some Rex block, in `cwd`.
+ * A Layout is a command (ADR-0013): a Role's or Project's `layout`, an argv or a script path. It
+ * gets the Layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
+ * Without one, the default Layout opens a new Rex tab named after the Thread in the Project's
+ * Rex session, creating the session if it does not exist.
  *
- * t3code has no TUI handoff and no terminal multiplexer (ADR-0003). Deviation from #1: the
- * request carries no `env`. The attached-run wrapper in `argv` reads its credentials from a
- * private launch file and sets the Harness's env itself, so the launch token never appears in a
- * command line, a script's input, or a Rex block's env.
+ * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
+ * Origin is the `panelRef` a subagent opens beside. Deviation from #1: the request carries no
+ * `env` and no credential. `command` is `regent attach <id> --here`, which makes its own token
+ * and sends it to the Daemon over the socket, so the launch token never appears in a command
+ * line, a script's input, or a Rex block's env.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Runs short-lived `rex` and Layout script children with stdin input, as the notify port does.
+// @effect-diagnostics nodeBuiltinImport:off -- Runs short-lived `rex` and Layout command children with stdin input, as the notify port does.
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { RequestedBy } from "./operations.ts";
 
-/** What a Layout gets: the Thread, its Project, and the command to run in a block. */
+/** What a Layout gets on stdin. Fields may be added; `version` changes only when one changes. */
 export interface LayoutRequest {
   readonly version: 1;
   readonly thread: { readonly id: string; readonly name: string };
   readonly project: { readonly name: string; readonly root: string; readonly rexSession: string };
   readonly harness: HarnessName;
-  /** The attached-run wrapper, which runs the Harness's TUI. Run it as is, with no shell. */
-  readonly argv: ReadonlyArray<string>;
   readonly cwd: string;
+  /** The Rex block the Attach was asked from, when the asker named one. */
+  readonly origin: { readonly block: string } | null;
+  /** The Thread's Parent, with the block its TUI runs in while it is Attached. */
+  readonly parent: {
+    readonly id: string;
+    readonly name: string;
+    readonly block: string | null;
+  } | null;
+  readonly requestedBy: RequestedBy;
+  /** Whether the new block should take focus. */
+  readonly focus: boolean;
+  /**
+   * `regent attach <id> --here`, with absolute paths to Node and regent and the Daemon's state
+   * and config directories. Run it as is, with no shell, in the block the Layout chooses.
+   */
+  readonly command: ReadonlyArray<string>;
 }
+
+/** A user Layout: an argv, a script path being a one-element argv. */
+export type LayoutCommand = ReadonlyArray<string>;
+
+/** A Thread's stored Layout (`threads.layout`, a JSON argv), or undefined for none. */
+export const decodeLayout = (stored: string | null): LayoutCommand | undefined =>
+  stored === null ? undefined : (JSON.parse(stored) as LayoutCommand);
 
 /** @public Part of the `LayoutExecutor` port, so fakes can name it. */
 export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFailed", {
@@ -50,10 +74,13 @@ export interface SplitRequest {
 }
 
 export interface LayoutExecutor {
-  /** Opens the TUI. `script`: the Project's Layout script, or undefined for the default. */
+  /**
+   * Runs the Layout to its exit. `layout`: the Thread's Role's or Project's Layout, or undefined
+   * for the default.
+   */
   readonly open: (
     request: LayoutRequest,
-    script: string | undefined,
+    layout: LayoutCommand | undefined,
   ) => Effect.Effect<void, LayoutFailed>;
   /** Focuses the Rex block an Attached Thread's TUI runs in. */
   readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
@@ -113,14 +140,14 @@ export interface RexLayoutOptions {
   readonly rex?: string;
 }
 
-/** The production executor: the `rex` CLI, or the Project's Layout script. */
+/** The production executor: the `rex` CLI, or the Thread's Layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
   return {
-    open: Effect.fn("RexLayout.open")(function* (request, script) {
-      if (script !== undefined) {
+    open: Effect.fn("RexLayout.open")(function* (request, layout) {
+      if (layout !== undefined) {
         const json = yield* encodeJson(request).pipe(Effect.orDie);
-        yield* run(script, [], `${json}\n`);
+        yield* run(layout[0]!, layout.slice(1), `${json}\n`);
         return;
       }
       const listed = yield* run(rex, ["ls", "--json"]);
@@ -144,7 +171,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
             "-c",
             request.cwd,
             "--",
-            ...request.argv,
+            ...request.command,
           ])
         : run(rex, [
             "new",
@@ -154,7 +181,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
             "-c",
             request.cwd,
             "--",
-            ...request.argv,
+            ...request.command,
           ]);
     }),
     // Scoped by the block itself: rex otherwise looks in the caller's own session.

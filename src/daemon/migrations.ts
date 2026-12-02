@@ -628,6 +628,19 @@ const quietEndings = Effect.gen(function* () {
   yield* sql`ALTER TABLE requests ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0`;
 });
 
+/**
+ * Layouts as commands (#157): who asked for each Attach, where from, whether its Layout takes
+ * focus, and whether `regent attach --here` runs its TUI. A Role's Layout becomes a JSON argv.
+ */
+const attachOrigin = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN requested_by TEXT NOT NULL DEFAULT 'ben'`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN origin TEXT`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN focus INTEGER NOT NULL DEFAULT 1`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN here INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`UPDATE threads SET layout = json_array(layout) WHERE layout IS NOT NULL`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -648,4 +661,5 @@ export const migrations = {
   "17_shared_attach": sharedAttach,
   "18_batches": batches,
   "19_quiet_endings": quietEndings,
+  "20_attach_origin": attachOrigin,
 };

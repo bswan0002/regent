@@ -47,6 +47,7 @@ import {
   WakePolicy,
 } from "../threads/operations.ts";
 import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
+import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
@@ -76,6 +77,69 @@ const projectFlag = Flag.String("project").pipe(
 const threadArgument = Argument.String("thread").pipe(
   Argument.withDescription("Thread name, project/name, or id."),
 );
+
+const rexBlockFlag = Flag.String("rex-block").pipe(
+  Flag.withDescription(
+    "The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus.",
+  ),
+  Flag.optional,
+);
+
+const hereFlag = Flag.Boolean("here").pipe(
+  Flag.withDescription(
+    "Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default.",
+  ),
+  Flag.withDefault(false),
+);
+
+/** The Rex block this terminal is, when it is one. */
+const ownBlock = () => process.env["REX_BLOCK"];
+
+/** The Attach's Origin: `--rex-block`, else this terminal's own Rex block. */
+const originOf = (rexBlock: Option.Option<string>) => Option.getOrUndefined(rexBlock) ?? ownBlock();
+
+/** `--here` without `--attach` on `regent new`. */
+class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAttach", {}) {
+  override get message(): string {
+    return "--here opens the new Thread's TUI in this terminal, so it needs --attach.";
+  }
+}
+
+/** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
+const refuseHereInAgentShell = (here: boolean) =>
+  here ? refuseUnless(benOnly(process.env, "run a Thread's TUI with --here")) : Effect.void;
+
+/** `regent new`'s `--here`: it needs `--attach`, and Ben's shell. */
+const checkHere = (
+  here: boolean,
+  attach: boolean,
+): Effect.Effect<void, HereNeedsAttach | AgentShellRefused> =>
+  here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInAgentShell(here);
+
+/**
+ * Runs the TUI of an Attach asked for `--here` in this terminal until it exits, or reports that
+ * the Thread is Attached elsewhere.
+ */
+const runHere = Effect.fn("cli/threads.runHere")(function* (
+  daemon: DaemonClient,
+  threadId: string,
+  attach: AttachResult,
+  json: boolean,
+) {
+  if (attach.attachId !== undefined && attach.midTurn) {
+    yield* Console.error(
+      `${attach.thread}'s Headless turn stops at its next tool boundary, then its TUI opens here and continues the turn.`,
+    );
+  }
+  const claimed = yield* claimAsked(daemon, threadId, attach, ownBlock());
+  if (claimed._tag === "Elsewhere") {
+    return yield* json ? printJson(claimed.attach) : Console.log(describeAttach(claimed.attach));
+  }
+  const exit = yield* runTui(statePaths(defaultStateDir()), claimed);
+  yield* Effect.sync(() => {
+    process.exitCode = exit.code ?? 1;
+  });
+});
 
 /** The cwd, and `--project` when given: where a command was run. */
 const scopeOf = (project: Option.Option<string>) => ({
@@ -188,18 +252,20 @@ const newCommand = Command.make("new", {
   ),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
-      "Open the new Thread's TUI in Rex, in its Project's Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default.",
+      "Open the new Thread's TUI through its Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default.",
     ),
     Flag.withDefault(false),
   ),
+  here: hereFlag,
+  rexBlock: rexBlockFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead.",
+    "Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
-    Effect.flatMap(sender, (identity) =>
+    Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(sender)), (identity) =>
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const optional = (key: string, value: Option.Option<string>) =>
@@ -217,7 +283,17 @@ const newCommand = Command.make("new", {
           const send = Option.isSome(flags.message)
             ? sendMessage(daemon, identity, thread, flags.message.value)
             : undefined;
-          const attach = daemon.dispatch(ThreadAttach, {}, { threadId: thread.id });
+          const origin = originOf(flags.rexBlock);
+          const attach = flags.here
+            ? askHere(daemon, thread.id, origin)
+            : daemon.dispatch(
+                ThreadAttach,
+                {
+                  ...(origin === undefined ? {} : { origin }),
+                  ...(identity.kind === "agent" ? { from: identity.from } : {}),
+                },
+                { threadId: thread.id },
+              );
           let sent: SendResult | undefined;
           let attached: AttachResult | undefined;
           if (flags.attach) {
@@ -234,16 +310,23 @@ const newCommand = Command.make("new", {
           }
           if (sent === undefined && send !== undefined) sent = yield* send;
           if (flags.json) {
-            return yield* printJson({
+            yield* printJson({
               ...thread,
               ...(sent === undefined ? {} : { sent }),
               ...(attached === undefined ? {} : { attach: attached }),
             });
+            if (attached !== undefined && flags.here) {
+              yield* runHere(daemon, thread.id, attached, true);
+            }
+            return;
           }
           yield* Console.log(
             `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
           );
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
+          if (attached !== undefined && flags.here) {
+            return yield* runHere(daemon, thread.id, attached, false);
+          }
           if (attached !== undefined) yield* Console.log(describeAttach(attached));
         }),
       ),
@@ -335,7 +418,7 @@ const showCommand = Command.make("show", {
             `  model            ${thread.model}`,
             `  Permission mode  ${thread.permissionMode}`,
             ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
-            ...(thread.layout === null ? [] : [`  Layout           ${thread.layout}`]),
+            ...(thread.layout === null ? [] : [`  Layout           ${thread.layout.join(" ")}`]),
             `  cwd              ${thread.cwd}`,
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
@@ -362,6 +445,7 @@ const showCommand = Command.make("show", {
               ? []
               : [
                   `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, ${thread.attach.shared ? "sharing the Headless process" : `Adapter ${thread.attach.adapter ? "connected" : "not connected"}`}`,
+                  `    asked by       ${party(thread.attach.requestedBy)}${thread.attach.origin === null ? "" : `, from Rex ${thread.attach.origin}`}`,
                 ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
             ...thread.recentTurns.map(
@@ -546,9 +630,11 @@ const setCommand = Command.make("set", {
 const describeAttach = (result: AttachResult): string => {
   switch (result.outcome) {
     case "focused":
-      return `${result.thread} is already Attached; focused its TUI.`;
+      return `${result.thread} is already Attached, in Rex ${result.block}; focused its TUI.`;
     case "attached":
-      return `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`;
+      return result.block === undefined
+        ? `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`
+        : `${result.thread} is already Attached, in Rex ${result.block}; left the focus where it is.`;
     case "pending":
       return `${result.thread} is already being Attached; its TUI opens in Rex session ${result.rexSession} shortly.`;
     case "attaching":
@@ -560,20 +646,39 @@ const describeAttach = (result: AttachResult): string => {
 
 const attachCommand = Command.make("attach", {
   thread: threadArgument,
+  here: hereFlag,
+  rexBlock: rexBlockFlag,
   project: projectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.",
+    "Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.",
   ),
   Command.withHandler((flags) =>
-    withDaemon((daemon) =>
-      Effect.gen(function* () {
-        const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const result = yield* daemon.dispatch(ThreadAttach, {}, { threadId: target.id });
-        if (flags.json) return yield* printJson(result);
-        yield* Console.log(describeAttach(result));
-      }),
+    refuseHereInAgentShell(flags.here).pipe(
+      Effect.andThen(sender),
+      Effect.flatMap((identity) =>
+        withDaemon((daemon) =>
+          Effect.gen(function* () {
+            const target = yield* resolveThread(daemon, flags.thread, flags.project);
+            const origin = originOf(flags.rexBlock);
+            if (flags.here) {
+              const asked = yield* askHere(daemon, target.id, origin);
+              return yield* runHere(daemon, target.id, asked, flags.json);
+            }
+            const result = yield* daemon.dispatch(
+              ThreadAttach,
+              {
+                ...(origin === undefined ? {} : { origin }),
+                ...(identity.kind === "agent" ? { from: identity.from } : {}),
+              },
+              { threadId: target.id },
+            );
+            if (flags.json) return yield* printJson(result);
+            yield* Console.log(describeAttach(result));
+          }),
+        ),
+      ),
     ),
   ),
 );

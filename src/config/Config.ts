@@ -138,8 +138,8 @@ const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
   rex_session: Schema.optionalKey(NonEmptyString),
-  /** A Rex script that opens Attached TUIs. Absent: a new tab in the Rex session. */
-  layout: Schema.optionalKey(NonEmptyString),
+  /** The Layout command that opens Attached TUIs. Absent: a new tab in the Rex session. */
+  layout: Schema.optionalKey(Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)])),
   defaults: Schema.optionalKey(
     Schema.Struct({
       harness: Schema.optionalKey(BuiltInHarnessName),
@@ -169,8 +169,8 @@ export interface Project {
   /** Repo directories, absolute. A single-repo Project has its root as its one Repo. */
   readonly repos: ReadonlyArray<string>;
   readonly rexSession: string;
-  /** The Layout script, absolute, or undefined for the default Layout (a new Rex tab). */
-  readonly layout: string | undefined;
+  /** The Layout command, or undefined for the default Layout (a new Rex tab). */
+  readonly layout: ReadonlyArray<string> | undefined;
   readonly defaults: {
     readonly harness: HarnessName | undefined;
     readonly model: string | undefined;
@@ -254,6 +254,25 @@ export const decode = <A>(
 
 export const expandHome = (path: string) =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
+
+/**
+ * A `layout` value as the argv a Layout runs (ADR-0013). A string is a script path. In an argv,
+ * a first element with a `/` or a leading `~` is a path too; otherwise PATH finds it. A path
+ * is absolute, `~/`, or relative to `root`, and must exist.
+ */
+export const resolveLayout = (
+  value: string | ReadonlyArray<string>,
+  root: string,
+): { readonly argv: ReadonlyArray<string> } | { readonly problem: string } => {
+  const [program, ...args] = typeof value === "string" ? [value] : value;
+  if (typeof value !== "string" && !program!.includes("/") && !program!.startsWith("~")) {
+    return { argv: value };
+  }
+  const path = NodePath.resolve(root, expandHome(program!));
+  return NodeFS.existsSync(path)
+    ? { argv: [path, ...args] }
+    : { problem: `${path} does not exist` };
+};
 
 const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   const file = NodePath.join(configDir, "config.toml");
@@ -339,12 +358,13 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
     }
     repos.push(real);
   }
-  let layout: string | undefined;
+  let layout: ReadonlyArray<string> | undefined;
   if (value.layout !== undefined) {
-    layout = NodePath.resolve(root, expandHome(value.layout));
-    if (!NodeFS.existsSync(layout)) {
-      return disabled({ file, key: "layout", problem: `${layout} does not exist` }, root);
+    const resolved = resolveLayout(value.layout, root);
+    if ("problem" in resolved) {
+      return disabled({ file, key: "layout", problem: resolved.problem }, root);
     }
+    layout = resolved.argv;
   }
   return {
     name,
