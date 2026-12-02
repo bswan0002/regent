@@ -16,6 +16,7 @@ import type { PayloadOf } from "../src/engine/Operation.ts";
 import { App } from "../src/tui/App.ts";
 import { attachFromTui } from "../src/tui/attach.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
+import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
@@ -50,6 +51,8 @@ interface TuiOptions {
   readonly all?: boolean;
   /** The terminal's width. */
   readonly columns?: number;
+  /** The terminal's height: 30 unless set. */
+  readonly rows?: number;
   /** The TUI's own Rex block; null outside Rex. */
   readonly block?: string | null;
 }
@@ -86,12 +89,13 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
-    const resize = (columns: number) =>
+    const resize = (columns: number, rows = options.rows ?? 30) =>
       Effect.sync(() => {
         Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(app.stdout, "rows", { value: rows, configurable: true });
         app.stdout.emit("resize");
       });
-    if (options.columns !== undefined) yield* resize(options.columns);
+    yield* resize(options.columns ?? 100);
     const frame = () => plain(app.lastFrame());
     const lines = () => frame().split("\n");
     /** The frame's words, as wrapped lines read on. */
@@ -106,7 +110,23 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             .split(/\s+/)[0] === name,
       );
     const press = (key: string) => Effect.sync(() => app.stdin.write(key));
-    return { app, rex, frame, lines, text, row, press, resize };
+    /** The 1-based screen row of the frame's first line that matches: the frame fills the screen. */
+    const screenRow = (matches: (line: string) => boolean) => {
+      const index = lines().findIndex(matches);
+      if (index === -1) throw new Error(`No line matches in:\n${frame()}`);
+      return index + 1;
+    };
+    /** The screen row a Thread's line is on. */
+    const rowOf = (name: string) => {
+      const line = row(name);
+      return screenRow((candidate) => candidate === line);
+    };
+    /** A left press and release at a screen cell, as the terminal reports it in SGR. */
+    const click = (screenRow: number, column = 3) =>
+      press(`\u001B[<0;${column};${screenRow}M\u001B[<0;${column};${screenRow}m`);
+    /** What the TUI has written, frames and terminal modes alike. */
+    const written = () => app.stdout.frames.join("");
+    return { app, rex, frame, lines, text, row, press, resize, screenRow, rowOf, click, written };
   });
 
 describe("regent tui", () => {
@@ -456,6 +476,141 @@ describe("regent tui", () => {
       expect(after).toMatchObject({ archivedAt: null, mode: "headless" });
       expect(layout.opens).toHaveLength(0);
       expect(layout.peeks).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("Attaches a clicked Thread with focus, in the narrow and the wide layout", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture, { columns: 40 });
+      yield* waitFor(() => tui.row(thread.name) !== undefined);
+      expect(tui.written()).toContain(MOUSE_ON);
+
+      // The wheel, motion, a release, and the other buttons never open the row they are on.
+      const at = tui.rowOf(thread.name);
+      for (const button of [64, 65, 32, 35, 1, 2]) {
+        yield* tui.press(`\u001B[<${button};3;${at}M`);
+      }
+      yield* tui.press(`\u001B[<0;3;${at}m`);
+      // Input is read in order, so once `a` shows, the reports before it were read too.
+      yield* tui.press("a");
+      yield* waitFor(() => tui.frame().includes("+archived") && tui.row(thread.name) !== undefined);
+      expect(layout.opens).toHaveLength(0);
+
+      // A click on the Thread's line Attaches it, focused, from the TUI's own block.
+      yield* tui.click(tui.rowOf(thread.name));
+      yield* waitFor(() => layout.opens.length === 1);
+      expect(layout.opens[0]!.request).toMatchObject({
+        thread: { id: thread.id },
+        origin: { block: "block:tui" },
+        requestedBy: "ben",
+        focus: true,
+      });
+      const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready("block:opened");
+      yield* wrapper.started;
+
+      // In the wide layout too, where the click lands past the name; the Thread is open, so it is
+      // focused.
+      yield* tui.resize(100);
+      yield* waitFor(() => tui.frame().includes("HARNESS"));
+      yield* tui.click(tui.rowOf(thread.name), 60);
+      yield* waitFor(() => layout.focuses.includes("block:opened"));
+      yield* waitFor(() => tui.text().includes(`Focused ${thread.name}`));
+
+      // Clicks off the list (the header, the footer, past the last row) do nothing.
+      yield* tui.click(1);
+      yield* tui.click(tui.screenRow((line) => line.startsWith("Attention:")));
+      yield* tui.click(tui.rowOf(thread.name) + 1);
+      expect(layout.opens).toHaveLength(1);
+      expect(layout.focuses).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads a click whose report is split across stdin chunks", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture, { columns: 40 });
+      yield* waitFor(() => tui.row(thread.name) !== undefined);
+      const at = tui.rowOf(thread.name);
+      for (const chunk of ["\u001B", "[<0;", `4;${at}`, "M"]) yield* tui.press(chunk);
+      yield* waitFor(() => layout.opens.length === 1);
+      // Nothing of the split report reached the keys: `M` and the digits typed nothing.
+      expect(tui.frame()).not.toContain("+archived");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("collapses and expands a Project when its header is clicked", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { regent } = fixture;
+      const lead = yield* regent.create("lead");
+      yield* regent.delegate({ task: "Look around.", name: "scout" }, lead.id);
+      const tui = yield* renderTui(fixture, { columns: 40 });
+      yield* waitFor(() => tui.row("scout") !== undefined);
+      const header = () => tui.screenRow((line) => line.includes("alpha (2)"));
+      expect(tui.lines()[header() - 1]).toBe("▾ alpha (2)");
+
+      yield* tui.click(header());
+      yield* waitFor(() => tui.row("lead") === undefined);
+      expect(tui.row("scout")).toBeUndefined();
+      expect(tui.lines()[header() - 1]).toBe("▸ alpha (2)");
+
+      yield* tui.click(header());
+      yield* waitFor(() => tui.row("lead") !== undefined && tui.row("scout") !== undefined);
+      expect(fixture.layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the selection in view in a short pane, and maps clicks to what is shown", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, regent } = fixture;
+      // Never-run Threads: the Daemon refuses their Attach, and says which one it was asked for.
+      const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
+      for (const name of names) yield* regent.create(name);
+      // Header, Project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
+      const tui = yield* renderTui(fixture, { columns: 40, rows: 8 });
+      yield* waitFor(() => tui.row("t0") !== undefined);
+      expect(tui.lines()).toHaveLength(8);
+      expect(tui.row("t5")).toBeUndefined();
+      expect(tui.lines().at(-1)).toBe("Attention: 0 open");
+
+      for (const name of names.slice(1)) {
+        yield* tui.press(KEYS.down);
+        yield* waitFor(() => tui.row(name)?.startsWith("›") === true);
+      }
+      expect(tui.row("t0")).toBeUndefined();
+      expect(tui.lines()).toHaveLength(8);
+
+      // The click reaches the Daemon as t5's Attach; t5 has never run, so it refuses.
+      yield* tui.click(tui.rowOf("t5"));
+      yield* waitFor(() => tui.text().includes("Couldn't open t5: alpha/t5 has no"));
+      // The status line takes list rows; the selection stays in what is left.
+      yield* waitFor(() => tui.row("t5")?.startsWith("›") === true);
+      expect(tui.lines()).toHaveLength(8);
+      expect(layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("turns mouse reporting off when it quits on q, Esc, or Ctrl-C", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      yield* fixture.idleThread;
+      for (const key of ["q", "\u001B", "\u0003"]) {
+        const tui = yield* renderTui(fixture);
+        yield* waitFor(() => tui.written().includes(MOUSE_ON));
+        expect(tui.written()).not.toContain(MOUSE_OFF);
+        yield* tui.press(key);
+        yield* waitFor(() => tui.written().includes(MOUSE_OFF));
+        expect(tui.written().lastIndexOf(MOUSE_OFF)).toBeGreaterThan(
+          tui.written().lastIndexOf(MOUSE_ON),
+        );
+      }
     }).pipe(Effect.scoped),
   );
 });

@@ -1,0 +1,57 @@
+/**
+ * SGR mouse parsing for `regent tui` (#163), as table tests through `mouse.ts`'s parser: which
+ * stdin chunks are left clicks, and where.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import { mouseParser } from "../src/tui/mouse.ts";
+
+const ESC = "\u001B";
+
+/** The clicks a fresh parser finds in the chunks, read in order. */
+const clicksIn = (...chunks: ReadonlyArray<string>) => {
+  const parser = mouseParser();
+  return chunks.flatMap((chunk) => parser.push(chunk));
+};
+
+describe("mouseParser", () => {
+  it.each([
+    ["a left press", [`${ESC}[<0;12;5M`], [{ column: 12, row: 5 }]],
+    [
+      "a left press with Shift, Meta, or Ctrl held",
+      [`${ESC}[<4;1;2M${ESC}[<8;1;3M${ESC}[<16;1;4M`],
+      [
+        { column: 1, row: 2 },
+        { column: 1, row: 3 },
+        { column: 1, row: 4 },
+      ],
+    ],
+    ["a release", [`${ESC}[<0;12;5m`], []],
+    ["a middle or right press", [`${ESC}[<1;12;5M${ESC}[<2;12;5M`], []],
+    ["the wheel, up and down", [`${ESC}[<64;12;5M${ESC}[<65;12;5M`], []],
+    ["motion with the left button held", [`${ESC}[<32;12;5M`], []],
+    ["motion with no button", [`${ESC}[<35;12;5M`], []],
+    ["an extra button", [`${ESC}[<128;12;5M`], []],
+    ["keys around a press", [`j${ESC}[B${ESC}[<0;3;4Mq\r`], [{ column: 3, row: 4 }]],
+    [
+      "two presses in one chunk",
+      [`${ESC}[<0;1;1M${ESC}[<0;2;2M`],
+      [
+        { column: 1, row: 1 },
+        { column: 2, row: 2 },
+      ],
+    ],
+    ["a press split after its escape", [ESC, "[<0;7;9M"], [{ column: 7, row: 9 }]],
+    ["a press split inside its numbers", [`${ESC}[<0;7`, ";9", "M"], [{ column: 7, row: 9 }]],
+    ["a press split after its last number", [`k${ESC}[<0;7;9`, "M"], [{ column: 7, row: 9 }]],
+    ["a release split before its final byte", [`${ESC}[<0;7;9`, "m"], []],
+    ["a lone Esc, then a press", [ESC, `${ESC}[<0;7;9M`], [{ column: 7, row: 9 }]],
+    ["an arrow key split after its bracket", [`${ESC}[`, "A"], []],
+    [
+      "a malformed sequence, then a press",
+      [`${ESC}[<0;x;9M${ESC}[<0;7;9M`],
+      [{ column: 7, row: 9 }],
+    ],
+  ] as const)("%s", (_, chunks, clicks) => {
+    expect(clicksIn(...chunks)).toEqual(clicks);
+  });
+});

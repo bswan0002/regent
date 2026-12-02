@@ -5,14 +5,16 @@
  * serves; a narrow pane gets one compact line per Thread. The footer counts open Attention items.
  *
  * It is a pure client of the Daemon socket: everything it shows comes from the `fleet` stream
- * (`feed`). Enter Attaches the selected Thread (`attach`) and `v` opens Peek through the Rex
- * executor port (`peek`). Attaching is the only change it makes (spec #156, reversing #44).
+ * (`feed`). Enter or a click Attaches a Thread (`attach`), a click on a Project collapses it, and
+ * `v` opens Peek through the Rex executor port (`peek`). Attaching is the only change it makes
+ * (spec #156, reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row
+ * is a frame line; the list scrolls to keep the selection in the rows it gets.
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
  */
-import { Box, Text, useApp, useInput, useWindowSize } from "ink";
-import { createElement as h, useEffect, useMemo, useState } from "react";
+import { Box, type DOMElement, measureElement, Text, useApp, useInput, useWindowSize } from "ink";
+import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
@@ -24,10 +26,11 @@ import {
   fleetIn,
   type FleetState,
   type FleetThread,
-  type Row,
+  type ProjectRow,
   type ThreadRow,
   treeRows,
 } from "./fleetModel.ts";
+import { useClicks } from "./mouse.ts";
 
 /** The `fleet` stream, as the app follows it. */
 export interface FleetFeed {
@@ -84,6 +87,25 @@ const NARROW_BELOW = 60;
 /** A Thread's tree prefix: its depth, and whether it has a subtree, open or collapsed. */
 const branchOf = (row: ThreadRow) =>
   `${"  ".repeat(row.depth)}${row.children === 0 ? "  " : row.collapsed ? "▸ " : "▾ "}`;
+
+/**
+ * The first list row shown: the last one unless the selection has left the `height` rows shown
+ * from it, and never so far down that rows go unused.
+ */
+const scrollTo = (last: number, selected: number, height: number, count: number) => {
+  const top = Math.min(last, Math.max(0, count - height));
+  if (selected < top) return Math.max(0, selected);
+  if (selected >= top + height) return selected - height + 1;
+  return top;
+};
+
+/** The set with `id` added, to collapse it, or removed. */
+const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
+  const next = new Set(set);
+  if (collapse) next.add(id);
+  else next.delete(id);
+  return next;
+};
 
 /** An Attach whose Layout is still running, and may yet fail. */
 interface Opening {
@@ -160,10 +182,11 @@ const workspaceOf = (thread: FleetThread) => {
 
 export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: AppProps) => {
   const { exit } = useApp();
-  const { columns } = useWindowSize();
+  const { columns, rows: screenRows } = useWindowSize();
   const [fleet, setFleet] = useState<FleetState>(emptyFleet);
   const [archived, setArchived] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(new Set());
   const [everyProject, setEveryProject] = useState(all || home === null);
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -201,7 +224,10 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
   }, [fleet, opening]);
 
-  const rows = useMemo(() => treeRows(fleet, { collapsed, project }), [fleet, collapsed, project]);
+  const rows = useMemo(
+    () => treeRows(fleet, { collapsed, collapsedProjects, project }),
+    [fleet, collapsed, collapsedProjects, project],
+  );
   const threadRows = rows.filter((row): row is ThreadRow => row.kind === "thread");
   const index = Math.max(
     0,
@@ -210,12 +236,23 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   const current = threadRows[index];
 
   const toggle = (id: string, collapse: boolean) =>
-    setCollapsed((set) => {
-      const next = new Set(set);
-      if (collapse) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+    setCollapsed((set) => toggled(set, id, collapse));
+
+  // The list gets the rows the header and footer leave it, measured once laid out, and scrolls to
+  // keep the selection in them.
+  const list = useRef<DOMElement>(null);
+  const [listHeight, setListHeight] = useState(screenRows);
+  useEffect(() => {
+    if (list.current === null) return;
+    const { height } = measureElement(list.current);
+    if (height !== listHeight) setListHeight(height);
+  });
+  const [scroll, setScroll] = useState(0);
+  const selectedRow = current === undefined ? 0 : rows.indexOf(current);
+  const top = scrollTo(scroll, selectedRow, listHeight, rows.length);
+  if (top !== scroll) setScroll(top);
+  // The lines above the list: the header, and the column headings in the wide table.
+  const listStart = narrow || rows.length === 0 ? 1 : 2;
 
   const open = (thread: FleetThread) => {
     setOpening(null);
@@ -274,37 +311,79 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     }
   });
 
+  // After `useInput`, so Ink's stdin listener is in place before this one.
+  useClicks(({ row: screenRow }) => {
+    const line = screenRow - 1 - listStart;
+    if (line < 0 || line >= listHeight) return;
+    const row = rows[top + line];
+    if (row === undefined) return;
+    if (row.kind === "project") {
+      return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
+    }
+    setSelected(row.thread.id);
+    open(row.thread);
+  });
+
   const attentionCount = fleetIn(fleet, project).attention.length;
-  const notices = [
-    ended === null ? null : h(Text, { color: "red" }, `Disconnected: ${ended}`),
-    !fleet.loaded && ended === null ? h(Text, { dimColor: true }, "Connecting…") : null,
-    fleet.loaded && rows.length === 0 ? h(Text, { dimColor: true }, "No Threads.") : null,
-  ];
   const attentionLine = h(
     Text,
     attentionCount > 0 ? { color: "yellow", bold: true } : {},
     `Attention: ${attentionCount} open`,
   );
+  const listNotices = [
+    !fleet.loaded && ended === null ? h(Text, { dimColor: true }, "Connecting…") : null,
+    fleet.loaded && rows.length === 0 ? h(Text, { dimColor: true }, "No Threads.") : null,
+  ];
+  const disconnected = ended === null ? null : h(Text, { color: "red" }, `Disconnected: ${ended}`);
   // Wrapped, not truncated: it may be the only place a failure's reason shows.
   const statusLine = status === "" ? null : h(Text, { dimColor: true }, status);
-  const projectRow = (row: Extract<Row, { kind: "project" }>) =>
+  const projectRow = (row: ProjectRow) =>
     h(
       Text,
       { key: `project:${row.project}`, bold: true, color: "blue", wrap: "truncate-end" },
-      `${row.project} (${row.threads})`,
+      `${row.collapsed ? "▸" : "▾"} ${row.project} (${row.threads})`,
+    );
+  const shownRows = rows.slice(top, top + listHeight);
+
+  /**
+   * The frame fills the screen, so a screen row is a frame line: the lines above the list, one
+   * row each, then the list in the rows left over, then the footer.
+   */
+  const screen = (
+    above: ReadonlyArray<ReturnType<typeof h>>,
+    listed: ReadonlyArray<ReturnType<typeof h>>,
+    footer: ReadonlyArray<ReturnType<typeof h> | null>,
+  ) =>
+    h(
+      Box,
+      { flexDirection: "column", width: columns, height: screenRows },
+      h(Box, { flexDirection: "column", flexShrink: 0 }, ...above),
+      h(
+        Box,
+        {
+          ref: list,
+          flexDirection: "column",
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 0,
+          overflow: "hidden",
+        },
+        ...listNotices,
+        ...listed,
+      ),
+      h(Box, { flexDirection: "column", flexShrink: 0 }, h(Text, {}, " "), disconnected, ...footer),
     );
 
   if (narrow) {
-    return h(
-      Box,
-      { flexDirection: "column", width: columns },
-      h(
-        Text,
-        { bold: true, wrap: "truncate-end" },
-        `regent · ${project ?? "all"}${archived ? " +archived" : ""}`,
-      ),
-      ...notices,
-      ...rows.map((row) => {
+    return screen(
+      [
+        h(
+          Text,
+          { bold: true, wrap: "truncate-end" },
+          `regent · ${project ?? "all"}${archived ? " +archived" : ""}`,
+        ),
+      ],
+      shownRows.map((row) => {
         if (row.kind === "project") return projectRow(row);
         const { thread } = row;
         const isSelected = thread.id === current?.thread.id;
@@ -323,45 +402,46 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
           h(Text, { color: "yellow", bold: true }, attention),
         );
       }),
-      h(Text, {}, " "),
-      attentionLine,
-      statusLine,
+      [attentionLine, statusLine],
     );
   }
 
-  const cells = threadRows.map((row) => cellsOf(row, clock));
+  const cells = new Map(threadRows.map((row) => [row.thread.id, cellsOf(row, clock)]));
   const widths = Object.fromEntries(
     COLUMNS.map((column) => [
       column,
-      Math.max(HEADINGS[column].length, ...cells.map((cell) => cell[column].length)),
+      Math.max(HEADINGS[column].length, ...[...cells.values()].map((cell) => cell[column].length)),
     ]),
   ) as Record<(typeof COLUMNS)[number], number>;
   // The Workspace column shows only when some row has an isolated Workspace.
   const shown = COLUMNS.filter(
-    (column) => column !== "workspace" || cells.some((cell) => cell.workspace !== ""),
+    (column) => column !== "workspace" || [...cells.values()].some((cell) => cell.workspace !== ""),
   );
   const line = (cell: Readonly<Record<keyof Cells, string>>) =>
     shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
   const scope = project === null ? "all Projects" : `Project ${project}`;
-  let threadIndex = -1;
-  return h(
-    Box,
-    { flexDirection: "column" },
-    h(Text, { bold: true }, `regent fleet · ${scope}${archived ? " · archived shown" : ""}`),
-    ...notices,
-    rows.length === 0
-      ? null
-      : h(
-          Text,
-          { dimColor: true, wrap: "truncate-end" },
-          `  ${line(HEADINGS)}  ${HEADINGS.request}`,
-        ),
-    ...rows.map((row) => {
+  return screen(
+    [
+      h(
+        Text,
+        { bold: true, wrap: "truncate-end" },
+        `regent fleet · ${scope}${archived ? " · archived shown" : ""}`,
+      ),
+      ...(rows.length === 0
+        ? []
+        : [
+            h(
+              Text,
+              { dimColor: true, wrap: "truncate-end" },
+              `  ${line(HEADINGS)}  ${HEADINGS.request}`,
+            ),
+          ]),
+    ],
+    shownRows.map((row) => {
       if (row.kind === "project") return projectRow(row);
-      threadIndex++;
-      const cell = cells[threadIndex]!;
-      const isSelected = threadIndex === index;
+      const cell = cells.get(row.thread.id)!;
+      const isSelected = row.thread.id === current?.thread.id;
       return h(
         Text,
         { key: row.thread.id, inverse: isSelected, wrap: "truncate-end" },
@@ -393,8 +473,14 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
         h(Text, { dimColor: true }, cell.request),
       );
     }),
-    h(Text, {}, " "),
-    h(Text, { wrap: "truncate-end" }, attentionLine, h(Text, { dimColor: true }, `  ·  ${HINTS}`)),
-    statusLine,
+    [
+      h(
+        Text,
+        { wrap: "truncate-end" },
+        attentionLine,
+        h(Text, { dimColor: true }, `  ·  ${HINTS}`),
+      ),
+      statusLine,
+    ],
   );
 };

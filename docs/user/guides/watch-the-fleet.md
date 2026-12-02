@@ -9,7 +9,7 @@ Run `regent tui` in a Rex pane inside a Project's directory. It shows that Proje
 ```text
 regent fleet · Project demo
   THREAD          ROLE      HARNESS  MODE      STATE                INBOX       !   SERVING
-demo (3)
+▾ demo (3)
 › ▾ lead          general   claude   attached  working              0
       general-1   general   claude   headless  working              0               Add tests for the date parser in src/dates.ts. · 4m from demo/lead
       reviewer-1  reviewer  claude   headless  blocked-on-approval  0           !1  Review the date parser tests · 1m from demo/lead
@@ -34,7 +34,7 @@ In a narrow pane, such as a side pane beside your orchestrator, each Thread gets
 
 ```text
 regent · demo
-demo (3)
+▾ demo (3)
 › ▾ lead ●
       general-1 ●
       reviewer-1 ■ !1
@@ -58,9 +58,11 @@ The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` bl
 | v           | Peek at the selected Thread                       |
 | q, or Esc   | Quit                                              |
 
+You can also click. A click on a Thread opens it, as Enter does, and a click on a Project collapses or expands it. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
+
 ## 3. Open a Thread
 
-Select a Thread and press Enter. Its TUI opens through its [Layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, Enter focuses it instead. The line under the footer says what happened, or why the Thread didn't open. Close the Thread's TUI and it goes back to Headless.
+Select a Thread and press Enter, or click it. Its TUI opens through its [Layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The line under the footer says what happened, or why the Thread didn't open. Close the Thread's TUI and it goes back to Headless.
 
 ## 4. Peek at a Thread
 
