@@ -26,7 +26,7 @@ import { makePiHarness } from "../src/pi/harness.ts";
 import { newPiSessionFile } from "../src/pi/sessionFile.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
-import { type DeliveryMode, messagePayload } from "../src/headless/operations.ts";
+import type { DeliveryMode } from "../src/headless/operations.ts";
 import type {
   CommandOperation,
   InputOf,
@@ -278,9 +278,11 @@ export const makeWorld = (options: WorldOptions = {}) =>
     ) => client.subscribe(streamOf(named), input);
 
     const regent = {
-      /** A Message from Ben. */
+      /** A Message from Ben, through the send verb. */
       send: (threadId: string, body: string, deliveryMode?: DeliveryMode) =>
-        dispatch("message.send", messagePayload({ body, mode: deliveryMode }), threadId),
+        verbs.ben
+          .send({ to: { ref: threadId }, body, mode: deliveryMode })
+          .pipe(Effect.map(({ sent }) => sent)),
       archive: (threadId: string, payload: PayloadOf<typeof ThreadArchive> = {}) =>
         dispatch("thread.archive", payload, threadId),
       show: (threadId: string) => query("thread.show", { ref: threadId }),
@@ -298,21 +300,25 @@ export const makeWorld = (options: WorldOptions = {}) =>
         ),
     };
 
-    /** The verbs module over this world's Daemon, as Ben or as the Thread of a running process. */
+    /** The verbs module over this world's Daemon, as Ben, a Hook, or a running process's Thread. */
     const verbs = {
-      ben: Verbs.make({ kind: "ben" }, Effect.succeed(client)),
+      ben: Verbs.make({ kind: "ben" }, () => Effect.succeed(client)),
+      /** As a Hook's run, on its own connection whose `hello` carries the run's credential. */
+      hook: (credential: string) =>
+        Verbs.make({ kind: "hook", credential }, (hello) => connect(daemon.socketPath, hello)),
       /** As the Thread, with the credentials its Adapter would present in the process's session. */
       of: (process: FakeProcess) =>
         Verbs.make(
           {
             kind: "agent",
+            threadId: process.spec.threadId,
             credentials: () => ({
               threadId: process.spec.threadId,
               token: process.spec.env["REGENT_TOKEN"]!,
               session: process.sessionRef,
             }),
           },
-          Effect.succeed(client),
+          () => Effect.succeed(client),
         ),
     };
 

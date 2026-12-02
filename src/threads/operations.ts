@@ -265,10 +265,6 @@ export type DelegateResult = typeof DelegateResult.Type;
 export type SingleDelegateResult = typeof SingleDelegateResult.Type;
 export type BatchDelegateResult = typeof BatchDelegateResult.Type;
 
-/** The result's Children, in target order: one for a single-target Delegate. */
-export const delegatedChildren = (result: DelegateResult): ReadonlyArray<DelegatedChild> =>
-  "children" in result ? result.children : [result];
-
 const DelegateOverrides = Schema.Struct({
   harness: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
@@ -440,7 +436,7 @@ const targetPayload = (input: DelegateTargetInput) => {
  */
 export const delegatePayload = (
   input: DelegateTargetInput & {
-    readonly where?: { readonly cwd?: string; readonly project?: string };
+    readonly where?: { readonly cwd?: string; readonly project?: string } | undefined;
     readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
     readonly wake?: string | undefined;
     readonly from?: AgentCredentials | undefined;
@@ -558,6 +554,18 @@ export const ThreadResolve = queryOperation(THREAD_RESOLVE, {
   input: RefInput,
   result: ThreadView,
 });
+
+const AMBIGUOUS_NAME = "names a Thread in more than one Project";
+
+/**
+ * `ThreadResolve`'s rejection of a bare name that is live in several Projects. The verbs module
+ * tells this rejection from the others by its text, as the error frame has no code for it.
+ */
+export const ambiguousNameReason = (ref: string, qualified: ReadonlyArray<string>): string =>
+  `"${ref}" ${AMBIGUOUS_NAME}: ${qualified.join(", ")}. Use project/name.`;
+
+export const isAmbiguousNameReason = (ref: string, reason: string): boolean =>
+  reason.startsWith(`"${ref}" ${AMBIGUOUS_NAME}: `);
 
 export const ThreadShow = queryOperation(THREAD_SHOW, { input: RefInput, result: ThreadDetail });
 
