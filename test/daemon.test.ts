@@ -4,6 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import * as Database from "../src/daemon/Database.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
@@ -113,5 +114,25 @@ describe("Daemon", () => {
       expect(error._tag).toBe("DatabaseTooNew");
       expect(error.message).toContain("9999");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "syncs each commit to the drive, so it survives a power cut, unless opened for tests",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* tempStateDir;
+        // SQLite's synchronous setting: 2 is FULL, 1 is NORMAL. fullfsync is 1 when on.
+        const sync = (durability?: Database.Durability) =>
+          Effect.gen(function* () {
+            const sql = yield* Database.open(statePaths(stateDir).database, () => {}, durability);
+            const [synchronous] = yield* sql<{ readonly synchronous: number }>`PRAGMA synchronous`;
+            const [fullfsync] = yield* sql<{ readonly fullfsync: number }>`PRAGMA fullfsync`;
+            return { synchronous: synchronous?.synchronous, fullfsync: fullfsync?.fullfsync };
+          }).pipe(Effect.scoped);
+
+        expect(yield* sync()).toEqual({ synchronous: 2, fullfsync: 1 });
+        expect(yield* sync("power-cut")).toEqual({ synchronous: 2, fullfsync: 1 });
+        expect(yield* sync("crash")).toEqual({ synchronous: 1, fullfsync: 0 });
+      }).pipe(Effect.scoped),
   );
 });

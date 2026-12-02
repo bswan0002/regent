@@ -217,24 +217,23 @@ const collect = <H extends { readonly operation?: { readonly name: string } } | 
 };
 
 /**
- * Every module's handlers for each event type, in module order. A handler registered against a
- * definition must sit under that definition's name; a bare one is a probe's, keyed by name alone.
+ * Every module's handlers for each event type, in module order. Each is registered against a
+ * definition and must sit under that definition's name.
  */
-const byEvent = <Handler extends (...args: never) => unknown>(
+const byEvent = <Handler>(
   modules: ReadonlyArray<Module>,
   role: string,
-  pick: (module: Module) => Readonly<Record<string, Handler | Defined<Handler>>> | undefined,
+  pick: (module: Module) => Readonly<Record<string, Defined<Handler>>> | undefined,
 ) => {
   const merged = new Map<string, Array<Handler>>();
   for (const module of modules) {
     for (const [eventType, registered] of Object.entries(pick(module) ?? {})) {
-      if (typeof registered !== "function" && registered.event.name !== eventType) {
+      if (registered.event.name !== eventType) {
         throw new Error(
           `${module.name} registers a ${role} for ${registered.event.name} as ${eventType}.`,
         );
       }
-      const handler = typeof registered === "function" ? registered : registered.handle;
-      merged.set(eventType, [...(merged.get(eventType) ?? []), handler]);
+      merged.set(eventType, [...(merged.get(eventType) ?? []), registered.handle]);
     }
   }
   return merged;

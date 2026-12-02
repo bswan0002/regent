@@ -18,6 +18,8 @@ import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
 import { DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
 import { PROTOCOL_VERSION } from "../src/protocol.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
+import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
+import { makeFakeQuery, result } from "./fakeClaudeQuery.ts";
 import { afterCommit, tempStateDir } from "./harness.ts";
 import { HOOK_SCRIPT, runHookScript } from "./hookScript.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -651,6 +653,95 @@ describe("Delivery modes for a Headless Claude Thread", () => {
         (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
       );
       expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+/**
+ * The real Claude Driver over a fake Agent SDK (`fakeClaudeQuery.ts`), so the Supervisor sees
+ * the Driver's own account of when a turn runs.
+ */
+describe("a turn a Headless Claude starts by itself (#268)", () => {
+  const messageOf = (detail: ThreadDetail, body: string) =>
+    detail.recentMessages.find((message) => message.body === body);
+
+  /** A Thread whose first turn ended, then a background command's notice started another. */
+  const selfStarted = Effect.gen(function* () {
+    const { fake, query } = makeFakeQuery();
+    fake.interruptStyle = "result";
+    const world = yield* makeWorld({
+      projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n` },
+      drivers: () => ({
+        claude: makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" }),
+      }),
+    });
+    const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
+      readonly id: string;
+    };
+    yield* world.regent.send(thread.id, "Say hello.");
+    yield* waitFor(() => fake.received.length === 1);
+    const sessionId = fake.options!.sessionId!;
+    const hook = (event: string, input: Record<string, unknown>) =>
+      runHook(
+        event,
+        { session_id: sessionId, hook_event_name: event, ...input },
+        fake.options!.env as Record<string, string>,
+      );
+    yield* hook("UserPromptSubmit", { prompt_id: "p1", prompt: "Say hello." });
+    fake.push({ type: "system", subtype: "init", session_id: sessionId });
+    fake.push(result({ result: "Hello.", user_message_uuids: [fake.received[0]!.uuid] }));
+    yield* hook("Stop", {
+      prompt_id: "p1",
+      last_assistant_message: "Hello.",
+      stop_hook_active: false,
+      background_tasks: [],
+    });
+    yield* eventually(world.regent.show(thread.id), (detail) => detail.turnState === "idle");
+
+    // As the CLI does: the notice, its UserPromptSubmit, then init; the first assistant message
+    // comes later.
+    fake.push({ type: "system", subtype: "task_notification", task_id: "b1" });
+    yield* hook("UserPromptSubmit", { prompt_id: "p2", prompt: "<task-notification>done" });
+    fake.push({ type: "system", subtype: "init", session_id: sessionId });
+    // The hook alone already reads as working: wait for the Driver to have handled init.
+    yield* waitFor(fake.drained);
+    return { fake, world, thread };
+  });
+
+  it.effect("steers the running turn", () =>
+    Effect.gen(function* () {
+      const { fake, world, thread } = yield* selfStarted;
+      expect(yield* world.regent.send(thread.id, "Also this.", "steer")).toMatchObject({
+        outcome: "steer-requested",
+      });
+      yield* waitFor(() => fake.received.length === 2);
+      const steer = fake.received[1]!;
+      expect(steer).toMatchObject({ priority: "next" });
+      fake.push({ type: "command_lifecycle", command_uuid: steer.uuid, state: "started" });
+      const detail = yield* eventually(
+        world.regent.show(thread.id),
+        (detail) => messageOf(detail, "Also this.")?.status === "delivered",
+      );
+      expect(messageOf(detail, "Also this.")).toMatchObject({ outcome: "steered" });
+      expect(fake.received).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts the running turn", () =>
+    Effect.gen(function* () {
+      const { fake, world, thread } = yield* selfStarted;
+      expect(yield* world.regent.send(thread.id, "Stop.", "interrupt")).toMatchObject({
+        outcome: "interrupt-requested",
+      });
+      yield* waitFor(() => fake.interrupts === 1);
+      // The interrupt ended the turn: the Message goes in as the next prompt.
+      yield* waitFor(() => fake.received.length === 2);
+      expect(fake.received[1]).toMatchObject({ message: { content: "Stop." } });
+      const detail = yield* eventually(
+        world.regent.show(thread.id),
+        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
+      );
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "harness", status: "interrupted" });
     }).pipe(Effect.scoped),
   );
 });
