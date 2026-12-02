@@ -188,6 +188,9 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
 /** A Hook's Messages are from `hook:<name>` (ADR-0015). */
 const HOOK_SENDER_PREFIX = "hook:";
 
+/** The sender a Hook's Messages are stored under. */
+export const hookSenderOf = (name: string) => `${HOOK_SENDER_PREFIX}${name}`;
+
 const answerWith = (reply: string | undefined) =>
   reply === undefined
     ? "It is a command, not an agent, and reads no answer."

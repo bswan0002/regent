@@ -32,6 +32,7 @@ import {
   type AttentionRow,
   openAttention,
   resolveAttention,
+  threadLabel,
   toItemView,
 } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
@@ -47,7 +48,7 @@ import {
   type StoredEvent,
 } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
-import { daemonEnv } from "../env.ts";
+import { hookEnv } from "../env.ts";
 import { REQUEST_ENDED } from "../requests/requests.ts";
 import { THREAD_ARCHIVED, THREAD_CREATED } from "../threads/ThreadsModule.ts";
 import { HOOK_CREDENTIAL_VARIABLE, HookRuns } from "./HookRuns.ts";
@@ -133,15 +134,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   const hookRuns = yield* HookRuns;
 
   const labelOf = (threadId: string | null) =>
-    threadId === null
-      ? Effect.succeed("regent")
-      : sql<{ readonly project: string; readonly name: string }>`
-          SELECT project, name FROM threads WHERE thread_id = ${threadId}
-        `.pipe(
-          Effect.map((rows) =>
-            rows[0] === undefined ? threadId : `${rows[0].project}/${rows[0].name}`,
-          ),
-        );
+    threadLabel(sql, threadId).pipe(Effect.map((label) => label ?? threadId ?? "regent"));
 
   /** The effects that run `event`'s Hooks for a Thread, or stop the chain past the depth cap. */
   const hooksFor = Effect.fn("HooksModule.hooksFor")(function* (
@@ -244,13 +237,10 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         : yield* Effect.scoped(
             Effect.gen(function* () {
               const credential = yield* hookRuns.issue(principal);
-              const env = daemonEnv(process.env, {
+              const env = hookEnv(process.env, {
                 REGENT_STATE_DIR: NodePath.dirname(socketPath),
                 [HOOK_CREDENTIAL_VARIABLE]: credential,
               });
-              // A Daemon started from an agent's shell must not pass that agent's identity on.
-              delete env["REGENT_THREAD"];
-              delete env["REGENT_TOKEN"];
               const input = yield* encodeJson(built.success.payload).pipe(Effect.orDie);
               return yield* options.runner({
                 argv: run.argv,

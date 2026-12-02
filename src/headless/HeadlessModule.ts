@@ -202,6 +202,7 @@ import {
 } from "./operations.ts";
 import * as TurnLedger from "./TurnLedger.ts";
 import { cutOpenTurn, type TurnSource } from "./TurnLedger.ts";
+import { hookSenderOf } from "./envelope.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
 /** A session file written this recently may have a live writer, so it is never replaced (#14). */
@@ -1191,7 +1192,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const sender =
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
           const hookSender =
-            sender === undefined && hook !== undefined ? `hook:${hook.name}` : undefined;
+            sender === undefined && hook !== undefined ? hookSenderOf(hook.name) : undefined;
           if (sender?.thread_id === threadId) {
             return yield* reject("A Thread cannot send a Message to itself.");
           }

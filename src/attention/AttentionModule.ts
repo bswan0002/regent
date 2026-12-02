@@ -1,5 +1,6 @@
 /**
- * Attention items and Ben's Inbox (ticket #6): the read models, `ben` as a real recipient, and the queries behind `regent attention` and `regent inbox`.
+ * Attention items and Ben's Inbox (ticket #6): the read models, `ben` as a real recipient, and
+ * the queries behind `regent attention` and `regent inbox`.
  *
  * `ben` is a real sender and recipient (#1, story 61): a Thread's Message to `ben` is stored in
  * Ben's Inbox and opens an Attention item at once, so an agent never sees Ben as offline (the

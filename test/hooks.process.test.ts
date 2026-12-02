@@ -10,7 +10,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { cliConnectOptions, shellIdentity } from "../src/cli/shellIdentity.ts";
 import * as Config from "../src/config/Config.ts";
-import { daemonEnv, scrubbedEnv } from "../src/env.ts";
+import { daemonEnv, hookEnv, scrubbedEnv } from "../src/env.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
 import { BIN, daemonsFor, runCli } from "./cliProcess.ts";
@@ -142,6 +142,14 @@ describe("a Hook's shell", () => {
     const base = { PATH: "/usr/bin", [HOOK_CREDENTIAL_VARIABLE]: "c" };
     expect(daemonEnv(base)).toEqual({ PATH: "/usr/bin" });
     expect(scrubbedEnv(base)).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("is never an agent's, even from a Daemon an agent's shell started", () => {
+    const daemon = { PATH: "/usr/bin", REGENT_THREAD: "t", REGENT_TOKEN: "k", TMUX_PANE: "%1" };
+    expect(hookEnv(daemon, { [HOOK_CREDENTIAL_VARIABLE]: "c" })).toEqual({
+      PATH: "/usr/bin",
+      [HOOK_CREDENTIAL_VARIABLE]: "c",
+    });
   });
 
   it("starts no Daemon, and refuses what only the human may do", async () => {

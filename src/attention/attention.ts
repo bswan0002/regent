@@ -109,7 +109,8 @@ const AttentionKind = Schema.Literals([
   "hook-failed",
   /**
    * A chain of Hooks, each acting on what the one before caused, went past the causation depth
-   * cap, so regent ran no more of it (ADR-0015). Resolved when Ben archives the Thread.
+   * cap, so regent ran no more of it (ADR-0015). Resolved when the Daemon restarts: nothing
+   * later shows the chain has stopped.
    */
   "hook-chain",
 ]);

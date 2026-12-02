@@ -140,6 +140,16 @@ export const daemonEnv = (
   extra: Readonly<Record<string, string>> = {},
 ): Record<string, string> => without(base, DAEMON_DENY, extra);
 
+/**
+ * A Hook's env: the Daemon's, without an agent's identity, which a Daemon started from an agent's
+ * shell still holds (ADR-0015: a Hook is its own principal), plus `extra`.
+ */
+export const hookEnv = (
+  base: NodeJS.ProcessEnv,
+  extra: Readonly<Record<string, string>>,
+): Record<string, string> =>
+  without(base, new Set([...DAEMON_DENY, "REGENT_THREAD", "REGENT_TOKEN"]), extra);
+
 /** Applies `daemonEnv`'s deny-list to this process, for the Daemon's own environment. */
 export const scrubProcessEnv = (): void => {
   for (const name of DAEMON_DENY) delete process.env[name];
