@@ -37,17 +37,19 @@ const asBen = (env: Record<string, string>) => ({
 /**
  * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
  * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the Harness session
- * variables are cleared unless `env` sets them.
+ * variables are cleared unless `env` sets them. `signal`, such as a test's, kills the CLI and
+ * rejects, so a test that timed out starts nothing after its cleanup.
  */
 export const runCli = (
   args: ReadonlyArray<string>,
   env: Record<string, string>,
   cwd?: string,
-  bin: string = BIN,
+  { bin = BIN, signal }: { readonly bin?: string; readonly signal?: AbortSignal } = {},
 ): Promise<CliRun> =>
   new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
       ...(cwd === undefined ? {} : { cwd }),
+      ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
       env: asBen(env),
       stdio: ["ignore", "pipe", "pipe"],
     });

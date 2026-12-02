@@ -190,17 +190,20 @@ function parsePiRecord(line: string): PiRpcRecord | undefined {
 /**
  * `hasExited` is consulted before each signal. Once the original child is
  * gone its pid/pgid can be recycled by the OS, so escalating blindly could
- * deliver SIGKILL to an unrelated process.
+ * deliver SIGKILL to an unrelated process. Pi's own exit ends the grace: its
+ * watchdog ignores TERM and waits for the KILL (#258).
  */
 const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
   kill: (signal: NodeJS.Signals) => boolean,
   hasExited: () => boolean,
   groupGone: () => boolean,
+  piRunning: Effect.Effect<boolean>,
 ) {
   if (hasExited()) return;
   if (!kill("SIGTERM")) return;
   yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.repeat({ until: groupGone }),
+    Effect.andThen(piRunning),
+    Effect.repeat({ until: (running) => !running || groupGone() }),
     Effect.timeoutOption(TERMINATION_GRACE),
   );
   if (hasExited()) return;
@@ -262,7 +265,14 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     }
   };
 
-  const terminateProcess = terminatePiProcess(killProcessGroup, hasExited, processGroupGone);
+  /** False once pi has exited, by a code or a signal; true while that cannot be observed. */
+  const piRunning = child.isRunning.pipe(Effect.orElseSucceed(() => true));
+  const terminateProcess = terminatePiProcess(
+    killProcessGroup,
+    hasExited,
+    processGroupGone,
+    piRunning,
+  );
 
   // Register teardown immediately after spawn so interrupted setup cannot leak a detached process.
   yield* Scope.addFinalizer(scope, terminateProcess.pipe(Effect.ignore, Effect.uninterruptible));
@@ -310,19 +320,28 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       yield* Queue.offer(events, record);
     });
 
+  // The watchdog outlives pi and ignores TERM. Its group id cannot be reused while it lives, so
+  // this KILL reaches only the watchdog and any stray children. `exitCode` fails for a pi ended
+  // by a signal, as every stop ends it, so whether pi exited is asked of `isRunning` (#258).
+  const endWatchdogOnExit = piRunning.pipe(
+    Effect.flatMap((running) =>
+      Effect.sync(() => {
+        if (running) return;
+        childExited = true;
+        killProcessGroup("SIGKILL");
+      }),
+    ),
+  );
+
   // Watch exit before reading stdout so immediate crashes populate exitDeferred for diagnosis.
   yield* child.exitCode.pipe(
     Effect.matchEffect({
       onFailure: (cause) =>
-        Deferred.fail(exitDeferred, new PiRpcError({ operation: "exit", cause })),
+        endWatchdogOnExit.pipe(
+          Effect.andThen(Deferred.fail(exitDeferred, new PiRpcError({ operation: "exit", cause }))),
+        ),
       onSuccess: (code) =>
-        Effect.suspend(() => {
-          childExited = true;
-          // The watchdog outlives pi and ignores TERM. Its group id cannot be reused while it
-          // lives, so this KILL reaches only the watchdog and any stray children.
-          killProcessGroup("SIGKILL");
-          return Deferred.succeed(exitDeferred, Number(code));
-        }),
+        endWatchdogOnExit.pipe(Effect.andThen(Deferred.succeed(exitDeferred, Number(code)))),
     }),
     Effect.forkIn(scope),
   );
