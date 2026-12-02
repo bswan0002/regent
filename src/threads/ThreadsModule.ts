@@ -110,7 +110,7 @@ import type { HookPrincipal, NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
-import { liveDescendants } from "./tree.ts";
+import { liveDescendants, refuseUnlessDescendant } from "./tree.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import {
   type CreateResult,
@@ -824,24 +824,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * An agent may rename or archive only its own descendants, as it may stop or Detach them
-   * (#272). Ben and a Hook send no credentials, and may rename or archive any Thread.
-   */
-  const refuseUnlessBelow = Effect.fn("ThreadsModule.refuseUnlessBelow")(function* (
-    from: AgentCredentials | undefined,
-    target: ThreadRow,
-    verb: "rename" | "archive",
-  ) {
-    if (from === undefined) return;
-    const agent = yield* authenticateAgent(sql, from);
-    if ((yield* ancestorsOf(target.thread_id)).includes(agent.thread_id)) return;
-    const asker = `${agent.project}/${agent.name}`;
-    return yield* reject(
-      `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own Children and their descendants.`,
-    );
-  });
-
-  /**
    * A new Thread from a Role, as `thread.create` and `thread.delegate` both make it: resolve the
    * Role for its Creator (the caller, or Ben), name it, and place it. A Child shares its Parent's
    * Workspace.
@@ -1411,7 +1393,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          yield* refuseUnlessBelow(payload.from, row, "rename");
+          // Ben and a Hook send no credentials, and may rename any Thread.
+          if (payload.from !== undefined) {
+            yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "rename");
+          }
           if (row.archived_at !== null) {
             return yield* reject(
               `Thread ${row.project}/${row.name} (${row.thread_id}) is archived and cannot be renamed.`,
@@ -1508,7 +1493,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
             const row = yield* threadById(threadId);
             if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-            yield* refuseUnlessBelow(payload.from, row, "archive");
+            if (payload.from !== undefined) {
+              yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "archive");
+            }
             const empty = { archived: [], failedMessages: [], busy: [] };
             if (row.archived_at !== null) {
               // A Hook runs at least once, so its replay finds the work done (ADR-0015).

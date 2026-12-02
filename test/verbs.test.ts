@@ -1,5 +1,5 @@
 /**
- * The send, Delegate, and stop verbs (#255), run through the verbs module against the in-process
+ * The send, Delegate, stop, rename, and archive verbs (#255, #272), run through the verbs module against the in-process
  * Daemon as Ben and as a named Thread. The agent tools' and the CLI's wording of them are covered
  * where those callers are tested (`messaging.test.ts`, `delegate.test.ts`, `cliText.test.ts`).
  */
@@ -358,6 +358,33 @@ describe("The attach and detach verbs", () => {
       const missing = yield* Effect.flip(verbs.attach({ thread: { ref: "nobody" } }));
       expect(missing).toMatchObject({ _tag: "ThreadNotFound", reference: "nobody" });
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("The rename and archive verbs", () => {
+  it.effect(
+    "as a Thread reach its Child by bare name, but not the Thread itself; Ben's reach any",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const { verbs } = yield* running(fixture, "lead");
+        yield* verbs.delegate({ task: "Work.", name: "kid" });
+        const { renamed } = yield* verbs.rename({ thread: { ref: "kid" }, name: "helper" });
+        expect(renamed).toMatchObject({ name: "helper", previousName: "kid" });
+        const self = yield* Effect.flip(verbs.rename({ thread: { ref: "lead" }, name: "boss" }));
+        expect(self).toMatchObject({
+          _tag: "CallFailed",
+          error: { message: expect.stringContaining("cannot rename it") },
+        });
+        const { thread, archived } = yield* verbs.archive({ thread: { ref: "helper" } });
+        expect(thread.name).toBe("helper");
+        expect(archived.outcome).toBe("archived");
+
+        const where = { project: "alpha" };
+        yield* fixture.verbs.ben.rename({ thread: { ref: "lead", where }, name: "boss" });
+        const asBen = yield* fixture.verbs.ben.archive({ thread: { ref: "boss", where } });
+        expect(asBen.archived.archived.map((view) => view.name)).toEqual(["boss"]);
+      }).pipe(Effect.scoped),
   );
 });
 

@@ -451,11 +451,12 @@ export const delegatePayload = (
     ...(input.from === undefined ? {} : { from: input.from }),
   }) as DelegatePayload;
 
-/** An agent's credentials, when an agent asks: it may rename or archive only its descendants. */
-const AgentAsks = { from: Schema.optionalKey(AgentCredentials) };
-
 export const ThreadRename = commandOperation(THREAD_RENAME, {
-  payload: Schema.Struct({ name: Schema.String, ...AgentAsks }),
+  payload: Schema.Struct({
+    name: Schema.String,
+    /** An agent's credentials, when an agent asks: it may rename only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
   result: Schema.Struct({ ...threadViewFields, previousName: Schema.String }),
 });
 
@@ -527,7 +528,8 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
   payload: Schema.Struct({
     /** `regent archive --if-idle` (#174). */
     ifIdle: Schema.optionalKey(Schema.Boolean),
-    ...AgentAsks,
+    /** An agent's credentials, when an agent asks: it may archive only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
   }),
   result: ArchiveResult,
 });
