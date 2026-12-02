@@ -22,6 +22,7 @@ const operations = [
   Attach.AttachStarted,
   Attach.AttachExited,
   Attach.AdapterDeliveries,
+  Attach.AttachDryRun,
   Attention.BenReceive,
   Attention.BenInboxRead,
   Attention.AttentionList,

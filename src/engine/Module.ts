@@ -168,7 +168,10 @@ export interface EffectHandler {
 export interface QueryHandler {
   readonly operation?: QueryOperation;
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
-  readonly run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>;
+  readonly run: (
+    input: unknown,
+    options: DispatchOptions,
+  ) => Effect.Effect<unknown, CommandRejected | SqlError>;
 }
 
 export interface StreamHandler {
@@ -283,15 +286,21 @@ export const effect = <A>(
 
 export function query<Op extends QueryOperation>(
   operation: Op,
-  run: (input: Op["input"]["Type"]) => Effect.Effect<ResultOf<Op>, CommandRejected | SqlError>,
+  run: (
+    input: Op["input"]["Type"],
+    options: DispatchOptions,
+  ) => Effect.Effect<ResultOf<Op>, CommandRejected | SqlError>,
 ): QueryHandler;
 export function query<A>(
   input: Schema.Codec<A, any, never, never>,
-  run: (input: A) => Effect.Effect<unknown, CommandRejected | SqlError>,
+  run: (input: A, options: DispatchOptions) => Effect.Effect<unknown, CommandRejected | SqlError>,
 ): QueryHandler;
 export function query(
   declared: AnyCodec | QueryOperation,
-  run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>,
+  run: (
+    input: unknown,
+    options: DispatchOptions,
+  ) => Effect.Effect<unknown, CommandRejected | SqlError>,
 ): QueryHandler {
   const operation = isOperation(declared) ? declared : undefined;
   return {
@@ -334,7 +343,7 @@ export function stream(
  * it; call them from fibers and effects, not from the factory itself.
  */
 export interface DispatchOptions {
-  /** The Hook sending it, from its credential (see `../hooks/HookRuns.ts`). */
+  /** The Hook sending or asking it, from its credential (see `../hooks/HookRuns.ts`). */
   readonly hook?: HookPrincipal;
 }
 
@@ -343,7 +352,11 @@ export interface EngineHandle {
     command: CommandEnvelope,
     options?: DispatchOptions,
   ) => Effect.Effect<DispatchResult, DispatchError>;
-  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, QueryError>;
+  readonly query: (
+    name: string,
+    input: unknown,
+    options?: DispatchOptions,
+  ) => Effect.Effect<unknown, QueryError>;
   /** Committed events, in commit order per Thread, from the moment of subscribing. */
   readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
 }
