@@ -30,6 +30,11 @@ const log = (entry: unknown) => {
     NodeFS.appendFileSync(process.env.FAKE_PI_LOG, `${JSON.stringify(entry)}\n`);
 };
 log({ argv, cwd: process.cwd(), thread: process.env.REGENT_THREAD });
+/** The model pi runs: `--model`'s `provider/id`, or its own default. */
+const modelIndex = argv.indexOf("--model");
+const [modelProvider, modelId] = (
+  modelIndex === -1 ? "fake/default-model" : argv[modelIndex + 1]!
+).split("/");
 
 let streaming = false;
 let pending = 0;
@@ -157,6 +162,7 @@ process.stdin.on("data", (chunk: string) => {
     switch (command.type) {
       case "get_state":
         respond({
+          model: { provider: modelProvider, id: modelId },
           sessionFile,
           sessionId: "fake",
           isStreaming: streaming,

@@ -1,7 +1,7 @@
 /**
  * The Real-Harness contract suite for Claude (#16; Attach #10; Headless birth #208): the real CLI, Daemon,
  * Rex, Claude Code, and the installed regent plugin, on Haiku, in a trusted temp Project under
- * `~/Dev`. Opt-in: `pnpm test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass.
+ * `~/Dev`. Opt-in: `vp run test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass.
  *
  * - Round trip: born Headless, with no Rex session → Headless turn → Attach → a Message on the
  *   channel Wakes the idle TUI → Ben types a turn → `/exit` Detaches → Headless turn on the same

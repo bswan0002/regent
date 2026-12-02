@@ -47,7 +47,7 @@ describe("regent daemon", () => {
     const first = await statusOf(env);
     const second = await statusOf(env);
 
-    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 3, threads: 0 });
+    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 4, threads: 0 });
     expect(BUILD_VERSION).toMatch(/^[0-9a-f]+@\d+$/);
     expect(isAlive(first.pid)).toBe(true);
     expect(second.pid).toBe(first.pid);
@@ -58,7 +58,7 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(
-      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 3, 0 Threads\n$/,
+      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 4, 0 Threads\n$/,
     );
   });
 
@@ -417,6 +417,14 @@ describe("regent --json failures", () => {
       },
     });
     expect(unknownThread.stderr).toBe("");
+    // The verbs' own errors for a name that matches no Thread print as the Daemon's rejection.
+    for (const args of [
+      ["send", "leda", "Hi."],
+      ["stop", "leda"],
+      ["delegate", "--parent", "leda", "Go."],
+    ]) {
+      expect((await failure(args, env, root)).json).toEqual(unknownThread.json);
+    }
 
     expect((await failure(["new", "--project", "nope"], env, root)).json).toMatchObject({
       error: { tag: "CallFailed", code: "rejected", message: expect.stringContaining('"nope"') },

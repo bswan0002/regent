@@ -28,7 +28,12 @@ const isAlive = (pid: number) => {
   }
 };
 
-const start = (sessionRef?: string, launchArgs: ReadonlyArray<string> = []) =>
+const start = (
+  sessionRef?: string,
+  launchArgs: ReadonlyArray<string> = [],
+  /** `model: undefined`: pi's own default (#245). */
+  options: { readonly model?: string | undefined } = {},
+) =>
   Effect.gen(function* () {
     const dir = yield* tempStateDir;
     const logFile = NodePath.join(dir, "pi.log");
@@ -36,7 +41,7 @@ const start = (sessionRef?: string, launchArgs: ReadonlyArray<string> = []) =>
     const spawned = yield* driver.start({
       threadId: "thread-1",
       cwd: dir,
-      model: "openai-codex/gpt-6.2-sol",
+      model: "model" in options ? options.model : "openai-codex/gpt-6.2-sol",
       permissionMode: "auto",
       sessionRef,
       mustResume: false,
@@ -48,8 +53,14 @@ const start = (sessionRef?: string, launchArgs: ReadonlyArray<string> = []) =>
       },
     });
     const events: Array<DriverEvent> = [];
+    /** The models the Driver reported (#245), kept apart from the turn's events. */
+    const models: Array<string> = [];
     const pump = yield* spawned.events.pipe(
-      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+      Stream.runForEach((event) =>
+        Effect.sync(() =>
+          event.type === "model-reported" ? models.push(event.model) : events.push(event),
+        ),
+      ),
       Effect.forkScoped,
     );
     const logged = () =>
@@ -57,7 +68,7 @@ const start = (sessionRef?: string, launchArgs: ReadonlyArray<string> = []) =>
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as Record<string, any>);
-    return { spawned, events, pump, logged, dir };
+    return { spawned, events, models, pump, logged, dir };
   });
 
 /** Waits until `count` events pass `check`. */
@@ -72,6 +83,20 @@ const untilEvents = (
     while (events.filter(check).length < count) {
       if ((yield* Clock.currentTimeMillis) > deadline) {
         return yield* Effect.die(new Error("the awaited events never arrived"));
+      }
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
+      yield* Effect.sleep("5 millis");
+    }
+  });
+
+/** Waits until the Driver has reported a model. */
+const untilModelReported = (models: Array<string>) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- reports arrive from a real subprocess into a plain array, which signals nothing to await.
+    while (models.length === 0) {
+      if ((yield* Clock.currentTimeMillis) > deadline) {
+        return yield* Effect.die(new Error("the Driver reported no model"));
       }
       // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
       yield* Effect.sleep("5 millis");
@@ -130,6 +155,19 @@ describe("the pi Driver", () => {
           streamingBehavior: "followUp",
         });
       }).pipe(Effect.scoped),
+  );
+
+  it.live("reports the model pi runs: the one passed, else pi's own default (#245)", () =>
+    Effect.gen(function* () {
+      const named = yield* start();
+      yield* untilModelReported(named.models);
+      expect(named.models).toEqual(["openai-codex/gpt-6.2-sol"]);
+
+      const unnamed = yield* start(undefined, [], { model: undefined });
+      expect(unnamed.logged()[0]!.argv).toEqual(["--mode", "rpc", "-e", PI_ADAPTER_EXTENSION]);
+      yield* untilModelReported(unnamed.models);
+      expect(unnamed.models).toEqual(["fake/default-model"]);
+    }).pipe(Effect.scoped),
   );
 
   it.live("resumes the given session file", () =>

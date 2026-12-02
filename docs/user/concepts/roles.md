@@ -19,7 +19,7 @@ Each field is optional:
 | `[launch]`        | Extra arguments and environment for the Harness itself                     |
 | `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this Role       |
 
-When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another Project or under another Parent. Then the Project's defaults apply, then regent's own.
+When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another Project or under another Parent. Then the Project's defaults apply. Last come regent's own Harness and Permission mode, and the Harness's own default model, which the Thread then keeps.
 
 Flags on `regent new` and `regent delegate` override the Role's fields. An agent that Delegates may change only the fields the Role lists as `overridable`. You may change any of them.
 

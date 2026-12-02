@@ -22,7 +22,6 @@ import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { Versions } from "../src/protocol.ts";
-import type { ThreadStop } from "../src/requests/operations.ts";
 import type { ThreadDelegate } from "../src/threads/operations.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
@@ -33,8 +32,11 @@ const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
 const CODEX_MODEL = "gpt-6-luna@low";
 
-/** A fake pi API that regent's real extension loads into, as pi loads it. */
-const makeFakePi = (sessionFile: string) => {
+/**
+ * A fake pi API that regent's real extension loads into, as pi loads it, running `model`
+ * (`provider/id`).
+ */
+const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   const tools = new Map<string, PiTool>();
   const handlers = new Map<string, Array<(event: unknown, ctx: PiContext) => unknown>>();
   const sent: Array<{
@@ -45,7 +47,9 @@ const makeFakePi = (sessionFile: string) => {
   }> = [];
   let aborts = 0;
   let pending = false;
+  const [provider, id] = model.split("/") as [string, string];
   const ctx: PiContext = {
+    model: { provider, id },
     sessionManager: { getSessionFile: () => sessionFile },
     ui: { notify: () => {} },
     abort: () => {
@@ -147,6 +151,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly tui?: HarnessAttach["command"];
   /** Appended to the Project file. */
   readonly projectToml?: string;
+  /** The Project names no model, so its Threads run on the Harness's own default (#245). */
+  readonly noModel?: boolean;
   /** Top-level keys of the Project file, such as its `layout`. */
   readonly projectKeys?: string;
   /** A smaller engine stream buffer (`WorldOptions`). */
@@ -170,6 +176,7 @@ export const setupAttach = ({
   config,
   hookRunner,
   versions,
+  noModel,
   ...options
 }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
@@ -178,7 +185,7 @@ export const setupAttach = ({
     const world = yield* makeWorld({
       ...(options.dirs === undefined ? {} : options.dirs),
       projects: {
-        alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
+        alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${options.projectToml ?? ""}`,
       },
       [harness]: {
         ...(harness === "codex" ? { sharesProcess: true } : {}),
@@ -223,9 +230,11 @@ export const setupAttach = ({
       query,
       peek: world.regent.peek,
       archive: world.regent.archive,
-      /** Ben's `regent stop` (#50). */
-      stop: (threadId: string, payload: PayloadOf<typeof ThreadStop> = {}) =>
-        dispatch("thread.stop", payload, threadId),
+      /** Ben's `regent stop` (#50), through the stop verb. */
+      stop: (threadId: string, reason?: string) =>
+        world.verbs.ben
+          .stop({ thread: { ref: threadId }, reason })
+          .pipe(Effect.map(({ stopped }) => stopped)),
       show,
       /** Open Attention items. */
       attention: world.regent.attention(),
@@ -340,7 +349,9 @@ export const setupAttach = ({
         const tui = yield* wrapper.ready();
         yield* wrapper.started;
         const session = tui.args[1]!;
-        const pi = makeFakePi(session);
+        // The TUI runs `--model`'s model, else pi's own default.
+        const modelAt = tui.args.indexOf("--model");
+        const pi = makeFakePi(session, modelAt === -1 ? undefined : tui.args[modelAt + 1]);
         makeExtension(wrapper.env)(pi.api);
         yield* pi.emit("session_start", { reason: "startup" });
         yield* eventually(regent.show(threadId), (detail) => detail.attach?.adapter === true);

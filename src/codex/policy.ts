@@ -76,11 +76,13 @@ export const codexPolicy = (mode: PermissionMode): CodexPolicy => {
  * A Codex Thread's model, with an optional reasoning effort after `@`: `gpt-6-luna@low`.
  * regent has no effort setting of its own, and Codex keeps the model with a thread but not the
  * effort (Codex spike, Q2 #5), so the Driver passes both on every start, resume, and turn.
- * Without `@`, Codex's own configured effort applies.
+ * Without `@`, Codex's own configured effort applies; without a model, its configured model
+ * (#245).
  */
 export const parseCodexModel = (
-  model: string,
-): { readonly model: string; readonly effort: string | undefined } => {
+  model: string | undefined,
+): { readonly model: string | undefined; readonly effort: string | undefined } => {
+  if (model === undefined) return { model, effort: undefined };
   const at = model.lastIndexOf("@");
   if (at <= 0 || at === model.length - 1) return { model, effort: undefined };
   return { model: model.slice(0, at), effort: model.slice(at + 1) };

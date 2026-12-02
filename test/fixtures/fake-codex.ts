@@ -230,7 +230,11 @@ const runOwnTurn = () => {
   setTimeout(() => finish(turnId, "completed", "background work done"), 5);
 };
 
-const thread = (id: string) => ({ thread: { id, path: `/fake-codex/${id}.jsonl` } });
+/** Codex answers a start or resume with the model the thread runs: the one asked for, or its default. */
+const thread = (id: string, model?: string) => ({
+  thread: { id, path: `/fake-codex/${id}.jsonl` },
+  model: model ?? "fake-codex-default",
+});
 const rpcError = (message: string) => ({ code: -32600, message });
 
 const handle = (method: string, params: Record<string, any>): unknown => {
@@ -239,13 +243,13 @@ const handle = (method: string, params: Record<string, any>): unknown => {
       return { userAgent: "fake-codex/0.172.0" };
     case "thread/start":
       threadId = `thread-${process.pid}`;
-      return thread(threadId);
+      return thread(threadId, params.model);
     case "thread/resume":
       if (params.threadId === "missing") throw rpcError("thread not found: missing");
       if (params.threadId === "locked")
         throw rpcError("thread locked already has an active writer");
       threadId = params.threadId;
-      return thread(threadId);
+      return thread(threadId, params.model);
     case "turn/start": {
       const text = params.input[0].text as string;
       setTimeout(() => runTurn(text, params.clientUserMessageId ?? null), 0);

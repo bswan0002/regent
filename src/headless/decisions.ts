@@ -7,29 +7,62 @@
  * Every helper reads read models. None writes.
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { RequestedBy } from "../attach/operations.ts";
+import { eventDefinition } from "../engine/Event.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
 
 // Events. Each carries what its projector (in the Headless module) writes.
 export const MESSAGE_QUEUED = "message.queued";
-export const MESSAGE_FAILED = "message.failed";
+/** The Messages will never be delivered (the Requests module fails a Request's waiting ones). */
+export const MessageFailed = eventDefinition("message.failed", {
+  payload: Schema.Struct({ messageIds: Schema.Array(Schema.String), reason: Schema.String }),
+});
 export const MESSAGE_OUTCOME = "message.outcome";
 export const DELIVERY_SCHEDULED = "delivery.scheduled";
 export const DELIVERY_SENT_EVENT = "delivery.sent";
 export const DELIVERY_FAILED_EVENT = "delivery.failed";
 export const DELIVERY_CANCELLED = "delivery.cancelled";
-export const LEASE_ACQUIRED = "lease.acquired";
-export const LEASE_RELEASED = "lease.released";
-export const SESSION_CHANGED = "session.changed";
+/** A process holds the Thread's Lease: a Headless one, or an Attach's TUI. */
+export const LeaseAcquired = eventDefinition("lease.acquired", {
+  payload: Schema.Struct({
+    holderKind: Schema.Literals(["headless", "attached"]),
+    generation: Schema.String,
+    pid: Schema.Number,
+    processStart: Schema.String,
+    tokenHash: Schema.NullOr(Schema.String),
+  }),
+});
+/** The holder of `generation`'s Lease is gone. `leftAt`: when it was last seen, if not now. */
+export const LeaseReleased = eventDefinition("lease.released", {
+  payload: Schema.Struct({
+    generation: Schema.String,
+    detail: Schema.String,
+    leftAt: Schema.optionalKey(Schema.Number),
+  }),
+});
+/** The Thread's session is now `sessionRef`; `previous`, if any, is superseded. */
+export const SessionChanged = eventDefinition("session.changed", {
+  payload: Schema.Struct({ sessionRef: Schema.String, previous: Schema.NullOr(Schema.String) }),
+});
 /** Ben's word, or a process that opened it, ends the hold on a lost session (#14). */
 export const SESSION_RELEASED = "session.released";
 /** The Thread's Claude session ended for `/clear`: the next `SessionStart` is its new one. */
-export const SESSION_ENDING = "session.ending";
-export const TURN_CHECKED = "turn.checked";
-export const SUBAGENT_STARTED = "subagent.started";
-export const SUBAGENT_ENDED = "subagent.ended";
+export const SessionEnding = eventDefinition("session.ending", {
+  payload: Schema.Struct({ sessionRef: Schema.String, generation: Schema.String }),
+});
+/** The SDK's result checked the turn the hooks recorded (`../claude/turns.ts`). */
+export const TurnChecked = eventDefinition("turn.checked", {
+  payload: Schema.Struct({ turnId: Schema.String }),
+});
+export const SubagentStarted = eventDefinition("subagent.started", {
+  payload: Schema.Struct({ agentId: Schema.String, agentType: Schema.String }),
+});
+export const SubagentEnded = eventDefinition("subagent.ended", {
+  payload: Schema.Struct({ agentId: Schema.String }),
+});
 /** Ben stopped the Thread's turn: its Inbox waits until he next speaks to it (amendment 11). */
 export const INBOX_HELD = "inbox.held";
 export const INBOX_RELEASED = "inbox.released";
@@ -90,6 +123,7 @@ export interface ThreadRow {
   readonly project: string;
   readonly name: string;
   readonly harness: HarnessName;
+  readonly model: string | null;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
   readonly session_ending: string | null;
@@ -155,7 +189,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, session_ref, archived_at, session_ending,
+        SELECT thread_id, project, name, harness, model, session_ref, archived_at, session_ending,
           session_ending_generation, session_held, session_released, session_seed, session_left_at,
           role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}

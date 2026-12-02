@@ -1,7 +1,7 @@
 /**
  * Thread and Project vocabulary shared by config, the Threads module, and the CLI: the
- * Permission mode schema, Thread name rules, and "did you mean" suggestions. Harness
- * names come from the Harness registry (`../harness/`, ADR-0010).
+ * Permission mode schema, how a model shows, Thread name rules, and "did you mean" suggestions.
+ * Harness names come from the Harness registry (`../harness/`, ADR-0010).
  *
  * t3code's counterpart is `RuntimeMode` (`packages/contracts/src/providerPolicy.ts:25-32`,
  * commit 73c1866). Deviation: a Permission mode is Claude Code's own mode, passed through
@@ -24,6 +24,10 @@ export const PermissionMode = Schema.Literals([
   "bypassPermissions",
 ]);
 export type PermissionMode = typeof PermissionMode.Type;
+
+/** A Thread's model as Ben reads it: none yet means its Harness's own default (#245). */
+export const modelLabel = (model: string | null, harness: string) =>
+  model ?? `${harness}'s default`;
 
 /**
  * How much each mode allows, for the partial order `plan`, `dontAsk` ≤ `manual` < `acceptEdits`

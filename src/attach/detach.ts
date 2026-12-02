@@ -9,19 +9,24 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type Decision, HookPrincipal, type NewEvent } from "../engine/Module.ts";
 import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
-import type { EndedAttach, HookAttach } from "./operations.ts";
+import { DetachResult, EndedAttach, type HookAttach } from "./operations.ts";
 
 // Attach's events that more than the Attach module emits. Their projectors are the Attach
 // module's.
 /** The Attach is over: the Thread is Headless again. */
-export const ATTACH_ENDED = "attach.ended";
+export const AttachEnded = eventDefinition("attach.ended", {
+  payload: Schema.Struct({ detail: Schema.String, attach: EndedAttach }),
+});
 /** The Thread's live Adapter changed: a connection id, or null when none is registered. */
-export const ATTACH_ADAPTER = "attach.adapter";
+export const AttachAdapter = eventDefinition("attach.adapter", {
+  payload: Schema.Struct({ connection: Schema.NullOr(Schema.String) }),
+});
 
 const PrincipalJson = Schema.fromJsonString(HookPrincipal);
 /** A Hook principal as an attachment row stores it. */
@@ -41,27 +46,17 @@ export const attachViewOf = (row: Decisions.AttachmentRow): HookAttach => ({
 /** The event that ends `row`'s Attach, saying which Attach it was and who closed it. */
 export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEvent => {
   const hook = principalOf(row.closing_hook);
-  return {
-    type: ATTACH_ENDED,
-    payload: {
-      detail,
-      attach: {
-        ...attachViewOf(row),
-        ran: row.status === "running",
-        detachedBy: row.closing_by,
-        ...(hook === undefined ? {} : { hook }),
-      } satisfies EndedAttach,
+  return newEvent(AttachEnded, {
+    detail,
+    attach: {
+      ...attachViewOf(row),
+      ran: row.status === "running",
+      detachedBy: row.closing_by,
+      ...(hook === undefined ? {} : { hook }),
     },
-  };
+  });
 };
 
-/**
- * How a Detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
- * Headless process it shared (Codex), which runs on.
- */
-export const DetachResult = Schema.Struct({
-  outcome: Schema.Literals(["continued", "idle", "held", "shared"]),
-});
 type DetachOutcome = (typeof DetachResult.Type)["outcome"];
 
 /**
@@ -113,10 +108,7 @@ export const detach = Effect.fn("detach")(function* (
   }
   const lease = yield* readModel.lease(threadId);
   if (lease?.generation === row.attach_id) {
-    events.push({
-      type: Decisions.LEASE_RELEASED,
-      payload: { generation: row.attach_id, detail },
-    });
+    events.push(newEvent(Decisions.LeaseReleased, { generation: row.attach_id, detail }));
   }
   const requeued = yield* inbox.requeue({
     threadId,
