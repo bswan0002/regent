@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describeBuild } from "../buildIdentity.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
+import { restartDaemon, type RestartPlan } from "../client/restartDaemon.ts";
 import { stopDaemon, type StopOutcome } from "../client/stopDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION } from "../protocol.ts";
@@ -92,9 +93,59 @@ const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   ),
 );
 
+/** What `regent daemon restart` does to the Threads, before it stops the Daemon. */
+const announceRestart = (plan: RestartPlan) =>
+  Console.log(
+    [
+      `Restarting the regent Daemon${plan.daemon.pid === undefined ? "" : ` (pid ${plan.daemon.pid})`} from version ${describeBuild(plan.daemon.build)} to ${describeBuild(BUILD_VERSION)}.`,
+      ...(plan.continued.length === 0
+        ? []
+        : [`Headless turns cut, which the new Daemon continues: ${plan.continued.join(", ")}.`]),
+      ...(plan.approvals.length === 0
+        ? []
+        : [
+            `Waiting on an Approval, which expires, so not continued: ${plan.approvals.join(", ")}.`,
+          ]),
+      ...(plan.attached.length === 0
+        ? []
+        : [`Attached TUIs, which stay Attached: ${plan.attached.join(", ")}.`]),
+      ...(plan.background === 0
+        ? []
+        : [
+            `Harness background work stopped: ${plan.background} Thread${plan.background === 1 ? "" : "s"}.`,
+          ]),
+    ].join("\n"),
+  );
+
+const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
+  Command.withDescription(
+    "Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it.",
+  ),
+  Command.withHandler(({ json }) =>
+    Effect.gen(function* () {
+      const outcome = yield* restartDaemon(
+        statePaths(defaultStateDir()),
+        { client: "cli" },
+        json ? () => Effect.void : announceRestart,
+      );
+      const { to } = outcome;
+      if (json) {
+        if (outcome._tag === "Started") return yield* printJson({ restarted: false, to });
+        const { daemon: from, ...threads } = outcome.plan;
+        return yield* printJson({ restarted: true, from, to, ...threads });
+      }
+      return yield* Console.log(
+        outcome._tag === "Started"
+          ? `regent Daemon was not running; started it: pid ${to.pid}, version ${describeBuild(to.build)}.`
+          : `regent Daemon restarted: pid ${to.pid}, version ${describeBuild(to.build)}.`,
+      );
+    }).pipe(Effect.scoped),
+  ),
+);
+
 const daemonCommand = Command.make("daemon").pipe(
-  Command.withDescription("Inspect or stop the regent Daemon."),
-  Command.withSubcommands([statusCommand, stopCommand]),
+  Command.withDescription("Inspect, stop, or restart the regent Daemon."),
+  Command.withSubcommands([statusCommand, stopCommand, restartCommand]),
 );
 
 const cli = Command.make("regent").pipe(

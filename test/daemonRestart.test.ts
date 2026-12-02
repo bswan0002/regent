@@ -1,0 +1,188 @@
+/**
+ * `regent daemon restart` (#210), against in-process Daemons. The launcher the CLI uses to stop
+ * and start the Daemon is swapped for one that closes the first Daemon's scope, as a planned
+ * stop closes it, and boots the next on the same directories.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Writes a newer schema head into the test's own database, and makes a database file for the preflight.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+import type { DaemonLauncher } from "../src/client/ensureDaemon.ts";
+import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts";
+import * as Database from "../src/daemon/Database.ts";
+import { statePaths } from "../src/paths.ts";
+import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
+import { tempStateDir } from "./harness.ts";
+import { eventually, waitFor } from "./probe.ts";
+
+type Running = Effect.Success<ReturnType<typeof setupAttach>>;
+
+/**
+ * A first Daemon, and a launcher whose stop closes it and whose start boots the next one, which
+ * `next()` returns once it runs.
+ */
+const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
+  Effect.gen(function* () {
+    const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+    const testScope = yield* Effect.scope;
+    const firstScope = yield* Scope.fork(testScope, "sequential");
+    const first = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(firstScope));
+    const log: Array<string> = [];
+    let next: Running | undefined;
+    const launcher: DaemonLauncher = {
+      stop: () =>
+        Effect.sync(() => log.push("stop")).pipe(
+          Effect.andThen(Scope.close(firstScope, Exit.void)),
+        ),
+      spawn: () =>
+        Effect.gen(function* () {
+          log.push("spawn");
+          next = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(testScope));
+          // No pid: it runs in this process, which must never be signalled.
+          return { pid: undefined, code: undefined };
+        }).pipe(Effect.orDie),
+    };
+    const plans: Array<RestartPlan> = [];
+    const restart = restartDaemon(
+      statePaths(dirs.stateDir),
+      { client: "cli" },
+      (plan) => Effect.sync(() => plans.push(plan)),
+      launcher,
+    );
+    return { first, dirs, log, plans, restart, next: () => next! };
+  });
+
+const label = (thread: { readonly project: string; readonly name: string }) =>
+  `${thread.project}/${thread.name}`;
+
+describe("regent daemon restart", () => {
+  it.effect(
+    "says which Headless turn it cuts, restarts, and the new Daemon continues the turn for free",
+    () =>
+      Effect.gen(function* () {
+        const { first, log, plans, restart, next } = yield* restartable();
+        const thread = yield* first.regent.create();
+        yield* first.regent.send(thread.id, "Long job.");
+        yield* waitFor(() => first.fake.prompts.length === 1);
+        yield* first.fake.latest.startTurn;
+        yield* eventually(first.regent.show(thread.id), (detail) => detail.turnState === "working");
+
+        const outcome = yield* restart;
+
+        expect(log).toEqual(["stop", "spawn"]);
+        expect(plans).toEqual([
+          {
+            daemon: expect.objectContaining({ pid: process.pid }),
+            continued: [label(thread)],
+            approvals: [],
+            attached: [],
+            background: 0,
+          },
+        ]);
+        expect(outcome).toMatchObject({ _tag: "Restarted", to: { pid: process.pid } });
+        yield* waitFor(() => next().fake.prompts.length === 1);
+        expect(next().fake.prompts[0]).toContain("regent was restarted");
+        expect(next().fake.prompts[0]).toContain("Continue where you left off.");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a pi TUI Attached across the restart", () =>
+    Effect.gen(function* () {
+      const { first, plans, restart, next } = yield* restartable();
+      const { thread } = yield* first.idleThread;
+      yield* first.attachRunning(thread.id);
+
+      yield* restart;
+
+      expect(plans[0]?.attached).toEqual([label(thread)]);
+      expect((yield* next().regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses while a Codex TUI shares a Headless process, and names its Thread", () =>
+    Effect.gen(function* () {
+      const { first, log, plans, restart } = yield* restartable({ harness: "codex" });
+      const { thread } = yield* first.idleThread;
+      yield* first.regent.attach(thread.id);
+      yield* waitFor(() => first.layout.opens.length === 1);
+      const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      yield* eventually(
+        first.regent.show(thread.id),
+        (detail) => detail.attach?.status === "running",
+      );
+
+      const refused = yield* Effect.flip(restart);
+
+      expect(refused.message).toBe(
+        `regent did not restart the Daemon, which keeps running: it would end the Attach of ${label(thread)} (its Codex TUI shares the Headless process, which a restart stops). Detach it with \`regent detach\`, then retry.`,
+      );
+      expect(log).toEqual([]);
+      expect(plans).toEqual([]);
+      expect((yield* first.regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses before stopping anything when this build cannot run on the database", () =>
+    Effect.gen(function* () {
+      const { first, dirs, log, restart } = yield* restartable();
+      const db = new NodeSqlite.DatabaseSync(statePaths(dirs.stateDir).database);
+      db.exec(
+        "INSERT INTO regent_migrations (migration_id, name) VALUES (9999, 'from_the_future')",
+      );
+      db.close();
+
+      const refused = yield* Effect.flip(restart);
+
+      expect(refused.message).toContain(
+        "regent did not restart the Daemon, which keeps running: this build cannot run on the state database:",
+      );
+      expect(refused.message).toContain("has schema version 9999");
+      expect(log).toEqual([]);
+      expect(yield* first.regent.create()).toMatchObject({ project: "alpha" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Database.preflight", () => {
+  it.effect("migrates a copy of an older database and leaves the database as it was", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const databasePath = NodePath.join(dir, "regent.sqlite");
+      const old = new NodeSqlite.DatabaseSync(databasePath);
+      old.exec("CREATE TABLE kept (id INTEGER)");
+      old.close();
+
+      yield* Database.preflight(databasePath, NodePath.join(dir, "scratch.sqlite"));
+
+      const after = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+      const tables = after.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+      after.close();
+      expect(tables).toEqual([{ name: "kept" }]);
+      expect(NodeFS.readdirSync(dir)).toEqual(["regent.sqlite"]);
+    }),
+  );
+
+  it.effect("fails when the migrations do not apply", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const databasePath = NodePath.join(dir, "regent.sqlite");
+      const old = new NodeSqlite.DatabaseSync(databasePath);
+      // The first migration makes `threads`; a table already in its way makes it fail.
+      old.exec("CREATE TABLE threads (id INTEGER)");
+      old.close();
+
+      const failed = yield* Effect.flip(
+        Database.preflight(databasePath, NodePath.join(dir, "scratch.sqlite")),
+      );
+
+      expect(failed._tag).toBe("DatabaseOpenError");
+      expect(NodeFS.readdirSync(dir)).toEqual(["regent.sqlite"]);
+    }),
+  );
+});

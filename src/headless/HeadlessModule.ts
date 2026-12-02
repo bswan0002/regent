@@ -1640,7 +1640,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             turnId: open?.turn_id ?? planned?.turn_id ?? undefined,
             why:
               planned !== undefined
-                ? "regent was restarted (`regent daemon stop`), which stopped your turn."
+                ? "regent was restarted (`regent daemon stop` or `regent daemon restart`), which stopped your turn."
                 : "the regent Daemon ended unexpectedly, and your Headless process with it.",
             requeued,
             expired: orphaned,

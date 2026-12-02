@@ -38,9 +38,10 @@ Run `regent <command> --help` for the same text in your terminal.
   - [`regent hooks test`](./hooks#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last Attention item.
 - [`regent tui`](./tui): Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its Layout, a click on a Project collapses it, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.
 - [`regent doctor`](./doctor): Check regent's setup: Node, Claude Code, pi, Codex, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.
-- [`regent daemon`](./daemon): Inspect or stop the regent Daemon.
+- [`regent daemon`](./daemon): Inspect, stop, or restart the regent Daemon.
   - [`regent daemon status`](./daemon#regent-daemon-status): Start the Daemon if it is not running, then show its pid, version, and Thread count.
   - [`regent daemon stop`](./daemon#regent-daemon-stop): Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds.
+  - [`regent daemon restart`](./daemon#regent-daemon-restart): Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it.
 
 ## Global flags
 
