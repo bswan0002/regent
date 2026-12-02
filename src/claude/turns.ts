@@ -44,7 +44,6 @@ import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/rep
 import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import * as Requests from "../requests/requests.ts";
-import { combine } from "../attention/attention.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
 import { recordModel } from "../threads/modelRecorded.ts";
 import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
@@ -186,16 +185,13 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         thread.session_ending === thread.session_ref &&
         thread.session_ending_generation === lease.generation
       ) {
+        const output = yield* sessionStartOutput(thread, "clear");
         const changed = yield* ledger.record(commandId, threadId, now, CLAUDE_HOOKS, {
           type: "session-changed",
           sessionRef: sessionId,
         });
-        return {
-          ...combine(changed, {
-            events: [newEvent(SessionStarted, { sessionId, source })],
-          }),
-          ...(yield* sessionStartOutput(thread, "clear")),
-        };
+        yield* stage([newEvent(SessionStarted, { sessionId, source })]);
+        return { ...changed, ...output };
       }
       if (sessionId !== thread.session_ref) {
         return yield* reject(
@@ -227,6 +223,9 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             delivered: deliveryId !== undefined,
             attached,
           });
+          // The quiet Messages waiting join this turn as context the hook adds (#227), read
+          // as the turn found the Inbox: Ben starting it may release a held Message.
+          const joined = yield* inbox.joinPrompt(commandId, threadId);
           const started = yield* record({
             type: "turn-started",
             turnId: `${threadId}:${promptId}`,
@@ -236,10 +235,9 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             promptId,
             ...withTypedBy(payload),
           });
-          // The quiet Messages waiting join this turn as context the hook adds (#227).
-          const joined = yield* inbox.joinPrompt(commandId, threadId);
+          yield* stage(joined.events);
           return {
-            ...combine(started, joined),
+            effects: [...(started.effects ?? []), ...joined.effects],
             ...(joined.text === undefined
               ? {}
               : {
@@ -299,13 +297,12 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             ...withTypedBy(payload),
           });
           // `/clear`: the SessionStart that follows carries the session's successor.
-          return clear
-            ? combine(ended, {
-                events: [
-                  newEvent(SessionEnding, { sessionRef: sessionId, generation: lease.generation }),
-                ],
-              })
-            : ended;
+          if (clear) {
+            yield* stage([
+              newEvent(SessionEnding, { sessionRef: sessionId, generation: lease.generation }),
+            ]);
+          }
+          return ended;
         }
         case "PermissionRequest":
           // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
@@ -350,85 +347,80 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     threadId: string,
     payload: typeof TurnResultPayload.Type,
     now: number,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn("claudeTurns.decideResult")(
-    function* (commandId, threadId, payload, now) {
-      const claimed = new Set(payload.deliveryIds);
-      const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
-        ledger.record(commandId, threadId, now, CLAUDE_RESULT, turnInput);
-      const checked = (turnId: string) => ({
-        events: [newEvent(TurnChecked, { turnId })],
-      });
-      const unchecked = yield* sql<TurnRow>`
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging> = Effect.fn(
+    "claudeTurns.decideResult",
+  )(function* (commandId, threadId, payload, now) {
+    const claimed = new Set(payload.deliveryIds);
+    const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
+      ledger.record(commandId, threadId, now, CLAUDE_RESULT, turnInput);
+    const checked = (turnId: string) => stage([newEvent(TurnChecked, { turnId })]);
+    const unchecked = yield* sql<TurnRow>`
         SELECT * FROM turns WHERE thread_id = ${threadId} AND result_checked = 0
         ORDER BY rowid DESC LIMIT 2
       `;
-      const target = unchecked.find(
-        (turn) =>
-          turn.status !== "open" || turn.delivery_id === null || claimed.has(turn.delivery_id),
+    const target = unchecked.find(
+      (turn) =>
+        turn.status !== "open" || turn.delivery_id === null || claimed.has(turn.delivery_id),
+    );
+    const ended = {
+      type: "turn-ended",
+      outcome: payload.outcome,
+      ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
+      benStopped: false,
+      dropped: [],
+      read: payload.deliveryIds,
+    } as const;
+    if (target === undefined) {
+      yield* Effect.logWarning(
+        "No hook recorded a Headless Claude turn; recording it from the result",
+        { threadId },
       );
-      const ended = {
-        type: "turn-ended",
-        outcome: payload.outcome,
-        ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
-        benStopped: false,
-        dropped: [],
-        read: payload.deliveryIds,
-      } as const;
-      if (target === undefined) {
-        yield* Effect.logWarning(
-          "No hook recorded a Headless Claude turn; recording it from the result",
-          { threadId },
-        );
-        const turnId = `${threadId}:result:${commandId}`;
-        const deliveryId = payload.deliveryIds[0];
-        return combine(
-          yield* record({
-            ...ended,
-            turnId,
-            started: {
-              origin: deliveryId === undefined ? "harness" : "regent",
-              ...(deliveryId === undefined ? {} : { deliveryId }),
-              cutsOpen: false,
-            },
-          }),
-          checked(turnId),
-        );
-      }
-      if (target.status === "open") {
-        // An interrupted turn fires no hook (turn spike, A3); any other end should have.
-        if (payload.outcome !== "interrupted") {
-          yield* Effect.logWarning("A Headless Claude turn ended with no Stop hook", {
-            threadId,
-            turnId: target.turn_id,
-          });
-        }
-        return combine(
-          yield* record({ ...ended, turnId: target.turn_id }),
-          checked(target.turn_id),
-        );
-      }
-      if (
-        target.status !== payload.outcome &&
-        !(target.status === "completed" && payload.outcome === "failed")
-      ) {
-        yield* Effect.logWarning("The SDK result disagrees with the hooks; trusting the hooks", {
+      const turnId = `${threadId}:result:${commandId}`;
+      const deliveryId = payload.deliveryIds[0];
+      const recorded = yield* record({
+        ...ended,
+        turnId,
+        started: {
+          origin: deliveryId === undefined ? "harness" : "regent",
+          ...(deliveryId === undefined ? {} : { deliveryId }),
+          cutsOpen: false,
+        },
+      });
+      yield* checked(turnId);
+      return recorded;
+    }
+    if (target.status === "open") {
+      // An interrupted turn fires no hook (turn spike, A3); any other end should have.
+      if (payload.outcome !== "interrupted") {
+        yield* Effect.logWarning("A Headless Claude turn ended with no Stop hook", {
           threadId,
           turnId: target.turn_id,
-          hooks: target.status,
-          result: payload.outcome,
         });
       }
-      return combine(
-        yield* record({
-          type: "turn-checked",
-          turnId: target.turn_id,
-          outcome: payload.outcome,
-          read: payload.deliveryIds,
-        }),
-        checked(target.turn_id),
-      );
-    },
-  );
+      const recorded = yield* record({ ...ended, turnId: target.turn_id });
+      yield* checked(target.turn_id);
+      return recorded;
+    }
+    if (
+      target.status !== payload.outcome &&
+      !(target.status === "completed" && payload.outcome === "failed")
+    ) {
+      yield* Effect.logWarning("The SDK result disagrees with the hooks; trusting the hooks", {
+        threadId,
+        turnId: target.turn_id,
+        hooks: target.status,
+        result: payload.outcome,
+      });
+    }
+    const recorded = yield* record({
+      type: "turn-checked",
+      turnId: target.turn_id,
+      outcome: payload.outcome,
+      read: payload.deliveryIds,
+    });
+    yield* checked(target.turn_id);
+    return recorded;
+  });
 
   return {
     [CLAUDE_HOOK]: command(ClaudeHook, ({ commandId, threadId, payload }, { now }) =>

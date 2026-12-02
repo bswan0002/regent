@@ -709,8 +709,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   /**
    * A start found the Thread's session lost (#14). Unless it may still be live, the session is
    * replaced: the next start opens a new one whose first prompt carries the seed. A session that
-   * may be live holds the Thread until Ben messages it, which tells regent to replace it.
-   * `requeued` are the deliveries this same command put back in the Inbox.
+   * may be live holds the Thread until Ben messages it, which tells regent to replace it. The
+   * caller has staged putting the lost delivery back in the Inbox.
    */
   const decideLost = Effect.fn("HeadlessModule.decideLost")(function* (
     commandId: string,
@@ -719,16 +719,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     report: {
       readonly lost: Reports.LostReport;
       readonly holderAlive: boolean;
-      readonly requeued: Inbox.Requeued;
     },
   ) {
-    const { lost, requeued } = report;
-    const deliverWaiting = () => inbox.deliver(commandId, threadId, { finishing: [], requeued });
+    const { lost } = report;
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return { events: [], effects: [] };
+    if (thread === undefined || thread.archived_at !== null) return {};
     // The Thread moved on from that session meanwhile: try again on the one it has now.
     if (thread.session_ref !== lost.sessionRef) {
-      return yield* deliverWaiting();
+      const next = yield* inbox.deliver(commandId, threadId);
+      yield* stage(next.events);
+      return { effects: next.effects };
     }
     const recent = lost.modifiedAt !== undefined && now - lost.modifiedAt < RECENT_SESSION_WRITE_MS;
     if (thread.session_released !== lost.sessionRef && (report.holderAlive || recent)) {
@@ -745,11 +745,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         threadId,
         `${describe(thread)} lost its session (${lost.detail}), and regent cannot give it a new one by itself because ${why}, so it is on hold until its session is replaced.`,
       );
-      return combine(
+      const held = combine(
         {
           events: [
             newEvent(SessionHeld, { sessionRef: lost.sessionRef, detail: lost.detail }),
-            ...(yield* inbox.sessionHeld(threadId, requeued)),
+            ...(yield* inbox.sessionHeld(threadId)),
           ],
         },
         failed,
@@ -761,9 +761,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           hint: `Make sure nothing else is using that session (an open \`claude --resume\` or \`pi --session\`), then send the Thread a Message (\`regent send ${describe(thread)} "..."\`): regent then gives it a new session seeded with a summary of its record.`,
         }),
       );
+      yield* stage(held.events);
+      return { effects: held.effects };
     }
     const seed = yield* seedFor(thread, lost);
-    return combine(
+    // Read before the replacement is staged, as the Thread was: a held session still holds it.
+    const next = yield* inbox.deliver(commandId, threadId);
+    const replaced = combine(
       {
         events: [
           newEvent(SessionReplaced, { previous: lost.sessionRef, detail: lost.detail, seed }),
@@ -781,8 +785,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         summary: `${describe(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), so regent gave it a new session, seeded with a summary of its Messages and turn finals. Its tool results and working notes from the old session are gone.`,
         hint: `Check that it picked up where it left off with \`regent show ${describe(thread)}\` or \`regent peek ${describe(thread)}\`. Messaging the Thread clears this.`,
       }),
-      yield* deliverWaiting(),
+      next,
     );
+    yield* stage(replaced.events);
+    return { effects: replaced.effects };
   });
 
   /** A Headless process started: it takes the Lease. */
@@ -876,80 +882,72 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     threadId: string | undefined,
     payload: typeof Reports.ExitedPayload.Type,
     now: number,
-  ) => Effect.Effect<Decision, SqlError> = Effect.fn("HeadlessModule.decideExited")(
-    function* (commandId, threadId, payload, now) {
-      if (threadId === undefined) return {};
-      const held = yield* readModel.lease(threadId);
-      if (held === undefined || held.generation !== payload.generation) return {};
-      // The process's calls died with it, so its Approvals can never be answered.
-      const orphaned = yield* expireApprovals(sql, commandId, now, {
-        threadId,
-        generation: payload.generation,
-        reason: `its Headless process exited (${payload.detail})`,
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging> = Effect.fn(
+    "HeadlessModule.decideExited",
+  )(function* (commandId, threadId, payload, now) {
+    if (threadId === undefined) return {};
+    const held = yield* readModel.lease(threadId);
+    if (held === undefined || held.generation !== payload.generation) return {};
+    // The process's calls died with it, so its Approvals can never be answered.
+    const orphaned = yield* expireApprovals(sql, commandId, now, {
+      threadId,
+      generation: payload.generation,
+      reason: `its Headless process exited (${payload.detail})`,
+    });
+    const open = yield* readModel.openTurn(threadId);
+    const events: Array<NewEvent> = [
+      newEvent(LeaseReleased, { generation: payload.generation, detail: payload.detail }),
+      ...(yield* cutOpenTurn(readModel, threadId, payload.detail)),
+      ...orphaned.events,
+    ];
+    // A TUI that shared the process (Codex, #60) lost it: its Attach ends with it, and a
+    // later process serves no TUI.
+    const sharedAttach = yield* decisions.anyAttachment(threadId);
+    if (sharedAttach?.shared === 1) {
+      events.push(
+        attachEnded(sharedAttach, `the Headless process the TUI shared exited (${payload.detail})`),
+      );
+    }
+    const effects: Array<NewEffect> = [...orphaned.effects];
+    const unfinished = yield* readModel.unfinishedDeliveries(threadId);
+    // A prompt pi accepted but never started a turn for was never read: its Messages go back to
+    // the Inbox. They are held back, not redelivered at once, so a pi that dies on every prompt
+    // cannot loop; the next send or turn end takes them.
+    const requeued = yield* inbox.requeue({ threadId, status: "sent" });
+    events.push(...requeued.events);
+    yield* stage(events);
+    const holdBack = requeued.messageIds;
+    // The process could not resume its session after all: recover, then deliver (#14). A
+    // replacement session cannot be lost, so this cannot loop.
+    if (payload.resumeFailed !== undefined) {
+      const lost = yield* decideLost(commandId, threadId, now, {
+        lost: payload.resumeFailed,
+        holderAlive: false,
       });
-      const open = yield* readModel.openTurn(threadId);
-      const events: Array<NewEvent> = [
-        newEvent(LeaseReleased, { generation: payload.generation, detail: payload.detail }),
-        ...(yield* cutOpenTurn(readModel, threadId, payload.detail)),
-        ...orphaned.events,
-      ];
-      // A TUI that shared the process (Codex, #60) lost it: its Attach ends with it, and a
-      // later process serves no TUI.
-      const sharedAttach = yield* decisions.anyAttachment(threadId);
-      const shareEnded = sharedAttach?.shared === 1;
-      if (shareEnded) {
-        events.push(
-          attachEnded(
-            sharedAttach,
-            `the Headless process the TUI shared exited (${payload.detail})`,
-          ),
-        );
-      }
-      const effects: Array<NewEffect> = [...orphaned.effects];
-      const unfinished = yield* readModel.unfinishedDeliveries(threadId);
-      // A prompt pi accepted but never started a turn for was never read: its Messages go
-      // back to the Inbox. They are not redelivered at once, so a pi that dies on every
-      // prompt cannot loop; the next send or turn end takes them.
-      const requeued = yield* inbox.requeue({ threadId, status: "sent" });
-      events.push(...requeued.events);
-      // The process could not resume its session after all: recover, then deliver (#14). A
-      // replacement session cannot be lost, so this cannot loop.
-      if (payload.resumeFailed !== undefined) {
-        return combine(
-          { events },
-          yield* decideLost(commandId, threadId, now, {
-            lost: payload.resumeFailed,
-            holderAlive: false,
-            requeued,
-          }),
-        );
-      }
-      // The Daemon is stopping: the next start continues what this cut (#13).
-      if (payload.stoppedBy === "daemon") return { events, effects };
-      // The process died mid-turn by itself: regent continues the turn in a new one, up to the
-      // crash-loop cap (story 38, amendment 10 of #1).
-      if (payload.stoppedBy === undefined && open !== undefined) {
-        const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
-          cause: "process-exit",
-          turnId: open.turn_id,
-          why: `Your Headless process exited unexpectedly (${payload.detail}), so regent started a new one.`,
-          expired: orphaned,
-          ...(shareEnded ? { attach: "headless" as const } : {}),
-        });
-        if (resumed.effects.length > 0 || resumed.events.length > 0) {
-          return combine({ events, effects }, resumed);
-        }
-      }
-      // A scheduled delivery starts a new process itself.
-      if (unfinished.some((delivery) => delivery.status === "scheduled")) {
-        return { events, effects };
-      }
-      const next = yield* inbox.deliver(commandId, threadId, {
-        finishing: [...requeued.deliveryIds],
+      return { effects: [...effects, ...(lost.effects ?? [])] };
+    }
+    // The Daemon is stopping: the next start continues what this cut (#13).
+    if (payload.stoppedBy === "daemon") return { effects };
+    // The process died mid-turn by itself: regent continues the turn in a new one, up to the
+    // crash-loop cap (story 38, amendment 10 of #1).
+    if (payload.stoppedBy === undefined && open !== undefined) {
+      const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
+        cause: "process-exit",
+        turnId: open.turn_id,
+        why: `Your Headless process exited unexpectedly (${payload.detail}), so regent started a new one.`,
+        holdBack,
       });
-      return combine({ events, effects }, next);
-    },
-  );
+      if (resumed.effects.length > 0 || resumed.events.length > 0) {
+        yield* stage(resumed.events);
+        return { effects: [...effects, ...resumed.effects] };
+      }
+    }
+    // A scheduled delivery starts a new process itself.
+    if (unfinished.some((delivery) => delivery.status === "scheduled")) return { effects };
+    const next = yield* inbox.deliver(commandId, threadId, { holdBack });
+    yield* stage(next.events);
+    return { effects: [...effects, ...next.effects] };
+  });
 
   /**
    * Hands a scheduled delivery to its Thread's process: as a prompt after the running turn, or
@@ -1124,6 +1122,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const found = yield* inbox.unfinished(payload.deliveryId);
+          const idle =
+            threadId !== undefined && (yield* readModel.openTurn(threadId)) === undefined;
           const delivery = found?.delivery;
           const delivering = found?.messages ?? [];
           const messageIds = delivering.map((message) => message.message_id);
@@ -1142,19 +1142,22 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               }),
             );
           }
-          if (threadId === undefined) return { events };
-          // A delivery reached the Harness, so an earlier failed one no longer blocks the Thread.
-          events.push(
-            ...(yield* resolveAttention(
-              sql,
-              { threadId, kinds: ["headless-failure"] },
-              "A later delivery reached the Thread.",
-            )),
-          );
-          if (payload.disposition !== "handled") return { events };
-          if ((yield* readModel.openTurn(threadId)) !== undefined) return { events };
-          const next = yield* inbox.deliver(commandId, threadId, { finishing: "unchecked" });
-          return { events: [...events, ...next.events], effects: next.effects };
+          if (threadId !== undefined) {
+            // A delivery reached the Harness, so an earlier failed one no longer blocks the
+            // Thread.
+            events.push(
+              ...(yield* resolveAttention(
+                sql,
+                { threadId, kinds: ["headless-failure"] },
+                "A later delivery reached the Thread.",
+              )),
+            );
+          }
+          yield* stage(events);
+          if (threadId === undefined || payload.disposition !== "handled" || !idle) return {};
+          const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+          yield* stage(next.events);
+          return { effects: next.effects };
         }),
       ),
       [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
@@ -1167,7 +1170,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             messageIds,
             error: payload.error,
           });
-          if (threadId === undefined) return { events: [failed] };
+          if (threadId === undefined) {
+            yield* stage([failed]);
+            return {};
+          }
           const thread = yield* threadById(threadId);
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "headless-failure",
@@ -1176,15 +1182,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             summary: `regent could not deliver ${messageIds.length} Message(s) to ${thread === undefined ? threadId : describe(thread)} after ${MAX_EFFECT_ATTEMPTS} attempts: ${payload.error}`,
             hint: "The Messages failed and were not delivered. Check `regent show` and the Daemon log, fix the cause, then send again. This clears when a delivery reaches the Thread.",
           });
+          const idle = (yield* readModel.openTurn(threadId)) === undefined;
+          yield* stage([failed, ...raised.events]);
           // Messages that queued behind the failed delivery get their own attempt.
-          if ((yield* readModel.openTurn(threadId)) !== undefined) {
-            return combine({ events: [failed] }, raised);
-          }
-          return combine(
-            { events: [failed] },
-            raised,
-            yield* inbox.deliver(commandId, threadId, { finishing: "unchecked" }),
-          );
+          if (!idle) return {};
+          const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+          yield* stage(next.events);
+          return { effects: next.effects };
         }),
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.
@@ -1210,24 +1214,28 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const requeued = yield* inbox.requeue([payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
-          const { events } = requeued;
-          if (threadId === undefined || (yield* readModel.openTurn(threadId)) !== undefined) {
-            return { events };
-          }
-          const next = yield* inbox.deliver(commandId, threadId, { finishing: [], requeued });
-          return { events: [...events, ...next.events], effects: next.effects };
+          const idle =
+            threadId !== undefined && (yield* readModel.openTurn(threadId)) === undefined;
+          yield* stage(requeued.events);
+          if (threadId === undefined || !idle) return {};
+          const next = yield* inbox.deliver(commandId, threadId);
+          yield* stage(next.events);
+          return { effects: next.effects };
         }),
       ),
       // The running turn stopped for an interrupt-mode Message, or ended first.
       [INTERRUPT_SETTLED]: command(InterruptSettled, ({ commandId, threadId, payload }) =>
-        threadId === undefined
-          ? Effect.succeed({})
-          : inbox.interruptSettled(
-              commandId,
-              threadId,
-              payload.messageId,
-              payload.result === "idle",
-            ),
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const settled = yield* inbox.interruptSettled(
+            commandId,
+            threadId,
+            payload.messageId,
+            payload.result === "idle",
+          );
+          yield* stage(settled.events);
+          return { effects: settled.effects };
+        }),
       ),
       [Reports.HEADLESS_STARTED]: command(
         HeadlessStarted,
@@ -1291,14 +1299,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (threadId === undefined) return {};
           const requeued = yield* inbox.requeue([payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
-          return combine(
-            { events: requeued.events },
-            yield* decideLost(commandId, threadId, now, {
-              lost: payload.lost,
-              holderAlive: payload.holderAlive,
-              requeued,
-            }),
-          );
+          yield* stage(requeued.events);
+          return yield* decideLost(commandId, threadId, now, {
+            lost: payload.lost,
+            holderAlive: payload.holderAlive,
+          });
         }),
       ),
       // Driver events pass straight to the Turn ledger: the Supervisor already named the turn
@@ -1336,12 +1341,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             return yield* reject(`Thread ${describe(thread)} is archived.`);
           }
           const reset = yield* inbox.resetBudget(threadId, "You reset the Wake budget.");
-          const next =
-            (yield* readModel.openTurn(threadId)) !== undefined
-              ? { events: [], effects: [] }
-              : yield* inbox.deliver(commandId, threadId, { finishing: [], reset });
+          const idle = (yield* readModel.openTurn(threadId)) === undefined;
+          yield* stage(reset.events);
+          const next = idle
+            ? yield* inbox.deliver(commandId, threadId)
+            : { events: [], effects: [] };
+          yield* stage(next.events);
           return {
-            events: [...reset.events, ...next.events],
             effects: [...reset.effects, ...next.effects],
             result: {
               left: budgetSize(),
@@ -1387,19 +1393,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // A TUI that shared the lost Headless process lost it too (Codex, #60): the Thread
           // recovers as Headless.
           const shared = yield* decisions.anyAttachment(threadId);
-          let ended = false;
           if (shared?.shared === 1) {
             events.push(
               attachEnded(shared, "the Daemon ended, and the Headless process the TUI shared"),
             );
-            ended = true;
           }
           if (attached?.status === "running" && payload.attachedAlive) {
             events.push(...(yield* inbox.requeue({ threadId, status: "scheduled" })).events);
             if (attached.adapter !== null) {
               events.push(newEvent(AttachAdapter, { connection: null }));
             }
-            return { events };
+            yield* stage(events);
+            return {};
           }
           // The process that asked is gone, so its Approvals expire and hold Continuation
           // until Ben speaks to the Thread (amendment 9 of #1).
@@ -1424,7 +1429,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // An Attach that was still stopping the Headless process: it never began.
           if (attached !== undefined) {
             events.push(attachEnded(attached, "the Daemon stopped first"));
-            ended = true;
           }
           if (lease !== undefined && lease.holder_kind !== "attached") {
             // regent last knew the session when the last Daemon last recorded something for the
@@ -1450,6 +1454,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           events.push(...(yield* cutOpenTurn(readModel, threadId, "the previous Daemon ended")));
           const requeued = yield* inbox.requeue({ threadId, status: "unfinished" });
           events.push(...requeued.events);
+          // Staged before resuming reads them: the ended Attach no longer waits for its TUI, and
+          // an expired Approval blocks Continuation.
+          yield* stage([...events, ...orphaned.events]);
           const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
             cause: planned !== undefined ? "daemon-stop" : "daemon-crash",
             turnId: open?.turn_id ?? planned?.turn_id ?? undefined,
@@ -1457,11 +1464,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               planned !== undefined
                 ? "regent was restarted (`regent daemon stop` or `regent daemon restart`), which stopped your turn."
                 : "the regent Daemon ended unexpectedly, and your Headless process with it.",
-            requeued,
-            expired: orphaned,
-            ...(ended ? { attach: "headless" as const } : {}),
+            resend: requeued.messageIds,
           });
-          return combine({ events }, orphaned, resumed);
+          yield* stage(resumed.events);
+          return { effects: [...orphaned.effects, ...resumed.effects] };
         }),
       ),
     },

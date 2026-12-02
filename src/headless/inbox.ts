@@ -718,18 +718,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return { events: [...events, ...next.events], effects: next.effects } satisfies Planned;
   });
 
-  /**
-   * A lost session that may be live holds the Thread (#14): what waits in its Inbox, `requeued`
-   * included, is held with it.
-   */
-  const sessionHeld = Effect.fn("inbox.sessionHeld")(function* (
-    threadId: string,
-    requeued?: Requeued,
-  ) {
-    const waiting = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) || requeued?.messageIds.has(row.message_id) === true,
-    );
-    return outcomeChange(waiting, "held");
+  /** A lost session that may be live holds the Thread (#14): what waits in its Inbox with it. */
+  const sessionHeld = Effect.fn("inbox.sessionHeld")(function* (threadId: string) {
+    return outcomeChange((yield* readModel.inbox(threadId)).filter(deliverable), "held");
   });
 
   /**
@@ -750,15 +741,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     } satisfies Reset;
   });
 
-  /**
-   * Holds the Thread's Inbox until Ben next speaks to it. `again`: Ben spoke earlier in this same
-   * command, which released a hold the read model still shows.
-   */
+  /** Holds the Thread's Inbox until Ben next speaks to it. */
   const hold = Effect.fn("inbox.hold")(function* (
     threadId: string,
-    options: { readonly reason?: InboxHoldReason; readonly again?: boolean } = {},
+    options: { readonly reason?: InboxHoldReason } = {},
   ) {
-    if (options.again !== true && (yield* holdOf(threadId)) !== undefined) return [];
+    if ((yield* holdOf(threadId)) !== undefined) return [];
     const { reason } = options;
     return [newEvent(InboxHeld, reason === undefined ? {} : { reason })] satisfies Array<NewEvent>;
   });
