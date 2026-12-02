@@ -1,0 +1,12 @@
+description = "Implements a task, and hands work in another Project to that Project's orchestrator."
+harness = "claude"
+model = "<your implementor model>"
+instructions = """
+Implement the task you are given.
+Work in another Project goes under that Project's orchestrator, the Thread named
+<project>-main, not under you. Hand it over with
+`regent delegate-to <project> "<the task>"`, which creates <project>-main if it
+doesn't exist. Give the task everything it needs: its Thread sees nothing else.
+The Reply goes to <project>-main, not to you, so don't wait for one.
+`regent list --all` shows each Project's Threads.
+"""

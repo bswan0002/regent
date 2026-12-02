@@ -17,6 +17,7 @@ import type { PeekEvent } from "../src/headless/operations.ts";
 import { type HookRunner, processHookRunner } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { BIN, runCli } from "./cliProcess.ts";
+import { piTurn, setupDelegate } from "./delegateFixture.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
@@ -412,7 +413,7 @@ describe("the example Roles", () => {
   it.effect("load as they are, and regent hooks shows their Hooks and what each would run", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      install(fixture.configDir, ["reviewer", "ui-check", "advisor"]);
+      install(fixture.configDir, ["reviewer", "ui-check", "advisor", "implementor"]);
       const env = { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
       const cli = (...args: ReadonlyArray<string>) =>
         Effect.promise(() => runCli([...args, "--json"], env, fixture.alpha)).pipe(
@@ -427,6 +428,7 @@ describe("the example Roles", () => {
       expect(roles.roles.map((role: { name: string }) => role.name)).toEqual([
         "advisor",
         "general",
+        "implementor",
         "reviewer",
         "ui-check",
       ]);
@@ -558,6 +560,80 @@ describe("the Advisor", () => {
         yield* tui.exited(0);
         yield* eventually(regent.show(advisor), (d) => d.archivedAt !== null, SLOW);
         expect(yield* hookFailures(fixture)).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("work in another Project", () => {
+  const BETA = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-beta"\n`;
+
+  it.effect(
+    "regent delegate-to, from a Claude agent's shell, creates beta-main once and Delegates under it",
+    () =>
+      Effect.gen(function* () {
+        const bin = yield* regentOnPath;
+        const role = NodeFS.readFileSync(example("roles", "implementor.toml"), "utf8");
+        const fixture = yield* setupDelegate({
+          projects: { beta: BETA },
+          roles: { implementor: role },
+        });
+
+        // The implementor Role tells its agent to use the script.
+        expect(role).toContain("regent delegate-to <project>");
+        const impl = yield* fixture.dispatch("thread.create", {
+          project: "alpha",
+          name: "impl",
+          role: "implementor",
+          model: "claude-haiku-5-5",
+        });
+        expect(impl.harness).toBe("claude");
+        const implProcess = yield* fixture.wake(fixture.claude, impl.id);
+        const shell = {
+          PATH: [bin, example("bin"), TEST_PATH].join(":"),
+          REGENT_STATE_DIR: fixture.stateDir,
+          REGENT_CONFIG_DIR: fixture.configDir,
+          REGENT_THREAD: implProcess.spec.env["REGENT_THREAD"]!,
+          REGENT_TOKEN: implProcess.spec.env["REGENT_TOKEN"]!,
+          CLAUDE_CODE_SESSION_ID: implProcess.sessionRef,
+        };
+        const delegateTo = (task: string) =>
+          Effect.promise(() =>
+            runCli(["delegate-to", "beta", task, "--json"], shell, fixture.alpha),
+          ).pipe(
+            Effect.map((run) => {
+              expect(run.stderr).toBe("");
+              expect(run.code).toBe(0);
+              return JSON.parse(run.stdout);
+            }),
+          );
+        const betaThreads = () =>
+          fixture
+            .query("thread.list", { project: "beta" })
+            .pipe(Effect.map((list) => list.threads.map((thread) => thread.name).sort()));
+
+        // No beta-main yet: the script creates it, then Delegates under it.
+        const first = yield* delegateTo("Fix the bug.");
+        const main = yield* fixture.query("thread.show", { project: "beta", ref: "beta-main" });
+        // regent new from an agent's shell takes the agent's Harness, not beta's pi.
+        expect(main).toMatchObject({ project: "beta", creator: impl.id, harness: "claude" });
+        expect(first).toMatchObject({
+          status: "started",
+          thread: { project: "beta", parent: main.id, creator: impl.id },
+        });
+
+        // Next time it finds beta-main, and creates only the Child.
+        const second = yield* delegateTo("Add a test.");
+        expect(second.thread).toMatchObject({ parent: main.id, creator: impl.id });
+        expect(yield* betaThreads()).toEqual(["beta-main", "general-1", "general-2"]);
+
+        // The Child's Reply Wakes beta-main, with the notice of who created the Child.
+        const child = yield* fixture.processOf(fixture.pi, first.thread.id);
+        yield* waitFor(() => child.prompts.length === 1);
+        yield* piTurn(child, "Fixed.");
+        const mainProcess = yield* fixture.processOf(fixture.claude, main.id);
+        yield* waitFor(() => mainProcess.prompts.length === 1);
+        expect(mainProcess.prompts[0]).toContain("Fixed.");
+        expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);
       }).pipe(Effect.scoped),
   );
 });

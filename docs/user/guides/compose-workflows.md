@@ -1,10 +1,11 @@
 # Compose workflows
 
-Build three workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
+Build four workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
 
 - an implementor whose pull requests a reviewer on another Harness reviews, in a minimized pane beside the implementor while you work with it
 - a Claude Code implementor that hands UI checks to several Headless Codex Threads at once
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
+- an implementor that hands work in another Project to that Project's orchestrator
 
 regent supplies the pieces and you own the result, so change any of it. The example files are in your regent clone, under `docs/user/examples`. They use `jq`.
 
@@ -76,6 +77,22 @@ Run `regent advisor` in a Rex tab to try it. To open it with a key, add a Rex ac
 <<< @/examples/rex/advisor.lua{lua}
 
 Press Cmd-Shift-A in any tab. The Advisor joins the Project whose directory holds that pane's working directory.
+
+## 5. Work in another Project
+
+An implementor sometimes finds work that belongs to another Project. The work should answer to that Project's orchestrator, not to the implementor. The convention here is that a Project's orchestrator is the Thread named `<project>-main`. Change it to suit your own.
+
+Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. Its instructions tell the agent where such work goes:
+
+<<< @/examples/roles/implementor.toml
+
+`regent delegate-to` finds the Project's orchestrator, creates it if there is none, and Delegates with it as the [Parent](../concepts/messages-and-delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH of the shell you first run regent from, so your agents find it too:
+
+<<< @/examples/bin/regent-delegate-to{sh}
+
+Only a Claude Code agent can run `regent` from its shell, so the Role runs on Claude Code. An orchestrator the script creates gets the agent's Harness, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
+
+The Child's Reply Wakes the orchestrator, which also gets a notice of who created the Child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
 
 ## Example Layouts
 
