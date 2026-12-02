@@ -5,11 +5,11 @@ regent orchestrates coding agents across harnesses as durable **Threads** that k
 ## Threads
 
 **Thread**:
-One agent's durable record, owned by the **Daemon** and independent of any running process. It belongs to one **Harness** and one **Harness session**.
+One agent's durable record, owned by the **Daemon** and independent of any running process. It belongs to one **Harness**, one **Harness session**, and at most one **Project**: one created outside every Project's directories belongs to none.
 _Avoid_: Agent (for the record), session, conversation
 
 **Thread name**:
-The human-facing handle of a **Thread**, unique within its **Project** and renameable. Agents and Ben address Threads by name.
+The human-facing handle of a **Thread**, unique within its **Project** (or among Threads outside any Project) and renameable. Agents and Ben address Threads by name.
 _Avoid_: Alias, handle, title
 
 **Role**:
@@ -181,11 +181,11 @@ _Avoid_: Workspace, repo (when several are meant)
 One git repository in a **Project**.
 
 **Workspace**:
-The single directory a **Thread** runs in. For a multi-repo **Project**, it holds a checkout of each **Repo**.
+The single directory a **Thread** runs in. For a multi-repo **Project**, it holds a checkout of each **Repo**. A Thread outside any Project runs in the directory it was created in, for life.
 _Avoid_: Worktree (one way to make a Workspace), checkout, sandbox
 
 **Isolated workspace** / **Shared workspace**:
-A **Child**'s **Workspace** is either a new one from the **Project**'s **Workspace provider** (isolated) or its **Parent**'s own (shared).
+A **Child**'s **Workspace** is either a new one from the **Project**'s **Workspace provider** (isolated) or its **Parent**'s own (shared). A Child outside any Project is always shared.
 
 **Workspace provider**:
 The configured way a **Project** creates and removes **Workspaces**, such as sharing the **Project**'s directories, plain git worktrees, or a user command like wt.
