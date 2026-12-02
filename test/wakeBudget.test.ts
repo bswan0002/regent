@@ -15,9 +15,9 @@ import { setupMessagingWith } from "./messagingFixture.ts";
 import { nextCommandId } from "./world.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
-const withBudget = (size: number, pi: FakeDriverOptions = {}) =>
+const withBudget = (size: number, piOptions: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
-    const fixture = yield* setupMessagingWith(pi);
+    const fixture = yield* setupMessagingWith(piOptions);
     NodeFS.writeFileSync(
       NodePath.join(fixture.configDir, "config.toml"),
       `wake_budget = ${size}\n`,
@@ -26,9 +26,9 @@ const withBudget = (size: number, pi: FakeDriverOptions = {}) =>
   });
 
 /** a with a process to send from, and b idle with a process of its own. */
-const pairWith = (size: number, pi: FakeDriverOptions = {}) =>
+const pairWith = (size: number, piOptions: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
-    const fixture = yield* withBudget(size, pi);
+    const fixture = yield* withBudget(size, piOptions);
     const { verbs, wake, linkOf } = fixture;
     const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
     const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
@@ -45,7 +45,7 @@ const pairWith = (size: number, pi: FakeDriverOptions = {}) =>
       yield* processB.endTurn("completed");
       yield* processB.handled;
     });
-    return { ...fixture, a, b, processA, processB, fromA, finishTurn };
+    return { ...fixture, a, b, processA, processB, linkA, fromA, finishTurn };
   });
 const pair = pairWith(2);
 
@@ -317,14 +317,13 @@ describe("the Wake budget", () => {
     () =>
       Effect.gen(function* () {
         // Ben's steer is read at once and its reply held, so a's steer waits behind it.
-        const { regent, verbs, b, processB, processA, linkOf } = yield* pairWith(1, {
+        const { regent, verbs, b, processB, linkA } = yield* pairWith(1, {
           echoSteersEarly: true,
         });
         yield* processB.startTurn;
         yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
         yield* verbs.ben.send({ to: { ref: b.id }, body: "Ben's steer.", mode: "steer" });
         yield* waitFor(() => processB.steers.length === 1);
-        const linkA = yield* linkOf(processA);
         expect((yield* linkA.send({ to: "b", body: "late", mode: "steer" })).text).toMatch(
           /^Steering/,
         );

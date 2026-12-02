@@ -10,11 +10,11 @@ import { makeWorld } from "./world.ts";
 const MODEL = "openai-codex/gpt-6.2-sol";
 const PROJECT = `[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`;
 
-export const setupMessagingWith = (pi: FakeDriverOptions = {}) =>
+export const setupMessagingWith = (piOptions: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
     const world = yield* makeWorld({
       projects: { alpha: PROJECT, beta: PROJECT },
-      pi,
+      pi: piOptions,
       drivers: ({ pi }) => ({ pi: pi.driver, claude: pi.driver, codex: pi.driver }),
     });
     const fake = world.pi;
