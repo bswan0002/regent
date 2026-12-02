@@ -1,14 +1,18 @@
 # Based on t3code's .github/workflows/ci.yml and .github/actions/setup-ci-deps
 # (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
 # Deviations from t3code, each with its reason:
-# - One job. regent is one package, so there is nothing for t3code's change
-#   detection, sharding, or per-platform jobs to split. The job is named `Check`,
-#   like t3code's required aggregate job, so branch protection can require `Check`.
+# - Two jobs and t3code's required aggregate `Check`, without its change detection
+#   or per-platform jobs: regent is one package, so every change runs everything.
+#   Branch protection requires `Check`, which passes only when every job passed.
+# - The tests split into shards by vitest's default `--shard`, not t3code's
+#   duration-weighted sequencer: no single regent file outweighs a shard's share
+#   by enough to need one.
 # - Setup is setup-vp with its own dependency cache, in place of setup-ci-deps.
 #   setup-ci-deps caches ~/.vite-plus to survive npm outages and keys pnpm stores
 #   per filtered install; regent has no filtered installs, and a rerun covers an
 #   npm outage.
-# - Steps run in sequence, not side by side: one package has little to overlap.
+# - The lint job's steps run in sequence, not side by side: one package has
+#   little to overlap.
 # - GitHub's `ubuntu-24.04` runner in place of t3code's Blacksmith runners.
 name: CI
 
@@ -26,8 +30,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: Check
+  lint:
+    name: Lint
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -70,6 +74,45 @@ jobs:
       - name: Build docs site
         run: vp run docs:build
 
+  # One 4 vCPU runner keeps the suite CPU-bound: more workers on it only trade
+  # contention for parallelism (#266). Shards add runners instead. Past three,
+  # a shard's time nears test/cli.test.ts's own, and setup outweighs the gain.
+  test:
+    name: Test ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # As in the Lint job.
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
+        with:
+          node-version-file: .node-version
+          cache: true
+          run-install: true
+
       # Live tests (`.live.test`) skip unless REGENT_LIVE=1.
       - name: Test
-        run: vp run test
+        run: vp run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  check:
+    name: Check
+    if: ${{ always() }}
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
