@@ -124,6 +124,8 @@ import {
   type NewEffect,
   type NewEvent,
   projector,
+  stage,
+  Staging,
   type StoredEvent,
   stream,
 } from "../engine/Module.ts";
@@ -789,7 +791,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     threadId: string | undefined,
     payload: typeof Reports.StartedPayload.Type,
     now: number,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn(
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging> = Effect.fn(
     "HeadlessModule.decideStarted",
   )(function* (commandId, threadId, payload, now) {
     if (threadId === undefined) return yield* reject("A process report needs a Thread.");
@@ -861,7 +863,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         "A new Headless process for the Thread started.",
       )),
     );
-    return { events, effects };
+    yield* stage(events);
+    return { effects };
   });
 
   /**
@@ -1186,7 +1189,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.
       [Reports.STEER_READ]: command(SteerRead, ({ payload }) =>
-        inbox.read(payload.deliveryId).pipe(Effect.map((events) => ({ events }))),
+        Effect.gen(function* () {
+          yield* stage(yield* inbox.read(payload.deliveryId));
+          return {};
+        }),
       ),
       // The turn ended before the Harness read the steer, so it runs as the next prompt: the
       // delivery stays accepted, and its turn's start delivers it.
@@ -1194,7 +1200,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const found = yield* inbox.unfinished(payload.deliveryId);
           if (found?.delivery.status !== "sent") return {};
-          return { events: inbox.late(found.messages) };
+          yield* stage(inbox.late(found.messages));
+          return {};
         }),
       ),
       // The Harness dropped the prompt unread: its Messages go back to the Inbox, in their
@@ -1247,7 +1254,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             kind: "compact",
           });
           if (reminder === undefined) return {};
-          return { events: [newEvent(ContextOwed, { text: reminder })] };
+          yield* stage([newEvent(ContextOwed, { text: reminder })]);
+          return {};
         }),
       ),
       [Reports.HEADLESS_DIALOG_CANCELLED]: command(
@@ -1257,7 +1265,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             if (threadId === undefined) return {};
             const thread = yield* threadById(threadId);
             if (thread === undefined || thread.archived_at !== null) return {};
-            return yield* openAttention(sql, commandId, now, {
+            const raised = yield* openAttention(sql, commandId, now, {
               kind: "dialog-cancelled",
               threadId,
               causeKey: `dialog-cancelled:${threadId}`,
@@ -1267,6 +1275,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   ? `Answer with \`regent send ${describe(thread)} "..."\`, which clears this. To let it implement the plan, first change its Permission mode with \`regent set ${describe(thread)} --permission-mode <mode>\`.`
                   : `Tell the agent what it needs with \`regent send ${describe(thread)} "..."\`, which clears this.`,
             });
+            yield* stage(raised.events);
+            return {};
           }),
       ),
       [Reports.HEADLESS_EXITED]: command(
@@ -1349,9 +1359,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const open = yield* readModel.openTurn(threadId);
           const delivering = (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
           if (open === undefined && !delivering) return {};
-          return {
-            events: [newEvent(ResumePlanned, { turnId: open?.turn_id ?? null })],
-          };
+          yield* stage([newEvent(ResumePlanned, { turnId: open?.turn_id ?? null })]);
+          return {};
         }),
       ),
       // Crash recovery for one Thread (#13), at Daemon start after the process-bound effects
