@@ -2,12 +2,17 @@
  * The engine: `dispatch(command) → result`.
  *
  * Follows t3code `apps/server/src/orchestration-v2/EventSink.ts` `commitCommand` and
- * `Orchestrator.ts` receipt handling (commit 73c1866). Per Thread, one command at a time:
- * decide with no side effects, then one transaction reserves the receipt, appends events,
- * applies projectors, enqueues effects, and cancels unsettled effects. Cancellation signals
- * and worker wake-ups go out only after commit.
+ * `Orchestrator.ts` receipt handling (commit 73c1866). Per Thread, one command at a time,
+ * one transaction decides with no side effects, reserves the receipt, appends events, applies
+ * projectors, enqueues effects, and cancels unsettled effects. Cancellation signals and worker
+ * wake-ups go out only after commit.
  *
  * Deviations from t3code:
+ * - t3code plans a command before its transaction and rechecks inside it the few facts a plan
+ *   can lose meanwhile (a fork's source Thread). regent decides inside the write transaction,
+ *   so a decision that reads other Threads (a Parent chain, a live-children count, a Batch's
+ *   endings) sees one snapshot that no other Thread's command can change before it commits
+ *   (#199). Every other command waits for a decider, so it awaits nothing but SQL.
  * - t3code rebuilds a replay's answer from the command's stored events. regent stores the
  *   decider's result on the receipt, which is the same durable fact with less code.
  * - t3code detects a reused command id only when the Thread differs. regent also stores a
@@ -298,18 +303,12 @@ export const make: (
       if (stored === undefined) return yield* error;
       return yield* replay(envelope, hash, stored);
     });
-    const decided = yield* Effect.result(handler.decide(command, { now }));
-    if (decided._tag === "Failure") {
-      const error = decided.failure;
-      if (error._tag !== "CommandRejected") return yield* error;
-      return yield* reject(error);
-    }
-    const decision = decided.success;
-
     const transaction = yield* Effect.result(
       sql.withTransaction(
         Effect.gen(function* () {
-          const resultJson = yield* encodeJson(decision.result ?? null).pipe(Effect.orDie);
+          const decision = yield* handler.decide(command, { now });
+          const result = decision.result ?? null;
+          const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
           const reserved = yield* sql`
               INSERT INTO command_receipts (
                 command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
@@ -323,6 +322,7 @@ export const make: (
           if (reserved.length === 0)
             return {
               reserved: false as const,
+              result: null,
               cancelled: [] as ReadonlyArray<string>,
               events: [] as ReadonlyArray<StoredEvent>,
               enqueued: 0,
@@ -381,6 +381,7 @@ export const make: (
                 });
           return {
             reserved: true as const,
+            result,
             cancelled,
             events: storedEvents,
             enqueued: (decision.effects ?? []).length + reacted.length,
@@ -403,7 +404,7 @@ export const make: (
     // Still under the Thread's lock, so subscribers see each Thread's events in commit order.
     yield* PubSub.publishAll(committed, transacted.events);
     if (transacted.enqueued > 0) yield* outbox.notifyAvailable;
-    return { result: decision.result ?? null, replayed: false };
+    return { result: transacted.result, replayed: false };
   });
 
   /** Holds every key's lock, taken in sorted order so two cascades never wait on each other. */
