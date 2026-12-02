@@ -3,14 +3,20 @@
  * waits on the Daemon's `workspace.settled` stream, so the caller gets the Workspace's real path,
  * or the Delegate fails with why the Workspace could not be made (#44, story 107). The CLI and
  * the Adapters' `regent_delegate` share it. A replayed Delegate (the same client request id)
- * waits the same way, so a retry after a lost connection learns the outcome.
+ * waits the same way, so a retry after a lost connection learns the outcome, every target's in
+ * a Batch.
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { CallError, DaemonClient } from "../client/DaemonClient.ts";
-import type { DelegatedChild, DelegateResult } from "../threads/operations.ts";
+import type {
+  DelegatedChild,
+  DelegateResult,
+  FailedTarget,
+  FinishedDelegate,
+} from "../threads/operations.ts";
 import { WorkspaceSettled } from "./operations.ts";
 
 /** The Workspace could not be made, so the Delegate failed and no live Thread was left. */
@@ -78,26 +84,23 @@ const finishChild = (
       );
 
 /**
- * The Delegate result with every Child's Workspace made, or `WorkspaceFailed`. In a Batch, a
- * failed Workspace names its Child; the Batch's other Children were started all the same.
+ * The Delegate result with every Child's Workspace made, or `WorkspaceFailed` for a single
+ * target. In a Batch, it waits for every target's Workspace, and a target whose Workspace failed
+ * becomes `{failed}`: its Request ended as failed, and the other Children work all the same (#149).
  */
 export const finishDelegate = (
   subscribe: Subscribe,
   result: DelegateResult,
-): Effect.Effect<DelegateResult, CallError | WorkspaceFailed> =>
+): Effect.Effect<FinishedDelegate, CallError | WorkspaceFailed> =>
   !("children" in result)
     ? finishChild(subscribe, result).pipe(Effect.map((child) => ({ ...result, ...child })))
     : Effect.forEach(
         result.children,
-        (child) =>
+        (child): Effect.Effect<DelegatedChild | FailedTarget, CallError> =>
           finishChild(subscribe, child).pipe(
-            Effect.mapError((error) =>
-              error._tag === "WorkspaceFailed"
-                ? new WorkspaceFailed({
-                    reason: `The Workspace of ${child.thread.project}/${child.thread.name} could not be made, so it will not do its task: ${error.reason}`,
-                  })
-                : error,
-            ),
+            Effect.catchTags({
+              WorkspaceFailed: (error) => Effect.succeed({ failed: error.reason }),
+            }),
           ),
         { concurrency: "unbounded" },
       ).pipe(Effect.map((children) => ({ ...result, children })));
