@@ -152,7 +152,8 @@ describe.skipIf(!LIVE)("Peek in real Rex", () => {
         project: { name: "alpha", root: "/tmp", rexSession: project.label },
         cwd: "/tmp",
         origin: { block: tuiWindow().layers[0]!.blocks[0]!.block_id },
-        command: ["/bin/cat"],
+        // Announces itself once it has outlived Rex's quick-exit window (see below).
+        command: ["/bin/sh", "-c", "sleep 0.5; echo peeking; exec /bin/cat"],
       };
       yield* makeRexLayout().peek(request, undefined);
       expect(floating(project.id)).toEqual([
@@ -161,6 +162,9 @@ describe.skipIf(!LIVE)("Peek in real Rex", () => {
       ]);
 
       const peek = tuiWindow().focused_block_id;
+      // Rex keeps a terminal open when its program exits within `quick_exit_threshold_ms`
+      // (250 by default), so the user can read the error. Ctrl-C waits until it has outlived that (#276).
+      yield* waitFor(() => rex("block", "capture", "-s", peek, "-b", peek).includes("peeking"));
       rex("send-key", "-s", peek, "-b", peek, "ctrl+c");
       yield* waitFor(() => floating(project.id)[1]!.layers.length === 0);
     }).pipe(Effect.scoped),
