@@ -79,9 +79,9 @@ export const start: (
       const engine = yield* Deferred.await(engineReady);
       return yield* engine.dispatch(command, options);
     }),
-    query: Effect.fn("Daemon.engineQuery")(function* (name, input) {
+    query: Effect.fn("Daemon.engineQuery")(function* (name, input, options) {
       const engine = yield* Deferred.await(engineReady);
-      return yield* engine.query(name, input);
+      return yield* engine.query(name, input, options);
     }),
     subscribe: Deferred.await(engineReady).pipe(Effect.flatMap((engine) => engine.subscribe)),
   });

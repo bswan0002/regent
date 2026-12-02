@@ -127,8 +127,12 @@ export const listen: (
           if (hook === undefined) return Effect.fail(new CommandRejected({ reason: HOOK_ENDED }));
           return handlers.engine.dispatch(call.command, { hook });
         }
-        case "query":
-          return handlers.engine.query(call.name, call.input);
+        case "query": {
+          if (hookCredential === undefined) return handlers.engine.query(call.name, call.input);
+          const hook = handlers.hookRuns.authenticate(hookCredential);
+          if (hook === undefined) return Effect.fail(new CommandRejected({ reason: HOOK_ENDED }));
+          return handlers.engine.query(call.name, call.input, { hook });
+        }
         case "claude-hook":
           return handlers.engine.dispatch(hookCommand(call));
       }

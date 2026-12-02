@@ -126,7 +126,11 @@ export interface Engine {
     command: CommandEnvelope,
     options?: DispatchOptions,
   ) => Effect.Effect<DispatchResult, DispatchError>;
-  readonly query: (name: string, input: unknown) => Effect.Effect<unknown, QueryError>;
+  readonly query: (
+    name: string,
+    input: unknown,
+    options?: DispatchOptions,
+  ) => Effect.Effect<unknown, QueryError>;
   /**
    * Scoped: the stream's subscriptions last until the scope closes. Bounded: a reader that falls
    * behind loses events, with a marker in their place.
@@ -472,14 +476,14 @@ export const make: (
         }
         return dispatchCascade(envelope, handler, primary, lockThreads, hook);
       }),
-    query: (name, input) =>
+    query: (name, input, options = {}) =>
       Effect.suspend((): Effect.Effect<unknown, QueryError> => {
         const handler = queries.get(name);
         if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
         return handler.decodeInput(input).pipe(
           Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
           // Queries only read, so they run on the reader worker.
-          Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input))),
+          Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input, options))),
         );
       }),
     stream: (name, input) =>
