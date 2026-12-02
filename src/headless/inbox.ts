@@ -21,8 +21,9 @@
  *
  * A quiet Message (#227) never starts a turn: no delivery carries only quiet Messages. It goes
  * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn
- * that started otherwise. It is never steered, since a late steer runs as a prompt of its own.
- * It spends no Wake budget. t3code has no counterpart: every queued message there runs a turn.
+ * or an Attached pi turn that started otherwise (#231). It is never steered, since a late steer
+ * runs as a prompt of its own. It spends no Wake budget. t3code has no counterpart: every queued
+ * message there runs a turn.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -786,8 +787,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /**
    * The quiet Messages waiting, as text a Harness hook adds to the prompt that starts a turn
-   * (Claude's `UserPromptSubmit`, #227), and delivered with it. One behind a waiting Message from
-   * its sender stays. Should the hook give up before the Daemon answers, they are lost.
+   * (Claude's `UserPromptSubmit`, #227; the pi extension's `before_agent_start`, #231), and
+   * delivered with it. One behind a waiting Message from its sender stays. Should the hook give
+   * up before the Daemon answers, they are lost.
    */
   const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (commandId: string, threadId: string) {
     const blockedSenders = new Set<string>();

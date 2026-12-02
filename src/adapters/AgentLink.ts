@@ -447,6 +447,11 @@ export interface AgentLink {
     session?: string,
   ) => Effect.Effect<void>;
   /**
+   * Reports that the Harness is about to start a turn, and returns the quiet Messages that join
+   * it as text (#231), or undefined when none wait or the Daemon cannot say within a second.
+   */
+  readonly turnStarting: Effect.Effect<string | undefined>;
+  /**
    * Registers as the Attached Thread's live Adapter and hands each pushed frame to `onFrame`.
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
    * #1). It stops when a newer Adapter for the Thread takes over.
@@ -457,6 +462,7 @@ export interface AgentLink {
 }
 
 const LISTEN_BACKOFF_START_MS = 500;
+const TURN_STARTING_TIMEOUT = Duration.seconds(1);
 const LISTEN_BACKOFF_MAX_MS = 30_000;
 
 const isDeliveryMode = Schema.is(DeliveryMode);
@@ -972,7 +978,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const report = Effect.fn("AgentLink.report")(function* (event: AdapterEvent, session?: string) {
     const current = credentials();
     const from = current === undefined || session === undefined ? current : { ...current, session };
-    if (from === undefined) return;
+    if (from === undefined) return undefined;
     const sent = yield* call((daemon) =>
       daemon.dispatch(
         AdapterEventReport,
@@ -988,8 +994,16 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         event: event.type,
         reason: sent.text,
       });
+      return undefined;
     }
+    return sent.value;
   });
+
+  // A turn waits on this, so a slow Daemon gets as long as Claude's hook gives it (#231).
+  const turnStarting = report({ type: "turn-starting" }).pipe(
+    Effect.timeoutOption(TURN_STARTING_TIMEOUT),
+    Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
+  );
 
   const listen = Effect.fn("AgentLink.listen")(function* (onFrame: (frame: AdapterFrame) => void) {
     let backoff = LISTEN_BACKOFF_START_MS;
@@ -1028,7 +1042,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     contextReminder,
     cancel,
     stop,
-    report,
+    report: (event, session) => Effect.asVoid(report(event, session)),
+    turnStarting,
     listen,
     close: drop,
   } satisfies AgentLink;
