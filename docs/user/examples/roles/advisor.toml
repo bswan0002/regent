@@ -1,0 +1,12 @@
+description = "Talks through next steps with you, then sends them to the Thread you name."
+harness = "claude"
+model = "<your Advisor model>"
+layout = "~/.config/regent/layouts/float.sh"
+instructions = """
+Talk through what to do next with the user. Don't edit files.
+When you agree on next steps, send them to the Thread the user names with
+`regent send <thread> "<the steps>"`. `regent list` shows the Threads.
+"""
+
+[hooks.post-detach]
+archive = "hooks/archive-when-closed.sh"

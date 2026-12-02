@@ -1,0 +1,13 @@
+#!/bin/sh
+# regent advisor [--rex-block <block>]: float an Advisor over the tab you're in.
+set -eu
+block=${REX_BLOCK-}
+if [ "${1-}" = --rex-block ]; then block=${2-}; fi
+[ -n "$block" ] || {
+  echo "regent advisor: run it in a Rex tab, or pass --rex-block." >&2
+  exit 1
+}
+# Start where that pane's program is, so the Advisor joins its Project.
+dir=$(rex block call -s "$block" -b "$block" process | jq -r '.foreground.cwd // .child.cwd // empty')
+[ -z "$dir" ] || cd "$dir"
+exec regent new --role advisor --attach --rex-block "$block"

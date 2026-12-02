@@ -31,7 +31,7 @@ wake_budget = 10
 
 ### `[hooks]`
 
-A Hook is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
+A [Hook](../concepts/hooks.md) is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
 
 | Event                | Runs                                                    | Extra field in the input |
 | -------------------- | ------------------------------------------------------- | ------------------------ |
@@ -59,25 +59,15 @@ log = "hooks/log-attention.sh"
 
 A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
 
-What to expect:
+What to expect, beyond what [Hooks](../concepts/hooks.md) explains:
 
 - A `post-` Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a `post-` Hook that runs longer than 60 seconds.
-- A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
-- A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
-- A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
-- A Hook's `regent attach` doesn't take focus unless it passes `--focus`, and leaves an Attached Thread as it is. Its `regent detach` does nothing to a Headless Thread, and leaves open a TUI you opened or typed in, exiting with code 2, unless it passes `--force`. So `regent detach "$id" || [ $? -eq 2 ]` is safe in any Hook.
-- `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn, and any Attach of it, waits for it, for up to 30 seconds. It can't stop the Thread: if it fails or times out, the Thread starts anyway and you get an Attention item.
-- If `pre-start` Attaches a Claude Thread, its first turn runs in that TUI, so it is born where you can see it. This one opens a new Claude Thread beside its Parent when the Parent is Attached:
+- `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn, and any Attach of it, waits for it, for up to 30 seconds. If it fails or times out, the Thread starts anyway.
+- A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts. `post-attention` runs for that item too.
+- Besides Approvals, Questions, and Wake budgets, a Hook can't change a Thread's settings or remove a Workspace. `regent inbox` run by a Hook leaves your Messages unread.
+- A Hook's `regent attach` takes focus only with `--focus`. Its `regent detach` closes a TUI you opened or typed in only with `--force`.
 
-  ```sh
-  #!/bin/sh
-  input=$(cat)
-  block=$(echo "$input" | jq -r 'select(.thread.harness == "claude") | .parent.attach
-    | select(.status == "running") | .block // empty')
-  [ -z "$block" ] || regent attach "$(echo "$input" | jq -r .thread.id)" --rex-block "$block"
-  ```
-
-- `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
+[Compose workflows](../guides/compose-workflows.md) has Hook scripts to start from.
 
 #### Where Hooks come from
 
@@ -173,7 +163,22 @@ A Layout is a command that places an Attached TUI in Rex. Write it as a script p
 
 Without a Layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the Project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and regent creates the session if it is missing. The new tab takes focus only when the Attach asks for focus, as yours do and an agent's doesn't.
 
-regent runs the Layout with a JSON request on stdin. The request names the Thread, its Project and Rex session, the Rex block you asked from (`origin`), the Parent and its block when the Parent is Attached, who asked (`ben`, `agent`, or `hook:<name>`), and whether to take focus. Its `command` is the `regent attach <thread> --here` line to run: start it in the block you choose, as is, with no shell. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why.
+regent runs the Layout with the Layout request, one line of JSON, on stdin:
+
+| Field         | What it holds                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| `version`     | `1`                                                                                            |
+| `thread`      | The Thread's `id` and `name`                                                                   |
+| `project`     | The Project's `name`, `root`, and `rexSession`                                                 |
+| `harness`     | `claude`, `pi`, or `codex`                                                                     |
+| `cwd`         | The directory to start `command` in                                                            |
+| `origin`      | The Rex `block` the Attach was asked from, or `null`                                           |
+| `parent`      | The Parent's `id`, `name`, and `block` (`null` unless it's Attached), or `null` for no Parent  |
+| `requestedBy` | Who asked: `ben`, `agent`, or `hook:<name>`                                                    |
+| `focus`       | Whether to take focus                                                                          |
+| `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to regent |
+
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. Give it a PATH that finds your Harness, as a new Rex tab's does. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 
