@@ -60,6 +60,7 @@ import {
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
+  HeadlessModelReported,
   HeadlessSessionChanged,
   HeadlessStarted,
   HeadlessStopping,
@@ -115,7 +116,7 @@ interface Live {
 
 interface ThreadRow {
   readonly harness: HarnessName;
-  readonly model: string;
+  readonly model: string | null;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly session_ref: string | null;
@@ -297,6 +298,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         return yield* track(entry, event);
       case "turn-ended":
         return yield* track(entry, { ...event, now: yield* Clock.currentTimeMillis });
+      case "model-reported":
+        return yield* report(
+          HeadlessModelReported,
+          `${generation}:model:${event.model}`,
+          threadId,
+          { model: event.model },
+        );
       case "session-changed":
         return yield* report(
           HeadlessSessionChanged,
@@ -407,7 +415,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         threadId,
         label: `${thread.project}/${thread.name}`,
         cwd: thread.cwd,
-        model: thread.model,
+        model: thread.model ?? undefined,
         permissionMode: thread.permission_mode,
         sessionRef: thread.session_ref ?? undefined,
         mustResume,

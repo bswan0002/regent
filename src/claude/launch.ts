@@ -50,8 +50,7 @@ export const attachArgv = (input: { readonly spec: AttachSpec }): ReadonlyArray<
   ...(input.spec.newSession === true
     ? ["--session-id", input.spec.sessionRef]
     : ["--resume", input.spec.sessionRef]),
-  "--model",
-  input.spec.model,
+  ...(input.spec.model === undefined ? [] : ["--model", input.spec.model]),
   "--permission-mode",
   input.spec.permissionMode,
   "--channels",
