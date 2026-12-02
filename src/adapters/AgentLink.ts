@@ -148,7 +148,6 @@ const TARGET_PROPERTIES = {
       harness: { type: "string" },
       model: { type: "string" },
       permission_mode: { type: "string" },
-      born: { type: "string", enum: ["tui", "headless"] },
       layout: { type: "string" },
     },
   },

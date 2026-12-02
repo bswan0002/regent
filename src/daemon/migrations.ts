@@ -652,6 +652,17 @@ const detachRequests = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN closing_hook TEXT`;
 });
 
+/**
+ * Every Thread is born Headless (#208): the hidden TUI that ran a Claude Thread's first turn is
+ * retired, and `born` with it. A `birth` Lease that a crashed Daemon left becomes a Headless
+ * one, which recovery stops and releases like any other.
+ */
+const headlessBirth = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE leases SET holder_kind = 'headless' WHERE holder_kind = 'birth'`;
+  yield* sql`ALTER TABLE threads DROP COLUMN born`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -674,4 +685,5 @@ export const migrations = {
   "19_quiet_endings": quietEndings,
   "20_attach_origin": attachOrigin,
   "21_detach_requests": detachRequests,
+  "22_headless_birth": headlessBirth,
 };

@@ -6,18 +6,17 @@ A Role is a named preset that a new Thread starts from. It captures how you want
 
 Each field is optional:
 
-| Field             | What it sets                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `description`     | One line that tells you and your agents what the Role is for                              |
-| `harness`         | Claude Code, pi, or Codex                                                                 |
-| `model`           | The model the Harness runs                                                                |
-| `permission_mode` | What the Thread may do without asking                                                     |
-| `born`            | Whether a new session starts in a hidden TUI or Headless. See [Harnesses](./harnesses.md) |
-| `isolation`       | Whether a Child shares its Parent's Workspace or gets its own                             |
-| `layout`          | The command that places the Thread's TUI in Rex when you Attach it                        |
-| `instructions`    | Standing instructions the Thread gets before its first Message                            |
-| `overridable`     | Which of these fields an agent may change when it Delegates with this Role                |
-| `[launch]`        | Extra arguments and environment for the Harness itself                                    |
+| Field             | What it sets                                                               |
+| ----------------- | -------------------------------------------------------------------------- |
+| `description`     | One line that tells you and your agents what the Role is for               |
+| `harness`         | Claude Code, pi, or Codex                                                  |
+| `model`           | The model the Harness runs                                                 |
+| `permission_mode` | What the Thread may do without asking                                      |
+| `isolation`       | Whether a Child shares its Parent's Workspace or gets its own              |
+| `layout`          | The command that places the Thread's TUI in Rex when you Attach it         |
+| `instructions`    | Standing instructions the Thread gets before its first Message             |
+| `overridable`     | Which of these fields an agent may change when it Delegates with this Role |
+| `[launch]`        | Extra arguments and environment for the Harness itself                     |
 
 When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it. Then the Project's defaults apply, then regent's own.
 

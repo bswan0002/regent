@@ -155,7 +155,7 @@ const claudePluginChecks = (
           id: "claude-plugin",
           status: "fail",
           summary:
-            "regent's Claude plugin, which carries the Adapter, is not installed: Claude knows no marketplace that lists it. Attached and born-TUI Claude sessions get no channel or hooks.",
+            "regent's Claude plugin, which carries the Adapter, is not installed: Claude knows no marketplace that lists it. Attached Claude sessions get no channel or hooks.",
           fix: `claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`,
         },
       ],
@@ -418,7 +418,7 @@ const isWithin = (folder: string, path: string) => {
   );
 };
 
-/** Whether Claude trusts each Project's folder, which a born-TUI Claude Thread needs. */
+/** Whether Claude trusts each Project's folder, or asks first in each TUI an Attach opens there. */
 export const claudeTrustChecks = (
   host: DoctorHost,
   projects: ReadonlyArray<DoctorProject>,
@@ -437,7 +437,7 @@ export const claudeTrustChecks = (
           id: "claude-trust",
           project: project.name,
           status: "warn",
-          summary: `Project ${project.name}: ${project.root} is outside every folder Claude trusts, so its Claude Threads are born Headless instead of in a TUI.`,
+          summary: `Project ${project.name}: ${project.root} is outside every folder Claude trusts, so Claude asks you to trust it in the TUI of each Claude Thread you Attach there.`,
           fix: `Run \`claude\` once in ${project.root} (or a folder above it) and accept the trust dialog.`,
         };
   });

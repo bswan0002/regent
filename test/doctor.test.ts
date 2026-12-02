@@ -649,7 +649,7 @@ describe("regent doctor", () => {
           ["lib", "warn"],
           ["tool", "ok"],
         ]);
-        expect(trust[1]!.summary).toContain("born Headless");
+        expect(trust[1]!.summary).toContain("asks you to trust it");
         expect(report.ok).toBe(true);
         expect(NodeFS.readFileSync(machine.stateFile, "utf8")).toBe(records);
       }),

@@ -144,10 +144,8 @@ import { scrubbedEnv } from "../env.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
 import { ATTACH_ADAPTER, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
-import type { HiddenTui } from "../birth/HiddenTui.ts";
 import { lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Continuations from "./continuations.ts";
@@ -235,10 +233,6 @@ const SESSION_LOST = "session.lost";
  * then stops the process and waits for its exit, and reports `attach.handed-off` (#9).
  */
 export const HEADLESS_YIELD_EFFECT = "headless.yield";
-/** A birth ended before Claude started the session: the Thread has no session yet. */
-const SESSION_UNBORN = "session.unborn";
-/** Claude's trust dialog blocked a hidden-TUI birth, so the Thread is born Headless. */
-const THREAD_BORN_HEADLESS = "thread.born-headless";
 /** The Thread's session is lost but may be live, so the Thread waits for Ben. */
 const SESSION_HELD = "session.held";
 /** The lost session is superseded; the next start opens a new one, seeded. */
@@ -276,18 +270,6 @@ const StartedPayload = Schema.Struct({
   tokenHash: Schema.optionalKey(Schema.String),
   /** When the resumed session's transcript last had an entry, read before the process began. */
   tipAt: Schema.optionalKey(Schema.Number),
-});
-const BirthExitedPayload = Schema.Struct({
-  generation: Schema.String,
-  detail: Schema.String,
-  /** Whether the session's first turn started, which makes it born. */
-  turnStarted: Schema.Boolean,
-});
-const BirthFellBackPayload = Schema.Struct({
-  cwd: Schema.String,
-  /** Why: Claude's trust dialog, or no terminal (Rex missing or down). */
-  cause: Schema.Literals(["trust-dialog", "no-terminal"]),
-  detail: Schema.optionalKey(Schema.String),
 });
 const LostReport = Schema.Struct({
   sessionRef: Schema.String,
@@ -406,7 +388,6 @@ const HeadlessStarted = commandOperation(Supervisor.HEADLESS_STARTED, {
   payload: StartedPayload,
   result: NoResult,
 });
-const BirthStarted = commandOperation(BIRTH_STARTED, { payload: StartedPayload, result: NoResult });
 const HeadlessSessionChanged = commandOperation(Supervisor.HEADLESS_SESSION_CHANGED, {
   payload: SessionChangedPayload,
   result: NoResult,
@@ -425,14 +406,6 @@ const HeadlessExited = commandOperation(Supervisor.HEADLESS_EXITED, {
 });
 const SessionLost = commandOperation(SESSION_LOST, {
   payload: SessionLostPayload,
-  result: NoResult,
-});
-const BirthExited = commandOperation(BIRTH_EXITED, {
-  payload: BirthExitedPayload,
-  result: NoResult,
-});
-const BirthFellBack = commandOperation(BIRTH_FELL_BACK, {
-  payload: BirthFellBackPayload,
   result: NoResult,
 });
 const TurnStarted = commandOperation(Supervisor.TURN_STARTED, {
@@ -723,8 +696,6 @@ export interface HeadlessModuleOptions {
   readonly harnesses: HarnessRegistry;
   /** The live Adapters of Attached Threads, which deliveries to them go through (#9). */
   readonly adapters: AdapterHub.AdapterHub;
-  /** Where Claude Threads born `tui` run their first turn (#11). */
-  readonly hiddenTui: HiddenTui;
   /**
    * The sources of turns other than a Headless process's Driver events: each Harness's reports
    * that are not Driver events, translated for the Turn ledger (`TurnLedger.ts`).
@@ -746,7 +717,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     sql,
     engine,
     harnesses: options.harnesses,
-    hiddenTui: options.hiddenTui,
     configDir: options.configDir,
     socketPath: yield* DaemonSocketPath,
   });
@@ -914,16 +884,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     );
   });
 
-  /** A Headless process or a birth's hidden TUI started: it takes the Lease. */
+  /** A Headless process started: it takes the Lease. */
   const decideStarted: (
     commandId: string,
     threadId: string | undefined,
     payload: typeof StartedPayload.Type,
-    holderKind: "headless" | "birth",
     now: number,
   ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn(
     "HeadlessModule.decideStarted",
-  )(function* (commandId, threadId, payload, holderKind, now) {
+  )(function* (commandId, threadId, payload, now) {
     if (threadId === undefined) return yield* reject("A process report needs a Thread.");
     const thread = yield* threadById(threadId);
     if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
@@ -943,7 +912,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       {
         type: LEASE_ACQUIRED,
         payload: {
-          holderKind,
+          holderKind: "headless",
           generation: payload.generation,
           pid: payload.pid,
           processStart: payload.processStart,
@@ -990,21 +959,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     }
     // A fresh process for the Thread is up, so an effect that failed for good on the last
     // one (a stop that never finished) no longer matters.
-    if (holderKind === "headless") {
-      events.push(
-        ...(yield* resolveAttention(
-          sql,
-          { threadId, kinds: ["effect-failed"] },
-          "A new Headless process for the Thread started.",
-        )),
-      );
-    }
+    events.push(
+      ...(yield* resolveAttention(
+        sql,
+        { threadId, kinds: ["effect-failed"] },
+        "A new Headless process for the Thread started.",
+      )),
+    );
     return { events, effects };
   });
 
   /**
-   * A Headless process or a birth's hidden TUI exited: release the Lease, cut its open turn, and
-   * deliver what waited. Accepted for archived Threads too: an exit must always release it.
+   * A Headless process exited: release the Lease, cut its open turn, and deliver what waited. Accepted for archived Threads too: an exit must always release it.
    */
   const decideExited: (
     commandId: string,
@@ -1234,6 +1200,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                       threadId,
                       kinds: [
                         "dialog-cancelled",
+                        // No longer raised (#208), but items from before still clear.
                         "birth-fallback",
                         "lost-session",
                         "session-held",
@@ -1365,10 +1332,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [Supervisor.HEADLESS_STARTED]: command(
         HeadlessStarted,
         ({ commandId, threadId, payload }, { now }) =>
-          decideStarted(commandId, threadId, payload, "headless", now),
-      ),
-      [BIRTH_STARTED]: command(BirthStarted, ({ commandId, threadId, payload }, { now }) =>
-        decideStarted(commandId, threadId, payload, "birth", now),
+          decideStarted(commandId, threadId, payload, now),
       ),
       [Supervisor.HEADLESS_SESSION_CHANGED]: command(
         HeadlessSessionChanged,
@@ -1431,49 +1395,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               holderAlive: payload.holderAlive,
               requeued,
             }),
-          );
-        }),
-      ),
-      // A birth that ended before its first turn started leaves the Thread unborn, so the next
-      // delivery births it again, in a new session, and the session never makes its first model
-      // request outside the TUI.
-      [BIRTH_EXITED]: command(BirthExited, ({ commandId, threadId, payload }, { now }) =>
-        Effect.gen(function* () {
-          if (threadId === undefined) return {};
-          const releases = (yield* readModel.lease(threadId))?.generation === payload.generation;
-          const exited = yield* decideExited(
-            commandId,
-            threadId,
-            { generation: payload.generation, detail: payload.detail },
-            now,
-          );
-          if (!releases || payload.turnStarted) return exited;
-          return combine(exited, { events: [{ type: SESSION_UNBORN, payload: {} }] });
-        }),
-      ),
-      // The delivery that ran the birth now starts the Thread Headless, so Ben hears why. regent
-      // never edits Claude's trust records (story 30).
-      [BIRTH_FELL_BACK]: command(BirthFellBack, ({ commandId, threadId, payload }, { now }) =>
-        Effect.gen(function* () {
-          const thread = threadId === undefined ? undefined : yield* threadById(threadId);
-          if (thread === undefined || thread.born === "headless") return {};
-          const raised = yield* openAttention(sql, commandId, now, {
-            kind: "birth-fallback",
-            threadId: thread.thread_id,
-            causeKey: `birth-fallback:${thread.thread_id}`,
-            summary: `${describe(thread)} was born Headless, not in a hidden TUI: ${
-              payload.cause === "trust-dialog"
-                ? `Claude's trust dialog blocked it in ${payload.cwd}`
-                : `Rex could not open a terminal (${payload.detail ?? "unknown"})`
-            }. Born Headless, its session lacks Claude Code's interactive tools (such as Artifact and SendFeedback).`,
-            hint:
-              payload.cause === "trust-dialog"
-                ? `Open \`claude\` in ${payload.cwd} once and trust the folder, so later Claude Threads there are born in a TUI, or keep Workspaces under a folder Claude already trusts. regent never edits Claude's trust records. Messaging the Thread clears this.`
-                : "Install Rex or start its server (`regent doctor` checks), so later Claude Threads are born in a TUI. Messaging the Thread clears this.",
-          });
-          return combine(
-            { events: [{ type: THREAD_BORN_HEADLESS, payload: { cause: payload.cause } }] },
-            raised,
           );
         }),
       ),
@@ -1542,7 +1463,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // Crash recovery for one Thread (#13), at Daemon start after the process-bound effects
       // were cancelled and before the worker runs (amendment 1 of #1). Its Lease holder was
-      // checked by pid and start time: a Headless process or a birth's TUI is gone (recovery
+      // checked by pid and start time: a Headless process is gone (recovery
       // killed any survivor), and an Attached TUI may still run.
       // - An Attached TUI still running stays Attached. Its Adapter reconnects and gets what
       //   waited, including deliveries the cancelled effects never made.
@@ -1624,17 +1545,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               },
             });
           }
-          // A birth cut off before its first turn started leaves the Thread unborn. Its first
-          // prompt goes again with the next Message, which births it anew.
-          const unborn =
-            lease?.holder_kind === "birth" &&
-            (yield* readModel.recentTurns(threadId, 1)).length === 0;
-          if (unborn) events.push({ type: SESSION_UNBORN, payload: {} });
           const open = yield* readModel.openTurn(threadId);
           events.push(...(yield* cutOpenTurn(readModel, threadId, "the previous Daemon ended")));
           const requeued = yield* inbox.requeue({ threadId, status: "unfinished" });
           events.push(...requeued.events);
-          if (unborn) return combine({ events }, orphaned);
           const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
             cause: planned !== undefined ? "daemon-stop" : "daemon-crash",
             turnId: open?.turn_id ?? planned?.turn_id ?? undefined,
@@ -1894,15 +1808,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           WHERE thread_id = ${event.threadId!}
             AND (session_seed IS NULL OR session_seed LIKE '<regent-context>%')
         `.pipe(Effect.asVoid),
-      [SESSION_UNBORN]: (event) =>
-        sql`
-          UPDATE threads SET session_ref = NULL, session_left_at = NULL
-          WHERE thread_id = ${event.threadId!}
-        `.pipe(Effect.asVoid),
-      [THREAD_BORN_HEADLESS]: (event) =>
-        sql`UPDATE threads SET born = 'headless' WHERE thread_id = ${event.threadId!}`.pipe(
-          Effect.asVoid,
-        ),
       [TURN_STARTED_EVENT]: Effect.fn("HeadlessModule.projectTurnStarted")(function* (event) {
         const p = event.payload as {
           turnId: string;
@@ -2115,9 +2020,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     },
     busy: supervisor.withPendingWork,
     // Crash recovery (#13). Every Lease is checked against its holder's pid and start time
-    // (amendment 5 of #1). A Headless process or a birth's hidden TUI left by the last Daemon is
-    // stopped: its pipe watchdog should have, but make sure, and release its Lease only once it
-    // is seen gone, so two writers never share the session. One that will not die keeps its
+    // (amendment 5 of #1). A Headless process left by the last Daemon is stopped: its pipe
+    // watchdog should have, but make sure, and release its Lease only once it is seen gone, so two writers never share the session. One that will not die keeps its
     // Lease, and its Thread is left alone. An Attached TUI still running stays Attached. Then
     // every Thread with something in flight gets the recovery command, whatever its Mode.
     recover: Effect.gen(function* () {
@@ -2135,7 +2039,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           pid: lease.pid,
         });
         yield* Effect.sync(() => {
-          // A Headless process leads its own process group; a hidden TUI may not.
+          // A Headless process leads its own process group; the pid too, in case it does not.
           for (const target of [-lease.pid, lease.pid]) {
             try {
               process.kill(target, "SIGKILL");

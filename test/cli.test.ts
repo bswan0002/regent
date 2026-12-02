@@ -306,7 +306,7 @@ describe("regent delegate with several targets", () => {
       JSON.stringify([{ task: "One." }, { overrides: { colour: "red" } }]),
     );
     expect(await fail(["--targets", targets])).toBe(
-      "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, born, layout (if the Role allows them).",
+      "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, layout (if the Role allows them).",
     );
     NodeFS.writeFileSync(targets, JSON.stringify([{ task: "One." }]));
     expect(await fail(["--targets", targets, "One.", "Two."])).toBe(

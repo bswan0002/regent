@@ -1,12 +1,12 @@
 /**
- * The Real-Harness contract suite for Claude (#16; birth #11, Attach #10): the real CLI, Daemon,
+ * The Real-Harness contract suite for Claude (#16; Attach #10; Headless birth #208): the real CLI, Daemon,
  * Rex, Claude Code, and the installed regent plugin, on Haiku, in a trusted temp Project under
  * `~/Dev`. Opt-in: `pnpm test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass.
  *
- * - Round trip: born in a hidden TUI → Headless turn → Attach → a Message on the channel Wakes
- *   the idle TUI → Ben types a turn → `/exit` Detaches → Headless turn on the same session. Every
- *   model request has one system-prompt-and-tools shape (the turn spike's `shapeHash` check),
- *   and the transcript is linear (the handoff spike's `chain` check).
+ * - Round trip: born Headless, with no Rex session → Headless turn → Attach → a Message on the
+ *   channel Wakes the idle TUI → Ben types a turn → `/exit` Detaches → Headless turn on the same
+ *   session. Every model request has one system-prompt-and-tools shape (the turn spike's
+ *   `shapeHash` check), and the transcript is linear (the handoff spike's `chain` check).
  * - Hook events arrive on the socket in both Modes: Claude's Turn ledger comes from the
  *   plugin's hooks Headless and Attached alike (ADR-0007), so each turn `show` records, with
  *   its origin, is hook events the Daemon received.
@@ -15,25 +15,25 @@
  * - Steer and interrupt, Headless, with a steer sent as the turn opens (#65).
  * - A Headless turn lists an artifact tool (#207). It publishes nothing: a publish would create
  *   an artifact on Ben's account.
- * - A Thread in a folder Claude does not trust falls back to born Headless.
+ * - A Thread in a folder Claude does not trust runs its first turn Headless, with no Attention
+ *   item: the trust dialog only ever blocked a TUI.
  * - After `/compact`, a Child serving a Request gets regent's context reminder from the
  *   `SessionStart` hook (#52), and its Request stays open.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
-  birthSessionOpen,
   CLEANUP_TIMEOUT,
   CLAUDE_MODEL,
   claudeChain,
   claudeListedTools,
   claudeRows,
-  claudeToolsBySource,
   LINEAR,
   LIVE,
   type LiveFixture,
   makeLiveFixture,
   POLL,
   rex,
+  rexSessionsFor,
   SCENARIO_TIMEOUT,
   typeInto,
 } from "./liveFixture.ts";
@@ -51,7 +51,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   it(
-    "is born in a hidden TUI, Attaches, wakes on the channel, and Detaches back to Headless",
+    "is born Headless with no Rex session, Attaches, wakes on the channel, and Detaches back to Headless",
     async () => {
       const root = live.project("roundtrip", CLAUDE);
       const created = await live.regent(
@@ -63,13 +63,16 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         "Reply with just: born",
       );
       const ref = `roundtrip/${created.name}`;
-      // Born: its first turn ended in the hidden TUI, which then let the Lease go.
+      // Born Headless: its first turn ran in the Agent SDK, and no Rex session opened for it.
       await live.turnEnded(ref, undefined);
-      await expect.poll(async () => (await live.show(ref)).lease, POLL).toBeNull();
       const born = await live.show(ref);
+      expect(born).toMatchObject({ mode: "headless", lease: { holder: "headless" } });
       expect(born.recentTurns).toMatchObject([{ status: "completed", origin: "regent" }]);
-      expect(birthSessionOpen(created.id)).toBe(false);
+      expect(rexSessionsFor(created.id)).toEqual([]);
       const session: string = born.session.current;
+      expect(claudeRows(root, session).find((row) => row.type === "api-request")?.querySource).toBe(
+        "sdk",
+      );
 
       // Headless: the turn's hooks reach the socket.
       let mark = await live.mark(ref);
@@ -125,15 +128,11 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect(new Set(requests.map((row) => row.querySource))).toEqual(
         new Set(["repl_main_thread", "sdk"]),
       );
+      // The Agent SDK made the first request, so its shape is the session's for life: the
+      // Attached TUI's requests record it too, and bring the tool list in line with the TUI's
+      // own tools through deltas (`docs/research/sdk-birth-parity-2.1.334.md`).
+      expect(requests[0]!.querySource).toBe("sdk");
       expect(new Set(requests.map((row) => row.shapeHash)).size).toBe(1);
-      // The session keeps the tool set of whichever side created it, so the TUI must have made
-      // the first request, and the Headless turns must send the TUI's tools. Which tools a Claude
-      // Code release ships varies, so compare the sets rather than naming tools (#153). The
-      // `shapeHash` check above may imply this, but what Claude Code hashes is undocumented.
-      expect(requests[0]!.querySource).toBe("repl_main_thread");
-      const toolsBySource = claudeToolsBySource(rows);
-      expect(toolsBySource.get("repl_main_thread")!.length).toBeGreaterThan(0);
-      expect(toolsBySource.get("sdk")).toEqual(toolsBySource.get("repl_main_thread"));
     },
     SCENARIO_TIMEOUT,
   );
@@ -195,14 +194,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     "steers and interrupts a Headless turn",
     async () => {
       live.project("steer", CLAUDE);
-      const created = await live.regent(
-        "new",
-        "--project",
-        "steer",
-        "--born",
-        "headless",
-        "Reply with just: ready",
-      );
+      const created = await live.regent("new", "--project", "steer", "Reply with just: ready");
       const ref = `steer/${created.name}`;
       await live.turnEnded(ref, undefined);
       await live.steerEarly(ref, sleepTurn);
@@ -215,14 +207,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     "lists an artifact tool in a Headless turn",
     async () => {
       live.project("artifacts", CLAUDE);
-      const created = await live.regent(
-        "new",
-        "--project",
-        "artifacts",
-        "--born",
-        "headless",
-        "Reply with just: ok",
-      );
+      const created = await live.regent("new", "--project", "artifacts", "Reply with just: ok");
       const ref = `artifacts/${created.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
       const detail = await live.show(ref);
@@ -236,7 +221,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
   );
 
   it(
-    "falls back to born Headless in a folder Claude does not trust",
+    "is born Headless in a folder Claude does not trust, with no Attention item",
     async () => {
       live.project("untrusted", CLAUDE, "/private/tmp");
       const created = await live.regent(
@@ -247,11 +232,9 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       );
       const ref = `untrusted/${created.name}`;
       await expect.poll(async () => (await live.latestTurn(ref))?.status, POLL).toBe("completed");
-      const items = (await live.regent("attention")).items;
-      expect(items).toEqual(
-        expect.arrayContaining([expect.objectContaining({ kind: "birth-fallback", thread: ref })]),
-      );
-      expect(birthSessionOpen(created.id)).toBe(false);
+      const items = (await live.regent("attention")).items as Array<{ thread: string | null }>;
+      expect(items.filter((item) => item.thread === ref)).toEqual([]);
+      expect(rexSessionsFor(created.id)).toEqual([]);
     },
     SCENARIO_TIMEOUT,
   );
@@ -267,8 +250,6 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         "compact",
         "--name",
         "compact",
-        "--born",
-        "headless",
         "--permission-mode",
         "manual",
         "Create the file c.txt containing the word done, with your Write tool. Then reply: done",

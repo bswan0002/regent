@@ -1,8 +1,7 @@
 /**
  * The Supervisor owns the Daemon's live Headless processes: at most one per Thread. It starts
  * them for deliveries, reports what they do as engine commands, stops them after the idle
- * timeout, and reports their exit, which is what releases the Lease. A Thread born `tui` with no
- * session yet is born first, in a hidden TUI (`../birth/Birth.ts`, #11), under the same lock.
+ * timeout, and reports their exit, which is what releases the Lease.
  *
  * Follows t3code's `ProviderSessionManager` (`apps/server/src/orchestration-v2/ProviderSessionManager.ts`,
  * commit 73c1866): a 2-minute idle timer reset by activity (`:93-99,1754-1847`), and release on
@@ -33,14 +32,12 @@ import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { BIRTH_FELL_BACK, makeBirth } from "../birth/Birth.ts";
-import type { HiddenTui } from "../birth/HiddenTui.ts";
 import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import type { EngineHandle } from "../engine/Module.ts";
 import { launchEnv } from "./launchEnv.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
-import type { Born, PermissionMode } from "../threads/vocabulary.ts";
+import type { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import {
@@ -162,7 +159,6 @@ interface ThreadRow {
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly session_ref: string | null;
-  readonly born: Born;
   readonly archived_at: number | null;
   /** The Role's `[launch]` table, as JSON. */
   readonly launch: string | null;
@@ -176,8 +172,6 @@ export interface SupervisorOptions {
   readonly engine: EngineHandle;
   /** The Harnesses it runs, with their Drivers. */
   readonly harnesses: HarnessRegistry;
-  /** Where Claude Threads born `tui` run their first turn. */
-  readonly hiddenTui: HiddenTui;
   readonly configDir: string;
   /** Handed to each process, so its hooks and Adapter can reach the Daemon. */
   readonly socketPath: string;
@@ -198,18 +192,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const live = new Map<string, Live>();
   const threadRow = (threadId: string) =>
     sql<ThreadRow>`
-      SELECT harness, model, permission_mode, cwd, session_ref, born, archived_at, launch, parent,
+      SELECT harness, model, permission_mode, cwd, session_ref, archived_at, launch, parent,
         project, name
       FROM threads WHERE thread_id = ${threadId}
     `.pipe(
       Effect.orDie,
       Effect.map((rows) => rows[0]),
     );
-  const birth = makeBirth({
-    engine,
-    hiddenTui: options.hiddenTui,
-    socketPath: options.socketPath,
-  });
   const hubs = new Map<string, PubSub.PubSub<Activity>>();
 
   const hub = Effect.fn("Supervisor.hub")(function* (threadId: string) {
@@ -733,61 +722,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }).pipe(Effect.timeoutOption(STOP_ALL_TIMEOUT), Effect.asVoid),
   );
 
-  /**
-   * A Thread born `tui` with no session yet runs this prompt as its first turn in a hidden TUI
-   * (#11). Returns whether it did. When the trust dialog blocked the TUI, or no terminal could
-   * be opened, the Thread is born Headless instead, and the caller starts it.
-   */
-  const birthIfUnborn = Effect.fn("Supervisor.birthIfUnborn")(function* (
-    threadId: string,
-    prompt: string,
-  ) {
-    const thread = yield* threadRow(threadId);
-    if (
-      thread === undefined ||
-      thread.archived_at !== null ||
-      thread.born !== "tui" ||
-      thread.session_ref !== null
-    ) {
-      return false;
-    }
-    const runnable = harnesses.runnable(thread.harness);
-    if (runnable === undefined) return false;
-    const outcome = yield* birth.birth(
-      runnable.definition.birthCommand,
-      {
-        threadId,
-        cwd: thread.cwd,
-        model: thread.model,
-        permissionMode: thread.permission_mode,
-        launch: roleLaunchSettings(thread.launch),
-      },
-      prompt,
-    );
-    if (outcome.born) return true;
-    yield* engine
-      .dispatch({
-        commandId: `birth-fell-back:${threadId}`,
-        type: BIRTH_FELL_BACK,
-        threadId,
-        payload: {
-          cwd: thread.cwd,
-          cause: outcome.cause,
-          ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
-        },
-      })
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new DriverError({
-              operation: "record the fallback to born Headless",
-              detail: error.message,
-            }),
-        ),
-      );
-    return false;
-  });
-
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
@@ -797,11 +731,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     { readonly disposition: "started" | "queued" | "handled"; readonly ref?: string },
     DriverError | SessionLost
   > {
-    // The birth's turn carries the prompt; the hooks record it, and later deliveries resume
-    // the session Headless.
-    if (!live.has(threadId) && (yield* birthIfUnborn(threadId, prompt))) {
-      return { disposition: "started" };
-    }
     // An idle process launched with settings `regent set` has since changed starts again.
     const current = live.get(threadId);
     if (current?.staleSettings === true && isQuiet(current)) {

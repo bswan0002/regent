@@ -1,15 +1,14 @@
 /**
- * How Claude Code is launched outside the Agent SDK: the `claude` executable, the Adapter
- * plugin, and the hidden TUI's and Attached TUI's command lines. The registry entry
- * (`./harness.ts`) reads these, so this file imports no Harness SDK and the CLI can load it.
+ * How Claude Code is launched: the `claude` executable, the Adapter plugin, and the Attached
+ * TUI's command line. The Driver and the registry entry (`./harness.ts`) read these, so this file imports no Harness SDK and the CLI can load it.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Resolves the Adapter plugin's path once, at module load, and checks PATH synchronously.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { DriverError } from "../headless/Driver.ts";
-import type { AttachSpec, BirthSpec } from "../harness/HarnessDefinition.ts";
+import type { AttachSpec } from "../harness/HarnessDefinition.ts";
 
-/** The Adapter plugin, loaded into every session regent starts or births. */
+/** The Adapter plugin, loaded into every session regent starts. */
 export const ADAPTER_PLUGIN_DIR = NodePath.resolve(import.meta.dirname, "../../plugins/regent");
 
 /** The `claude` on the launch's PATH, the installed CLI. */
@@ -32,29 +31,6 @@ export const noClaude = (operation: string) =>
     operation,
     detail: "no claude executable on PATH. Install Claude Code, or put it on the Daemon's PATH.",
   });
-
-/** The hidden TUI's command line for a birth (#1, "Driver interface"; #11). */
-export const birthArgv = (input: {
-  readonly claude: string;
-  readonly pluginDir: string;
-  readonly spec: BirthSpec;
-}): ReadonlyArray<string> => [
-  input.claude,
-  "--session-id",
-  input.spec.sessionId,
-  "--model",
-  input.spec.model,
-  "--permission-mode",
-  input.spec.permissionMode,
-  // The Adapter's hooks report the birth turn, as they do for the Driver's own sessions.
-  "--plugin-dir",
-  input.pluginDir,
-  // The Role's `[launch] args` (#64), checked against `CLAUDE_ROLE_LAUNCH`.
-  ...input.spec.launchArgs,
-  // After `--`, so a first Message that starts with "-" is never read as a flag.
-  "--",
-  input.spec.prompt,
-];
 
 /**
  * The plugin whose channel an Attached TUI loads: the installed, allow-listed marketplace plugin

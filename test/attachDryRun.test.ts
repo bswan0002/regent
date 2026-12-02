@@ -142,7 +142,7 @@ describe("the Layout a dry run names", () => {
       });
       const born = (role?: string) =>
         Effect.gen(function* () {
-          const thread = yield* regent.create(undefined, undefined, role);
+          const thread = yield* regent.create(undefined, role);
           yield* regent.send(thread.id, "First task.");
           yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
           yield* fake.latest.startTurn;

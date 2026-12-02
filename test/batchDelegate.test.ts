@@ -188,7 +188,10 @@ describe("a Delegate with several targets", () => {
       expect(yield* fixture.regent.requests()).toEqual([]);
       // The human's own Batch may override any Role field.
       const ben = yield* fixture.regent.delegateBatch(
-        { task: "Go.", targets: [{}, { role: "reviewer", overrides: { born: "headless" } }] },
+        {
+          task: "Go.",
+          targets: [{}, { role: "reviewer", overrides: { model: "claude-haiku-5-5" } }],
+        },
         lead.id,
       );
       expect(ben.children.map((child) => child.thread.name)).toEqual(["general-1", "reviewer-1"]);

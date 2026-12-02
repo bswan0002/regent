@@ -184,13 +184,11 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
     const alpha = world.dir("alpha");
     const show = world.regent.show;
     const regent = {
-      /** A Claude Thread is born Headless unless `born` says otherwise: no hidden TUI here. */
-      create: (name?: string, born?: "tui" | "headless", role?: string) =>
+      create: (name?: string, role?: string) =>
         dispatch("thread.create", {
           cwd: alpha,
           ...(name === undefined ? {} : { name }),
           ...(role === undefined ? {} : { role }),
-          ...(harness === "claude" ? { born: born ?? "headless" } : {}),
         }),
       send: world.regent.send,
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
@@ -346,8 +344,6 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       },
       socketPath: world.socketPath,
       hooks: world.hooks,
-      /** The hidden TUIs Claude births ran in. */
-      hiddenTui: world.tui,
       dispatch: world.dispatch,
       subscribe: world.subscribe,
       configDir: world.configDir,

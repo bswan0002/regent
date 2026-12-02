@@ -45,7 +45,7 @@ const setupWith = (
     });
     const alpha = world.dir("alpha");
     const regent = {
-      create: (payload: Record<string, unknown> = { born: "headless" }) =>
+      create: (payload: Record<string, unknown> = {}) =>
         world
           .dispatch("thread.create", { cwd: alpha, ...payload })
           .pipe(Effect.map((view) => view as { id: string; name: string })),
