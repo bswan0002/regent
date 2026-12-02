@@ -3,7 +3,8 @@
  * (`extension.ts`) knows what started each turn (a delivery it was pushed, or input with its
  * source, where `interactive` is Ben typing), who stopped one, and which pushed deliveries pi
  * dropped unread, since pi folds prompts it holds into the running turn. This file states only
- * that translation; the rules are `../../headless/TurnLedger.ts`'s.
+ * that translation; the rules are `../../headless/TurnLedger.ts`'s. A turn about to start also
+ * takes the quiet Messages waiting (`Inbox.joinPrompt`, #231), which the extension adds to it.
  *
  * A Headless process's Adapter only exposes tools: its Driver keeps the ledger.
  */
@@ -11,6 +12,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected, command, type Decision } from "../../engine/Module.ts";
+import type { ResultOf } from "../../engine/Operation.ts";
 import type { Decisions } from "../../headless/decisions.ts";
 import type { Inbox } from "../../headless/inbox.ts";
 import type { TurnLedger, TurnSource, TurnTranslator } from "../../headless/TurnLedger.ts";
@@ -36,8 +38,14 @@ const decideAdapterEvent: (
   threadId: string,
   payload: typeof AdapterEventPayload.Type,
   now: number,
-) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn("attachedTurns.decide")(
-  function* ({ sql, decisions, inbox, ledger }, commandId, threadId, payload, now) {
+) => Effect.Effect<Decision<ResultOf<typeof AdapterEventReport>>, CommandRejected | SqlError> =
+  Effect.fn("attachedTurns.decide")(function* (
+    { sql, decisions, inbox, ledger },
+    commandId,
+    threadId,
+    payload,
+    now,
+  ) {
     const thread = yield* authenticateAgent(sql, payload.from);
     if (thread.thread_id !== threadId) {
       return yield* new CommandRejected({
@@ -71,9 +79,15 @@ const decideAdapterEvent: (
         });
       case "delivery-read":
         return { events: yield* inbox.read(event.deliveryId) };
+      case "turn-starting": {
+        const joined = yield* inbox.joinPrompt(commandId, threadId);
+        return {
+          events: joined.events,
+          result: joined.text === undefined ? null : { joined: joined.text },
+        };
+      }
     }
-  },
-);
+  });
 
 export const attachedPiTurns: TurnTranslator = (context) => ({
   [ADAPTER_EVENT]: command(AdapterEventReport, ({ commandId, threadId, payload }, { now }) =>

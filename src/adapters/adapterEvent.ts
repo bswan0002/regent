@@ -3,7 +3,7 @@
  * so far; the Daemon translates its reports for the Turn ledger in `pi/attachedTurns.ts`.
  */
 import * as Schema from "effect/Schema";
-import { commandOperation, NoResult } from "../engine/Operation.ts";
+import { commandOperation } from "../engine/Operation.ts";
 import { AgentCredentials } from "./agentIdentity.ts";
 
 export const ADAPTER_EVENT = "adapter.event";
@@ -14,6 +14,11 @@ export const AdapterEventPayload = Schema.Struct({
   from: AgentCredentials,
   event: Schema.Union([
     Schema.Struct({ type: Schema.Literal("input"), source: Schema.String }),
+    /**
+     * pi is about to start a turn, whatever started it. The quiet Messages waiting join it
+     * (#231): the result carries them as text, and they count as delivered.
+     */
+    Schema.Struct({ type: Schema.Literal("turn-starting") }),
     Schema.Struct({
       type: Schema.Literal("turn-started"),
       turnId: Schema.String,
@@ -43,7 +48,8 @@ export const AdapterEventPayload = Schema.Struct({
 });
 export type AdapterEvent = typeof AdapterEventPayload.Type.event;
 
+/** `joined`: the quiet Messages a `turn-starting` report took, as text for the turn's prompt. */
 export const AdapterEventReport = commandOperation(ADAPTER_EVENT, {
   payload: AdapterEventPayload,
-  result: NoResult,
+  result: Schema.NullOr(Schema.Struct({ joined: Schema.String })),
 });

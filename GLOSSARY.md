@@ -150,7 +150,7 @@ The **Messages** addressed to a **Thread** that it has not yet received.
 _Avoid_: Queue, mailbox
 
 **Delivery mode**:
-How a **Message** reaches a **Thread** that is mid-turn: queued for its next turn, steered into the running one, or delivered after interrupting it. **Requests** are always queued. A _quiet_ Message, which only regent composes, never **Wakes** a Thread, even an idle one, and spends no **Wake budget**: it waits in the **Inbox** and goes with the next prompt regent delivers, or with any turn of a Claude Thread.
+How a **Message** reaches a **Thread** that is mid-turn: queued for its next turn, steered into the running one, or delivered after interrupting it. **Requests** are always queued. A _quiet_ Message, which only regent composes, never **Wakes** a Thread, even an idle one, and spends no **Wake budget**: it waits in the **Inbox** and goes with the next prompt regent delivers, or with any turn of a Claude Thread or an Attached pi Thread.
 
 **Message outcome**:
 How a **Message** was actually delivered, as recorded on it. A send returns the first outcome: woke, queued, steer-requested, interrupt-requested, or held. A steer becomes steered only when the **Harness** reads it into the running turn; one it drops, or that arrives after the turn ends, is queued again. An interrupt-requested Message becomes interrupted once the turn stops for it.
