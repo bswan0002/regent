@@ -23,7 +23,8 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     // An attached TUI is a client of the app-server the Driver drives (ADR-0012).
     attach: {
       style: "shared",
-      createsSession: false,
+      // The shared process makes the session (`headless.serve`).
+      newSessionRef: undefined,
       command: (spec) => ({ command, args: buildAttachArgs(spec) }),
     },
     // regent reads no Codex rollout: the TUI shares the process, whose events say it all.

@@ -7,9 +7,7 @@ get() { printf '%s' "$input" | jq -r "$1"; }
 id=$(get .thread.id)
 case $(get .event) in
 pre-start)
-  # A pi Thread can't open before its first turn, so it waits for the Parent's next Attach.
-  block=$(get 'select(.thread.harness != "pi") | .parent.attach
-    | select(.status == "running") | .block // empty')
+  block=$(get '.parent.attach | select(.status == "running") | .block // empty')
   [ -z "$block" ] || regent attach "$id" --rex-block "$block"
   ;;
 post-parent-attach)

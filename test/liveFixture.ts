@@ -180,7 +180,7 @@ export const piChain = (sessionFile: string): Chain & { readonly headers: number
 };
 
 /** pi's session directory for a cwd, as pi names it. */
-const piSessionDir = (cwd: string) =>
+export const piSessionDir = (cwd: string) =>
   NodePath.join(
     NodeOS.homedir(),
     ".pi",
@@ -199,8 +199,6 @@ export interface LiveFixture {
   ) => string;
   /** Adds TOML to a Project's file. */
   readonly appendProject: (name: string, toml: string) => void;
-  /** Adds TOML to `config.toml`. */
-  readonly appendConfig: (toml: string) => void;
   /** The config directory, for files `config.toml` names. */
   readonly configDir: string;
   /** Runs `regent ... --json` and parses its output. */
@@ -340,7 +338,6 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     },
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
-    appendConfig: (toml) => NodeFS.appendFileSync(NodePath.join(configDir, "config.toml"), toml),
     configDir,
     regent,
     show,

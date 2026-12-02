@@ -237,7 +237,7 @@ const processHooksWith =
 const roleLayout = (name: string) => example("layouts", name);
 
 describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
-  it.effect.each(["claude", "codex"] as const)(
+  it.effect.each(["claude", "codex", "pi"] as const)(
     "opens a new %s Child beside its Attached Parent, and closes it when the Parent closes",
     (harness) =>
       Effect.gen(function* () {
@@ -359,9 +359,9 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         const { fake, layout, regent, idleThread, attachRunning, wrapperFor } = fixture;
         install(fixture.configDir, ["reviewer"]);
         const { thread: lead } = yield* idleThread;
-        const leadTui = yield* attachRunning(lead.id);
 
-        // A pi reviewer opens only once it has run: pre-start leaves it Headless.
+        // The implementor is Headless when it Delegates, so the reviewer runs Headless, and has
+        // Replied by the time Ben opens the implementor.
         const review = yield* regent.delegate(
           { task: "Review pull request 7.", role: "reviewer", overrides: { harness: "pi" } },
           lead.id,
@@ -372,8 +372,9 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         yield* reviewProcess.endTurn("completed", "Found nothing.");
         yield* reviewProcess.handled;
         yield* eventually(regent.show(review.thread.id), (d) => d.servedRequest === null);
+        const leadTui = yield* attachRunning(lead.id);
 
-        // Ben opens it himself; then he closes the implementor.
+        // Ben opens the reviewer himself; then he closes the implementor.
         yield* regent.attach(review.thread.id);
         yield* waitFor(() => layout.opens.length === 2);
         expect(layout.opens[1]!.request.requestedBy).toBe("ben");

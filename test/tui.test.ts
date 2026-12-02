@@ -682,7 +682,7 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, regent } = fixture;
-      // Never-run Threads: the Daemon refuses their Attach, and says which one it was asked for.
+      // Never-run Threads, each born in its TUI when Attached.
       const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
       for (const name of names) yield* regent.create(name);
       // Header, Project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
@@ -699,13 +699,14 @@ describe("regent tui", () => {
       expect(tui.row("t0")).toBeUndefined();
       expect(tui.lines()).toHaveLength(8);
 
-      // The click reaches the Daemon as t5's Attach; t5 has never run, so it refuses.
+      // The click reaches the Daemon as t5's Attach.
       yield* tui.click(tui.rowOf("t5"));
-      yield* waitFor(() => tui.text().includes("Couldn't open t5: alpha/t5 has no"));
+      yield* waitFor(() => tui.text().includes("Opening t5 in Rex session alpha-rex"));
       // The status line takes list rows; the selection stays in what is left.
       yield* waitFor(() => tui.row("t5")?.startsWith("›") === true);
       expect(tui.lines()).toHaveLength(8);
-      expect(layout.opens).toHaveLength(0);
+      yield* waitFor(() => layout.opens.length === 1);
+      expect(layout.opens[0]!.request.thread.name).toBe("t5");
     }).pipe(Effect.scoped),
   );
 

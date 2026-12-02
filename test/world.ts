@@ -22,6 +22,7 @@ import { CODEX_HARNESS } from "../src/codex/harness.ts";
 import type { HarnessDefinition, HarnessName } from "../src/harness/HarnessDefinition.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makePiHarness } from "../src/pi/harness.ts";
+import { newPiSessionFile } from "../src/pi/sessionFile.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { type DeliveryMode, messagePayload } from "../src/headless/operations.ts";
@@ -104,17 +105,30 @@ export const FAKE_CLAUDE = "/fake/bin/claude";
 /**
  * The built-in registry entries on the test machine: the real facts, with Claude at a fake path
  * and its transcripts where the test puts them, and a `pi` that loads no Adapter, since its TUI
- * never runs (tests load regent's extension into a fake pi instead).
+ * never runs (tests load regent's extension into a fake pi instead), and whose agent directory,
+ * where a session born in its TUI is named, is `piAgentDir`.
  */
 const testMachineHarnesses = (
   transcriptOf: ((sessionRef: string) => string) | undefined,
+  piAgentDir: string,
 ): ReadonlyArray<HarnessDefinition> => [
   makeClaudeHarness({
     findClaude: () => FAKE_CLAUDE,
     transcriptPath: (_env, _cwd, sessionRef) =>
       transcriptOf?.(sessionRef) ?? `/fake/transcripts/${sessionRef}.jsonl`,
   }),
-  makePiHarness({ extensionPath: null }),
+  makePiHarness({
+    extensionPath: null,
+    newSessionFile: (spec) =>
+      newPiSessionFile({
+        ...spec,
+        env: {
+          ...spec.env,
+          PI_CODING_AGENT_DIR: piAgentDir,
+          PI_CODING_AGENT_SESSION_DIR: undefined,
+        },
+      }),
+  }),
   CODEX_HARNESS,
 ];
 
@@ -185,7 +199,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
      * write no transcripts, so every Harness that reads its tip reads it here.
      */
     const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
-    const builtIn = testMachineHarnesses(options.transcriptOf);
+    const builtIn = testMachineHarnesses(options.transcriptOf, NodePath.join(root, "pi-agent"));
     const definitions = (options.definitions?.(builtIn) ?? builtIn).map(
       (definition): HarnessDefinition =>
         definition.transcript === undefined

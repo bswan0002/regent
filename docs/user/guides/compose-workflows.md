@@ -26,7 +26,7 @@ The implementor is any Claude Code Thread. A skill tells it to Delegate each rev
 
 <<< @/examples/skills/request-review/SKILL.md{md}
 
-The reviewer Role runs on Codex and opens with the minimized float Layout. Copy `docs/user/examples/roles/reviewer.toml` to `~/.config/regent/roles/`:
+The reviewer Role runs on Codex and opens with the minimized float Layout. It works the same on pi or Claude Code: change its `harness` and `model`. Copy `docs/user/examples/roles/reviewer.toml` to `~/.config/regent/roles/`:
 
 <<< @/examples/roles/reviewer.toml
 
@@ -39,7 +39,7 @@ Its four Hooks run one script, which makes the reviewer follow its Parent:
 - **`post-parent-detach`** closes it when you close the Parent. It keeps working Headless.
 - **`post-request-end`** closes it once it has Replied.
 
-The script passes the Parent's block as the Origin, so the Layout places the reviewer in the Parent's tab. It accepts exit code 2 from `regent detach`, which means you opened or typed in that pane, so regent left it open. A pi reviewer stays Headless until you next open its Parent, because a pi Thread can't be Attached before its first turn.
+The script passes the Parent's block as the Origin, so the Layout places the reviewer in the Parent's tab. It accepts exit code 2 from `regent detach`, which means you opened or typed in that pane, so regent left it open.
 
 To see what a Hook would get without waiting for its event, run `regent hooks test pre-start <thread>`.
 

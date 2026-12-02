@@ -91,8 +91,8 @@ export interface AttachSpec {
   readonly permissionMode: PermissionMode;
   readonly sessionRef: string;
   /**
-   * The session does not exist yet: the TUI creates it under `sessionRef` (a Claude Thread
-   * Attached before its first turn, #10).
+   * The session never ran a turn: the TUI creates it under `sessionRef` (a Thread Attached
+   * before its first turn, #10).
    */
   readonly newSession?: boolean;
   /** The Role's `[launch] args` (#64). The wrapper sets its `[launch] env`. */
@@ -102,6 +102,19 @@ export interface AttachSpec {
    * Attach style is `shared`.
    */
   readonly endpoint?: string;
+}
+
+/** What a TUI's new session is named from (`HarnessAttach.newSessionRef`). */
+export interface NewSessionSpec {
+  /** A fresh UUID. */
+  readonly id: string;
+  /** Now, in epoch milliseconds. */
+  readonly at: number;
+  readonly cwd: string;
+  /** The TUI's env, as far as the Daemon knows it: the Role's `[launch] env` over its own. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** The Role's `[launch] args` (#64). */
+  readonly launchArgs: ReadonlyArray<string>;
 }
 
 /** A command line, run as is: no shell. */
@@ -138,10 +151,11 @@ export interface HarnessAttach {
    */
   readonly style: "handoff" | "shared";
   /**
-   * The TUI can create a session under an id regent picks (Claude `--session-id`), so a Thread
-   * with no session yet can be Attached, and is born in the TUI (#10, `regent new --attach`).
+   * The ref of a session the TUI creates when regent names it (Claude's `--session-id`, pi's
+   * `--session` on a new file), so a Thread with no session yet can be Attached, and is born in
+   * the TUI (#10, `regent new --attach`; #215). Undefined: the TUI cannot.
    */
-  readonly createsSession: boolean;
+  readonly newSessionRef: ((spec: NewSessionSpec) => string) | undefined;
   /** The TUI's command line, with regent's Adapter loaded. */
   readonly command: (spec: AttachSpec) => CommandLine;
 }
