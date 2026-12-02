@@ -3,14 +3,14 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+/** Real `rex block inspect --json` also prints the block's API, about 100 KB. */
+const REX_API = { description: "x".repeat(100_000) };
+
 /**
  * A fake `rex` that logs every call's argv. `ls --json` lists `sessions`; `block inspect` places
  * the blocks in `blocks` (block id to session label and window), and fails for any other block;
  * `window new --json` names the new window `window:new`; `window move` fails after `window:closed`.
  */
-/** Real `rex block inspect --json` also prints the block's API, about 100 KB. */
-const REX_API = { description: "x".repeat(100_000) };
-
 export const fakeRex = (
   dir: string,
   sessions: ReadonlyArray<string>,

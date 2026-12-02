@@ -137,19 +137,22 @@ describe("the default Layout", () => {
 
   it.effect("opens Ben's Attach in a focused tab right after the Origin's tab", () =>
     Effect.gen(function* () {
-      const { rex, idleThread, dispatch } = yield* setupDefault({
+      const { rex, layout, idleThread, dispatch } = yield* setupDefault({
         "block:orchestrator": { session: "alpha-rex", window: "window:orchestrator" },
       });
       const { thread } = yield* idleThread;
       yield* dispatch("thread.attach", { origin: "block:orchestrator" }, thread.id);
       yield* waitFor(() => rex.calls().some((call) => call.startsWith("window move")));
+      expect(layout.opens[0]!.layout).toBeUndefined();
       const calls = rex.calls();
       expect(calls.find((call) => call.startsWith("window new"))).toMatch(
         new RegExp(
-          `^window new -s alpha-rex ${thread.name} -c \\S+ --focus=true --json -- .* attach ${thread.id} --here$`,
+          `^window new -s session:alpha-rex ${thread.name} -c \\S+ --focus=true --json -- .* attach ${thread.id} --here$`,
         ),
       );
-      expect(calls.at(-1)).toBe("window move -s alpha-rex window:new --after window:orchestrator");
+      expect(calls.at(-1)).toBe(
+        "window move -s session:alpha-rex window:new --after window:orchestrator",
+      );
     }).pipe(Effect.scoped),
   );
 

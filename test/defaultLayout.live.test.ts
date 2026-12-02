@@ -16,42 +16,35 @@ const LIVE = process.env["REGENT_LIVE"] === "1";
 const rex = (...args: Array<string>) =>
   NodeChildProcess.execFileSync("rex", args, { encoding: "utf8" });
 
-/** A scratch Rex session with one tab per label, each running `sleep`; killed by id at scope end. */
-const scratchSession = (labels: ReadonlyArray<string>) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const label = `regent-live-159-${NodeCrypto.randomUUID().slice(0, 8)}`;
-      const created = JSON.parse(
-        rex("new", label, "--window", labels[0]!, "--json", "--", "sleep", "600"),
-      ) as { session_id: string; initial_windows: Array<{ block_ids: Array<string> }> };
-      for (const window of labels.slice(1)) {
-        rex(
-          "window",
-          "new",
-          "-s",
-          created.session_id,
-          window,
-          "--focus=false",
-          "--",
-          "sleep",
-          "600",
-        );
-      }
-      return {
-        id: created.session_id,
-        label,
-        firstBlock: created.initial_windows[0]!.block_ids[0]!,
-      };
-    }),
-    (session) => Effect.sync(() => rex("kill", session.id)),
-  );
-
 const sessionId = (label: string) => {
   const listed = JSON.parse(rex("ls", "--json")) as {
     sessions: Array<{ session_id: string; label: string }>;
   };
-  return listed.sessions.find((session) => session.label === label)!.session_id;
+  return listed.sessions.find((session) => session.label === label)?.session_id;
 };
+
+/** A fresh scratch session label; at scope end, kills the session by id if one was made. */
+const scratchLabel = Effect.acquireRelease(
+  Effect.sync(() => `regent-live-159-${NodeCrypto.randomUUID().slice(0, 8)}`),
+  (label) =>
+    Effect.sync(() => {
+      const id = sessionId(label);
+      if (id !== undefined) rex("kill", id);
+    }),
+);
+
+/** A scratch Rex session with one tab per label, each running `sleep`. */
+const scratchSession = (labels: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const label = yield* scratchLabel;
+    const created = JSON.parse(
+      rex("new", label, "--window", labels[0]!, "--json", "--", "sleep", "600"),
+    ) as { session_id: string; initial_windows: Array<{ block_ids: Array<string> }> };
+    for (const window of labels.slice(1)) {
+      rex("window", "new", "-s", created.session_id, window, "--focus=false", "--", "sleep", "600");
+    }
+    return { id: created.session_id, label, firstBlock: created.initial_windows[0]!.block_ids[0]! };
+  });
 
 const windows = (session: string) => {
   const listed = JSON.parse(rex("window", "ls", "-s", session, "--json")) as {
@@ -111,13 +104,9 @@ describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
 
   it.effect("creates the Project's session when it is missing", () =>
     Effect.gen(function* () {
-      const label = `regent-live-159-${NodeCrypto.randomUUID().slice(0, 8)}`;
-      const id = yield* Effect.acquireRelease(
-        makeRexLayout()
-          .open(request(label, null, false), undefined)
-          .pipe(Effect.map(() => sessionId(label))),
-        (id) => Effect.sync(() => rex("kill", id)),
-      );
+      const label = yield* scratchLabel;
+      yield* makeRexLayout().open(request(label, null, false), undefined);
+      const id = sessionId(label)!;
       expect(windows(id).labels).toEqual(["worker"]);
     }).pipe(Effect.scoped),
   );

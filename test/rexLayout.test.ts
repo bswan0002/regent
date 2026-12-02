@@ -32,6 +32,10 @@ const request: LayoutRequest = {
   ],
 };
 
+/** The `rex` call that opens the default Layout's tab in the Project's session. */
+const windowNew = (focus: boolean) =>
+  `window new -s session:alpha-rex worker -c /tmp/alpha --focus=${focus} --json -- ${request.command.join(" ")}`;
+
 describe("the Rex Layout", () => {
   it.effect("opens a new tab named after the Thread right after the Origin's tab", () =>
     Effect.gen(function* () {
@@ -43,8 +47,8 @@ describe("the Rex Layout", () => {
       expect(rex.calls()).toEqual([
         "ls --json",
         "block inspect -s block:origin block:origin --json",
-        `window new -s alpha-rex worker -c /tmp/alpha --focus=true --json -- ${request.command.join(" ")}`,
-        "window move -s alpha-rex window:new --after window:orchestrator",
+        windowNew(true),
+        "window move -s session:alpha-rex window:new --after window:orchestrator",
       ]);
     }).pipe(Effect.scoped),
   );
@@ -56,9 +60,7 @@ describe("the Rex Layout", () => {
         "block:origin": { session: "alpha-rex", window: "window:orchestrator" },
       });
       yield* makeRexLayout({ rex: rex.path }).open({ ...request, focus: false }, undefined);
-      expect(rex.calls()[2]).toBe(
-        `window new -s alpha-rex worker -c /tmp/alpha --focus=false --json -- ${request.command.join(" ")}`,
-      );
+      expect(rex.calls()[2]).toBe(windowNew(false));
     }).pipe(Effect.scoped),
   );
 
@@ -72,7 +74,7 @@ describe("the Rex Layout", () => {
       expect(rex.calls()).toEqual([
         "ls --json",
         "block inspect -s block:origin block:origin --json",
-        `window new -s alpha-rex worker -c /tmp/alpha --focus=true --json -- ${request.command.join(" ")}`,
+        windowNew(true),
       ]);
     }).pipe(Effect.scoped),
   );
@@ -82,10 +84,7 @@ describe("the Rex Layout", () => {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
       yield* makeRexLayout({ rex: rex.path }).open({ ...request, origin: null }, undefined);
-      expect(rex.calls()).toEqual([
-        "ls --json",
-        `window new -s alpha-rex worker -c /tmp/alpha --focus=true --json -- ${request.command.join(" ")}`,
-      ]);
+      expect(rex.calls()).toEqual(["ls --json", windowNew(true)]);
     }).pipe(Effect.scoped),
   );
 
@@ -97,7 +96,7 @@ describe("the Rex Layout", () => {
       expect(rex.calls()).toEqual([
         "ls --json",
         "block inspect -s block:origin block:origin --json",
-        `window new -s alpha-rex worker -c /tmp/alpha --focus=true --json -- ${request.command.join(" ")}`,
+        windowNew(true),
       ]);
     }).pipe(Effect.scoped),
   );
@@ -109,7 +108,9 @@ describe("the Rex Layout", () => {
         "block:origin": { session: "alpha-rex", window: "window:closed" },
       });
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
-      expect(rex.calls().at(-1)).toBe("window move -s alpha-rex window:new --after window:closed");
+      expect(rex.calls().at(-1)).toBe(
+        "window move -s session:alpha-rex window:new --after window:closed",
+      );
     }).pipe(Effect.scoped),
   );
 

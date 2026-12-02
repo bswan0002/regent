@@ -96,6 +96,8 @@ export interface LayoutExecutor {
 
 const COMMAND_TIMEOUT_MS = 30_000;
 const OUTPUT_TAIL_CHARS = 2_000;
+/** `rex block inspect --json` prints its block's API, about 100 KB. */
+const STDOUT_MAX_CHARS = 1_000_000;
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeSessions = Schema.decodeUnknownEffect(
@@ -105,7 +107,7 @@ const decodeSessions = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const decodeBlock = Schema.decodeUnknownEffect(
+const decodeBlockPlace = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       session_id: Schema.String,
@@ -129,9 +131,8 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
       stdio: ["pipe", "pipe", "pipe"],
       timeout: COMMAND_TIMEOUT_MS,
     });
-    // Whole: `rex block inspect --json` prints its block's API, about 100 KB.
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
-      stdout += text;
+      if (stdout.length < STDOUT_MAX_CHARS) stdout += text;
     });
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
       stderr = (stderr + text).slice(-OUTPUT_TAIL_CHARS);
@@ -164,6 +165,23 @@ export interface RexLayoutOptions {
 /** The production executor: the `rex` CLI, or the Thread's Layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
+  /**
+   * The window of the Origin's tab, when the Origin is in the session `sessionId`. An Origin that
+   * is gone, or that Rex cannot place, gives none: the tab goes at the end.
+   */
+  const originWindow = (block: string, sessionId: string) =>
+    run(rex, ["block", "inspect", "-s", block, block, "--json"]).pipe(
+      Effect.flatMap((json) =>
+        decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
+      ),
+      Effect.map((place) => (place.session_id === sessionId ? place.block.window_id : undefined)),
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(`The default Layout could not place the Origin's tab: ${error.detail}`),
+          undefined,
+        ),
+      ),
+    );
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout !== undefined) {
@@ -192,38 +210,15 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         ]);
         return;
       }
-      // An Origin that is gone, or that Rex cannot place, leaves the tab at the end.
-      const origin =
+      const after =
         request.origin === null
           ? undefined
-          : yield* run(rex, [
-              "block",
-              "inspect",
-              "-s",
-              request.origin.block,
-              request.origin.block,
-              "--json",
-            ]).pipe(
-              Effect.flatMap((json) =>
-                decodeBlock(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
-              ),
-              Effect.map((block) =>
-                block.session_id === session.session_id ? block.block.window_id : undefined,
-              ),
-              Effect.catch((error) =>
-                Effect.as(
-                  Effect.logWarning(
-                    `The default Layout could not place the Origin's tab: ${error.message}`,
-                  ),
-                  undefined,
-                ),
-              ),
-            );
+          : yield* originWindow(request.origin.block, session.session_id);
       const created = yield* run(rex, [
         "window",
         "new",
         "-s",
-        request.project.rexSession,
+        session.session_id,
         label,
         "-c",
         request.cwd,
@@ -232,7 +227,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         "--",
         ...request.command,
       ]);
-      if (origin === undefined) return;
+      if (after === undefined) return;
       // The tab is open and running the command: a tab left at the end beats a failed Attach.
       yield* decodeWindow(created).pipe(
         Effect.mapError(unexpectedJson("rex window new")),
@@ -241,10 +236,10 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
             "window",
             "move",
             "-s",
-            request.project.rexSession,
+            session.session_id,
             window.window_id,
             "--after",
-            origin,
+            after,
           ]),
         ),
         Effect.catch((error) =>
