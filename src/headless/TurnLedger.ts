@@ -23,16 +23,18 @@ import type { CommandHandler, Decision, NewEffect, NewEvent } from "../engine/Mo
 import { newEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
-import { DELIVERY_SENT_EVENT, REGENT_SENDER, SessionChanged } from "./decisions.ts";
+import {
+  DeliverySent,
+  REGENT_SENDER,
+  SessionChanged,
+  TurnEndedEvent,
+  TurnOriginCorrected,
+  TurnStartedEvent,
+} from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
 import type { Inbox, Reset } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
-import {
-  TURN_ENDED_EVENT,
-  TURN_ORIGIN_CORRECTED,
-  TURN_STARTED_EVENT,
-  type TurnRow,
-} from "./readModel.ts";
+import type { TurnRow } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
 /** What a source's Harness does that the ledger cannot see, as facts about the source. */
@@ -148,12 +150,7 @@ export type TurnInput =
 const cutTurn = (open: Pick<TurnRow, "turn_id"> | undefined, detail: string): Array<NewEvent> =>
   open === undefined
     ? []
-    : [
-        {
-          type: TURN_ENDED_EVENT,
-          payload: { turnId: open.turn_id, outcome: "interrupted", detail },
-        },
-      ];
+    : [newEvent(TurnEndedEvent, { turnId: open.turn_id, outcome: "interrupted", detail })];
 
 /** Cuts the Thread's open turn, if it has one (`cutTurn`). */
 export const cutOpenTurn = (readModel: ReadModel.ReadModel, threadId: string, detail: string) =>
@@ -231,10 +228,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       if (turn?.origin !== "ben" || turn.prompt_id === null) continue;
       if (typedBy?.[turn.prompt_id] === "other") {
         corrected.add(turn.turn_id);
-        events.push({
-          type: TURN_ORIGIN_CORRECTED,
-          payload: { turnId: turn.turn_id, origin: "harness" },
-        });
+        events.push(newEvent(TurnOriginCorrected, { turnId: turn.turn_id, origin: "harness" }));
       } else {
         confirmed = true;
       }
@@ -271,10 +265,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       const messageIds = (yield* deliveringOf(delivery.delivery_id)).map(
         (message) => message.message_id,
       );
-      events.push({
-        type: DELIVERY_SENT_EVENT,
-        payload: { deliveryId: delivery.delivery_id, messageIds, done: true },
-      });
+      events.push(
+        newEvent(DeliverySent, { deliveryId: delivery.delivery_id, messageIds, done: true }),
+      );
     }
     return { events, deliveryIds: folded.map((delivery) => delivery.delivery_id) };
   });
@@ -313,15 +306,12 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     },
   ) {
     return [
-      {
-        type: TURN_STARTED_EVENT,
-        payload: {
-          turnId: turn.turnId,
-          origin: turn.origin,
-          deliveryId: turn.deliveryId ?? null,
-          ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
-        },
-      },
+      newEvent(TurnStartedEvent, {
+        turnId: turn.turnId,
+        origin: turn.origin,
+        deliveryId: turn.deliveryId ?? null,
+        ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
+      }),
       ...(yield* Requests.responderStarted(sql, threadId)),
     ];
   });
@@ -409,17 +399,16 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     let ben = NO_BEN;
     let reply: Requests.Planned = { events: [], effects: [] };
     if (ending !== undefined) {
-      events.push({
-        type: TURN_ENDED_EVENT,
-        payload: {
+      events.push(
+        newEvent(TurnEndedEvent, {
           turnId: input.turnId,
           outcome: input.outcome,
           finalText: input.finalText ?? null,
           ...(input.backgroundPending === undefined
             ? {}
             : { backgroundPending: input.backgroundPending }),
-        },
-      });
+        }),
+      );
       ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       events.push(...ben.events);
       // A prompt the Harness accepted that folded into this turn was read in it, so this turn
@@ -481,10 +470,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const events: Array<NewEvent> = [...read.events];
     let reply: Requests.Planned = { events: [], effects: [] };
     if (turn.status === "completed" && input.outcome === "failed") {
-      events.push({
-        type: TURN_ENDED_EVENT,
-        payload: { turnId: turn.turn_id, outcome: "failed", finalText: null },
-      });
+      events.push(
+        newEvent(TurnEndedEvent, { turnId: turn.turn_id, outcome: "failed", finalText: null }),
+      );
     } else if (turn.status === "completed" && input.outcome === "completed") {
       reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
         turnId: turn.turn_id,

@@ -127,7 +127,7 @@ import {
   type StoredEvent,
   stream,
 } from "../engine/Module.ts";
-import { isEvent, newEvent } from "../engine/Event.ts";
+import { eventDefinition, isEvent, newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
 import { authenticateAgent } from "../adapters/agentIdentity.ts";
@@ -135,9 +135,9 @@ import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
   acknowledgeExpired,
-  APPROVAL_ANSWERED,
-  APPROVAL_EXPIRED,
-  APPROVAL_OPENED,
+  ApprovalAnswered,
+  ApprovalExpired,
+  ApprovalOpened,
   approvalProjectors,
   cancelApprovals,
   expireApprovals,
@@ -157,32 +157,36 @@ import * as Inbox from "./inbox.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
 import {
-  CONTINUATION_COUNTED,
-  DELIVERY_CANCELLED,
-  DELIVERY_FAILED_EVENT,
-  DELIVERY_SCHEDULED,
-  DELIVERY_SENT_EVENT,
+  ContinuationCounted,
+  DeliveryCancelled,
+  DeliveryFailed,
+  DeliveryScheduled,
+  DeliverySent,
   HEADLESS_DELIVER_EFFECT,
   HEADLESS_INTERRUPT_EFFECT,
   HEADLESS_STEER_EFFECT,
-  INBOX_HELD,
-  INBOX_RELEASED,
+  InboxHeld,
+  InboxReleased,
   LeaseAcquired,
   LeaseReleased,
   MessageFailed,
-  MESSAGE_OUTCOME,
-  MESSAGE_QUEUED,
-  RESUME_PLANNED,
-  RESUME_TAKEN,
+  MessageOutcomeChanged,
+  MessageQueued,
+  ResumePlanned,
+  ResumeTaken,
   SessionChanged,
   SessionEnding,
-  SESSION_RELEASED,
+  SessionReleased,
   SubagentEnded,
   SubagentStarted,
   type ThreadRow,
   TurnChecked,
+  TurnEndedEvent,
+  TurnOriginCorrected,
+  TurnStartedEvent,
 } from "./decisions.ts";
 import * as ReadModel from "./readModel.ts";
+import type { DeliveryKind } from "./readModel.ts";
 import * as Reports from "./reports.ts";
 import {
   HeadlessContextCompacted,
@@ -197,12 +201,6 @@ import {
   TurnEnded,
   TurnStarted,
 } from "./reports.ts";
-import {
-  type DeliveryKind,
-  TURN_ENDED_EVENT,
-  TURN_ORIGIN_CORRECTED,
-  TURN_STARTED_EVENT,
-} from "./readModel.ts";
 
 export type { MessageOutcome, SendOutcome } from "./decisions.ts";
 import * as Supervisor from "./Supervisor.ts";
@@ -250,14 +248,20 @@ const SESSION_LOST = "session.lost";
  */
 export const HEADLESS_YIELD_EFFECT = "headless.yield";
 /** The Thread's session is lost but may be live, so the Thread waits for Ben. */
-const SESSION_HELD = "session.held";
+const SessionHeld = eventDefinition("session.held", {
+  payload: Schema.Struct({ sessionRef: Schema.String, detail: Schema.String }),
+});
 /** The lost session is superseded; the next start opens a new one, seeded. */
-const SESSION_REPLACED = "session.replaced";
+const SessionReplaced = eventDefinition("session.replaced", {
+  payload: Schema.Struct({ previous: Schema.String, detail: Schema.String, seed: Schema.String }),
+});
 /**
  * The Harness compacted its context, and its Driver puts regent's back (the registry's `driver`
  * method, Codex): the next prompt opens with the context reminder.
  */
-const CONTEXT_OWED = "context.owed";
+const ContextOwed = eventDefinition("context.owed", {
+  payload: Schema.Struct({ text: Schema.String }),
+});
 
 /**
  * A Headless process's Driver events (pi, Codex). An idle pi holds no prompt it accepted, and
@@ -352,7 +356,7 @@ const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /** What Peek shows for a committed event, or undefined for events it does not show. */
-const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
+const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
   const at = DateTime.formatIso(DateTime.makeUnsafe(event.occurredAt));
   if (isEvent(MessageFailed, event)) {
     const { messageIds, reason } = event.payload;
@@ -372,79 +376,62 @@ const peekEvent = (event: StoredEvent): Record<string, unknown> | undefined => {
   if (isEvent(SubagentEnded, event)) {
     return { type: "subagent-ended", at, agentId: event.payload.agentId };
   }
-  const payload = event.payload as Record<string, unknown>;
-  switch (event.type) {
-    case MESSAGE_QUEUED:
-      return {
-        type: "message",
-        at,
-        messageId: payload["messageId"],
-        sender: payload["senderName"] ?? payload["sender"],
-        body: payload["body"],
-        outcome: payload["outcome"],
-      };
-    case MESSAGE_OUTCOME:
-      return {
-        type: "outcome",
-        at,
-        messageIds: payload["messageIds"],
-        outcome: payload["outcome"],
-      };
-    case DELIVERY_SCHEDULED:
-      return {
-        type: payload["kind"] === "steer" ? "steering" : "delivering",
-        at,
-        messageIds: payload["messageIds"],
-      };
-    case DELIVERY_SENT_EVENT:
-      return payload["done"] === true
-        ? { type: "delivered", at, messageIds: payload["messageIds"] }
-        : { type: "accepted", at, deliveryId: payload["deliveryId"] };
-    case TURN_STARTED_EVENT:
-      return { type: "turn-started", at, turnId: payload["turnId"], origin: payload["origin"] };
-    case TURN_ENDED_EVENT:
-      return {
-        type: "turn-ended",
-        at,
-        turnId: payload["turnId"],
-        outcome: payload["outcome"],
-        finalText: payload["finalText"],
-      };
-    case SESSION_REPLACED:
-      return { type: "session-replaced", at, previous: payload["previous"] };
-    case SESSION_HELD:
-      return { type: "session-held", at, sessionRef: payload["sessionRef"] };
-    case WakeBudget.MESSAGES_HELD:
-      return { type: "held", at, messageIds: payload["messageIds"] };
-    case WakeBudget.WAKE_SPENT:
-      return { type: "wake-spent", at, count: payload["count"] };
-    case WakeBudget.WAKE_RESET:
-      return { type: "wake-reset", at };
-    case APPROVAL_OPENED:
-      return {
-        type: "approval-requested",
-        at,
-        approvalId: payload["approvalId"],
-        tool: payload["tool"],
-        input: payload["input"],
-      };
-    case APPROVAL_ANSWERED:
-      return {
-        type: "approval-answered",
-        at,
-        approvalId: payload["approvalId"],
-        decision: payload["decision"],
-      };
-    case APPROVAL_EXPIRED:
-      return {
-        type: "approval-expired",
-        at,
-        approvalId: payload["approvalId"],
-        reason: payload["reason"],
-      };
-    default:
-      return undefined;
+  if (isEvent(MessageQueued, event)) {
+    const { messageId, senderName, body, outcome } = event.payload;
+    return { type: "message", at, messageId, sender: senderName, body, outcome };
   }
+  if (isEvent(MessageOutcomeChanged, event)) {
+    const { messageIds, outcome } = event.payload;
+    return { type: "outcome", at, messageIds, outcome };
+  }
+  if (isEvent(DeliveryScheduled, event)) {
+    const { kind, messageIds } = event.payload;
+    return { type: kind === "steer" ? "steering" : "delivering", at, messageIds };
+  }
+  if (isEvent(DeliverySent, event)) {
+    const { done, messageIds, deliveryId } = event.payload;
+    return done ? { type: "delivered", at, messageIds } : { type: "accepted", at, deliveryId };
+  }
+  if (isEvent(TurnStartedEvent, event)) {
+    const { turnId, origin } = event.payload;
+    return { type: "turn-started", at, turnId, origin };
+  }
+  if (isEvent(TurnEndedEvent, event)) {
+    const { turnId, outcome, finalText } = event.payload;
+    return {
+      type: "turn-ended",
+      at,
+      turnId,
+      outcome,
+      ...(finalText === undefined ? {} : { finalText }),
+    };
+  }
+  if (isEvent(SessionReplaced, event)) {
+    return { type: "session-replaced", at, previous: event.payload.previous };
+  }
+  if (isEvent(SessionHeld, event)) {
+    return { type: "session-held", at, sessionRef: event.payload.sessionRef };
+  }
+  if (isEvent(WakeBudget.MessagesHeld, event)) {
+    return { type: "held", at, messageIds: event.payload.messageIds };
+  }
+  if (isEvent(WakeBudget.WakeSpent, event)) {
+    return { type: "wake-spent", at, count: event.payload.count };
+  }
+  if (isEvent(WakeBudget.WakeReset, event)) return { type: "wake-reset", at };
+  if (isEvent(ApprovalOpened, event)) {
+    const { approvalId, tool, input } = event.payload;
+    return { type: "approval-requested", at, approvalId, tool, input };
+  }
+  if (isEvent(ApprovalAnswered, event)) {
+    const { approvalId, decision } = event.payload;
+    return { type: "approval-answered", at, approvalId, decision };
+  }
+  if (isEvent(ApprovalExpired, event)) {
+    const { approvalId, reason } = event.payload;
+    return { type: "approval-expired", at, approvalId, reason };
+  }
+  return undefined;
 };
 
 interface ArchiveContribution {
@@ -469,10 +456,9 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
     (message) => ({ messageId: message.message_id, sender: message.sender, body: message.body }),
   );
   const deliveries = yield* readModel.unfinishedDeliveries(threadId);
-  const events: Array<NewEvent> = deliveries.map((delivery) => ({
-    type: DELIVERY_CANCELLED,
-    payload: { deliveryId: delivery.delivery_id, requeue: [] },
-  }));
+  const events: Array<NewEvent> = deliveries.map((delivery) =>
+    newEvent(DeliveryCancelled, { deliveryId: delivery.delivery_id, requeue: [] }),
+  );
   if (failedMessages.length > 0) {
     events.push(
       newEvent(MessageFailed, {
@@ -490,7 +476,9 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
 });
 
 /** A note for whatever next Wakes the Thread: its next delivered prompt opens with it (#50). */
-const THREAD_NOTED = "thread.noted";
+const ThreadNoted = eventDefinition("thread.noted", {
+  payload: Schema.Struct({ note: Schema.String }),
+});
 
 /**
  * Headless's part of stopping a Thread (#50), for the stop cascade to commit in its own
@@ -526,10 +514,7 @@ export const stopContribution = Effect.fn("HeadlessModule.stopContribution")(fun
   const events: Array<NewEvent> = [];
   const held = yield* sql`SELECT 1 FROM inbox_holds WHERE thread_id = ${threadId}`;
   if (held.length === 0) {
-    events.push({
-      type: INBOX_HELD,
-      payload: { reason: "stopped" satisfies Decisions.InboxHoldReason },
-    });
+    events.push(newEvent(InboxHeld, { reason: "stopped" }));
   }
   const withdrawn = new Set(input.withdrawn);
   const cancelledRequests = new Set(input.cancelledRequests);
@@ -554,12 +539,11 @@ export const stopContribution = Effect.fn("HeadlessModule.stopContribution")(fun
       }
     }
     const requeue = carried.map((row) => row.message_id).filter((id) => !withdrawn.has(id));
-    events.push({
-      type: DELIVERY_CANCELLED,
-      payload: { deliveryId: delivery_id, requeue, unclaimedOnly: true },
-    });
+    events.push(
+      newEvent(DeliveryCancelled, { deliveryId: delivery_id, requeue, unclaimedOnly: true }),
+    );
     if (requeue.length > 0) {
-      events.push({ type: MESSAGE_OUTCOME, payload: { messageIds: requeue, outcome: "queued" } });
+      events.push(newEvent(MessageOutcomeChanged, { messageIds: requeue, outcome: "queued" }));
     }
   }
   if (withdrawn.size > 0) {
@@ -568,7 +552,7 @@ export const stopContribution = Effect.fn("HeadlessModule.stopContribution")(fun
     );
   }
   events.push(...(yield* cancelApprovals(sql, threadId, "The Thread was stopped.")));
-  if (input.note !== undefined) events.push({ type: THREAD_NOTED, payload: { note: input.note } });
+  if (input.note !== undefined) events.push(newEvent(ThreadNoted, { note: input.note }));
   const running =
     (yield* readModel.openTurn(threadId)) !== undefined ||
     (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
@@ -762,7 +746,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return combine(
         {
           events: [
-            { type: SESSION_HELD, payload: { sessionRef: lost.sessionRef, detail: lost.detail } },
+            newEvent(SessionHeld, { sessionRef: lost.sessionRef, detail: lost.detail }),
             ...(yield* inbox.sessionHeld(threadId, requeued)),
           ],
         },
@@ -780,10 +764,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     return combine(
       {
         events: [
-          {
-            type: SESSION_REPLACED,
-            payload: { previous: lost.sessionRef, detail: lost.detail, seed },
-          },
+          newEvent(SessionReplaced, { previous: lost.sessionRef, detail: lost.detail, seed }),
           ...(yield* resolveAttention(
             sql,
             { threadId, kinds: ["session-held"] },
@@ -844,7 +825,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // A held session that a process could open after all was not lost (#14).
     if (thread.session_held !== null) {
       events.push(
-        { type: SESSION_RELEASED, payload: { sessionRef: thread.session_held } },
+        newEvent(SessionReleased, { sessionRef: thread.session_held }),
         ...(yield* resolveAttention(
           sql,
           { threadId, kinds: ["session-held"] },
@@ -986,7 +967,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         const { messages } = found;
         if (messages.length === 0) return;
         // A replacement session's first prompt opens with its seed (#14), and the first prompt
-        // after a Driver-reported compaction with the context reminder (`CONTEXT_OWED`).
+        // after a Driver-reported compaction with the context reminder (`ContextOwed`).
         const thread = yield* threadById(threadId);
         const seed = thread?.session_seed ?? null;
         // A stopped Thread hears why with whatever next Wakes it (#50).
@@ -1147,17 +1128,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload.late === true && delivery?.status === "scheduled" ? inbox.late(delivering) : [];
           if (delivery?.status === "scheduled") {
             const handled = payload.disposition === "handled";
-            events.push({
-              type: DELIVERY_SENT_EVENT,
-              payload: {
+            events.push(
+              newEvent(DeliverySent, {
                 deliveryId: payload.deliveryId,
                 // Accepted is not yet delivered: the Messages count as delivered when their turn
                 // starts, or when pi is idle again having read them. A prompt pi consumed
                 // starts no turn, so it is delivered and done now.
                 messageIds: handled ? messageIds : [],
                 done: handled,
-              },
-            });
+              }),
+            );
           }
           if (threadId === undefined) return { events };
           // A delivery reached the Harness, so an earlier failed one no longer blocks the Thread.
@@ -1179,10 +1159,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const found = yield* inbox.unfinished(payload.deliveryId);
           if (found?.delivery.status !== "scheduled") return {};
           const messageIds = found.messages.map((message) => message.message_id);
-          const failed: NewEvent = {
-            type: DELIVERY_FAILED_EVENT,
-            payload: { deliveryId: payload.deliveryId, messageIds, error: payload.error },
-          };
+          const failed = newEvent(DeliveryFailed, {
+            deliveryId: payload.deliveryId,
+            messageIds,
+            error: payload.error,
+          });
           if (threadId === undefined) return { events: [failed] };
           const thread = yield* threadById(threadId);
           const raised = yield* openAttention(sql, commandId, now, {
@@ -1266,7 +1247,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             kind: "compact",
           });
           if (reminder === undefined) return {};
-          return { events: [{ type: CONTEXT_OWED, payload: { text: reminder } }] };
+          return { events: [newEvent(ContextOwed, { text: reminder })] };
         }),
       ),
       [Reports.HEADLESS_DIALOG_CANCELLED]: command(
@@ -1369,7 +1350,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delivering = (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
           if (open === undefined && !delivering) return {};
           return {
-            events: [{ type: RESUME_PLANNED, payload: { turnId: open?.turn_id ?? null } }],
+            events: [newEvent(ResumePlanned, { turnId: open?.turn_id ?? null })],
           };
         }),
       ),
@@ -1391,7 +1372,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const planned = (yield* sql<{ readonly turn_id: string | null }>`
             SELECT turn_id FROM planned_resumes WHERE thread_id = ${threadId}
           `)[0];
-          if (planned !== undefined) events.push({ type: RESUME_TAKEN, payload: {} });
+          if (planned !== undefined) events.push(newEvent(ResumeTaken, {}));
           const lease = yield* readModel.lease(threadId);
           const attached = yield* decisions.attachment(threadId);
           // A TUI that shared the lost Headless process lost it too (Codex, #60): the Thread
@@ -1478,56 +1459,44 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     projectors: {
       ...WakeBudget.projectors(sql),
       ...approvalProjectors(sql),
-      [THREAD_NOTED]: (event) => {
-        const p = event.payload as { note: string };
+      [ThreadNoted.name]: projector(ThreadNoted, (event) => {
+        const { note } = event.payload;
         return sql`
           UPDATE threads
-          SET pending_note = CASE WHEN pending_note IS NULL THEN ${p.note}
-            ELSE pending_note || char(10) || char(10) || ${p.note} END
+          SET pending_note = CASE WHEN pending_note IS NULL THEN ${note}
+            ELSE pending_note || char(10) || char(10) || ${note} END
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
-      },
-      [INBOX_HELD]: (event) => {
-        const p = event.payload as { reason?: Decisions.InboxHoldReason };
-        return sql`
+      }),
+      [InboxHeld.name]: projector(InboxHeld, (event) =>
+        sql`
           INSERT INTO inbox_holds (thread_id, held_at, reason)
-          VALUES (${event.threadId!}, ${event.occurredAt}, ${p.reason ?? "ben-stopped"})
+          VALUES (${event.threadId!}, ${event.occurredAt}, ${event.payload.reason ?? "ben-stopped"})
           ON CONFLICT (thread_id) DO NOTHING
-        `.pipe(Effect.asVoid);
-      },
-      [CONTINUATION_COUNTED]: (event) => {
-        const p = event.payload as { cause: string };
-        return sql`
+        `.pipe(Effect.asVoid),
+      ),
+      [ContinuationCounted.name]: projector(ContinuationCounted, (event) =>
+        sql`
           INSERT INTO automatic_continuations (thread_id, cause, created_at)
-          VALUES (${event.threadId!}, ${p.cause}, ${event.occurredAt})
-        `.pipe(Effect.asVoid);
-      },
-      [RESUME_PLANNED]: (event) => {
-        const p = event.payload as { turnId: string | null };
-        return sql`
+          VALUES (${event.threadId!}, ${event.payload.cause}, ${event.occurredAt})
+        `.pipe(Effect.asVoid),
+      ),
+      [ResumePlanned.name]: projector(ResumePlanned, (event) =>
+        sql`
           INSERT INTO planned_resumes (thread_id, turn_id, created_at)
-          VALUES (${event.threadId!}, ${p.turnId}, ${event.occurredAt})
+          VALUES (${event.threadId!}, ${event.payload.turnId}, ${event.occurredAt})
           ON CONFLICT (thread_id) DO UPDATE SET
             turn_id = excluded.turn_id, created_at = excluded.created_at
-        `.pipe(Effect.asVoid);
-      },
-      [RESUME_TAKEN]: (event) =>
+        `.pipe(Effect.asVoid),
+      ),
+      [ResumeTaken.name]: projector(ResumeTaken, (event) =>
         sql`DELETE FROM planned_resumes WHERE thread_id = ${event.threadId!}`.pipe(Effect.asVoid),
-      [INBOX_RELEASED]: (event) =>
+      ),
+      [InboxReleased.name]: projector(InboxReleased, (event) =>
         sql`DELETE FROM inbox_holds WHERE thread_id = ${event.threadId!}`.pipe(Effect.asVoid),
-      [MESSAGE_QUEUED]: (event) => {
-        const p = event.payload as {
-          messageId: string;
-          sender: string;
-          body: string;
-          deliveryMode: string;
-          outcome: string;
-          /** Spends no Wake: a planned restart's Continuation, or a Request's ending. */
-          free?: boolean;
-          /** The Request it carries (#48). */
-          requestId?: string;
-          requestPart?: string;
-        };
+      ),
+      [MessageQueued.name]: projector(MessageQueued, (event) => {
+        const p = event.payload;
         return sql`
             INSERT INTO messages (
               message_id, thread_id, sender, body, requested_mode, outcome, status, created_at,
@@ -1538,90 +1507,85 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ${p.requestPart ?? null}
             )
           `.pipe(Effect.asVoid);
-      },
-      [DELIVERY_SCHEDULED]: Effect.fn("HeadlessModule.projectDeliveryScheduled")(function* (event) {
-        const p = event.payload as {
-          deliveryId: string;
-          messageIds: Array<string>;
-          kind?: DeliveryKind;
-        };
-        yield* sql`
+      }),
+      [DeliveryScheduled.name]: projector(
+        DeliveryScheduled,
+        Effect.fn("HeadlessModule.projectDeliveryScheduled")(function* (event) {
+          const p = event.payload;
+          yield* sql`
               INSERT INTO deliveries (delivery_id, thread_id, status, kind, created_at, updated_at)
               VALUES (
-                ${p.deliveryId}, ${event.threadId!}, 'scheduled', ${p.kind ?? "prompt"},
+                ${p.deliveryId}, ${event.threadId!}, 'scheduled', ${p.kind},
                 ${event.occurredAt}, ${event.occurredAt}
               )
             `;
-        yield* sql`
+          yield* sql`
               UPDATE messages SET status = 'delivering', delivery_id = ${p.deliveryId}
               WHERE ${sql.in("message_id", p.messageIds)}
             `;
-      }),
-      [DELIVERY_SENT_EVENT]: Effect.fn("HeadlessModule.projectDeliverySent")(function* (event) {
-        const p = event.payload as {
-          deliveryId: string;
-          messageIds: Array<string>;
-          done: boolean;
-        };
-        yield* sql`
+        }),
+      ),
+      [DeliverySent.name]: projector(
+        DeliverySent,
+        Effect.fn("HeadlessModule.projectDeliverySent")(function* (event) {
+          const p = event.payload;
+          yield* sql`
               UPDATE deliveries SET status = ${p.done ? "done" : "sent"}, updated_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId} AND status IN ('scheduled', 'sent')
             `;
-        if (p.messageIds.length > 0) {
-          yield* sql`
+          if (p.messageIds.length > 0) {
+            yield* sql`
                 UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
                 WHERE ${sql.in("message_id", p.messageIds)}
               `;
-        }
-      }),
-      [DELIVERY_FAILED_EVENT]: Effect.fn("HeadlessModule.projectDeliveryFailed")(function* (event) {
-        const p = event.payload as {
-          deliveryId: string;
-          messageIds: Array<string>;
-          error: string;
-        };
-        yield* sql`
+          }
+        }),
+      ),
+      [DeliveryFailed.name]: projector(
+        DeliveryFailed,
+        Effect.fn("HeadlessModule.projectDeliveryFailed")(function* (event) {
+          const p = event.payload;
+          yield* sql`
               UPDATE deliveries SET status = 'failed', updated_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId}
             `;
-        if (p.messageIds.length > 0) {
-          yield* sql`
+          if (p.messageIds.length > 0) {
+            yield* sql`
                 UPDATE messages SET status = 'failed', failure = ${p.error}
                 WHERE ${sql.in("message_id", p.messageIds)}
               `;
-        }
-      }),
-      [DELIVERY_CANCELLED]: Effect.fn("HeadlessModule.projectDeliveryCancelled")(function* (event) {
-        const p = event.payload as {
-          deliveryId: string;
-          requeue: Array<string>;
-          /** A stop's (#50): only if its effect is still unclaimed, checked in the transaction. */
-          unclaimedOnly?: boolean;
-        };
-        if (p.unclaimedOnly === true) {
-          const pending = yield* sql`
-            SELECT 1 FROM effect_outbox
-            WHERE effect_id = ${`effect:${p.deliveryId}`} AND status = 'pending'
-          `;
-          if (pending.length === 0) return;
-        }
-        yield* sql`
+          }
+        }),
+      ),
+      [DeliveryCancelled.name]: projector(
+        DeliveryCancelled,
+        Effect.fn("HeadlessModule.projectDeliveryCancelled")(function* (event) {
+          const p = event.payload;
+          if (p.unclaimedOnly === true) {
+            const pending = yield* sql`
+              SELECT 1 FROM effect_outbox
+              WHERE effect_id = ${`effect:${p.deliveryId}`} AND status = 'pending'
+            `;
+            if (pending.length === 0) return;
+          }
+          yield* sql`
               UPDATE deliveries SET status = 'cancelled', updated_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId}
             `;
-        if (p.requeue.length > 0) {
-          yield* sql`
+          if (p.requeue.length > 0) {
+            yield* sql`
                 UPDATE messages SET status = 'pending', delivery_id = NULL
                 WHERE ${sql.in("message_id", p.requeue)}
               `;
-        }
-      }),
-      [MESSAGE_OUTCOME]: (event) => {
-        const p = event.payload as { messageIds: Array<string>; outcome: string };
+          }
+        }),
+      ),
+      [MessageOutcomeChanged.name]: projector(MessageOutcomeChanged, (event) => {
+        const p = event.payload;
         return sql`
             UPDATE messages SET outcome = ${p.outcome} WHERE ${sql.in("message_id", p.messageIds)}
           `.pipe(Effect.asVoid);
-      },
+      }),
       [MessageFailed.name]: projector(
         MessageFailed,
         Effect.fn("HeadlessModule.projectMessageFailed")(function* (event) {
@@ -1687,49 +1651,49 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       }),
-      [SESSION_HELD]: (event) => {
-        const p = event.payload as { sessionRef: string };
-        return sql`
-            UPDATE threads SET session_held = ${p.sessionRef} WHERE thread_id = ${event.threadId!}
-          `.pipe(Effect.asVoid);
-      },
-      [SESSION_RELEASED]: (event) => {
-        const p = event.payload as { sessionRef: string };
-        return sql`
-            UPDATE threads SET session_held = NULL, session_released = ${p.sessionRef}
+      [SessionHeld.name]: projector(SessionHeld, (event) =>
+        sql`
+            UPDATE threads SET session_held = ${event.payload.sessionRef}
             WHERE thread_id = ${event.threadId!}
-          `.pipe(Effect.asVoid);
-      },
-      [SESSION_REPLACED]: Effect.fn("HeadlessModule.projectSessionReplaced")(function* (event) {
-        const p = event.payload as { previous: string; seed: string };
-        yield* sql`
+          `.pipe(Effect.asVoid),
+      ),
+      [SessionReleased.name]: projector(SessionReleased, (event) =>
+        sql`
+            UPDATE threads SET session_held = NULL, session_released = ${event.payload.sessionRef}
+            WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid),
+      ),
+      [SessionReplaced.name]: projector(
+        SessionReplaced,
+        Effect.fn("HeadlessModule.projectSessionReplaced")(function* (event) {
+          const p = event.payload;
+          yield* sql`
               INSERT INTO superseded_sessions (thread_id, session_ref, superseded_at)
               VALUES (${event.threadId!}, ${p.previous}, ${event.occurredAt})
             `;
-        yield* sql`
+          yield* sql`
               UPDATE threads SET session_ref = NULL, session_seed = ${p.seed}, session_ending = NULL,
                 session_ending_generation = NULL, session_held = NULL, session_released = NULL,
                 session_left_at = NULL
               WHERE thread_id = ${event.threadId!}
             `;
-      }),
+        }),
+      ),
       // The next prompt opens with it, as with a replacement session's seed, and the turn it
       // starts clears it. A second compaction before then replaces the first's reminder; a
       // replacement session's seed, which carries its own, stays.
-      [CONTEXT_OWED]: (event) =>
+      [ContextOwed.name]: projector(ContextOwed, (event) =>
         sql`
-          UPDATE threads SET session_seed = ${(event.payload as { text: string }).text}
+          UPDATE threads SET session_seed = ${event.payload.text}
           WHERE thread_id = ${event.threadId!}
             AND (session_seed IS NULL OR session_seed LIKE '<regent-context>%')
         `.pipe(Effect.asVoid),
-      [TURN_STARTED_EVENT]: Effect.fn("HeadlessModule.projectTurnStarted")(function* (event) {
-        const p = event.payload as {
-          turnId: string;
-          origin: string;
-          deliveryId: string | null;
-          promptId?: string;
-        };
-        yield* sql`
+      ),
+      [TurnStartedEvent.name]: projector(
+        TurnStartedEvent,
+        Effect.fn("HeadlessModule.projectTurnStarted")(function* (event) {
+          const p = event.payload;
+          yield* sql`
               INSERT INTO turns (
                 turn_id, thread_id, origin, delivery_id, status, started_at, prompt_id, session_ref
               )
@@ -1739,39 +1703,31 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 (SELECT session_ref FROM threads WHERE thread_id = ${event.threadId!})
               )
             `;
-        if (p.deliveryId === null) return;
-        // The delivery that started this turn carried a replacement session's seed and the
-        // Thread's note, if any.
-        yield* sql`
+          if (p.deliveryId === null) return;
+          // The delivery that started this turn carried a replacement session's seed and the
+          // Thread's note, if any.
+          yield* sql`
               UPDATE threads SET session_seed = NULL, pending_note = NULL
               WHERE thread_id = ${event.threadId!}
                 AND (session_seed IS NOT NULL OR pending_note IS NOT NULL)
             `;
-        yield* sql`
+          yield* sql`
               UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId}
             `;
-        yield* sql`
+          yield* sql`
               UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
               WHERE delivery_id = ${p.deliveryId} AND status = 'delivering'
             `;
-      }),
-      [TURN_ORIGIN_CORRECTED]: (event) => {
-        const p = event.payload as { turnId: string; origin: ReadModel.TurnRow["origin"] };
-        return sql`UPDATE turns SET origin = ${p.origin} WHERE turn_id = ${p.turnId}`.pipe(
+        }),
+      ),
+      [TurnOriginCorrected.name]: projector(TurnOriginCorrected, (event) =>
+        sql`UPDATE turns SET origin = ${event.payload.origin} WHERE turn_id = ${event.payload.turnId}`.pipe(
           Effect.asVoid,
-        );
-      },
-      // A later end (the result marking a completed turn failed) keeps the first end time and
-      // final text.
-      [TURN_ENDED_EVENT]: (event) => {
-        const p = event.payload as {
-          turnId: string;
-          outcome: string;
-          finalText?: string | null;
-          /** A Claude Stop hook listed background work that holds a Reply (#48). */
-          backgroundPending?: boolean;
-        };
+        ),
+      ),
+      [TurnEndedEvent.name]: projector(TurnEndedEvent, (event) => {
+        const p = event.payload;
         return sql`
             UPDATE turns SET status = ${p.outcome}, ended_at = COALESCE(ended_at, ${event.occurredAt}),
               final_text = COALESCE(final_text, ${p.finalText ?? null}),
@@ -1784,7 +1740,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               }
             WHERE turn_id = ${p.turnId}
           `.pipe(Effect.asVoid);
-      },
+      }),
       [TurnChecked.name]: projector(TurnChecked, (event) =>
         sql`UPDATE turns SET result_checked = 1 WHERE turn_id = ${event.payload.turnId}`.pipe(
           Effect.asVoid,
@@ -1919,8 +1875,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           };
           const recorded = committed.pipe(
             Stream.filter((event) => event.threadId === threadId),
-            // Built from recorded payloads, which are untyped; the client checks each one.
-            Stream.map((event) => peekEvent(event) as PeekEvent | undefined),
+            Stream.map(peekEvent),
             Stream.filter((shown) => shown !== undefined),
           );
           const live = activity.pipe(

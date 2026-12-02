@@ -22,11 +22,13 @@ import {
   CommandRejected,
   DaemonEngine,
   type ModuleFactory,
+  projector,
   query,
 } from "../engine/Module.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import {
-  ATTENTION_OPENED,
-  ATTENTION_RESOLVED,
+  AttentionOpened,
+  AttentionResolved,
   combine,
   openAttention,
   listItems,
@@ -46,8 +48,16 @@ import {
 
 const ATTENTION_DAEMON_STARTED = "attention.daemon-started";
 
-const BEN_MESSAGE_RECEIVED = "ben.message-received";
-const BEN_MESSAGES_READ = "ben.messages-read";
+const BenMessageReceived = eventDefinition("ben.message-received", {
+  payload: Schema.Struct({
+    messageId: Schema.String,
+    senderThreadId: Schema.String,
+    body: Schema.String,
+  }),
+});
+const BenMessagesRead = eventDefinition("ben.messages-read", {
+  payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
+});
 
 /** The cause key of a Message to `ben`'s Attention item. */
 const benMessageCause = (messageId: string) => `message-to-ben:${messageId}`;
@@ -105,12 +115,7 @@ export const benReceives = Effect.fn("AttentionModule.benReceives")(function* (
   });
   return combine(
     {
-      events: [
-        {
-          type: BEN_MESSAGE_RECEIVED,
-          payload: { messageId, senderThreadId: sender.thread_id, body },
-        },
-      ],
+      events: [newEvent(BenMessageReceived, { messageId, senderThreadId: sender.thread_id, body })],
     },
     raised,
   );
@@ -174,7 +179,7 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
             "You read the Message.",
           );
           return {
-            events: [{ type: BEN_MESSAGES_READ, payload: { messageIds: unread } }, ...resolved],
+            events: [newEvent(BenMessagesRead, { messageIds: unread }), ...resolved],
             result: { read: unread },
           };
         }),
@@ -195,42 +200,34 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
       ),
     ),
     projectors: {
-      [ATTENTION_OPENED]: (event) => {
-        const p = event.payload as {
-          itemId: string;
-          kind: string;
-          threadId: string | null;
-          causeKey: string;
-          summary: string;
-          hint: string;
-        };
+      [AttentionOpened.name]: projector(AttentionOpened, (event) => {
+        const p = event.payload;
         return sql`
           INSERT INTO attention_items (item_id, kind, thread_id, cause_key, summary, hint, created_at)
           VALUES (${p.itemId}, ${p.kind}, ${p.threadId}, ${p.causeKey}, ${p.summary}, ${p.hint},
                   ${event.occurredAt})
         `.pipe(Effect.asVoid);
-      },
-      [ATTENTION_RESOLVED]: (event) => {
-        const p = event.payload as { itemId: string; resolution: string };
+      }),
+      [AttentionResolved.name]: projector(AttentionResolved, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE attention_items SET resolved_at = ${event.occurredAt}, resolution = ${p.resolution}
           WHERE item_id = ${p.itemId} AND resolved_at IS NULL
         `.pipe(Effect.asVoid);
-      },
-      [BEN_MESSAGE_RECEIVED]: (event) => {
-        const p = event.payload as { messageId: string; senderThreadId: string; body: string };
+      }),
+      [BenMessageReceived.name]: projector(BenMessageReceived, (event) => {
+        const p = event.payload;
         return sql`
           INSERT INTO ben_messages (message_id, sender_thread_id, body, created_at)
           VALUES (${p.messageId}, ${p.senderThreadId}, ${p.body}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
-      },
-      [BEN_MESSAGES_READ]: (event) => {
-        const p = event.payload as { messageIds: Array<string> };
-        return sql`
+      }),
+      [BenMessagesRead.name]: projector(BenMessagesRead, (event) =>
+        sql`
           UPDATE ben_messages SET read_at = ${event.occurredAt}
-          WHERE ${sql.in("message_id", p.messageIds)} AND read_at IS NULL
-        `.pipe(Effect.asVoid);
-      },
+          WHERE ${sql.in("message_id", event.payload.messageIds)} AND read_at IS NULL
+        `.pipe(Effect.asVoid),
+      ),
     },
     queries: {
       [ATTENTION_LIST]: query(AttentionList, ({ all }) =>

@@ -62,7 +62,8 @@ export interface StartSpec {
   /** The Thread as Ben names it (`project/name`), for a Harness that labels its sessions. */
   readonly label?: string;
   readonly cwd: string;
-  readonly model: string;
+  /** Undefined: nothing named one, so the Harness runs its own default (#245). */
+  readonly model: string | undefined;
   readonly permissionMode: PermissionMode;
   /** The Harness session to resume, or undefined to create one. */
   readonly sessionRef: string | undefined;
@@ -122,6 +123,11 @@ export type DriverEvent =
    * `clear_queue` before an abort, Claude cancelling a queued command).
    */
   | { readonly type: "input-dropped"; readonly ref: string }
+  /**
+   * The model the Harness runs, once the Driver learns it: Claude's `init`, pi's state, Codex's
+   * thread. A Thread with no model records it (#245).
+   */
+  | { readonly type: "model-reported"; readonly model: string }
   /** The Harness moved to another session (pi `ctx.newSession`, Claude `/clear`). */
   | { readonly type: "session-changed"; readonly sessionRef: string }
   /**

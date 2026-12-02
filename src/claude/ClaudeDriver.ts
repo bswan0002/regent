@@ -566,7 +566,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       permissionMode: spec.permissionMode as SdkPermissionMode,
       cwd: spec.cwd,
       pathToClaudeCodeExecutable: claudePath,
-      model: spec.model,
+      ...(spec.model === undefined ? {} : { model: spec.model }),
       // Artifacts Headless (#207; see the header).
       env: { CLAUDE_CODE_ARTIFACT: "1", ...spec.env },
       plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }, ...role.plugins],
@@ -707,6 +707,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       switch (message.type) {
         case "system": {
           if (message.subtype === "init") {
+            yield* emit({ type: "model-reported", model: message.model });
             if (message.session_id !== currentSession) {
               currentSession = message.session_id;
               yield* emit({ type: "session-changed", sessionRef: message.session_id });

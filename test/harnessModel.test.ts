@@ -1,0 +1,151 @@
+/**
+ * A Thread that nothing names a model for (#245): its first launch omits the model, so the
+ * Harness runs its own default; regent records the model the Harness reports, and every later
+ * launch, Child, and Attach uses it. Driven over the Daemon socket with fake Drivers.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { ThreadCreate } from "../src/threads/operations.ts";
+import { setupAttach } from "./attachFixture.ts";
+import { claudeSession } from "./claudeSession.ts";
+import { tempStateDir } from "./harness.ts";
+import { eventually, waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
+
+const setup = Effect.gen(function* () {
+  const world = yield* makeWorld({
+    projects: { alpha: `[defaults]\nharness = "pi"\n` },
+    drivers: ({ pi }) => ({ pi: pi.driver }),
+  });
+  const fake = world.pi;
+  const create = (payload: PayloadOf<typeof ThreadCreate> = {}) =>
+    world.dispatch("thread.create", { project: "alpha", ...payload });
+  /** Wakes the Thread and waits for its newest process to take the prompt. */
+  const wake = (threadId: string) =>
+    Effect.gen(function* () {
+      const before = fake.processes.length;
+      yield* world.regent.send(threadId, "Go.");
+      yield* waitFor(
+        () =>
+          fake.processes.length > before &&
+          fake.processes.findLast((p) => p.spec.threadId === threadId)!.prompts.length > 0,
+      );
+      return fake.processes.findLast((p) => p.spec.threadId === threadId)!;
+    });
+  return { world, fake, create, wake, show: world.regent.show };
+});
+
+describe("a Thread with no model named", () => {
+  it.effect("is created, runs on the Harness default, and records the model it ran", () =>
+    Effect.gen(function* () {
+      const { create, wake, show } = yield* setup;
+      const thread = yield* create();
+      expect(thread.model).toBeNull();
+      expect((yield* show(thread.id)).model).toBeNull();
+
+      const first = yield* wake(thread.id);
+      expect(first.spec.model).toBeUndefined();
+      yield* first.reportModel("anthropic/default-model");
+      yield* first.handled;
+      expect((yield* show(thread.id)).model).toBe("anthropic/default-model");
+
+      // A later report, such as a resumed session's, never replaces the recorded model.
+      yield* first.reportModel("anthropic/changed-default");
+      yield* first.handled;
+      expect((yield* show(thread.id)).model).toBe("anthropic/default-model");
+
+      // Ben's default changes; the next launch still passes the recorded model.
+      yield* first.startTurn;
+      yield* first.endTurn("completed", "Done.");
+      yield* first.handled;
+      yield* first.exit(0);
+      const second = yield* wake(thread.id);
+      expect(second.spec.model).toBe("anthropic/default-model");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a named model over the one the Harness reports", () =>
+    Effect.gen(function* () {
+      const { create, wake, show } = yield* setup;
+      const thread = yield* create({ model: "named-model" });
+      const process = yield* wake(thread.id);
+      expect(process.spec.model).toBe("named-model");
+      yield* process.reportModel("anthropic/default-model");
+      yield* process.handled;
+      expect((yield* show(thread.id)).model).toBe("named-model");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a same-Harness Child its Creator's recorded model, else none", () =>
+    Effect.gen(function* () {
+      const { create, wake } = yield* setup;
+      const parent = yield* create({ name: "parent" });
+      const process = yield* wake(parent.id);
+      const from = {
+        threadId: parent.id,
+        token: process.spec.env["REGENT_TOKEN"]!,
+        session: process.sessionRef,
+      };
+
+      const early = yield* create({ from });
+      expect(early.model).toBeNull();
+
+      yield* process.reportModel("anthropic/default-model");
+      yield* process.handled;
+      const later = yield* create({ from });
+      expect(later.model).toBe("anthropic/default-model");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("Attach of a Thread with no model named", () => {
+  it.effect("omits the model before the first report, and passes the recorded one after", () =>
+    Effect.gen(function* () {
+      const { fake, regent, attachRunning, idleThread, layout, wrapperFor } = yield* setupAttach({
+        noModel: true,
+      });
+      const born = yield* regent.create("born");
+      const { tui } = yield* attachRunning(born.id);
+      expect(tui.args).not.toContain("--model");
+      // Born in the TUI, it records the model pi's Adapter names at its handshake.
+      yield* eventually(regent.show(born.id), (detail) => detail.model === "fake/tui-default");
+
+      const { thread, process } = yield* idleThread;
+      yield* process.reportModel("anthropic/default-model");
+      yield* process.handled;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => process.stopRequested);
+      yield* process.exit(0);
+      yield* waitFor(() => layout.opens.length === 2);
+      const ready = yield* wrapperFor(layout.opens[1]!.request).ready();
+      expect(ready.args).toEqual(expect.arrayContaining(["--model", "anthropic/default-model"]));
+      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "attached");
+      expect(fake.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records the model a Claude TUI it was born in names at SessionStart", () =>
+    Effect.gen(function* () {
+      const { regent, layout, wrapperFor } = yield* setupAttach({
+        harness: "claude",
+        noModel: true,
+      });
+      const thread = yield* regent.create();
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      const tui = yield* wrapper.ready();
+      expect(tui.args).not.toContain("--model");
+      yield* wrapper.started;
+      const sessionId = (yield* regent.show(thread.id)).session.current as string;
+      const session = claudeSession({
+        env: { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId },
+        sessionId,
+        dir: yield* tempStateDir,
+      });
+      yield* session.fire("SessionStart", { source: "startup", model: "claude-opus-5-5" });
+      expect((yield* regent.show(thread.id)).model).toBe("claude-opus-5-5");
+    }).pipe(Effect.scoped),
+  );
+});
