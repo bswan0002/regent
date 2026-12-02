@@ -81,13 +81,16 @@ describe("the example Layout scripts", () => {
       const rex = fakeRex(dir, ["alpha"], {
         "block:origin": { session: "alpha", window: "window:origin" },
       });
-      const path = `${dir}:/usr/bin:/bin`;
-      const run = yield* runScript(example("layouts", name), request(origin, focus), path);
-      return { run, rex, path };
+      const run = yield* runScript(
+        example("layouts", name),
+        request(origin, focus),
+        `${dir}:/usr/bin:/bin`,
+      );
+      return { run, rex };
     });
 
-  /** The floating layer a float Layout asks for. Its TUI gets the Layout's own PATH. */
-  const layer = (bounds: ReadonlyArray<number>, focus: boolean, path: string) => ({
+  /** The floating layer a float Layout asks for. It passes no PATH: regent gives the TUI one (#220). */
+  const layer = (bounds: ReadonlyArray<number>, focus: boolean) => ({
     window_id: "window:origin",
     bounds,
     focus,
@@ -95,26 +98,26 @@ describe("the example Layout scripts", () => {
       block: {
         flavor: "com.superlogical.terminal.shell",
         label: "reviewer-1",
-        options: { command, cwd, path_prepend: path.split(":") },
+        options: { command, cwd },
       },
     },
   });
 
   it.effect("float.sh floats the TUI over the Origin's tab, focused when the request says", () =>
     Effect.gen(function* () {
-      const { run, rex, path } = yield* layout("float.sh", "block:origin", true);
+      const { run, rex } = yield* layout("float.sh", "block:origin", true);
       expect(run).toEqual({ code: 0, stderr: "" });
       expect(rex.argvs()).toEqual([
         ["block", "inspect", "-s", "block:origin", "block:origin", "--json"],
         ["api", "call", "-s", "block:origin", "session.new_layer", "-"],
       ]);
-      expect(rex.inputs()).toEqual([layer([0.1, 0.1, 0.8, 0.8], true, path)]);
+      expect(rex.inputs()).toEqual([layer([0.1, 0.1, 0.8, 0.8], true)]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("float-minimized.sh floats it over the Origin's tab, then minimizes it", () =>
     Effect.gen(function* () {
-      const { run, rex, path } = yield* layout("float-minimized.sh", "block:origin", true);
+      const { run, rex } = yield* layout("float-minimized.sh", "block:origin", true);
       expect(run).toEqual({ code: 0, stderr: "" });
       expect(rex.argvs()).toEqual([
         ["block", "inspect", "-s", "block:origin", "block:origin", "--json"],
@@ -122,7 +125,7 @@ describe("the example Layout scripts", () => {
         ["api", "call", "-s", "block:origin", "session.set_layer_state", "-"],
       ]);
       expect(rex.inputs()).toEqual([
-        layer([0.5, 0.05, 0.48, 0.9], false, path),
+        layer([0.5, 0.05, 0.48, 0.9], false),
         { layer_id: "layer:new", state: "minimized" },
       ]);
     }).pipe(Effect.scoped),

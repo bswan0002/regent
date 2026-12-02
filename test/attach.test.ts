@@ -19,6 +19,9 @@ import { ADAPTER_DELIVERIES } from "../src/attach/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, makeLineSplitter, PROTOCOL_VERSION } from "../src/protocol.ts";
 
+/** The in-process Daemon's PATH, which a Headless launch gets. */
+const daemonPath = process.env["PATH"];
+
 describe("Attach", () => {
   it.effect("stops an idle Thread's process, waits for its exit, then opens the TUI", () =>
     Effect.gen(function* () {
@@ -129,6 +132,24 @@ describe("Attach", () => {
         ],
         cwd: expect.any(String),
         env: { ROLE_VAR: "yes" },
+        // The PATH its Headless process gets, for the wrapper to add to the pane's (#220).
+        path: daemonPath,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives the wrapper a Role's [launch] PATH as the Headless PATH (#220)", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach({
+        // The Thread starts from general.
+        projectToml: `[roles.general.launch]\nenv = { PATH = "/role/bin:/bin" }\n`,
+      });
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      expect(yield* wrapperFor(layout.opens[0]!.request).ready()).toMatchObject({
+        env: { PATH: "/role/bin:/bin" },
+        path: "/role/bin:/bin",
       });
     }).pipe(Effect.scoped),
   );

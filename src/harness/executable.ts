@@ -8,7 +8,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Checks PATH synchronously, as spawn would.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { scrubbedEnv } from "../env.ts";
+import { launchPath } from "../headless/launchEnv.ts";
 
 const isExecutableFile = (candidate: string) => {
   try {
@@ -30,9 +30,8 @@ const findExecutable = (name: string, path: string | undefined): string | undefi
 };
 
 /**
- * Where a launch runs `command` from: itself when it names a path, else its first match on the
- * PATH of a launch with the Role's `[launch] env` (`../headless/launchEnv.ts`), else itself, for
- * the PATH it runs with to look up.
+ * Where a launch runs `command` from: itself when it names a path, else its first match on
+ * `launchPath`, else itself, for the PATH it runs with to look up.
  */
 export const resolveLaunchCommand = (
   command: string,
@@ -40,4 +39,4 @@ export const resolveLaunchCommand = (
 ): string =>
   command.includes(NodePath.sep)
     ? command
-    : (findExecutable(command, scrubbedEnv(process.env, roleEnv)["PATH"]) ?? command);
+    : (findExecutable(command, launchPath(roleEnv)) ?? command);

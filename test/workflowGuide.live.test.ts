@@ -1,7 +1,8 @@
 /**
  * The workflow guide's examples (#168) in real Rex: the minimized-float Layout running
  * `regent attach --here` end to end, with the real CLI, Daemon, and Claude Code, in a layer with
- * Rex's bare PATH (#214), and the Advisor's Rex action run by `rex do`. Runs in the scratch Rex session `liveFixture.ts` creates and kills.
+ * Rex's bare PATH, where the TUI and its agent's commands are found on the Daemon's PATH (#214,
+ * #220), and the Advisor's Rex action run by `rex do`. Runs in the scratch Rex session `liveFixture.ts` creates and kills.
  * Opt-in: `pnpm test:live`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI and writes the action's stand-in for regent.
@@ -18,6 +19,7 @@ import {
   POLL,
   rex,
   SCENARIO_TIMEOUT,
+  typeInto,
 } from "./liveFixture.ts";
 
 const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
@@ -35,6 +37,9 @@ interface SessionView {
 describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
   let live: LiveFixture;
   let origin: string;
+  /** A command only the Daemon's PATH has, and the file it writes its PATH to. */
+  let probe: { readonly dir: string; readonly out: string };
+  let pathBefore: string | undefined;
   const view = () => JSON.parse(rex("api", "call", "-s", origin, "session.view")) as SessionView;
   /** The floating layers of the Origin's window. */
   const floating = () =>
@@ -56,24 +61,28 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
       blocks: Array<{ block_id: string }>;
     };
     origin = blocks.blocks[0]!.block_id;
+    const dir = NodeFS.mkdtempSync(NodePath.join(live.configDir, "probe-"));
+    probe = { dir, out: NodePath.join(dir, "path.txt") };
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "regent-live-probe"),
+      `#!/bin/sh\nprintf '%s' "$PATH" > ${JSON.stringify(probe.out)}\n`,
+      { mode: 0o755 },
+    );
+    // The Daemon the first regent call starts inherits it, as Ben's has his tools.
+    pathBefore = process.env["PATH"];
+    process.env["PATH"] = `${dir}${NodePath.delimiter}${pathBefore ?? ""}`;
   });
-  afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
+  afterAll(async () => {
+    if (pathBefore !== undefined) process.env["PATH"] = pathBefore;
+    await live?.cleanup();
+  }, CLEANUP_TIMEOUT);
 
   it(
     "float-minimized.sh runs attach --here in a minimized layer over the Origin's tab, with Rex's bare PATH, and detach closes it",
     async () => {
-      // Without the PATH it passes, the layer has Rex's bare one, which lacks Claude (#214).
-      const script = NodePath.join(
-        NodeFS.mkdtempSync(NodePath.join(live.configDir, "float-")),
-        "float.sh",
-      );
-      const shipped = NodeFS.readFileSync(
-        NodePath.join(EXAMPLES, "layouts", "float-minimized.sh"),
-        "utf8",
-      );
-      const bare = shipped.replace(', path_prepend: ($ENV.PATH | split(":"))', "");
-      expect(bare).not.toBe(shipped);
-      NodeFS.writeFileSync(script, bare, { mode: 0o755 });
+      // It passes no PATH, so the layer has Rex's bare one, which lacks Claude (#214).
+      const script = NodePath.join(EXAMPLES, "layouts", "float-minimized.sh");
+      expect(NodeFS.readFileSync(script, "utf8")).not.toContain("PATH");
       live.appendProject("guide", `[roles.floater]\nlayout = ${JSON.stringify(script)}\n`);
       await live.regent(
         "new",
@@ -90,6 +99,12 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
       const attached = await live.attached("guide/floater");
       expect(attached.attach).toMatchObject({ requestedBy: "ben", origin });
       expect(floating()).toEqual([{ state: "minimized", blocks: ["floater"] }]);
+
+      // The agent's shell finds a command only the Daemon's PATH has (#220). Claude Code's `!`
+      // runs it there, with no model turn or permission prompt.
+      typeInto(attached.attach.block, "!regent-live-probe");
+      await expect.poll(() => NodeFS.existsSync(probe.out), POLL).toBe(true);
+      expect(NodeFS.readFileSync(probe.out, "utf8").split(NodePath.delimiter)).toContain(probe.dir);
 
       await live.regent("detach", "guide/floater");
       await expect.poll(async () => (await live.show("guide/floater")).mode, POLL).toBe("headless");
