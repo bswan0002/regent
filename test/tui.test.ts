@@ -1,7 +1,7 @@
 /**
  * `regent tui` (#54, #161), rendered with Ink's test renderer against a real in-process Daemon's
  * `fleet` stream, with keys typed into it, Attaches dispatched over the socket, and Layout opens,
- * focuses, and Peek splits recorded by the fake Rex executor.
+ * focuses, and Peeks recorded by the fake Rex executor.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Leaves an untracked file in a real worktree.
@@ -16,7 +16,7 @@ import type { PayloadOf } from "../src/engine/Operation.ts";
 import { App } from "../src/tui/App.ts";
 import { attachFromTui } from "../src/tui/attach.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
-import { peekInRex } from "../src/tui/peek.ts";
+import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { piTurn, setupDelegate } from "./delegateFixture.ts";
@@ -39,6 +39,8 @@ interface TuiWorld {
     threadId: string,
   ) => Effect.Effect<AttachResult, CallError>;
   readonly layout: FakeLayout;
+  /** Where `config.toml`, and so `peek_layout`, is read from. */
+  readonly configDir: string;
 }
 
 interface TuiOptions {
@@ -48,12 +50,18 @@ interface TuiOptions {
   readonly all?: boolean;
   /** The terminal's width. */
   readonly columns?: number;
+  /** The TUI's own Rex block; null outside Rex. */
+  readonly block?: string | null;
 }
 
-/** `regent tui` on the world's Daemon, in Rex block `block:tui`, unmounted when the scope closes. */
+/**
+ * `regent tui` on the world's Daemon, in Rex block `block:tui` unless `block` says otherwise,
+ * unmounted when the scope closes.
+ */
 const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
   Effect.gen(function* () {
     const rex = world.layout;
+    const block = options.block === undefined ? "block:tui" : (options.block ?? undefined);
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
@@ -61,13 +69,13 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             feed: connectionFeed(world.subscribe),
             attach: attachFromTui({
               dispatch: (threadId, payload) => world.dispatch(ThreadAttach, payload, threadId),
-              origin: "block:tui",
+              origin: block,
             }),
-            peek: peekInRex({
+            peek: peekFromTui({
               rex: rex.layout,
-              anchor: "block:tui",
+              origin: block,
               regent: ["node", "regent.ts"],
-              cwd: "/work",
+              configDir: world.configDir,
             }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,
@@ -155,18 +163,27 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture);
       yield* waitFor(() => tui.row("scout") !== undefined);
 
-      // Down selects the Child; `v` opens Peek on it beside the TUI.
+      // Down selects the Child; `v` opens Peek on it, floating over the TUI's tab.
       yield* tui.press(KEYS.down);
       yield* waitFor(() => tui.row("scout")?.startsWith("›") === true);
       yield* tui.press("v");
-      yield* waitFor(() => tui.rex.splits.length === 1);
-      expect(tui.rex.splits[0]).toEqual({
-        anchor: "block:tui",
-        argv: ["node", "regent.ts", "peek", started.thread.id],
-        cwd: "/work",
-        label: "peek scout",
+      yield* waitFor(() => tui.rex.peeks.length === 1);
+      expect(tui.rex.peeks[0]).toEqual({
+        request: {
+          version: 1,
+          thread: { id: started.thread.id, name: "scout" },
+          project: {
+            name: "alpha",
+            root: NodeFS.realpathSync(fixture.alpha),
+            rexSession: "alpha",
+          },
+          cwd: started.thread.cwd,
+          origin: { block: "block:tui" },
+          command: ["node", "regent.ts", "peek", started.thread.id],
+        },
+        layout: undefined,
       });
-      yield* waitFor(() => tui.frame().includes("Peek on scout opened beside."));
+      yield* waitFor(() => tui.frame().includes("Peek on scout opened."));
 
       // Left on a Child selects its Parent; left again collapses the Parent's subtree.
       yield* tui.press(KEYS.left);
@@ -365,6 +382,63 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("opens Peek through peek_layout, and says why a Peek did not open", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, configDir } = fixture;
+      const { thread } = yield* idleThread;
+      const writeConfig = (toml: string) =>
+        NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), toml);
+      const tui = yield* renderTui(fixture);
+      yield* waitFor(() => tui.row(thread.name) !== undefined);
+
+      // A peek_layout gets the Peek request instead; config.toml is read at each Peek.
+      writeConfig(`peek_layout = ["peek-tab", "--narrow"]\n`);
+      yield* tui.press("v");
+      yield* waitFor(() => layout.peeks.length === 1);
+      expect(layout.peeks[0]).toMatchObject({
+        request: {
+          thread: { id: thread.id },
+          project: { name: "alpha", rexSession: "alpha-rex" },
+          origin: { block: "block:tui" },
+        },
+        layout: ["peek-tab", "--narrow"],
+      });
+      writeConfig(`peek_layout = "layouts/peek.sh"\n`);
+      yield* tui.press("v");
+      yield* waitFor(() => layout.peeks.length === 2);
+      expect(layout.peeks[1]!.layout).toEqual([NodePath.join(configDir, "layouts", "peek.sh")]);
+
+      // A failed Peek, and a config.toml regent cannot read, say why on the status line.
+      layout.failWith = "peek.sh exited with code 1: no window";
+      yield* tui.press("v");
+      yield* waitFor(() => tui.text().includes("Peek failed: The Layout failed: peek.sh exited"));
+      writeConfig(`peek_layout = 3\n`);
+      yield* tui.press("v");
+      yield* waitFor(() => tui.text().includes("config.toml: peek_layout: "));
+      expect(layout.peeks).toHaveLength(3);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("outside Rex, says to run regent peek unless a peek_layout places Peek", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, configDir } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture, { block: null });
+      yield* waitFor(() => tui.row(thread.name) !== undefined);
+
+      yield* tui.press("v");
+      yield* waitFor(() => tui.text().includes(`Run regent peek alpha/${thread.name} instead.`));
+      expect(layout.peeks).toHaveLength(0);
+
+      NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), `peek_layout = ["peek-tab"]\n`);
+      yield* tui.press("v");
+      yield* waitFor(() => layout.peeks.length === 1);
+      expect(layout.peeks[0]).toMatchObject({ request: { origin: null }, layout: ["peek-tab"] });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("offers no key that stops, archives, sends, approves, or answers", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
@@ -379,7 +453,7 @@ describe("regent tui", () => {
       const after = yield* regent.show(thread.id);
       expect(after).toMatchObject({ archivedAt: null, mode: "headless" });
       expect(layout.opens).toHaveLength(0);
-      expect(layout.splits).toHaveLength(0);
+      expect(layout.peeks).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 });
