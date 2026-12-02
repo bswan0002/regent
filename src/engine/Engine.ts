@@ -56,7 +56,9 @@ import {
   type EffectHandler,
   type HookPrincipal,
   type NewEffect,
+  type NewEvent,
   type Module,
+  Staging,
   type QueryHandler,
   type StoredEvent,
   type StreamHandler,
@@ -306,15 +308,14 @@ export const make: (
     const transaction = yield* Effect.result(
       sql.withTransaction(
         Effect.gen(function* () {
-          const decision = yield* handler.decide(command, { now });
-          const result = decision.result ?? null;
-          const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
+          // SPIKE (#251): the receipt is reserved before the decision, so a command id another
+          // dispatch already committed never stages events into this transaction.
           const reserved = yield* sql`
               INSERT INTO command_receipts (
                 command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
               ) VALUES (
                 ${envelope.commandId}, ${envelope.threadId ?? null}, ${envelope.type}, ${hash},
-                'accepted', ${resultJson}, ${now}
+                'accepted', NULL, ${now}
               )
               ON CONFLICT (command_id) DO NOTHING
               RETURNING command_id
@@ -331,26 +332,37 @@ export const make: (
           const reacted: Array<NewEffect> = [];
 
           let lastSequence: number | undefined;
-          for (const event of decision.events ?? []) {
-            const payloadJson = yield* encodeJson(event.payload ?? null).pipe(Effect.orDie);
-            const rows = yield* sql<{ readonly sequence: number }>`
-                INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
-                VALUES (${envelope.commandId}, ${event.threadId ?? envelope.threadId ?? null}, ${event.type},
-                        ${payloadJson}, ${now})
-                RETURNING sequence
-              `;
-            const sequence = rows[0]!.sequence;
-            lastSequence = sequence;
-            const stored: StoredEvent = {
-              ...event,
-              sequence,
-              commandId: envelope.commandId,
-              threadId: event.threadId ?? envelope.threadId,
-              occurredAt: now,
-            };
-            storedEvents.push(stored);
-            for (const project of projectors.get(event.type) ?? []) yield* project(stored);
-          }
+          const insertAndProject = Effect.fn("Engine.stage")(function* (
+            events: ReadonlyArray<NewEvent>,
+          ) {
+            for (const event of events) {
+              const payloadJson = yield* encodeJson(event.payload ?? null).pipe(Effect.orDie);
+              const rows = yield* sql<{ readonly sequence: number }>`
+                  INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
+                  VALUES (${envelope.commandId}, ${event.threadId ?? envelope.threadId ?? null}, ${event.type},
+                          ${payloadJson}, ${now})
+                  RETURNING sequence
+                `;
+              const sequence = rows[0]!.sequence;
+              lastSequence = sequence;
+              const stored: StoredEvent = {
+                ...event,
+                sequence,
+                commandId: envelope.commandId,
+                threadId: event.threadId ?? envelope.threadId,
+                occurredAt: now,
+              };
+              storedEvents.push(stored);
+              for (const project of projectors.get(event.type) ?? []) yield* project(stored);
+            }
+          });
+          const decision = yield* handler
+            .decide(command, { now })
+            .pipe(Effect.provideService(Staging, { stage: insertAndProject }));
+          const result = decision.result ?? null;
+          const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
+          yield* sql`UPDATE command_receipts SET result_json = ${resultJson} WHERE command_id = ${envelope.commandId}`;
+          yield* insertAndProject(decision.events ?? []);
           // After every projector, so a reaction reads the whole command's state.
           for (const stored of storedEvents) {
             for (const react of reactions.get(stored.type) ?? []) {

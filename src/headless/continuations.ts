@@ -64,11 +64,15 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     turnId: string,
     why: string,
     options: ContinueOptions = {},
+    /** SPIKE (#251): Messages this command put back that do not count as waiting. */
+    holdBack: ReadonlySet<string> = new Set(),
   ) {
     const latest = (yield* readModel.recentTurns(threadId, 1))[0];
     if (latest === undefined || latest.turn_id !== turnId) return undefined;
     if (latest.status !== "interrupted" && latest.status !== "open") return undefined;
-    const waiting = yield* readModel.inbox(threadId);
+    const waiting = (yield* readModel.inbox(threadId)).filter(
+      (row) => !holdBack.has(row.message_id),
+    );
     if (waiting.some((row) => row.status === "pending" && row.sender === REGENT_SENDER)) {
       return undefined;
     }
@@ -146,21 +150,27 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       readonly why: string;
       readonly requeued?: Requeued;
       /** What `expireApprovals` staged: an expired Approval blocks Continuation. */
-      readonly expired: { readonly events: ReadonlyArray<NewEvent> };
+      readonly expired?: { readonly events: ReadonlyArray<NewEvent> };
       /** This same command ended the Thread's Attach. */
       readonly attach?: "headless";
+      /**
+       * SPIKE (#251): the caller staged its events, so none of the above is needed. `holdBack`
+       * is the caller's intent: Messages it put back that stay waiting (the crash-loop guard).
+       */
+      readonly staged?: { readonly holdBack: ReadonlySet<string> };
     },
   ) {
     const planned = input.cause === "daemon-stop";
     const requeued = input.requeued?.messageIds ?? new Set<string>();
+    const holdBack = input.staged?.holdBack ?? new Set<string>();
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return NOTHING();
-    if (input.expired.events.length > 0 || (yield* continuationBlocked(sql, threadId))) {
+    if ((input.expired?.events.length ?? 0) > 0 || (yield* continuationBlocked(sql, threadId))) {
       return NOTHING();
     }
     if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) || requeued.has(row.message_id),
+      (row) => (deliverable(row) || requeued.has(row.message_id)) && !holdBack.has(row.message_id),
     );
     // A Continuation the last loss already queued goes out again rather than a second one.
     const queuedContinuation = waiting.some((row) => row.sender === REGENT_SENDER);
@@ -183,20 +193,30 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       counted.push({ type: CONTINUATION_COUNTED, payload: { cause: input.cause } });
     }
     if (turnToContinue !== undefined) {
-      const continued = yield* continuation(commandId, threadId, turnToContinue, input.why, {
-        free: planned,
-        ...(input.attach === undefined ? {} : { attach: input.attach }),
-      });
+      const continued = yield* continuation(
+        commandId,
+        threadId,
+        turnToContinue,
+        input.why,
+        { free: planned, ...(input.attach === undefined ? {} : { attach: input.attach }) },
+        holdBack,
+      );
       if (continued !== undefined) {
         return { events: [...counted, ...continued.events], effects: continued.effects };
       }
       if (!resends) return NOTHING();
     }
-    const next = yield* inbox.deliver(commandId, threadId, {
-      finishing: "unchecked",
-      ...(input.requeued === undefined ? {} : { requeued: input.requeued }),
-      ...(input.attach === undefined ? {} : { attach: input.attach }),
-    });
+    const next =
+      input.staged === undefined
+        ? yield* inbox.deliver(commandId, threadId, {
+            finishing: "unchecked",
+            ...(input.requeued === undefined ? {} : { requeued: input.requeued }),
+            ...(input.attach === undefined ? {} : { attach: input.attach }),
+          })
+        : yield* inbox.deliverStaged(commandId, threadId, {
+            despiteUnderWay: true,
+            holdBack,
+          });
     if (next.effects.length === 0) return NOTHING();
     return { events: [...counted, ...next.events], effects: next.effects };
   });

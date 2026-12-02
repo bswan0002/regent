@@ -136,6 +136,23 @@ export interface Staged {
   readonly attach?: "headless" | "live";
 }
 
+/**
+ * SPIKE (#251): what a caller that stages its events wants of a delivery. Nothing here stands in
+ * for table state: each states the caller's wish, which the tables cannot show.
+ */
+export interface DeliverIntent {
+  /**
+   * Deliver while other deliveries are under way: after a lost process and at Detach, where
+   * scheduled deliveries remain and must not hold what waited.
+   */
+  readonly despiteUnderWay?: boolean;
+  /**
+   * Messages this command put back in the Inbox that stay there for now: the crash-loop guard,
+   * so a Harness that dies on every prompt is not handed the same prompt again at once.
+   */
+  readonly holdBack?: ReadonlySet<string>;
+}
+
 /** How `continueWith` queues a Continuation. */
 export interface ContinueOptions {
   /** Spends no Wake: a planned restart's (prior-art comment on #1, section 18). */
@@ -252,6 +269,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       readonly extra?: WakeBudget.Candidate;
       /** Ben released the Thread's held session in this same command. */
       readonly sessionReleased?: boolean;
+      /** SPIKE (#251): Messages the caller wants left waiting (`DeliverIntent.holdBack`). */
+      readonly holdBack?: ReadonlySet<string>;
     },
   ) {
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
@@ -260,7 +279,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (thread === undefined || thread.archived_at !== null) return none;
     if (thread.session_held !== null && staged.sessionReleased !== true) {
       const waiting = (yield* readModel.inbox(threadId))
-        .filter((row) => deliverable(row) || requeued.has(row.message_id))
+        .filter(
+          (row) =>
+            (deliverable(row) || requeued.has(row.message_id)) &&
+            staged.holdBack?.has(row.message_id) !== true,
+        )
         .map((row) => row.message_id);
       if (staged.extra !== undefined) waiting.push(staged.extra.message_id);
       return { events: [], effects: [], held: waiting };
@@ -272,7 +295,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const released = staged.reset?.released ?? new Set<string>();
     // A Message Ben released goes free, as the reset's projector records.
     const rows = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) || requeued.has(row.message_id) || released.has(row.message_id),
+      (row) =>
+        (deliverable(row) || requeued.has(row.message_id) || released.has(row.message_id)) &&
+        staged.holdBack?.has(row.message_id) !== true,
     );
     const waiting: Array<WakeBudget.Candidate> = rows.map((row) =>
       released.has(row.message_id) ? { ...row, budget_spent: 1 } : row,
@@ -318,6 +343,27 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       }
     }
     return yield* deliverNow(commandId, threadId, staged);
+  });
+
+  /**
+   * SPIKE (#251): `deliver` for a caller that stages its events, so the Inbox reads what the
+   * command did and needs only what the caller wants (`DeliverIntent`).
+   */
+  const deliverStaged = Effect.fn("inbox.deliverStaged")(function* (
+    commandId: string,
+    threadId: string,
+    intent: DeliverIntent = {},
+  ) {
+    if (intent.despiteUnderWay !== true) {
+      if ((yield* readModel.unfinishedDeliveries(threadId)).length > 0) {
+        return { events: [], effects: [], held: [] as ReadonlyArray<string> };
+      }
+    }
+    return yield* deliverNow(
+      commandId,
+      threadId,
+      intent.holdBack === undefined ? {} : { holdBack: intent.holdBack },
+    );
   });
 
   /**
@@ -869,6 +915,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     compose,
     offer,
     deliver,
+    deliverStaged,
     requeue,
     read,
     late,

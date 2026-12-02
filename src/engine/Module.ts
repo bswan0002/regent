@@ -8,7 +8,7 @@
  * close over it and over any ports they need.
  */
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -120,6 +120,28 @@ export interface Decision<Result = never> {
   readonly result?: Result;
 }
 
+/**
+ * SPIKE (#251): the engine's staging for one dispatch. A decider stages events as it goes; the
+ * engine inserts and projects each at once in the transaction it holds, so a later read in the
+ * same decision sees them. Events a decision returns are inserted after every staged one.
+ */
+export interface StagingService {
+  readonly stage: (
+    events: ReadonlyArray<NewEvent>,
+  ) => Effect.Effect<void, CommandRejected | SqlError>;
+}
+
+export class Staging extends Context.Service<Staging, StagingService>()(
+  "regent/engine/Module/Staging",
+) {}
+
+/** Stages events in the dispatching command (`Staging`). */
+export const stage = Effect.fn("Staging.stage")(function* (events: ReadonlyArray<NewEvent>) {
+  if (events.length === 0) return;
+  const staging = yield* Staging;
+  yield* staging.stage(events);
+});
+
 export interface DecideContext {
   /** Epoch milliseconds from the Daemon clock. */
   readonly now: number;
@@ -155,7 +177,7 @@ export interface CommandHandler {
   readonly decide: (
     command: Command,
     context: DecideContext,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError>;
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging>;
 }
 
 /** A command an effect reports back with. Its id is derived from the effect id by the worker. */
@@ -260,7 +282,7 @@ const isOperation = (
 type Decide<A, R> = (
   command: Command<A>,
   context: DecideContext,
-) => Effect.Effect<Decision<R>, CommandRejected | SqlError>;
+) => Effect.Effect<Decision<R>, CommandRejected | SqlError, Staging>;
 interface CommandOptions<A> {
   readonly lockThreads?: (command: Command<A>) => Effect.Effect<ReadonlyArray<string>, SqlError>;
 }
