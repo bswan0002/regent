@@ -11,6 +11,8 @@ regent reads TOML files from its config directory, `~/.config/regent`. It reads 
 
 Each error names the file, the key, and the problem. Every file is optional.
 
+A [Thread outside any Project](../concepts/projects-and-workspaces.md#threads-outside-any-project) reads only `config.toml` and the global Role files. With no Project's `[defaults]`, give it a model with `--model` or a Role's `model`. A Role's `layout` there must be absolute or start with `~/`, since no Project root anchors a relative path. Its Children are always `shared`.
+
 ## `config.toml`
 
 | Key                                | Default | What it sets                                                                                             |

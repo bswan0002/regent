@@ -52,12 +52,15 @@ import {
   type Command,
   type CommandHandler,
   CommandRejected,
+  type Defined,
   type DispatchOptions,
   type EffectHandler,
   type HookPrincipal,
   type NewEffect,
   type Module,
+  type Projector,
   type QueryHandler,
+  type Reaction,
   type StoredEvent,
   type StreamHandler,
 } from "./Module.ts";
@@ -213,6 +216,30 @@ const collect = <H extends { readonly operation?: { readonly name: string } } | 
   return merged;
 };
 
+/**
+ * Every module's handlers for each event type, in module order. A handler registered against a
+ * definition must sit under that definition's name; a bare one is a probe's, keyed by name alone.
+ */
+const byEvent = <Handler extends (...args: never) => unknown>(
+  modules: ReadonlyArray<Module>,
+  role: string,
+  pick: (module: Module) => Readonly<Record<string, Handler | Defined<Handler>>> | undefined,
+) => {
+  const merged = new Map<string, Array<Handler>>();
+  for (const module of modules) {
+    for (const [eventType, registered] of Object.entries(pick(module) ?? {})) {
+      if (typeof registered !== "function" && registered.event.name !== eventType) {
+        throw new Error(
+          `${module.name} registers a ${role} for ${registered.event.name} as ${eventType}.`,
+        );
+      }
+      const handler = typeof registered === "function" ? registered : registered.handle;
+      merged.set(eventType, [...(merged.get(eventType) ?? []), handler]);
+    }
+  }
+  return merged;
+};
+
 export const make: (
   sql: SqlClient.SqlClient,
   modules: ReadonlyArray<Module>,
@@ -224,19 +251,8 @@ export const make: (
   const queries = collect<QueryHandler>(modules, (module) => module.queries);
   const streams = collect<StreamHandler>(modules, (module) => module.streams);
   const committed = yield* PubSub.unbounded<StoredEvent>();
-  const projectors = new Map<
-    string,
-    Array<(event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
-  >();
-  const reactions = new Map<string, Array<NonNullable<Module["reactions"]>[string]>>();
-  for (const module of modules) {
-    for (const [eventType, projector] of Object.entries(module.projectors ?? {})) {
-      projectors.set(eventType, [...(projectors.get(eventType) ?? []), projector]);
-    }
-    for (const [eventType, react] of Object.entries(module.reactions ?? {})) {
-      reactions.set(eventType, [...(reactions.get(eventType) ?? []), react]);
-    }
-  }
+  const projectors = byEvent<Projector>(modules, "projector", (module) => module.projectors);
+  const reactions = byEvent<Reaction>(modules, "reaction", (module) => module.reactions);
   const lock = yield* KeyedLock.make<string>();
   const outbox = yield* Outbox.make(sql);
 

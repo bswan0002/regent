@@ -18,7 +18,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
+import * as Verbs from "../client/Verbs.ts";
+import type { NoSuchQuestion, WrongSpeaker } from "../client/Verbs.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import {
@@ -57,7 +60,7 @@ import {
 } from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
-import { modelLabel, PermissionMode } from "../threads/vocabulary.ts";
+import { modelLabel, NO_PROJECT, PermissionMode, scopePhrase } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
   finishDelegate,
@@ -68,7 +71,6 @@ import {
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import {
   type BatchView,
-  QuestionAnswer,
   RequestGet,
   RequestList,
   type RequestView,
@@ -81,16 +83,31 @@ import {
   cliConnectOptions,
   partyNamer,
   refuseUnless,
+  type ShellEnv,
   shellIdentity,
 } from "./shellIdentity.ts";
 
+/**
+ * A Thread or Project as typed, with the shell's `~` put back: unquoted, `~/name` and `~` reach
+ * regent as `$HOME/name` and `$HOME`, which name no Thread or Project (ADR-0016).
+ */
+const unexpandHome = (value: string): string => {
+  const home = process.env["HOME"];
+  if (home === undefined || home === "") return value;
+  if (value === home) return NO_PROJECT;
+  const rest = value.startsWith(`${home}/`) ? value.slice(home.length + 1) : "";
+  return rest !== "" && !rest.includes("/") ? `${NO_PROJECT}/${rest}` : value;
+};
+
 export const projectFlag = Flag.String("project").pipe(
+  Flag.map(unexpandHome),
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
   Flag.optional,
 );
 
 export const threadArgument = Argument.String("thread").pipe(
-  Argument.withDescription("Thread name, project/name, or id."),
+  Argument.map(unexpandHome),
+  Argument.withDescription("Thread name, project/name, ~/name for one outside any Project, or id."),
 );
 
 const rexBlockFlag = Flag.String("rex-block").pipe(
@@ -194,15 +211,26 @@ export const scopeOf = (project: Option.Option<string>) => ({
   ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
 });
 
+/** This shell's connection to the Daemon, starting it if none runs. */
+const daemonClient = Effect.suspend(() =>
+  connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
+);
+
 export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
   use: (daemon: DaemonClient) => Effect.Effect<A, E>,
 ) {
-  return yield* use(
-    yield* connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
-  );
+  return yield* use(yield* daemonClient);
 }, Effect.scoped);
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
+
+/** The line that says new Threads have no Project (ADR-0016), or none when they have one. */
+const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong" = "It belongs") =>
+  thread.project === NO_PROJECT
+    ? [
+        `${subject} to no Project, so only global Roles, limits, and Hooks apply, and ${subject === "It belongs" ? "it runs" : "they run"} in ${thread.cwd} for life.`,
+      ]
+    : [];
 
 export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
@@ -223,6 +251,25 @@ const sender = Effect.suspend(() => {
     ? Effect.fail(new AgentShellRefused({ reason: identity.reason }))
     : Effect.succeed(identity);
 });
+
+/** The verbs module as this shell's speaker; each verb connects, or starts the Daemon, itself. */
+const verbsFor = (identity: Effect.Success<typeof sender>) =>
+  Verbs.make(
+    identity.kind === "agent" ? { kind: "agent", credentials: () => identity.from } : identity,
+    daemonClient,
+  );
+
+/**
+ * The answer verb's own refusals, worded as before it existed: a Hook's as any Ben-only
+ * command's in its shell, and a reference to something other than a Question as the Daemon
+ * rejects answering it.
+ */
+export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestion) =>
+  error._tag === "WrongSpeaker"
+    ? new AgentShellRefused({ reason: benOnly(env, "answer a Question") ?? error.message })
+    : new CallFailed({
+        error: { code: "rejected", message: `No Question ${error.reference}.` },
+      });
 
 /** Sends as ben from Ben's shell, and as the Thread from an agent's (`shellIdentity.ts`). */
 const sendMessage = Effect.fn("cli/threads.sendMessage")(function* (
@@ -303,7 +350,7 @@ const newCommand = Command.make("new", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
+    "Create a Thread in a Project, or, outside every Project's directories, one with no Project that runs in this directory. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
@@ -359,6 +406,7 @@ const newCommand = Command.make("new", {
           yield* Console.log(
             `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
           );
+          for (const line of noProjectLine(thread)) yield* Console.log(line);
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
           if (attached !== undefined && flags.here) {
             return yield* runHere(daemon, thread.id, attached, false);
@@ -401,7 +449,7 @@ const listCommand = Command.make("list", {
         }
         if (list.threads.length === 0) {
           return yield* Console.log(
-            list.project === null ? "No Threads." : `No Threads in Project ${list.project}.`,
+            list.project === null ? "No Threads." : `No Threads ${scopePhrase(list.project)}.`,
           );
         }
         yield* Console.log(
@@ -449,7 +497,7 @@ const showCommand = Command.make("show", {
           [
             `Thread ${qualified(thread)}${thread.archivedAt === null ? "" : " (archived)"}`,
             `  id               ${thread.id}`,
-            `  Project          ${thread.project}`,
+            `  Project          ${thread.project === NO_PROJECT ? "none" : thread.project}`,
             `  Harness          ${thread.harness}`,
             `  model            ${modelLabel(thread.model, thread.harness)}`,
             `  Permission mode  ${thread.permissionMode}`,
@@ -1076,7 +1124,7 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
           list.project === null
             ? "Global Roles (run inside a Project's directory, or pass --project, to see its Roles):"
             : list.projectProblem === undefined
-              ? `Roles in Project ${list.project}:`
+              ? `Roles ${scopePhrase(list.project)}:`
               : `Project ${list.project} is disabled by an invalid config file, so only global Roles are listed. ${list.projectProblem}`,
         ];
         for (const role of list.roles) {
@@ -1172,8 +1220,9 @@ const delegateCommand = Command.make("delegate", {
     Flag.optional,
   ),
   parent: Flag.String("parent").pipe(
+    Flag.map(unexpandHome),
     Flag.withDescription(
-      "A Thread to be the Child's Parent, in any Project (name, project/name, or id): the Child is created in its Project and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent.",
+      "A Thread to be the Child's Parent, in any Project or none (name, project/name, ~/name, or id): the Child is created in its Project, or outside any Project in its directory, and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent.",
     ),
     Flag.optional,
   ),
@@ -1185,7 +1234,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   isolation: Flag.Literals("isolation", Isolation.literals).pipe(
     Flag.withDescription(
-      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's.",
+      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured); outside any Project, refused. Defaults to the Role's.",
     ),
     Flag.optional,
   ),
@@ -1298,13 +1347,20 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
       : { one: "goes to", many: "go to", where: "its Parent" };
   const lists = "`regent requests` lists open Requests.";
   if (!("children" in result)) {
-    return [...describe(result), `Its Reply ${goes.one} ${goes.where}. ${lists}`].join("\n");
+    return [
+      ...describe(result),
+      ...noProjectLine(result.thread),
+      `Its Reply ${goes.one} ${goes.where}. ${lists}`,
+    ].join("\n");
   }
+  const first = result.children.find((child) => !("failed" in child));
   return [
     `Batch ${result.batchId} (wake ${result.wake}):`,
     ...result.children.flatMap((child) =>
       "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
     ),
+    // A Batch's Children share one Parent, and so one Project or none.
+    ...(first === undefined || "failed" in first ? [] : noProjectLine(first.thread, "They belong")),
     result.wake === "all"
       ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
       : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,
@@ -1404,32 +1460,24 @@ const answerCommand = Command.make("answer", {
     "Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, it answers as that agent, which must be the Parent asked. A Hook
-    // never answers (ADR-0015).
+    // From an agent's shell, it answers as that agent, which must be the Parent asked.
     Effect.flatMap(sender, (identity) =>
-      Effect.andThen(
-        refuseUnless(
-          identity.kind === "hook" ? benOnly(process.env, "answer a Question") : undefined,
-        ),
-        withDaemon((daemon) =>
-          Effect.gen(function* () {
-            const from = identity.kind === "agent" ? { from: identity.from } : {};
-            const question = yield* daemon.query(RequestGet, {
-              requestId: flags.question,
-              ...from,
-            });
-            const result = yield* daemon.dispatch(
-              QuestionAnswer,
-              { questionId: flags.question, answer: flags.answer, ...from },
-              question.requesterId === null ? {} : { threadId: question.requesterId },
-            );
-            if (flags.json) return yield* printJson(result);
-            yield* Console.log(
-              `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
-            );
+      verbsFor(identity)
+        .answer({ questionId: flags.question, answer: flags.answer })
+        .pipe(
+          Effect.scoped,
+          Effect.catchTags({
+            WrongSpeaker: (error) => Effect.fail(answerRefusal(process.env, error)),
+            NoSuchQuestion: (error) => Effect.fail(answerRefusal(process.env, error)),
           }),
+          Effect.flatMap((result) =>
+            flags.json
+              ? printJson(result)
+              : Console.log(
+                  `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+                ),
+          ),
         ),
-      ),
     ),
   ),
 );

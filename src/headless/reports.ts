@@ -1,0 +1,175 @@
+/**
+ * The commands a Headless process's reports reach the engine as. The Supervisor builds each
+ * report against its operation, so a payload is checked where it is made; the Headless module,
+ * the Approval commands, and Claude's turns register the handlers. A leaf module, so that both
+ * sides import it without a cycle.
+ */
+import * as Schema from "effect/Schema";
+import {
+  type CommandOperation,
+  commandOperation,
+  NoResult,
+  type PayloadOf,
+} from "../engine/Operation.ts";
+
+export const HEADLESS_STARTED = "headless.started";
+export const HEADLESS_EXITED = "headless.exited";
+export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
+/** The model the Harness runs, which a Thread with none records (#245). */
+export const HEADLESS_MODEL_REPORTED = "headless.model-reported";
+/** The Harness compacted its context: regent's context goes back with the next prompt. */
+export const HEADLESS_CONTEXT_COMPACTED = "headless.context-compacted";
+export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
+/** The Daemon is stopping as planned: the Thread's running turn is about to be cut (#13). */
+export const HEADLESS_STOPPING = "headless.stopping";
+/** A tool call waits for Ben's answer (#12). */
+export const APPROVAL_REQUEST = "approval.request";
+/** The Harness withdrew a pending Approval's request. */
+export const APPROVAL_WITHDRAWN = "approval.withdrawn";
+export const TURN_STARTED = "turn.started";
+export const TURN_ENDED = "turn.ended";
+/** A Driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
+export const TURN_RESULT = "turn.result";
+/** The Harness read a steered delivery into the running turn. */
+export const STEER_READ = "steer.read";
+/** A steered delivery was still unread when its turn ended: it runs as the next prompt. */
+export const STEER_LATE = "steer.late";
+/** The Harness dropped a delivery's prompt or steer unread: its Messages go back to the Inbox. */
+export const INPUT_DROPPED = "input.dropped";
+
+const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
+
+export const LostReport = Schema.Struct({
+  sessionRef: Schema.String,
+  detail: Schema.String,
+  modifiedAt: Schema.optionalKey(Schema.Number),
+});
+export type LostReport = typeof LostReport.Type;
+
+export const StartedPayload = Schema.Struct({
+  generation: Schema.String,
+  pid: Schema.Number,
+  processStart: Schema.String,
+  sessionRef: Schema.String,
+  tokenHash: Schema.optionalKey(Schema.String),
+  /** When the resumed session's transcript last had an entry, read before the process began. */
+  tipAt: Schema.optionalKey(Schema.Number),
+});
+export const ExitedPayload = Schema.Struct({
+  generation: Schema.String,
+  code: Schema.optionalKey(Schema.Number),
+  detail: Schema.String,
+  /** The process could not resume its session after all. */
+  resumeFailed: Schema.optionalKey(LostReport),
+  /** regent stopped it: for a reason of its own, or because the Daemon is stopping. */
+  stoppedBy: Schema.optionalKey(Schema.Literals(["regent", "daemon"])),
+});
+export const DialogCancelledPayload = Schema.Struct({
+  method: Schema.String,
+  title: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+});
+export const TurnResultPayload = Schema.Struct({
+  generation: Schema.String,
+  outcome: TurnOutcome,
+  deliveryIds: Schema.Array(Schema.String),
+  finalText: Schema.optionalKey(Schema.String),
+  detail: Schema.optionalKey(Schema.String),
+});
+const DeliveryPayload = Schema.Struct({ deliveryId: Schema.String });
+
+export const HeadlessStarted = commandOperation(HEADLESS_STARTED, {
+  payload: StartedPayload,
+  result: NoResult,
+});
+export const HeadlessExited = commandOperation(HEADLESS_EXITED, {
+  payload: ExitedPayload,
+  result: NoResult,
+});
+export const HeadlessSessionChanged = commandOperation(HEADLESS_SESSION_CHANGED, {
+  payload: Schema.Struct({ generation: Schema.String, sessionRef: Schema.String }),
+  result: NoResult,
+});
+export const HeadlessModelReported = commandOperation(HEADLESS_MODEL_REPORTED, {
+  payload: Schema.Struct({ model: Schema.String }),
+  result: NoResult,
+});
+export const HeadlessContextCompacted = commandOperation(HEADLESS_CONTEXT_COMPACTED, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+export const HeadlessDialogCancelled = commandOperation(HEADLESS_DIALOG_CANCELLED, {
+  payload: DialogCancelledPayload,
+  result: NoResult,
+});
+export const HeadlessStopping = commandOperation(HEADLESS_STOPPING, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+/** The Supervisor records a held tool call. */
+export const ApprovalRequest = commandOperation(APPROVAL_REQUEST, {
+  payload: Schema.Struct({
+    generation: Schema.String,
+    requestId: Schema.String,
+    tool: Schema.String,
+    input: Schema.Unknown,
+    suggestions: Schema.Array(Schema.Unknown),
+    title: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
+    blockedPath: Schema.optionalKey(Schema.String),
+  }),
+  result: Schema.Struct({ approvalId: Schema.String }),
+});
+export const ApprovalWithdrawn = commandOperation(APPROVAL_WITHDRAWN, {
+  payload: Schema.Struct({ generation: Schema.String, requestId: Schema.String }),
+  result: NoResult,
+});
+export const TurnStarted = commandOperation(TURN_STARTED, {
+  payload: Schema.Struct({
+    turnId: Schema.String,
+    deliveryId: Schema.optionalKey(Schema.String),
+    /** Ben typed it, in a TUI that shares the Headless process (Codex, ADR-0012). */
+    byBen: Schema.optionalKey(Schema.Boolean),
+  }),
+  result: NoResult,
+});
+export const TurnEnded = commandOperation(TURN_ENDED, {
+  payload: Schema.Struct({
+    turnId: Schema.String,
+    outcome: TurnOutcome,
+    finalText: Schema.optionalKey(Schema.String),
+    /** Ben stopped it in a TUI that shares the process (Codex, #60). */
+    byBen: Schema.optionalKey(Schema.Boolean),
+  }),
+  result: NoResult,
+});
+export const TurnResult = commandOperation(TURN_RESULT, {
+  payload: TurnResultPayload,
+  result: NoResult,
+});
+export const SteerRead = commandOperation(STEER_READ, {
+  payload: DeliveryPayload,
+  result: NoResult,
+});
+export const SteerLate = commandOperation(STEER_LATE, {
+  payload: DeliveryPayload,
+  result: NoResult,
+});
+export const InputDropped = commandOperation(INPUT_DROPPED, {
+  payload: DeliveryPayload,
+  result: NoResult,
+});
+
+/** A report for the engine, its payload checked against its operation where it is built. */
+export interface Report {
+  readonly type: "report";
+  readonly operation: CommandOperation;
+  readonly commandId: string;
+  readonly payload: unknown;
+}
+
+export const report = <Op extends CommandOperation>(
+  operation: Op,
+  commandId: string,
+  payload: PayloadOf<Op>,
+): Report => ({ type: "report", operation, commandId, payload });

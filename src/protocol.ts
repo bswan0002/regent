@@ -70,10 +70,11 @@ export type Hello = typeof Hello.Type;
 
 /**
  * What stopping the Daemon now would cut off: Threads with a Headless turn in progress (a turn
- * open, or a delivery not yet taken by the Harness), and Threads whose Lease is held by an
- * Attached TUI or by one being Attached (`attached` Leases). A running Claude subagent counts as
- * a turn. `background` counts Threads whose Headless process reports background work
- * pending (Claude background tasks or a scheduled wakeup), which a stop would kill.
+ * open, or a delivery not yet taken by the Harness), and Threads Attached or being Attached (an
+ * Attach recorded, as `regent list` shows them: a shared Codex Attach holds no Lease, #243). A
+ * running Claude subagent counts as a turn. `background` counts Threads whose Headless process
+ * reports background work pending (Claude background tasks or a scheduled wakeup), which a stop
+ * would kill.
  */
 export const DaemonActivity = Schema.Struct({
   turns: Schema.Number,

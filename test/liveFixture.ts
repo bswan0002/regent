@@ -191,6 +191,10 @@ export interface LiveFixture {
   readonly configDir: string;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
+  /** A temp folder outside every Project, removed at cleanup. */
+  readonly scratch: () => string;
+  /** `regent`, run in `cwd`. */
+  readonly regentIn: (cwd: string, ...args: Array<string>) => Promise<any>;
   readonly show: (ref: string) => Promise<any>;
   /** The Thread's latest turn, or undefined before its first. */
   readonly latestTurn: (ref: string) => Promise<any>;
@@ -237,11 +241,12 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const rexSession = `regent-live-${label}-${process.pid}`;
   let rexStarted = false;
 
-  const regent = async (...args: Array<string>) => {
-    const run = await runCli([...args, "--json"], env);
+  const regentIn = async (cwd: string | undefined, ...args: Array<string>) => {
+    const run = await runCli([...args, "--json"], env, cwd);
     expect(run.stderr).toBe("");
     return JSON.parse(run.stdout);
   };
+  const regent = (...args: Array<string>) => regentIn(undefined, ...args);
 
   const show = (ref: string) => regent("show", ref);
   const latestTurn = async (ref: string) => (await show(ref)).recentTurns[0];
@@ -327,6 +332,8 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     configDir,
     regent,
+    scratch: () => mkdir(NodeOS.tmpdir(), "rgls-"),
+    regentIn,
     show,
     latestTurn,
     mark,
