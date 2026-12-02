@@ -68,13 +68,20 @@ export interface ThreadRow {
   readonly collapsed: boolean;
 }
 
-export type Row =
-  | { readonly kind: "project"; readonly project: string; readonly threads: number }
-  | ThreadRow;
+export interface ProjectRow {
+  readonly kind: "project";
+  readonly project: string;
+  readonly threads: number;
+  readonly collapsed: boolean;
+}
+
+export type Row = ProjectRow | ThreadRow;
 
 export interface TreeView {
   /** Thread ids whose subtrees are hidden. */
   readonly collapsed: ReadonlySet<string>;
+  /** Projects whose Threads are hidden. */
+  readonly collapsedProjects: ReadonlySet<string>;
   /** The one Project shown, or null for all. */
   readonly project: string | null;
 }
@@ -121,7 +128,9 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
         roots.push(thread);
       }
     }
-    rows.push({ kind: "project", project, threads: threads.length });
+    const collapsedProject = view.collapsedProjects.has(project);
+    rows.push({ kind: "project", project, threads: threads.length, collapsed: collapsedProject });
+    if (collapsedProject) continue;
     const visit = (thread: FleetThread, depth: number) => {
       const own = children.get(thread.id) ?? [];
       const collapsed = view.collapsed.has(thread.id);

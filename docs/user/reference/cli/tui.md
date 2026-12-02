@@ -2,7 +2,7 @@
 
 # regent tui
 
-Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.
+Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its Layout, a click on a Project collapses it, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.
 
 ```sh
 regent tui [flags]
