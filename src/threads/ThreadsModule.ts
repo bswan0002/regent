@@ -288,38 +288,39 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
   return { list: targets };
 };
 
-export const THREAD_CREATED = "thread.created";
-const THREAD_RENAMED = "thread.renamed";
+export const ThreadCreated = eventDefinition("thread.created", {
+  payload: Schema.Struct({
+    threadId: Schema.String,
+    project: Schema.String,
+    name: Schema.String,
+    harness: Schema.String,
+    model: Schema.String,
+    permissionMode: PermissionMode,
+    cwd: Schema.String,
+    // Absent on Threads created before Roles (#47).
+    role: Schema.optionalKey(Schema.String),
+    // A script path before Layouts as commands (#157), an argv since.
+    layout: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    instructions: Schema.optionalKey(Schema.String),
+    // Absent on Threads created before Delegate (#48).
+    creator: Schema.optionalKey(Schema.String),
+    parent: Schema.optionalKey(Schema.String),
+    workspaceProvider: Schema.optionalKey(Schema.String),
+    workspaceBranch: Schema.optionalKey(Schema.String),
+    // Absent on Threads created before isolated Workspaces (#53).
+    workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
+    workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
+  }),
+});
+const ThreadRenamed = eventDefinition("thread.renamed", {
+  payload: Schema.Struct({ name: Schema.String }),
+});
 /** The Workspaces module also archives a Child whose Workspace could not be made. */
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
-const THREAD_SETTINGS_CHANGED = "thread.settings-changed";
-
-const CreatedEvent = Schema.Struct({
-  threadId: Schema.String,
-  project: Schema.String,
-  name: Schema.String,
-  harness: Schema.String,
-  model: Schema.String,
-  permissionMode: PermissionMode,
-  cwd: Schema.String,
-  // Absent on Threads created before Roles (#47).
-  role: Schema.optionalKey(Schema.String),
-  // A script path before Layouts as commands (#157), an argv since.
-  layout: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-  launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  instructions: Schema.optionalKey(Schema.String),
-  // Absent on Threads created before Delegate (#48).
-  creator: Schema.optionalKey(Schema.String),
-  parent: Schema.optionalKey(Schema.String),
-  workspaceProvider: Schema.optionalKey(Schema.String),
-  workspaceBranch: Schema.optionalKey(Schema.String),
-  // Absent on Threads created before isolated Workspaces (#53).
-  workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
-  workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
+const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
+  payload: Schema.Struct({ model: Schema.String, permissionMode: PermissionMode }),
 });
-const RenamedEvent = Schema.Struct({ name: Schema.String });
-const decodeCreatedEvent = Schema.decodeUnknownEffect(CreatedEvent);
-const decodeRenamedEvent = Schema.decodeUnknownEffect(RenamedEvent);
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
@@ -1162,7 +1163,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             parent: undefined,
           });
           return {
-            events: [{ type: THREAD_CREATED, payload: planned.created }],
+            events: [newEvent(ThreadCreated, planned.created)],
             result: planned.result,
           };
         }),
@@ -1317,7 +1318,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               // An isolated Child gets its Request once its Workspace is ready.
               { deferSend: isolated?.effect !== undefined },
             );
-            events.push({ type: THREAD_CREATED, payload: created }, ...opened.events);
+            events.push(newEvent(ThreadCreated, created), ...opened.events);
             effects.push(...(isolated?.effect === undefined ? [] : [isolated.effect]));
             effects.push(...opened.effects);
             return {
@@ -1405,9 +1406,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           return {
             events:
-              payload.name === row.name
-                ? []
-                : [{ type: THREAD_RENAMED, payload: { name: payload.name } }],
+              payload.name === row.name ? [] : [newEvent(ThreadRenamed, { name: payload.name })],
             result: {
               ...(yield* viewOf({ ...row, name: payload.name }, settings)),
               previousName: row.name,
@@ -1454,7 +1453,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             events:
               changed.length === 0
                 ? []
-                : [{ type: THREAD_SETTINGS_CHANGED, payload: { model, permissionMode } }],
+                : [newEvent(ThreadSettingsChanged, { model, permissionMode })],
             effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),
             result: {
               thread: yield* viewOf(updated, settings),
@@ -1566,9 +1565,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ),
     },
     projectors: {
-      [THREAD_CREATED]: Effect.fn("ThreadsModule.projectThreadCreated")(function* (event) {
-        const created = yield* decodeCreatedEvent(event.payload).pipe(Effect.orDie);
-        yield* sql`
+      [ThreadCreated.name]: projector(
+        ThreadCreated,
+        Effect.fn("ThreadsModule.projectThreadCreated")(function* (event) {
+          const created = event.payload;
+          yield* sql`
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
@@ -1584,23 +1585,27 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}
               )
             `.pipe(
-          Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
-        );
-      }),
-      [THREAD_RENAMED]: Effect.fn("ThreadsModule.projectThreadRenamed")(function* (event) {
-        const renamed = yield* decodeRenamedEvent(event.payload).pipe(Effect.orDie);
-        const row = yield* threadById(event.threadId!);
-        yield* sql`
+            Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
+          );
+        }),
+      ),
+      [ThreadRenamed.name]: projector(
+        ThreadRenamed,
+        Effect.fn("ThreadsModule.projectThreadRenamed")(function* (event) {
+          const renamed = event.payload;
+          const row = yield* threadById(event.threadId!);
+          yield* sql`
               UPDATE threads SET name = ${renamed.name} WHERE thread_id = ${event.threadId!}
             `.pipe(Effect.catchIf(isLiveNameConflict, () => nameTaken(row!.project, renamed.name)));
-      }),
-      [THREAD_SETTINGS_CHANGED]: (event) => {
-        const p = event.payload as { model: string; permissionMode: PermissionMode };
+        }),
+      ),
+      [ThreadSettingsChanged.name]: projector(ThreadSettingsChanged, (event) => {
+        const p = event.payload;
         return sql`
             UPDATE threads SET model = ${p.model}, permission_mode = ${p.permissionMode}
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
-      },
+      }),
       [ThreadArchived.name]: projector(ThreadArchived, (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}

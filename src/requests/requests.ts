@@ -39,25 +39,53 @@
  *   `planDelegatedCompletionDelivery` (steer or queue, endings delivered together, the 16 KB cap).
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { benReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
-import { newEvent } from "../engine/Event.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { MessageFailed } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 import type { WakePolicy } from "../threads/operations.ts";
+import { RequestKind } from "./operations.ts";
 
-export const REQUEST_OPENED = "request.opened";
-export const BATCH_OPENED = "batch.opened";
-export const REQUEST_ENDED = "request.ended";
 /** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
 export const REQUEST_DELIVER = "request.deliver";
 /** Asks a Thread to queue a Request or its ending: dispatches `REQUEST_DELIVER` on it. */
 export const REQUEST_SEND_EFFECT = "request.send";
 
-export type RequestKind = "delegate" | "question";
-export type RequestState = "open" | "replied" | "failed" | "cancelled";
+export type RequestKind = typeof RequestKind.Type;
+const EndedState = Schema.Literals(["replied", "failed", "cancelled"]);
+export type RequestState = "open" | typeof EndedState.Type;
+
+export const RequestOpened = eventDefinition("request.opened", {
+  payload: Schema.Struct({
+    requestId: Schema.String,
+    kind: RequestKind,
+    requester: Schema.String,
+    responder: Schema.String,
+    task: Schema.String,
+    batchId: Schema.optionalKey(Schema.String),
+  }),
+});
+export const BatchOpened = eventDefinition("batch.opened", {
+  payload: Schema.Struct({
+    batchId: Schema.String,
+    requester: Schema.String,
+    wake: Schema.Literals(["each", "all"]),
+  }),
+});
+export const RequestEnded = eventDefinition("request.ended", {
+  payload: Schema.Struct({
+    requestId: Schema.String,
+    state: EndedState,
+    outcome: Schema.String,
+    endedBy: Schema.String,
+    turnId: Schema.NullOr(Schema.String),
+    quiet: Schema.optionalKey(Schema.Boolean),
+  }),
+});
 /** Which Message of a Request: the Request itself, to its responder, or its ending, to its requester. */
 export type RequestPart = "request" | "ending";
 
@@ -175,7 +203,7 @@ export const openRequest = (
   },
   options: { readonly deferSend?: boolean } = {},
 ): Planned => ({
-  events: [{ type: REQUEST_OPENED, payload: input }],
+  events: [newEvent(RequestOpened, input)],
   effects:
     options.deferSend === true ? [] : [sendEffect(input.requestId, "request", input.responder)],
 });
@@ -188,7 +216,7 @@ export const openBatch = (input: {
   readonly batchId: string;
   readonly requester: string;
   readonly wake: "each" | "all";
-}): Planned => ({ events: [{ type: BATCH_OPENED, payload: input }], effects: [] });
+}): Planned => ({ events: [newEvent(BatchOpened, input)], effects: [] });
 
 /** Sends an open Request that `openRequest` recorded with `deferSend` to its responder. */
 export const sendRequest = (request: RequestRow): Planned => ({
@@ -276,17 +304,14 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   // `post-request-end` runs. A failure or cancel still reaches him (#187).
   const quiet =
     input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)));
-  const ended: NewEvent = {
-    type: REQUEST_ENDED,
-    payload: {
-      requestId: request.request_id,
-      state: input.state,
-      outcome: input.outcome,
-      endedBy: input.endedBy,
-      turnId: input.turnId ?? null,
-      ...(quiet ? { quiet: true } : {}),
-    },
-  };
+  const ended = newEvent(RequestEnded, {
+    requestId: request.request_id,
+    state: input.state,
+    outcome: input.outcome,
+    endedBy: input.endedBy,
+    turnId: input.turnId ?? null,
+    ...(quiet ? { quiet: true } : {}),
+  });
   // Any ending of an `all` Batch may be its last, so the requester's side always hears of it,
   // under its own lock, once this commits: Ben's Batch included (#147).
   const all = yield* inAllBatch(sql, request);
