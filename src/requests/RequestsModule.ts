@@ -80,6 +80,7 @@ import {
   type ModuleFactory,
   projector,
   query,
+  stage,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
@@ -220,11 +221,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const endings = (yield* readModel.inbox(threadId)).filter(
       (message) => Inbox.deliverable(message) && message.request_part === "ending",
     );
-    return yield* inbox.offer(
+    const offered = yield* inbox.offer(
       commandId,
       threadId,
       new Set(endings.map((message) => message.sender)),
     );
+    yield* stage(offered.events);
+    return { effects: offered.effects };
   });
 
   /**
@@ -264,7 +267,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const first = responders.find((row) => row.thread_id === told[0]!.responder);
     if (first === undefined) return {};
     const others = told.length - 1;
-    return yield* benReceives(sql, commandId, now, {
+    const received = yield* benReceives(sql, commandId, now, {
       messageId,
       sender: first,
       body: [
@@ -277,6 +280,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ].join("\n\n"),
       what: `${others === 0 ? "" : `and ${others} other${others === 1 ? "" : "s"} `}ended the Requests of your Batch ${batchId}`,
     });
+    yield* stage(received.events);
+    return { effects: received.effects };
   });
 
   const stalledAt = (now: number) => stalledRequests(sql, now, stalledAfterMs(options.configDir));
@@ -552,9 +557,16 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           // An archived Thread takes nothing; its own Requests were failed when it was archived.
           // A Question to an archived Parent waits for Ben.
           if (thread === undefined || thread.archived_at !== null) {
-            return question
-              ? yield* questionUnanswered(sql, commandId, now, request, "its Parent is archived")
-              : {};
+            if (!question) return {};
+            const raised = yield* questionUnanswered(
+              sql,
+              commandId,
+              now,
+              request,
+              "its Parent is archived",
+            );
+            yield* stage(raised.events);
+            return {};
           }
           if (part === undefined) return {};
           // A canceller is never Woken by its own cancel (#44, story 57), nor a requester by an
@@ -602,10 +614,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             blocked === undefined
               ? { events: [] }
               : yield* questionUnanswered(sql, commandId, now, request, blocked);
-          return {
-            events: [...queued.events, ...attention.events],
-            effects: [...queued.effects, ...(ending ? [endingsEffect(commandId)] : [])],
-          };
+          yield* stage([...queued.events, ...attention.events]);
+          return { effects: [...queued.effects, ...(ending ? [endingsEffect(commandId)] : [])] };
         }),
       ),
       [QUESTION_ASK]: command(QuestionAsk, ({ commandId, threadId, payload }, { now }) =>
@@ -653,14 +663,12 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               row,
               "it was asked of you",
             );
-            return {
-              events: [...opened.events, ...raised.events],
-              result: { questionId: requestId, to: "ben", next: ASK_NEXT },
-            };
+            yield* stage([...opened.events, ...raised.events]);
+            return { result: { questionId: requestId, to: "ben", next: ASK_NEXT } };
           }
           const settings = loadSettings();
+          yield* stage(opened.events);
           return {
-            events: opened.events,
             effects: [
               ...opened.effects,
               {
@@ -712,8 +720,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             outcome: payload.answer,
             endedBy: who,
           });
+          yield* stage(ended.events);
           return {
-            events: ended.events,
             effects: ended.effects,
             result: {
               questionId: question.request_id,
@@ -727,13 +735,15 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const question = yield* requestById(sql, payload.requestId);
           if (question === undefined || question.state !== "open") return {};
           const minutes = Math.round((now - question.created_at) / 60_000);
-          return yield* questionUnanswered(
+          const raised = yield* questionUnanswered(
             sql,
             commandId,
             now,
             question,
             `nobody answered it in ${minutes} minute${minutes === 1 ? "" : "s"}`,
           );
+          yield* stage(raised.events);
+          return {};
         }),
       ),
       [REQUEST_ENDINGS_DELIVER]: command(RequestEndingsDeliver, ({ commandId, threadId }) =>
@@ -742,18 +752,27 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           : deliverEndings(commandId, threadId),
       ),
       [REQUEST_STALLED_CHECK]: command(RequestStalledCheck, ({ commandId }, { now }) =>
-        openStalled(sql, commandId, now, stalledAfterMs(options.configDir)),
+        Effect.gen(function* () {
+          const stalled = yield* openStalled(
+            sql,
+            commandId,
+            now,
+            stalledAfterMs(options.configDir),
+          );
+          yield* stage(stalled.events);
+          return { effects: stalled.effects };
+        }),
       ),
     },
-    projectors: {
-      [BatchOpened.name]: projector(BatchOpened, (event) => {
+    projectors: [
+      projector(BatchOpened, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO batches (batch_id, requester, wake_policy, created_at)
           VALUES (${p.batchId}, ${p.requester}, ${p.wake}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [RequestOpened.name]: projector(RequestOpened, (event) => {
+      projector(RequestOpened, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO requests (
@@ -763,7 +782,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             ${p.batchId ?? null}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [RequestEnded.name]: projector(RequestEnded, (event) => {
+      projector(RequestEnded, (event) => {
         const p = event.payload;
         // Whichever ending commits first wins (#44, "Requests").
         return sql`
@@ -773,7 +792,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           WHERE request_id = ${p.requestId} AND state = 'open'
         `.pipe(Effect.asVoid);
       }),
-    },
+    ],
     effects: {
       [REQUEST_ENDINGS_EFFECT]: effect(Schema.Struct({}), {
         processBound: false,

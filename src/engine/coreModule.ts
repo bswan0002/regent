@@ -2,9 +2,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { combine, openAttention } from "../attention/attention.ts";
+import { openAttention } from "../attention/attention.ts";
 import { eventDefinition, newEvent } from "./Event.ts";
-import { command, type ModuleFactory } from "./Module.ts";
+import { command, type ModuleFactory, stage } from "./Module.ts";
 import { commandOperation, NoResult } from "./Operation.ts";
 import { EFFECT_FAILED_COMMAND } from "./Worker.ts";
 
@@ -33,7 +33,6 @@ export const coreModule: ModuleFactory = Effect.gen(function* () {
         EffectFailedCommand,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
-            const recorded = { events: [newEvent(EffectFailed, payload)] };
             const raised = yield* openAttention(sql, commandId, now, {
               kind: "effect-failed",
               threadId: threadId ?? null,
@@ -44,7 +43,8 @@ export const coreModule: ModuleFactory = Effect.gen(function* () {
                   ? "Check the Daemon log, then retry what you asked for. This clears when the Daemon restarts."
                   : "Check `regent show` for the Thread and the Daemon log. This clears when the Thread's next Headless process starts, or when it is archived.",
             });
-            return combine(recorded, raised);
+            yield* stage([newEvent(EffectFailed, payload), ...raised.events]);
+            return {};
           }),
       ),
     },

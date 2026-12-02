@@ -73,6 +73,7 @@ import {
   projector,
   query,
   stream,
+  stage,
 } from "../engine/Module.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
@@ -1164,10 +1165,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             overridesBy: caller === undefined ? "ben" : "agent",
             parent: undefined,
           });
-          return {
-            events: [newEvent(ThreadCreated, planned.created)],
-            result: planned.result,
-          };
+          yield* stage([newEvent(ThreadCreated, planned.created)]);
+          return { result: planned.result };
         }),
       ),
       [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload, hook }, { now }) =>
@@ -1365,8 +1364,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   children.length,
                   wake,
                 );
+          yield* stage(events);
           return {
-            events,
             effects,
             result:
               batchId === undefined
@@ -1410,20 +1409,18 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           ) {
             return yield* nameTaken(row.project, payload.name);
           }
-          return {
-            events:
-              payload.name === row.name ? [] : [newEvent(ThreadRenamed, { name: payload.name })],
-            result: {
-              ...(yield* viewOf({ ...row, name: payload.name }, settings)),
-              previousName: row.name,
-            },
-          };
+          const view = yield* viewOf({ ...row, name: payload.name }, settings);
+          yield* stage(
+            payload.name === row.name ? [] : [newEvent(ThreadRenamed, { name: payload.name })],
+          );
+          return { result: { ...view, previousName: row.name } };
         }),
       ),
       [HEADLESS_MODEL_REPORTED]: command(HeadlessModelReported, ({ threadId, payload }) =>
         Effect.gen(function* () {
           const row = threadId === undefined ? undefined : yield* threadById(threadId);
-          return { events: recordModel(row, payload.model) };
+          yield* stage(recordModel(row, payload.model));
+          return {};
         }),
       ),
       [THREAD_SET]: command(ThreadSet, ({ commandId, threadId, payload }) =>
@@ -1465,14 +1462,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             ...(newModel === undefined ? {} : { model: newModel }),
             ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
           };
+          const view = yield* viewOf(updated, settings);
+          yield* stage(
+            changed.length === 0
+              ? []
+              : [newEvent(ThreadSettingsChanged, { model, permissionMode })],
+          );
           return {
-            events:
-              changed.length === 0
-                ? []
-                : [newEvent(ThreadSettingsChanged, { model, permissionMode })],
             effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),
             result: {
-              thread: yield* viewOf(updated, settings),
+              thread: view,
               changed,
               ...(!enforces && payload.permissionMode !== undefined
                 ? {
@@ -1583,8 +1582,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         },
       ),
     },
-    projectors: {
-      [ThreadCreated.name]: projector(
+    projectors: [
+      projector(
         ThreadCreated,
         Effect.fn("ThreadsModule.projectThreadCreated")(function* (event) {
           const created = event.payload;
@@ -1608,7 +1607,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           );
         }),
       ),
-      [ThreadRenamed.name]: projector(
+      projector(
         ThreadRenamed,
         Effect.fn("ThreadsModule.projectThreadRenamed")(function* (event) {
           const renamed = event.payload;
@@ -1618,25 +1617,25 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             `.pipe(Effect.catchIf(isLiveNameConflict, () => nameTaken(row!.project, renamed.name)));
         }),
       ),
-      [ThreadSettingsChanged.name]: projector(ThreadSettingsChanged, (event) => {
+      projector(ThreadSettingsChanged, (event) => {
         const p = event.payload;
         return sql`
             UPDATE threads SET model = ${p.model}, permission_mode = ${p.permissionMode}
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       }),
-      [ThreadModelRecorded.name]: projector(ThreadModelRecorded, (event) =>
+      projector(ThreadModelRecorded, (event) =>
         sql`
             UPDATE threads SET model = ${event.payload.model}
             WHERE thread_id = ${event.threadId!} AND model IS NULL
           `.pipe(Effect.asVoid),
       ),
-      [ThreadArchived.name]: projector(ThreadArchived, (event) =>
+      projector(ThreadArchived, (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
       ),
-    },
+    ],
     queries: {
       [ROLE_LIST]: query(RoleListQuery, (input) =>
         Effect.gen(function* () {

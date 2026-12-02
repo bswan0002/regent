@@ -24,6 +24,7 @@ import {
   type ModuleFactory,
   projector,
   query,
+  stage,
 } from "../engine/Module.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import {
@@ -140,15 +141,16 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
             sender,
             body: payload.body,
           });
+          yield* stage(received.events);
           return {
-            ...received,
+            effects: received.effects,
             result: { messageId, outcome: "delivered" as const },
           };
         }),
       ),
       [ATTENTION_DAEMON_STARTED]: command(AttentionDaemonStarted, () =>
         Effect.gen(function* () {
-          const events = [
+          yield* stage([
             ...(yield* resolveAttention(
               sql,
               { threadId: null, kinds: ["effect-failed"] },
@@ -161,8 +163,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
               { kinds: ["hook-failed", "hook-chain"] },
               "The Daemon restarted.",
             )),
-          ];
-          return { events };
+          ]);
+          return {};
         }),
       ),
       [BEN_INBOX_READ]: command(BenInboxRead, ({ payload }) =>
@@ -178,10 +180,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
             { causeKeys: unread.map(benMessageCause) },
             "You read the Message.",
           );
-          return {
-            events: [newEvent(BenMessagesRead, { messageIds: unread }), ...resolved],
-            result: { read: unread },
-          };
+          yield* stage([newEvent(BenMessagesRead, { messageIds: unread }), ...resolved]);
+          return { result: { read: unread } };
         }),
       ),
     },
@@ -199,8 +199,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
         }),
       ),
     ),
-    projectors: {
-      [AttentionOpened.name]: projector(AttentionOpened, (event) => {
+    projectors: [
+      projector(AttentionOpened, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO attention_items (item_id, kind, thread_id, cause_key, summary, hint, created_at)
@@ -208,27 +208,27 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
                   ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [AttentionResolved.name]: projector(AttentionResolved, (event) => {
+      projector(AttentionResolved, (event) => {
         const p = event.payload;
         return sql`
           UPDATE attention_items SET resolved_at = ${event.occurredAt}, resolution = ${p.resolution}
           WHERE item_id = ${p.itemId} AND resolved_at IS NULL
         `.pipe(Effect.asVoid);
       }),
-      [BenMessageReceived.name]: projector(BenMessageReceived, (event) => {
+      projector(BenMessageReceived, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO ben_messages (message_id, sender_thread_id, body, created_at)
           VALUES (${p.messageId}, ${p.senderThreadId}, ${p.body}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      [BenMessagesRead.name]: projector(BenMessagesRead, (event) =>
+      projector(BenMessagesRead, (event) =>
         sql`
           UPDATE ben_messages SET read_at = ${event.occurredAt}
           WHERE ${sql.in("message_id", event.payload.messageIds)} AND read_at IS NULL
         `.pipe(Effect.asVoid),
       ),
-    },
+    ],
     queries: {
       [ATTENTION_LIST]: query(AttentionList, ({ all }) =>
         listItems(sql, all === true).pipe(Effect.map((items) => ({ items }))),

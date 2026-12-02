@@ -383,11 +383,11 @@ const refuseFailedMessages = () => {
   let refuse = true;
   const module: ModuleFactory = Effect.succeed({
     name: "refuse-message-failed",
-    projectors: {
-      [MessageFailed.name]: projector(MessageFailed, () =>
+    projectors: [
+      projector(MessageFailed, () =>
         refuse ? Effect.fail(new CommandRejected({ reason: "Refused by the test." })) : Effect.void,
       ),
-    },
+    ],
   });
   return {
     module,
