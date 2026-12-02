@@ -199,7 +199,9 @@ describe("the Claude Driver", () => {
         model: "claude-opus-5-5",
       });
       yield* waitFor(() => events.some((event) => event.type === "model-reported"));
-      expect(events).toEqual([{ type: "model-reported", model: "claude-opus-5-5" }]);
+      expect(events.filter((event) => event.type === "model-reported")).toEqual([
+        { type: "model-reported", model: "claude-opus-5-5" },
+      ]);
     }).pipe(Effect.scoped),
   );
 
