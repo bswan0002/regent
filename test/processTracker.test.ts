@@ -255,17 +255,16 @@ describe("the process tracker", () => {
   });
 
   describe("what both turn sources do at a turn's end (#268)", () => {
-    it.each([
+    const BOTH_SOURCES = [
       ["a Driver", Tracker.DRIVER_TURNS],
       ["a hook-ledger", Tracker.HOOK_TURNS],
-    ])("%s turn's end counts as activity", (_, source) => {
+    ] as const;
+
+    it.each(BOTH_SOURCES)("%s turn's end counts as activity", (_, source) => {
       expect(run(source, [turnStarted, turnEnded({ now: 5_000 })]).state.lastActiveAt).toBe(5_000);
     });
 
-    it.each([
-      ["a Driver", Tracker.DRIVER_TURNS],
-      ["a hook-ledger", Tracker.HOOK_TURNS],
-    ])("%s turn's end forgets the prompts it consumed", (_, source) => {
+    it.each(BOTH_SOURCES)("%s turn's end forgets the prompts it consumed", (_, source) => {
       const inputs = [
         { type: "prompt-writing", deliveryId: "d1" } as const,
         promptWritten("d1", "p1"),

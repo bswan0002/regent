@@ -703,7 +703,8 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     fake.push({ type: "system", subtype: "task_notification", task_id: "b1" });
     yield* hook("UserPromptSubmit", { prompt_id: "p2", prompt: "<task-notification>done" });
     fake.push({ type: "system", subtype: "init", session_id: sessionId });
-    yield* eventually(world.regent.show(thread.id), (detail) => detail.turnState === "working");
+    // The hook alone already reads as working: wait for the Driver to have handled init.
+    yield* waitFor(fake.drained);
     return { fake, world, thread };
   });
 

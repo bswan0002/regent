@@ -1,5 +1,5 @@
 /**
- * A stand-in for the Agent SDK's \`query()\`. It starts a real child through the Claude Driver's
+ * A stand-in for the Agent SDK's `query()`. It starts a real child through the Claude Driver's
  * own spawn hook (so the pid, the watchdog, and exit are real), records the options and prompts
  * it gets, and lets the test play the SDK's message stream.
  */
@@ -23,6 +23,8 @@ export interface FakeQuery {
    * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
    */
   interruptStyle: "throws" | "result" | "ignored";
+  /** The Driver has handled every message pushed so far and waits for the next. */
+  drained: () => boolean;
 }
 
 /** A stand-in for the SDK's `query()`: one per Driver start. */
@@ -35,6 +37,7 @@ export const makeFakeQuery = () => {
     closed: false,
     settings: [],
     interruptStyle: "throws",
+    drained: () => false,
   };
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     fake.options = params.options;
@@ -62,6 +65,7 @@ export const makeFakeQuery = () => {
       else next.resolve(result);
     };
     fake.push = (message) => deliver({ done: false, value: message });
+    fake.drained = () => buffered.length === 0 && waiting.length > 0;
     child.once("exit", () => deliver({ done: true, value: undefined }));
     return {
       next: () => {
@@ -74,7 +78,7 @@ export const makeFakeQuery = () => {
       [Symbol.asyncIterator]() {
         return this;
       },
-      // The SDK's iterator throws once interrupt() has cut the turn.
+      // Each `interruptStyle` ends the turn as the CLI was seen to.
       interrupt: () => {
         fake.interrupts++;
         if (fake.interruptStyle === "ignored") return Promise.resolve({ still_queued: [] });
