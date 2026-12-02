@@ -13,7 +13,9 @@ import {
   DaemonEngine,
   type EngineHandle,
   type ModuleFactory,
+  projector,
 } from "../src/engine/Module.ts";
+import { MessageFailed } from "../src/headless/decisions.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { afterCommit, rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -382,8 +384,9 @@ const refuseFailedMessages = () => {
   const module: ModuleFactory = Effect.succeed({
     name: "refuse-message-failed",
     projectors: {
-      "message.failed": () =>
+      [MessageFailed.name]: projector(MessageFailed, () =>
         refuse ? Effect.fail(new CommandRejected({ reason: "Refused by the test." })) : Effect.void,
+      ),
     },
   });
   return {
