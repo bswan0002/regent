@@ -15,9 +15,10 @@
  * turn in one place (`ThreadManagementService.ts:905-953`), and `planDelegatedCompletionDelivery`
  * is the one planner every caller asks to deliver a child's completion (`Orchestrator.ts`).
  * regent follows both: a send and a Request's ending route through the same `route`.
- * Deviation: a decider cannot read events staged earlier in its own command, so a caller that
- * also finishes or requeues deliveries says so (`Staged`). Each staged value is the one the
- * staging call returned, never one the caller works out (#98, #119).
+ * A caller that stages its events before it asks the Inbox to deliver passes only what it wants
+ * (`DeliverIntent`): the Inbox reads the rest from the tables. A caller not yet converted to
+ * staging still says what its own command commits (`Staged`), each value the one the staging call
+ * returned, never one the caller works out (#98, #119).
  *
  * A quiet Message (#227) never starts a turn: no delivery carries only quiet Messages. It goes
  * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn
@@ -133,6 +134,20 @@ export interface Staged {
   readonly reset?: Reset;
   /** The Attach state this command commits: Headless again, or a live Adapter. */
   readonly attach?: "headless" | "live";
+}
+
+/**
+ * What a caller that stages its events wants of a delivery (#283). Each states the caller's wish,
+ * which the tables cannot show; nothing stands in for what the command committed.
+ */
+export interface DeliverIntent {
+  /**
+   * Messages this command put back in the Inbox that stay there for now: the crash-loop guard, so
+   * a Harness that dies on every prompt is not handed the same prompt again at once.
+   */
+  readonly holdBack?: ReadonlySet<string>;
+  /** Deliver what waits even while a scheduled delivery is still under way. */
+  readonly despiteUnderWay?: boolean;
 }
 
 /** How `continueWith` queues a Continuation. */
@@ -251,15 +266,17 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       readonly extra?: WakeBudget.Candidate;
       /** Ben released the Thread's held session in this same command. */
       readonly sessionReleased?: boolean;
+      readonly holdBack?: ReadonlySet<string>;
     },
   ) {
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
     const requeued = staged.requeued?.messageIds ?? new Set<string>();
+    const heldBack = (row: ReadModel.InboxRow) => staged.holdBack?.has(row.message_id) === true;
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return none;
     if (thread.session_held !== null && staged.sessionReleased !== true) {
       const waiting = (yield* readModel.inbox(threadId))
-        .filter((row) => deliverable(row) || requeued.has(row.message_id))
+        .filter((row) => (deliverable(row) || requeued.has(row.message_id)) && !heldBack(row))
         .map((row) => row.message_id);
       if (staged.extra !== undefined) waiting.push(staged.extra.message_id);
       return { events: [], effects: [], held: waiting };
@@ -271,7 +288,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const released = staged.reset?.released ?? new Set<string>();
     // A Message Ben released goes free, as the reset's projector records.
     const rows = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) || requeued.has(row.message_id) || released.has(row.message_id),
+      (row) =>
+        (deliverable(row) || requeued.has(row.message_id) || released.has(row.message_id)) &&
+        !heldBack(row),
     );
     const waiting: Array<WakeBudget.Candidate> = rows.map((row) =>
       released.has(row.message_id) ? { ...row, budget_spent: 1 } : row,
@@ -300,23 +319,33 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Delivers what waited in the Thread's Inbox, once nothing else is under way unless
-   * `finishing` is `"unchecked"`. Returns the deliveries, and the Messages the Wake budget held.
+   * Delivers what waited in the Thread's Inbox, once nothing else is under way, unless the caller
+   * delivers `despiteUnderWay`. Returns the deliveries, and the Messages the Wake budget held. A
+   * caller that stages its events passes a `DeliverIntent`; one that does not yet, a `Staged`.
    */
   const deliver = Effect.fn("inbox.deliver")(function* (
     commandId: string,
     threadId: string,
-    staged: Staged,
+    intent: DeliverIntent | Staged = {},
   ) {
-    const { finishing } = staged;
-    if (finishing !== "unchecked") {
-      const done = new Set([...finishing, ...(staged.requeued?.deliveryIds ?? [])]);
-      const underWay = yield* readModel.unfinishedDeliveries(threadId);
-      if (underWay.some((delivery) => !done.has(delivery.delivery_id))) {
-        return { events: [], effects: [], held: [] as ReadonlyArray<string> };
+    const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
+    if ("finishing" in intent) {
+      const { finishing } = intent;
+      if (finishing !== "unchecked") {
+        const done = new Set([...finishing, ...(intent.requeued?.deliveryIds ?? [])]);
+        const underWay = yield* readModel.unfinishedDeliveries(threadId);
+        if (underWay.some((delivery) => !done.has(delivery.delivery_id))) return none;
       }
+      return yield* deliverNow(commandId, threadId, intent);
     }
-    return yield* deliverNow(commandId, threadId, staged);
+    if (
+      intent.despiteUnderWay !== true &&
+      (yield* readModel.unfinishedDeliveries(threadId)).length > 0
+    ) {
+      return none;
+    }
+    const { holdBack } = intent;
+    return yield* deliverNow(commandId, threadId, holdBack === undefined ? {} : { holdBack });
   });
 
   /**
@@ -685,7 +714,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (message.status !== "pending" || (yield* readModel.openTurn(threadId)) !== undefined) {
       return { events, effects: [] };
     }
-    const next = yield* deliver(commandId, threadId, { finishing: [] });
+    const next = yield* deliver(commandId, threadId);
     return { events: [...events, ...next.events], effects: next.effects } satisfies Planned;
   });
 
