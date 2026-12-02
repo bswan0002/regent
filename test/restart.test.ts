@@ -17,7 +17,8 @@ import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts"
 import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
 import { bootDaemon, tempStateDir } from "./harness.ts";
-import { waitFor } from "./probe.ts";
+import { setupAttach } from "./attachFixture.ts";
+import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const OLD: Versions = { protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" };
@@ -84,6 +85,38 @@ const busyOldDaemon = (next: Versions = NEW_BUILD) =>
       client: old.client,
       threadId: created.id,
     };
+  });
+
+/**
+ * An old Daemon with an idle Codex Thread whose TUI is Attached in shared mode (#60): it holds no
+ * Lease, so only the Attach records it (#243). A launcher replaces the Daemon with one on `next`.
+ */
+const codexAttachedOldDaemon = (next: Versions) =>
+  Effect.gen(function* () {
+    const { stateDir, oldScope, ...rest } = yield* restartable(next);
+    // The root outlives the old Daemon's scope.
+    const root = yield* tempStateDir;
+    const thread = yield* Effect.gen(function* () {
+      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach({
+        harness: "codex",
+        versions: OLD,
+        dirs: { root, stateDir },
+      });
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.attach?.status === "running",
+      );
+      expect(detail.attach).toMatchObject({ shared: true });
+      expect(detail.lease).toMatchObject({ holder: "headless" });
+      return thread;
+    }).pipe(Scope.provide(oldScope));
+    return { ...rest, threadId: thread.id };
   });
 
 /** Runs `effect` with a console whose stderr lines it collects in `lines`. */
@@ -223,6 +256,74 @@ describe("a CLI newer than the Daemon", () => {
         },
       });
       expect(log).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
+  it.effect(
+    "counts as Attached in the handshake, so a CLI on another protocol cannot restart it",
+    () =>
+      Effect.gen(function* () {
+        const { paths, launcher, log } = yield* codexAttachedOldDaemon(NEW_PROTOCOL);
+
+        const refused = yield* Effect.flip(
+          connectOrStart(paths, { client: "cli", ...NEW_PROTOCOL }, launcher),
+        );
+
+        expect(log).toEqual([]);
+        expect(refused).toMatchObject({ _tag: "DaemonRestartBlocked", attached: true });
+        expect(refused.message).toContain(
+          "did not restart, because 1 Thread is Attached or being Attached.",
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a CLI from a newer build from restarting it", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* codexAttachedOldDaemon(NEW_BUILD);
+      const stderr: Array<string> = [];
+
+      const daemon = yield* connectOrStart(paths, { client: "cli", ...NEW_BUILD }, launcher).pipe(
+        capturingStderr(stderr),
+      );
+
+      expect(log).toEqual([]);
+      expect(daemon.welcome).toMatchObject({
+        build: OLD.build,
+        activity: { turns: 0, attached: 1, background: 0 },
+      });
+      expect(stderr).toEqual([
+        expect.stringContaining("did not restart, because 1 Thread is Attached or being Attached."),
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("makes regent daemon restart on another protocol refuse", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* codexAttachedOldDaemon(NEW_PROTOCOL);
+
+      const refused = yield* Effect.flip(
+        restartDaemon(paths, { client: "cli", ...NEW_PROTOCOL }, () => Effect.void, launcher),
+      );
+
+      expect(log).toEqual([]);
+      expect(refused.message).toBe(
+        `regent did not restart the Daemon, which keeps running: it runs protocol ${PROTOCOL_VERSION}, so this CLI cannot ask which of its 1 Attached Thread a restart would Detach. Detach them with that build's \`regent detach\`, or run \`regent daemon stop\` to stop it anyway, then retry.`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("makes regent daemon restart on the same protocol refuse and name the Thread", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* codexAttachedOldDaemon(NEW_BUILD);
+
+      const refused = yield* Effect.flip(
+        restartDaemon(paths, { client: "cli", ...NEW_BUILD }, () => Effect.void, launcher),
+      );
+
+      expect(log).toEqual([]);
+      expect(refused.message).toContain("it would end the Attach of alpha/");
     }).pipe(Effect.scoped),
   );
 });

@@ -514,7 +514,7 @@ export const resolveRole = (
     const path = Config.layoutPath(layoutValue);
     if (path !== undefined && !NodePath.isAbsolute(path) && project === undefined) {
       return {
-        refused: `Role "${name}"'s layout ${path} is relative, and no Project holds it.`,
+        refused: `Role "${name}"'s layout ${path} is a relative path, and a Thread outside any Project has no Project root to resolve it against. Make it absolute or start it with ~/.`,
       };
     }
     const resolved = Config.resolveLayout(layoutValue, project?.root ?? "/");

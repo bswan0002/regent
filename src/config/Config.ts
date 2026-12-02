@@ -22,6 +22,7 @@ import * as Toml from "smol-toml";
 import { BuiltInHarnessName } from "../harness/builtIn.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { NAME_PATTERN, PermissionMode } from "../threads/vocabulary.ts";
+import { checkoutsOf } from "../workspaces/git.ts";
 
 /** Where Ben's config lives. One per user. */
 export const defaultConfigDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -348,7 +349,8 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   };
 };
 
-const realDirectory = (path: string): string | undefined => {
+/** `path` with symlinks resolved, if it names an existing directory. */
+export const realDirectory = (path: string): string | undefined => {
   try {
     const real = NodeFS.realpathSync(path);
     return NodeFS.statSync(real).isDirectory() ? real : undefined;
@@ -489,12 +491,15 @@ const contains = (root: string, candidate: string) => {
  * its Repos. A disabled Project still claims its directory, so a command run there is
  * scoped to it and refused, never widened to every Project.
  *
- * Deviation: t3code also maps a path inside a git worktree to the repository's other
- * checkouts. regent does not yet, so a command run inside an isolated Workspace (a sibling of
- * the Repo) needs `--project`; agents' tools name their Project from their Thread instead.
+ * Outside them, a git worktree of a declared Repo, such as an isolated Workspace, belongs to
+ * that Repo's Project (ADR-0016); any other directory is in no Project.
  */
 export const projectNameAt = (config: LoadedConfig, cwd: string): string | undefined => {
   const target = realDirectory(cwd) ?? NodePath.resolve(cwd);
+  return deepestClaim(config, target) ?? worktreeProjectAt(config, target);
+};
+
+const deepestClaim = (config: LoadedConfig, target: string): string | undefined => {
   const claims = [
     ...config.projects.flatMap((project) =>
       [project.root, ...project.repos].map((directory) => ({ name: project.name, directory })),
@@ -510,4 +515,26 @@ export const projectNameAt = (config: LoadedConfig, cwd: string): string | undef
     }
   }
   return best?.name;
+};
+
+/**
+ * The Project that holds `directory`'s place in another checkout of its repository, as t3code's
+ * `resolveProject` maps a worktree (`apps/server/src/cli/thread.ts`, commit ab091df). git runs
+ * only here, outside every Project's directories. Deviation: where t3code refuses a path that
+ * several projects claim, the deepest claim wins, as it does for a plain directory.
+ */
+const worktreeProjectAt = (config: LoadedConfig, directory: string): string | undefined => {
+  if (config.projects.length === 0 && config.projectProblems.length === 0) return undefined;
+  const checkouts = checkoutsOf(directory).map((checkout) => realDirectory(checkout) ?? checkout);
+  const own = checkouts
+    .filter((checkout) => contains(checkout, directory))
+    .toSorted((a, b) => b.length - a.length)[0];
+  if (own === undefined) return undefined;
+  const relative = NodePath.relative(own, directory);
+  for (const checkout of checkouts) {
+    if (checkout === own) continue;
+    const found = deepestClaim(config, NodePath.join(checkout, relative));
+    if (found !== undefined) return found;
+  }
+  return undefined;
 };

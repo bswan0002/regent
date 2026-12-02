@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import * as Verbs from "../src/client/Verbs.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
@@ -133,14 +134,16 @@ describe("Questions", () => {
       const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
       yield* waitFor(() => f.leadProcess.prompts.length === 2);
 
-      const ben = yield* fixture.regent.answer(asked.id, "8080.");
+      const ben = yield* fixture.verbs.ben.answer({ questionId: asked.id, answer: "8080." });
       expect(ben).toEqual({ questionId: asked.id, child: "alpha/worker" });
       const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "3000." });
       expect(late).toEqual({
         isError: true,
         text: `Question ${asked.id} was already answered by the human.`,
       });
-      const again = yield* rejected(fixture.regent.answer(asked.id, "9090."));
+      const again = yield* rejected(
+        fixture.verbs.ben.answer({ questionId: asked.id, answer: "9090." }),
+      );
       expect(again.error.message).toBe(`Question ${asked.id} was already answered by you.`);
 
       yield* waitFor(() => f.workerProcess.prompts.length === 2);
@@ -197,7 +200,7 @@ describe("Questions", () => {
         fixture.notifier.items.some((notified) => notified.kind === "question-unanswered"),
       );
 
-      yield* fixture.regent.answer(asked.id, "8080.");
+      yield* fixture.verbs.ben.answer({ questionId: asked.id, answer: "8080." });
       const [resolved] = yield* unanswered(fixture);
       expect(resolved).toMatchObject({ resolution: "The Question was answered." });
     }).pipe(Effect.scoped),
@@ -283,7 +286,7 @@ describe("Questions", () => {
       expect(item!.summary).toBe(
         `alpha/solo asked you a Question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
       );
-      yield* fixture.regent.answer(asked.id, "Yes.");
+      yield* fixture.verbs.ben.answer({ questionId: asked.id, answer: "Yes." });
       yield* waitFor(() => process.prompts.length === 2);
       expect(process.prompts[1]).toBe(
         `[regent: the human answered your Question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
@@ -350,12 +353,87 @@ describe("Questions across a Daemon crash", () => {
         advance: "1 second",
       });
       expect(item!.summary).toContain(`(${asked.id}) that is still unanswered`);
-      yield* next.regent.answer(asked.id, "8080.");
+      yield* next.verbs.ben.answer({ questionId: asked.id, answer: "8080." });
       const worker = yield* eventually(
         Effect.sync(() => next.pi.processes.findLast((p) => p.spec.threadId === f.worker.id)),
         (process) => process !== undefined && process.prompts.length === 1,
       );
       expect(worker!.prompts[0]).toContain(`answered your Question ${asked.id}`);
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("The answer verb", () => {
+  it.effect("answers as a named Thread, addressed to the Thread that asked", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const f = yield* family(fixture);
+      const asked = yield* askAndEnd(f.workerProcess, f.workerLink, "Which port?");
+      yield* waitFor(() => f.leadProcess.prompts.length === 2);
+
+      const lead = fixture.verbs.of(f.leadProcess);
+      const answered = yield* lead.answer({ questionId: asked.id, answer: "8080." });
+      expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
+      expect(yield* fixture.regent.request(asked.id)).toMatchObject({
+        state: "replied",
+        outcome: "8080.",
+        endedBy: "alpha/lead",
+      });
+      // Ben's later answer is the Daemon's rejection, worded for Ben.
+      const late = yield* rejected(
+        fixture.verbs.ben.answer({ questionId: asked.id, answer: "1." }),
+      );
+      expect(late.error.message).toBe(`Question ${asked.id} was already answered by alpha/lead.`);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fails with NoSuchQuestion for a Request that is not a Question, as Ben or a Thread",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const f = yield* family(fixture);
+        const asBen = yield* Effect.flip(
+          fixture.verbs.ben.answer({ questionId: f.requestId, answer: "Yes." }),
+        );
+        expect(asBen).toMatchObject({ _tag: "NoSuchQuestion", reference: f.requestId });
+        const asLead = yield* Effect.flip(
+          fixture.verbs.of(f.leadProcess).answer({ questionId: f.requestId, answer: "Yes." }),
+        );
+        expect(asLead).toMatchObject({ _tag: "NoSuchQuestion", reference: f.requestId });
+        expect((yield* fixture.regent.request(f.requestId)).state).toBe("open");
+        // The agent tool words it for the agent.
+        expect(yield* f.leadLink.answer({ question_id: f.requestId, answer: "Yes." })).toEqual({
+          isError: true,
+          text: `${f.requestId} is not a Question.`,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a reference that matches no Request is the Daemon's rejection", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const missing = yield* rejected(fixture.verbs.ben.answer({ questionId: "q-1", answer: "x" }));
+      expect(missing.error.message).toBe("No Request q-1.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a Hook before it reaches the Daemon (ADR-0015)", () =>
+    Effect.gen(function* () {
+      const hook = Verbs.make({ kind: "hook", credential: "c" }, Effect.die("not reached"));
+      const refused = yield* Effect.flip(hook.answer({ questionId: "q-1", answer: "x" }));
+      expect(refused).toMatchObject({ _tag: "WrongSpeaker" });
+    }),
+  );
+
+  it.effect("fails with SessionUnknown while an Adapter does not know its session", () =>
+    Effect.gen(function* () {
+      const early = Verbs.make(
+        { kind: "agent", credentials: () => undefined },
+        Effect.die("not reached"),
+      );
+      const refused = yield* Effect.flip(early.answer({ questionId: "q-1", answer: "x" }));
+      expect(refused).toMatchObject({ _tag: "SessionUnknown" });
+    }),
   );
 });
