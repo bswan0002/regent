@@ -28,7 +28,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
-import { newEvent } from "../engine/Event.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { CommandRejected, command, type Decision } from "../engine/Module.ts";
 import { commandOperation, type ResultOf } from "../engine/Operation.ts";
 import {
@@ -39,7 +39,7 @@ import {
   TurnChecked,
 } from "../headless/decisions.ts";
 import { hashToken } from "../headless/launchToken.ts";
-import { SESSION_STARTED_EVENT, type TurnRow } from "../headless/readModel.ts";
+import type { TurnRow } from "../headless/readModel.ts";
 import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/reports.ts";
 import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
@@ -65,6 +65,11 @@ const CLAUDE_HEADLESS_HOOKS: TurnSource = { ...CLAUDE_HOOKS, endCheckedLater: tr
 /** The SDK result, which is the check. */
 /** The SDK result: the check itself, with no account of who typed a prompt. */
 const CLAUDE_RESULT: TurnSource = { ...CLAUDE_HOOKS, confirmsBenAtEnd: false };
+
+/** The Lease holder's Claude session started: its `SessionStart` hook. Nothing projects it. */
+const SessionStarted = eventDefinition("claude.session-started", {
+  payload: Schema.Struct({ sessionId: Schema.String, source: Schema.NullOr(Schema.String) }),
+});
 
 const HookPayload = Schema.Struct({
   event: Schema.String,
@@ -188,7 +193,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       });
       return {
         ...combine(changed, {
-          events: [{ type: SESSION_STARTED_EVENT, payload: { sessionId, source } }],
+          events: [newEvent(SessionStarted, { sessionId, source })],
         }),
         ...(yield* sessionStartOutput(thread, "clear")),
       };
@@ -207,7 +212,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       case "SessionStart":
         return {
           events: [
-            { type: SESSION_STARTED_EVENT, payload: { sessionId, source: source ?? null } },
+            newEvent(SessionStarted, { sessionId, source: source ?? null }),
             // A TUI born with no model names the one it runs (#245).
             ...recordModel(thread, hookString(input, "model")),
           ],
