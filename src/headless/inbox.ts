@@ -16,10 +16,9 @@
  * is the one planner every caller asks to deliver a child's completion (`Orchestrator.ts`).
  * regent follows both: a send and a Request's ending route through the same `route`.
  * A caller stages its events before it asks the Inbox to deliver, and passes only what it wants
- * (`DeliverIntent`): the Inbox reads the rest from the tables (#283). It never describes what its
- * own command did, which produced #98, #117 and #119. The one exception is the new Message a send
- * or `compose` routes (`extra`): its event records the outcome this call decides, so the caller
- * stages it after.
+ * (`DeliverIntent`): the Inbox reads the rest from the tables (ADR-0008). The new Message a send
+ * or `compose` routes (`extra`) is the exception: its event records the outcome the routing
+ * decides, so the caller stages it after.
  *
  * A quiet Message (#227) never starts a turn: no delivery carries only quiet Messages. It goes
  * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn
@@ -519,7 +518,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         }),
         ...routed.events,
       ],
-      effects: [...routed.effects],
+      effects: routed.effects,
     } satisfies Sent;
   });
 

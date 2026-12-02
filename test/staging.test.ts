@@ -44,8 +44,10 @@ export const helperThatPlans = () =>
 
 /** Compiles only while a decision cannot carry events: a decider stages them. */
 export const deciderThatReturnsEvents = () =>
-  // @ts-expect-error -- the type test: `stage` is the only way to emit.
-  command(Schema.Struct({}), () => Effect.succeed({ events: [newEvent(Noted, { key: "a" })] }));
+  command(Schema.Struct({}), () =>
+    // @ts-expect-error -- the type test: `stage` is the only way to emit.
+    Effect.succeed({ events: [newEvent(Noted, { key: "a" })], result: "decided" }),
+  );
 
 const NotePayload = Schema.Struct({
   key: Schema.String,
