@@ -32,7 +32,7 @@ import {
   query,
   stream,
 } from "../engine/Module.ts";
-import { newEvent } from "../engine/Event.ts";
+import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
 import { ThreadArchived } from "../threads/ThreadsModule.ts";
@@ -62,6 +62,7 @@ import {
   WORKSPACE_CLEANUP_EFFECT,
   WORKSPACE_CREATE_EFFECT,
   WORKSPACE_CREATED,
+  WORKSPACE_EVENTS,
   WORKSPACE_FIND,
   WORKSPACE_REMOVE,
   WORKSPACE_SETTLED,
@@ -510,7 +511,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             return Stream.make(statusOf(current));
           }
           return committed.pipe(
-            Stream.filter((event) => event.type.startsWith("workspace.")),
+            Stream.filter((event) => WORKSPACE_EVENTS.some((defined) => isEvent(defined, event))),
             Stream.mapEffect(() => rowOf(threadId).pipe(Effect.orDie)),
             Stream.filter(
               (row): row is Row => row !== undefined && isSettled(row.workspace_state ?? "ready"),

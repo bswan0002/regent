@@ -710,9 +710,12 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
             yield* emit({ type: "model-reported", model: message.model });
             if (message.session_id !== currentSession) {
               currentSession = message.session_id;
-              return yield* emit({ type: "session-changed", sessionRef: message.session_id });
+              yield* emit({ type: "session-changed", sessionRef: message.session_id });
             }
-            return;
+            // Claude opens every turn with init, one it starts by itself too, right after its
+            // UserPromptSubmit hook (#268; t3code `isClaudeTurnStartMessage`). Its first
+            // assistant message can come seconds later.
+            return yield* startTurn;
           }
           if (message.subtype === "background_tasks_changed") {
             backgroundTasks = message.tasks.filter(
