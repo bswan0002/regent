@@ -252,7 +252,7 @@ describe("regent attach --dry-run", () => {
         expect(named.code).toBe(0);
         const [first, second, ...json] = named.stdout.trimEnd().split("\n");
         expect([first, second]).toEqual([
-          "Layout: regent's built-in default, a new Rex tab.",
+          "Layout: regent's built-in default, a new Rex tab beside the Origin's.",
           "Layout request, on the Layout's stdin:",
         ]);
         expect(JSON.parse(json.join("\n")).origin).toEqual({ block: "block:focused" });

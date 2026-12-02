@@ -722,7 +722,7 @@ const describeAttach = (result: AttachResult): string => {
 const describeLayout = (layout: ChosenLayout): string => {
   switch (layout.kind) {
     case "default":
-      return "Layout: regent's built-in default, a new Rex tab.";
+      return "Layout: regent's built-in default, a new Rex tab beside the Origin's.";
     case "thread":
       return `Layout: ${layout.argv.join(" ")}, the Thread's own${layout.role === null ? "" : `, from Role ${layout.role}`}.`;
     case "project":
