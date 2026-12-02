@@ -314,7 +314,7 @@ export const endingText = (request: RequestRow, state: RequestState, outcome: st
     : `Request ${request.request_id} ("${firstLine(request.task)}") ${state}: ${outcome}`;
 
 /** The open Requests a Thread sent, Delegates and Questions both. Each holds its own Reply. */
-const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
+export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
     SELECT * FROM requests WHERE requester = ${threadId} AND state = 'open' ORDER BY rowid
   `;

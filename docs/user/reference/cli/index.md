@@ -16,7 +16,7 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent list`](./list): List Threads with their Project, Harness, Mode, turn state, Inbox count, and Wake budget left. Inside a Project's directory, lists that Project's.
 - [`regent show`](./show): Show a Thread's record, Harness session, Lease holder, recent turns, and recent Messages.
 - [`regent rename`](./rename): Rename a Thread. The old name stops resolving at once; no redirect is kept.
-- [`regent archive`](./archive): Archive a Thread. It is never deleted: `regent show <id>` still reads it, and its name is free.
+- [`regent archive`](./archive): Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.
 - [`regent stop`](./stop): Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.
 - [`regent attach`](./attach): Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
 - [`regent set`](./set): Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.
