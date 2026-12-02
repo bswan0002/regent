@@ -160,6 +160,8 @@ const start = (
     hasParent?: boolean;
     /** The session's transcript, written before the start. */
     transcript?: string;
+    /** More launch env, as a Role's `[launch] env` gives it. */
+    env?: Readonly<Record<string, string>>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -170,6 +172,7 @@ const start = (
       PATH: TEST_PATH,
       REGENT_THREAD: "thread-1",
       CLAUDE_CONFIG_DIR: options.configDir ?? NodePath.join(cwd, "claude-config"),
+      ...options.env,
     };
     if (options.transcript !== undefined && options.sessionRef !== undefined) {
       const path = claudeTranscriptPath(env, cwd, options.sessionRef);
@@ -210,7 +213,7 @@ describe("the Claude Driver", () => {
         cwd,
         pathToClaudeCodeExecutable: "/usr/local/bin/claude-fake",
         model: "claude-opus-5-5",
-        env,
+        env: { CLAUDE_CODE_ARTIFACT: "1", ...env },
         plugins: [{ type: "local", path: ADAPTER_PLUGIN_DIR }],
         sessionId: process.sessionRef,
       });
@@ -219,6 +222,16 @@ describe("the Claude Driver", () => {
         NodeFS.existsSync(NodePath.join(ADAPTER_PLUGIN_DIR, ".claude-plugin", "plugin.json")),
       ).toBe(true);
       expect(process.processStart).toBe(processStart(process.pid));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("turns on artifacts Headless, unless the launch env already decides", () =>
+    Effect.gen(function* () {
+      const on = yield* start();
+      expect(on.fake.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("1");
+      expect(on.fake.options?.env?.["CLAUDE_CODE_ENTRYPOINT"]).toBeUndefined();
+      const off = yield* start({ env: { CLAUDE_CODE_ARTIFACT: "0" } });
+      expect(off.fake.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("0");
     }).pipe(Effect.scoped),
   );
 

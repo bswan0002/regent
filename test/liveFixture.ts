@@ -97,6 +97,16 @@ const readJsonl = (file: string): Array<Record<string, any>> =>
     .split("\n")
     .map((line) => JSON.parse(line));
 
+/** The tool names of each `api-request-shape` row in a Claude Code transcript, by `shapeHash`. */
+const toolsByShape = (
+  rows: ReadonlyArray<Record<string, any>>,
+): ReadonlyMap<string, ReadonlyArray<string>> =>
+  new Map(
+    rows
+      .filter((row) => row.type === "api-request-shape")
+      .map((row) => [row.shapeHash, row.shape.tools.map((tool: { name: string }) => tool.name)]),
+  );
+
 /** A Claude Code transcript's rows. */
 export const claudeRows = (cwd: string, session: string) =>
   readJsonl(claudeTranscriptPath({}, cwd, session));
@@ -119,11 +129,7 @@ export const claudeChain = (rows: ReadonlyArray<Record<string, any>>): Chain =>
 export const claudeToolsBySource = (
   rows: ReadonlyArray<Record<string, any>>,
 ): ReadonlyMap<string, ReadonlyArray<string>> => {
-  const shapes = new Map<string, ReadonlyArray<string>>(
-    rows
-      .filter((row) => row.type === "api-request-shape")
-      .map((row) => [row.shapeHash, row.shape.tools.map((tool: { name: string }) => tool.name)]),
-  );
+  const shapes = toolsByShape(rows);
   const bySource = new Map<string, Set<string>>();
   for (const row of rows.filter((row) => row.type === "api-request")) {
     const names = bySource.get(row.querySource) ?? new Set<string>();
@@ -131,6 +137,30 @@ export const claudeToolsBySource = (
     bySource.set(row.querySource, names);
   }
   return new Map([...bySource].map(([source, names]) => [source, [...names].sort()]));
+};
+
+/**
+ * The tools Claude Code listed to the model at a transcript's last `api-request`: the tools in
+ * that request's `api-request-shape`, plus the deferred tools that `deferred_tools_delta`
+ * attachments added up to then, less those they removed. On 2.1.334, a process brings the
+ * recorded list in line with its own tools through these deltas
+ * (`docs/research/sdk-birth-parity-2.1.334.md`).
+ */
+export const claudeListedTools = (
+  rows: ReadonlyArray<Record<string, any>>,
+): ReadonlyArray<string> => {
+  const shapes = toolsByShape(rows);
+  const deferred = new Set<string>();
+  let lastRequestTools: ReadonlyArray<string> = [];
+  for (const row of rows) {
+    const attachment = row.type === "attachment" ? row.attachment : undefined;
+    if (attachment?.type === "deferred_tools_delta") {
+      for (const name of attachment.addedNames ?? []) deferred.add(name);
+      for (const name of attachment.removedNames ?? []) deferred.delete(name);
+    }
+    if (row.type === "api-request") lastRequestTools = shapes.get(row.shapeHash) ?? [];
+  }
+  return [...new Set([...lastRequestTools, ...deferred])].sort();
 };
 
 /**
