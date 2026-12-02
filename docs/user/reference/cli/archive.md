@@ -2,7 +2,7 @@
 
 # regent archive
 
-Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.
+Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Run from an agent's shell, it archives only that agent's own descendants.
 
 ```sh
 regent archive [flags] <thread>
