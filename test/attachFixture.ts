@@ -142,6 +142,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly tui?: HarnessAttach["command"];
   /** Appended to the Project file. */
   readonly projectToml?: string;
+  /** Top-level keys of the Project file, such as its `layout`. */
+  readonly projectKeys?: string;
   /** A smaller engine stream buffer (`WorldOptions`). */
   readonly streamBuffer?: number;
   /** Extra lines for `config.toml`. */
@@ -155,7 +157,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
     const world = yield* makeWorld({
       ...(options.dirs === undefined ? {} : options.dirs),
       projects: {
-        alpha: `rex_session = "alpha-rex"\n[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
+        alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
       },
       [harness]: {
         ...(harness === "codex" ? { sharesProcess: true } : {}),
@@ -344,6 +346,8 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       },
       socketPath: world.socketPath,
       hooks: world.hooks,
+      /** The hidden TUIs Claude births ran in. */
+      hiddenTui: world.tui,
       dispatch: world.dispatch,
       subscribe: world.subscribe,
       configDir: world.configDir,

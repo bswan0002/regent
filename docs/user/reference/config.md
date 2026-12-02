@@ -30,18 +30,19 @@ wake_budget = 10
 
 ### `[hooks]`
 
-A Hook is a command regent runs after something happens to a Thread. Each key is an event:
+A Hook is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
 
-| Event                | Runs after                                            | Extra field in the input |
-| -------------------- | ----------------------------------------------------- | ------------------------ |
-| `post-create`        | a Thread is created                                   | none                     |
-| `post-archive`       | a Thread is archived                                  | none                     |
-| `post-request-end`   | a Request the Thread serves ends, however it ended    | `request`                |
-| `post-attention`     | an Attention item opens, for its Thread if it has one | `attention`              |
-| `post-attach`        | the Thread's TUI starts                               | `attach`                 |
-| `post-detach`        | the Thread's TUI closes, and it is Headless again     | `attach`                 |
-| `post-parent-attach` | its Parent's TUI starts, for each of its Children     | `attach` (the Parent's)  |
-| `post-parent-detach` | its Parent's TUI closes, for each of its Children     | `attach` (the Parent's)  |
+| Event                | Runs                                                    | Extra field in the input |
+| -------------------- | ------------------------------------------------------- | ------------------------ |
+| `pre-start`          | before a new Thread's first turn, which waits for it    | none                     |
+| `post-create`        | after a Thread is created                               | none                     |
+| `post-archive`       | after a Thread is archived                              | none                     |
+| `post-request-end`   | after a Request the Thread serves ends                  | `request`                |
+| `post-attention`     | after an Attention item opens, for its Thread if any    | `attention`              |
+| `post-attach`        | after the Thread's TUI starts                           | `attach`                 |
+| `post-detach`        | after the Thread's TUI closes, and it is Headless again | `attach`                 |
+| `post-parent-attach` | after its Parent's TUI starts, for each of its Children | `attach` (the Parent's)  |
+| `post-parent-detach` | after its Parent's TUI closes, for each of its Children | `attach` (the Parent's)  |
 
 Each event takes an array of arguments, a script path (absolute, `~/`, or relative to the config directory), or a table of named commands, which run in order:
 
@@ -59,12 +60,35 @@ A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `
 
 What to expect:
 
-- A Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a Hook that runs longer than 60 seconds.
+- A `post-` Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a `post-` Hook that runs longer than 60 seconds.
 - A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
 - A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
 - A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
 - A Hook's `regent attach` doesn't take focus unless it passes `--focus`, and leaves an Attached Thread as it is. Its `regent detach` does nothing to a Headless Thread, and leaves open a TUI you opened or typed in, exiting with code 2, unless it passes `--force`. So `regent detach "$id" || [ $? -eq 2 ]` is safe in any Hook.
+- `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn, and any Attach of it, waits for it, for up to 30 seconds. It can't stop the Thread: if it fails or times out, the Thread starts anyway and you get an Attention item.
+- If `pre-start` Attaches a Claude Thread, its first turn runs in that TUI, so it is born where you can see it. This one opens a new Claude Thread beside its Parent when the Parent is Attached:
+
+  ```sh
+  #!/bin/sh
+  input=$(cat)
+  block=$(echo "$input" | jq -r 'select(.thread.harness == "claude") | .parent.attach
+    | select(.status == "running") | .block // empty')
+  [ -z "$block" ] || regent attach "$(echo "$input" | jq -r .thread.id)" --rex-block "$block"
+  ```
+
 - `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
+
+#### Where Hooks come from
+
+Hooks from three places all run, in this order:
+
+1. `config.toml`, for every Thread.
+2. A Project file's `[hooks]`, for that Project's Threads.
+3. A Role's `[hooks]`, in `roles/<name>.toml` or a Project's `[roles.<name>]`, for Threads started from that Role. A Project's `[roles.<name>.hooks]` replaces the global Role's entry for the same event and leaves its other events alone.
+
+A script path is relative to the config directory wherever the Hook is. A repository's `.regent.toml` can't define Hooks. A mistake in one entry turns off that entry, or one command in a named table, and the other Hooks keep running.
+
+`regent hooks` lists every Hook and where it comes from, `regent hooks test <event> <thread>` shows what an event would run without running it, and `regent show` lists a Thread's recent Hook runs.
 
 ## `projects/<name>.toml`
 
@@ -112,6 +136,8 @@ Setting `preset`, or `create` and `remove`, selects the `command` provider unles
 
 `remove` gets `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, and `REGENT_WORKSPACE_PATH`. `REGENT_WORKSPACE_FORCE` is `1` when you run `regent workspace rm --force`.
 
+A `[hooks]` table adds [Hooks](#hooks) for this Project's Threads.
+
 A `[roles.<name>]` table defines or overrides a Role for this Project. It takes the keys of a [Role file](#roles-name-toml).
 
 ## `roles/<name>.toml`
@@ -137,6 +163,8 @@ The `[launch]` table passes extra settings to the Harness:
 | `args` | none    | Extra command-line flags. regent refuses a flag it sets itself, and a positional argument |
 | `env`  | none    | Extra environment variables. Names that start with `REGENT_` are refused                  |
 
+A `[hooks]` table adds [Hooks](#hooks) for Threads started from this Role.
+
 The built-in `general` Role sets `isolation = "shared"` and lets an agent override every field. A global `general.toml` replaces it.
 
 ## Layouts
@@ -147,9 +175,11 @@ Without a Layout, the TUI opens in a new tab named after the Thread. If you aske
 
 regent runs the Layout with a JSON request on stdin. The request names the Thread, its Project and Rex session, the Rex block you asked from (`origin`), the Parent and its block when the Parent is Attached, who asked (`ben`, `agent`, or `hook:<name>`), and whether to take focus. Its `command` is the `regent attach <thread> --here` line to run: start it in the block you choose, as is, with no shell. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why.
 
+To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
+
 ## `.regent.toml`
 
-A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create` or `remove`.
+A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create`, `remove`, or `[hooks]`, so a repository can't make regent run its code.
 
 ## Which value wins
 
@@ -159,6 +189,7 @@ When two places set the same thing, the first one in each list wins.
 - **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
 - **Delegation limits**: the Project file, `config.toml`, regent's default.
 - **Workspace settings**: the Project file, the repository's `.regent.toml`, regent's default.
+- **Hooks**: none wins; they all run (see [Where Hooks come from](#where-hooks-come-from)). Only a Role's entry for one event is replaced, by the Project's `[roles.<name>.hooks]`.
 
 An agent's Child never gets a broader Permission mode than the agent has, whatever the Role says. See [Messages, Requests, and delegation](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread).
 

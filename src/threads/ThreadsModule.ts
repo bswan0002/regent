@@ -67,6 +67,7 @@ import {
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
+import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
   GENERAL_ROLE,
   listRoles,
@@ -88,6 +89,7 @@ import {
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
+import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants } from "./tree.ts";
 import {
@@ -327,6 +329,7 @@ const toView = (
 
 const RECENT_TURNS = 5;
 const RECENT_MESSAGES = 10;
+const RECENT_HOOK_RUNS = 10;
 
 /**
  * The `threads_live_name` index refused a name. SQLite names a unique index's columns, not
@@ -440,6 +443,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `;
     const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
     const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
+    const hookRuns = yield* recentHookRuns(sql, row.thread_id, RECENT_HOOK_RUNS);
     // Stored by id, shown by name (#1, story 21).
     const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
       (sender) => sender !== "ben",
@@ -505,6 +509,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         deliveredAt: iso(message.delivered_at),
         failure: message.failure,
       })),
+      recentHookRuns: hookRuns,
     } satisfies ThreadDetail;
   });
 
@@ -1335,11 +1340,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               cancelUnsettledEffects: {
                 reason: "Thread archived.",
                 threadIds: ids,
-                // A Workspace being made finishes, so its cleanup sees all of it (#53).
+                // A Workspace being made finishes, so its cleanup sees all of it (#53), and so
+                // does a pre-start Hook, as a post- Hook does.
                 spareEffectTypes: [
                   Requests.REQUEST_SEND_EFFECT,
                   WORKSPACE_START_EFFECT,
                   WORKSPACE_CREATE_EFFECT,
+                  HOOK_RUN_EFFECT,
                 ],
               },
               result: {

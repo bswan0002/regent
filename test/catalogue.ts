@@ -9,6 +9,7 @@ import * as Attach from "../src/attach/operations.ts";
 import * as Attention from "../src/attention/operations.ts";
 import type { CommandOperation, QueryOperation, StreamOperation } from "../src/engine/Operation.ts";
 import * as Headless from "../src/headless/operations.ts";
+import * as Hooks from "../src/hooks/operations.ts";
 import * as Requests from "../src/requests/operations.ts";
 import * as Threads from "../src/threads/operations.ts";
 import * as Workspaces from "../src/workspaces/operations.ts";
@@ -23,6 +24,7 @@ const operations = [
   Attach.ThreadDetach,
   Attach.AttachInstructions,
   Attach.AdapterDeliveries,
+  Attach.AttachDryRun,
   Attention.BenReceive,
   Attention.BenInboxRead,
   Attention.AttentionList,
@@ -31,6 +33,8 @@ const operations = [
   Headless.WakeBudgetReset,
   AdapterEvents.AdapterEventReport,
   Headless.ThreadPeek,
+  Hooks.HookList,
+  Hooks.HookTest,
   Requests.ThreadStop,
   Requests.RequestCancel,
   Requests.QuestionAsk,

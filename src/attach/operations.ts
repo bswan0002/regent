@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { AdapterFrame } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { HookPrincipal } from "../engine/Module.ts";
-import { commandOperation, streamOperation } from "../engine/Operation.ts";
+import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import { DetachResult } from "./detach.ts";
 
 export const THREAD_ATTACH = "thread.attach";
@@ -13,6 +13,7 @@ export const ATTACH_EXITED = "attach.exited";
 export const ATTACH_CLAIMABLE = "attach.claimable";
 export const THREAD_DETACH = "thread.detach";
 export const ATTACH_INSTRUCTIONS = "attach.instructions";
+export const ATTACH_DRY_RUN = "attach.dry-run";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
 /** Who asked for an Attach: Ben, an agent Attaching its own descendant, or a Hook by name. */
@@ -22,7 +23,6 @@ export const RequestedBy = Schema.Union([
 ]);
 export type RequestedBy = typeof RequestedBy.Type;
 
-/** The Attach an `attach.ended` event ended, for the Hooks it runs (`../hooks/HooksModule.ts`). */
 const attachViewFields = {
   id: Schema.String,
   requestedBy: RequestedBy,
@@ -38,6 +38,7 @@ export const HookAttach = Schema.Struct({
 });
 export type HookAttach = typeof HookAttach.Type;
 
+/** The Attach an `attach.ended` event ended, for the Hooks it runs (`../hooks/HooksModule.ts`). */
 export const EndedAttach = Schema.Struct({
   ...attachViewFields,
   /** Its TUI ran: an Attach that never got one changed no Mode a Hook follows. */
@@ -48,6 +49,29 @@ export const EndedAttach = Schema.Struct({
   hook: Schema.optionalKey(HookPrincipal),
 });
 export type EndedAttach = typeof EndedAttach.Type;
+/** What a Layout gets on stdin. Fields may be added; `version` changes only when one changes. */
+export const LayoutRequest = Schema.Struct({
+  version: Schema.Literal(1),
+  thread: Schema.Struct({ id: Schema.String, name: Schema.String }),
+  project: Schema.Struct({ name: Schema.String, root: Schema.String, rexSession: Schema.String }),
+  harness: Schema.String,
+  cwd: Schema.String,
+  /** The Rex block the Attach was asked from, when the asker named one. */
+  origin: Schema.NullOr(Schema.Struct({ block: Schema.String })),
+  /** The Thread's Parent, with the block its TUI runs in while it is Attached. */
+  parent: Schema.NullOr(
+    Schema.Struct({ id: Schema.String, name: Schema.String, block: Schema.NullOr(Schema.String) }),
+  ),
+  requestedBy: RequestedBy,
+  /** Whether the new block should take focus. */
+  focus: Schema.Boolean,
+  /**
+   * `regent attach <id> --here`, with absolute paths to Node and regent and the Daemon's state
+   * and config directories. Run it as is, with no shell, in the block the Layout chooses.
+   */
+  command: Schema.Array(Schema.String),
+});
+export type LayoutRequest = typeof LayoutRequest.Type;
 
 export const AttachResult = Schema.Struct({
   /**
@@ -68,19 +92,25 @@ export const AttachResult = Schema.Struct({
 });
 export type AttachResult = typeof AttachResult.Type;
 
+/** Who asks for an Attach and from where: `thread.attach` and its dry run take the same. */
+const AttachAsk = {
+  /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
+  origin: Schema.optionalKey(Schema.String),
+  /** Whether the Layout takes focus. Defaults to true for Ben's Attach, false otherwise. */
+  focus: Schema.optionalKey(Schema.Boolean),
+  /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
+  from: Schema.optionalKey(AgentCredentials),
+};
+export type AttachAsk = Schema.Struct<typeof AttachAsk>["Type"];
+
 export const ThreadAttach = commandOperation(THREAD_ATTACH, {
   payload: Schema.Struct({
-    /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
-    origin: Schema.optionalKey(Schema.String),
-    /** Whether the Layout takes focus. Defaults to true for Ben's Attach, false otherwise. */
-    focus: Schema.optionalKey(Schema.Boolean),
+    ...AttachAsk,
     /**
      * `regent attach --here`: the caller runs the TUI itself, so no Layout opens. It claims the
      * Thread's pending Attach, or starts its own.
      */
     here: Schema.optionalKey(Schema.Boolean),
-    /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
-    from: Schema.optionalKey(AgentCredentials),
   }),
   result: AttachResult,
 });
@@ -107,6 +137,45 @@ export const ThreadDetach = commandOperation(THREAD_DETACH, {
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: DetachRequestResult,
+});
+
+/** Which Layout an Attach runs: the Thread's own (set from its Role), its Project's, or the default. */
+export const ChosenLayout = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("default") }),
+  Schema.Struct({
+    kind: Schema.Literal("thread"),
+    argv: Schema.Array(Schema.String),
+    role: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("project"),
+    argv: Schema.Array(Schema.String),
+    file: Schema.String,
+  }),
+]);
+export type ChosenLayout = typeof ChosenLayout.Type;
+
+/**
+ * `regent attach --dry-run`: the Layout request `thread.attach` with the same payload would send
+ * now, and the Layout that would get it. It reads only, so it takes no Lease and records nothing.
+ */
+export const AttachDryRun = queryOperation(ATTACH_DRY_RUN, {
+  input: Schema.Struct({ threadId: Schema.String, ...AttachAsk }),
+  result: Schema.Struct({
+    thread: Schema.String,
+    layout: ChosenLayout,
+    request: LayoutRequest,
+    /**
+     * Set when the Thread is already Attached or being Attached, so an Attach now would run no
+     * Layout: what it would do instead, as `thread.attach`'s outcome.
+     */
+    instead: Schema.optionalKey(
+      Schema.Struct({
+        outcome: Schema.Literals(["focused", "attached", "pending"]),
+        block: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
 });
 
 /**
