@@ -8,7 +8,8 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { formatAttentionItem } from "../src/cli/attention.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
-import { formatPeek } from "../src/cli/threads.ts";
+import { formatDelegate, formatPeek } from "../src/cli/threads.ts";
+import type { DelegatedChild } from "../src/threads/operations.ts";
 
 const REFERENCE = NodePath.resolve(import.meta.dirname, "../docs/user/reference/cli");
 const pages = NodeFS.readdirSync(REFERENCE)
@@ -81,6 +82,56 @@ describe("naming the human in output", () => {
     expect(line).not.toMatch(/\bben\b/i);
     expect(line.split("\n")[0]).toBe(
       "2026-12-01T10:00:00.000Z  message  app/reviewer  (resolved 2026-12-01T10:05:00.000Z: You read the Message.)",
+    );
+  });
+});
+
+describe("regent delegate's text", () => {
+  /** A Child with the fields the text reads; the rest of its Thread view is never printed. */
+  const child = (name: string) =>
+    ({
+      thread: {
+        id: `thread-${name}`,
+        project: "app",
+        name,
+        role: "general",
+        harness: "pi",
+        model: "m",
+        permissionMode: "auto",
+      },
+      requestId: `request-${name}`,
+      workspace: {
+        path: "/app",
+        isolation: "shared",
+        provider: "shared",
+        branch: null,
+        state: "ready",
+      },
+    }) as unknown as DelegatedChild;
+  const batch = (wake: "each" | "all") => ({
+    status: "started" as const,
+    batchId: "batch-1",
+    wake,
+    children: [child("a"), { failed: "Could not create the Workspace for app/b: no disk." }],
+    next: "",
+  });
+
+  it("lists every target, a failed one with why, and says how each policy's Replies come", () => {
+    const all = formatDelegate(batch("all"), "ben").split("\n");
+    expect(all[0]).toBe("Batch batch-1 (wake all):");
+    expect(all[1]).toContain("Delegated Request request-a to app/a");
+    expect(all[3]).toBe("Failed: Could not create the Workspace for app/b: no disk.");
+    expect(all[4]).toBe(
+      "The Replies come to your Inbox (`regent inbox`) together, once every Request has ended. `regent requests` lists open Requests.",
+    );
+    expect(formatDelegate(batch("all"), "parent").split("\n")[4]).toBe(
+      "The Replies go to its Parent together, once every Request has ended. `regent requests` lists open Requests.",
+    );
+    expect(formatDelegate(batch("each"), "ben").split("\n")[4]).toBe(
+      "Each Reply comes to your Inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
+    );
+    expect(formatDelegate(batch("each"), "parent").split("\n")[4]).toBe(
+      "Each Reply goes to its Parent as it comes. `regent requests` lists open Requests.",
     );
   });
 });

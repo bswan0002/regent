@@ -645,9 +645,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return failed(
         error._tag !== "WorkspaceFailed"
           ? `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`
-          : "children" in started
-            ? `regent_delegate's Batch ${started.batchId} started, but not whole. ${error.reason} The other targets' Children are working; regent_request lists your open Requests.`
-            : `regent_delegate failed, and no Child was created: ${error.reason}`,
+          : `regent_delegate failed, and no Child was created: ${error.reason}`,
       );
     }
     const result = finished.success;
@@ -675,6 +673,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         `wake: ${result.wake}`,
         "children:",
         ...result.children.flatMap((child) => {
+          if ("failed" in child) return [`- failed: ${child.failed}`];
           const [first, ...rest] = describeChild(child, "  ");
           return [`- ${first}`, ...rest];
         }),
