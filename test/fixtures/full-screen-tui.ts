@@ -76,6 +76,8 @@ NodeRuntime.runMain(
       stdout: terminal as unknown as NodeJS.WriteStream,
       exitOnCtrlC: true,
       patchConsole: false,
+      // Ink is not interactive when it sees CI in the environment, and then skips the alternate screen.
+      interactive: true,
     },
   ).pipe(
     // The fixture's own stdin would otherwise keep the process running after the TUI quits.
