@@ -4,6 +4,7 @@
  * and the recorded calls.
  */
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -62,8 +63,16 @@ export const ProbeHistory = queryOperation("probe.history", {
   result: Schema.Array(Schema.Struct({ type: Schema.String, payload: Schema.Unknown })),
 });
 
+/** Counts a Thread's `probe.started` events twice, pausing between the reads (`makeProbe`'s `between`). */
+export const ProbeCountTwice = queryOperation("probe.count-twice", {
+  input: Schema.Struct({ threadId: Schema.String }),
+  result: Schema.Struct({ first: Schema.Number, second: Schema.Number }),
+});
+
 export const makeProbe = () => {
   const calls: Array<ProbeCall> = [];
+  /** `probe.count-twice` has made its first read and waits for `resume`. */
+  const between = { read: Deferred.makeUnsafe<void>(), resume: Deferred.makeUnsafe<void>() };
 
   const module: ModuleFactory = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -148,6 +157,18 @@ export const makeProbe = () => {
         "probe.bound-effect": effect(EffectPayload, { processBound: true, execute }),
       },
       queries: {
+        "probe.count-twice": query(ProbeCountTwice, ({ threadId }) =>
+          Effect.gen(function* () {
+            const count = sql<{ readonly n: number }>`
+              SELECT count(*) AS n FROM events
+              WHERE thread_id = ${threadId} AND event_type = 'probe.started'
+            `.pipe(Effect.map((rows) => rows[0]!.n));
+            const first = yield* count;
+            yield* Deferred.succeed(between.read, undefined);
+            yield* Deferred.await(between.resume);
+            return { first, second: yield* count };
+          }),
+        ),
         "probe.history": query(ProbeHistory, ({ threadId }) =>
           sql<{ readonly event_type: string; readonly payload_json: string }>`
             SELECT event_type, payload_json FROM events WHERE thread_id = ${threadId} ORDER BY sequence
@@ -161,7 +182,7 @@ export const makeProbe = () => {
     };
   });
 
-  return { module, calls };
+  return { module, calls, between };
 };
 
 const realPause = TestClock.withLive(Effect.sleep("5 millis"));

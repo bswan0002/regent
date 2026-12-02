@@ -482,8 +482,12 @@ export const make: (
         if (handler === undefined) return Effect.fail(new UnknownQuery({ queryName: name }));
         return handler.decodeInput(input).pipe(
           Effect.mapError((error) => new InvalidPayload({ target: name, issue: error.message })),
-          // Queries only read, so they run on the reader worker.
-          Effect.flatMap((input) => NodeSqliteClient.readOnly(handler.run(input, options))),
+          // Queries only read, so they run on the reader worker, in one transaction: a query of
+          // several statements sees one snapshot, never half of a command's commit (#193). As
+          // t3code's `ThreadFind` reads (commit 73c1866).
+          Effect.flatMap((input) =>
+            NodeSqliteClient.readOnly(sql.withTransaction(handler.run(input, options))),
+          ),
         );
       }),
     stream: (name, input) =>
