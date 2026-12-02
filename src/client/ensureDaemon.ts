@@ -15,14 +15,12 @@
  * kills a Daemon it started but did not connect to. The socket listens only once recovery
  * is done, so the first successful handshake means the Daemon is ready.
  *
- * A CLI from a newer build than the Daemon restarts it (#25), unless that would cut off work:
- * the handshake reports the Daemon's versions and activity, so the check works across protocol
- * versions. The restart is `regent daemon stop`'s path, then the normal start. Messages and turn
- * records are durable in the database, and the Daemon runs recovery on start.
- * A busy Daemon on the CLI's protocol serves the command as is, and the CLI prints one line
- * that says to run `regent daemon restart` (#210): after a `git pull` every CLI is newer, and a
- * Daemon whose agents are always working would otherwise refuse every command, `show` included.
- * Only a busy Daemon on another protocol, which this CLI cannot talk to, refuses.
+ * A CLI from a newer build than the Daemon restarts it (#25) when it is idle: the handshake
+ * reports the Daemon's versions and activity, so the check works across protocol versions. The
+ * restart is `regent daemon stop`'s path, then the normal start; Messages and turn records are
+ * durable, and the Daemon runs recovery on start. A busy Daemon keeps running (#210): on this
+ * CLI's protocol it serves the command, with one line on stderr naming `regent daemon restart`,
+ * since after a `git pull` every CLI is newer; on another protocol the CLI refuses.
  * Deviation from t3code, whose `t3 up` restarts a stale service after asking and warns that
  * running agent turns will stop (`apps/server/src/cli/up.ts:297-330`): regent restarts without
  * asking, so it leaves a busy Daemon running instead, while a Headless turn is in progress or a
@@ -80,10 +78,18 @@ export class DaemonRestartBlocked extends Schema.TaggedError<DaemonRestartBlocke
     clientProtocol: Schema.Number,
     clientBuild: Schema.String,
     reason: Schema.String,
+    /**
+     * A Thread may be Attached, and this CLI cannot ask the Daemon which, so
+     * `regent daemon restart` would refuse too.
+     */
+    attached: Schema.Boolean,
   },
 ) {
   override get message(): string {
-    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${describeBuild(this.daemonBuild)}) than this CLI (protocol ${this.clientProtocol}, build ${describeBuild(this.clientBuild)}), so this CLI cannot use it, and it did not restart, because ${this.reason}. Run \`regent daemon restart\` to restart it anyway: interrupted Headless turns continue in the new Daemon.`;
+    const next = this.attached
+      ? "Detach its Attached Threads with that version's `regent detach`, or run `regent daemon stop` to stop it anyway, which ends their Attaches; then retry"
+      : "Run `regent daemon restart` to restart it anyway: interrupted Headless turns continue in the new Daemon";
+    return `The regent Daemon runs an older version (protocol ${this.daemonProtocol}, build ${describeBuild(this.daemonBuild)}) than this CLI (protocol ${this.clientProtocol}, build ${describeBuild(this.clientBuild)}), so this CLI cannot use it, and it did not restart, because ${this.reason}. ${next}.`;
   }
 }
 
@@ -309,12 +315,16 @@ const connectionOrStart: (
       clientProtocol: client.protocol,
       clientBuild: client.build,
       reason,
+      attached: stale.activity === undefined || stale.activity.attached > 0,
     });
   const blocker = restartBlocker(stale.activity);
   if (blocker !== undefined && first._tag === "Success") {
-    yield* Console.error(
-      `regent: the Daemon runs an older build (${describeBuild(stale.daemon.build)}) than this CLI (${describeBuild(client.build)}) and did not restart, because ${blocker}. Run \`regent daemon restart\` to move it to the new build.`,
-    );
+    // Only a CLI's: an Attach wrapper's stderr is its TUI's pane.
+    if (options.client === "cli") {
+      yield* Console.error(
+        `regent: the Daemon runs an older build (${describeBuild(stale.daemon.build)}) than this CLI (${describeBuild(client.build)}) and did not restart, because ${blocker}. Run \`regent daemon restart\` to move it to the new build.`,
+      );
+    }
     return first.success;
   }
   if (blocker !== undefined) return yield* blocked(blocker);

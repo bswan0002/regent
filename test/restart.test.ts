@@ -137,6 +137,11 @@ describe("a CLI newer than the Daemon", () => {
         expect(stderr).toEqual([
           "regent: the Daemon runs an older build (aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (bbbbbbb (committed 1970-01-01T00:33:20Z)) and did not restart, because 1 Thread has a Headless turn in progress. Run `regent daemon restart` to move it to the new build.",
         ]);
+        // An Attach wrapper uses it too, but keeps its TUI's pane clear of the line.
+        yield* connectOrStart(paths, { client: "wrapper", ...NEW_BUILD }, launcher).pipe(
+          capturingStderr(stderr),
+        );
+        expect(stderr).toHaveLength(1);
         // `regent show` and `regent send` work against it.
         expect(yield* daemon.query(ThreadShow, { ref: threadId })).toMatchObject({ id: threadId });
         yield* daemon.dispatch(MessageSend, messagePayload({ body: "More." }), { threadId });
@@ -239,6 +244,7 @@ describe("regent daemon restart against a Daemon on another protocol", () => {
       expect(plans).toEqual([
         {
           daemon: { pid: process.pid, protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" },
+          turns: 0,
           continued: [],
           approvals: [],
           attached: [],
@@ -246,6 +252,25 @@ describe("regent daemon restart against a Daemon on another protocol", () => {
         },
       ]);
       expect(outcome).toMatchObject({ _tag: "Restarted", to: { protocol: PROTOCOL_VERSION + 1 } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refuses to move a Daemon to an older build or protocol", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* oldDaemon({ next: NEW_BUILD });
+      const restart = (versions: Versions) =>
+        Effect.flip(
+          restartDaemon(paths, { client: "cli", ...versions }, () => Effect.void, launcher),
+        );
+
+      expect((yield* restart({ protocol: OLD.protocol, build: "ccccccc@999" })).message).toBe(
+        "regent did not restart the Daemon, which keeps running: it runs a newer version (protocol " +
+          `${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build ccccccc (committed 1970-01-01T00:16:39Z)). Run \`regent daemon restart\` from its checkout.`,
+      );
+      expect(yield* restart({ protocol: OLD.protocol - 1, build: "ddddddd@9000" })).toMatchObject({
+        _tag: "DaemonRestartRefused",
+      });
+      expect(log).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

@@ -94,21 +94,23 @@ const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
 );
 
 /** What `regent daemon restart` does to the Threads, before it stops the Daemon. */
-const announceRestart = (plan: RestartPlan) =>
-  Console.log(
+const announceRestart = (plan: RestartPlan) => {
+  /** `heading: a, b.`, or nothing when no Thread is named. */
+  const threads = (heading: string, names: ReadonlyArray<string>) =>
+    names.length === 0 ? [] : [`${heading}: ${names.join(", ")}.`];
+  const { pid, build } = plan.daemon;
+  return Console.log(
     [
-      `Restarting the regent Daemon${plan.daemon.pid === undefined ? "" : ` (pid ${plan.daemon.pid})`} from version ${describeBuild(plan.daemon.build)} to ${describeBuild(BUILD_VERSION)}.`,
-      ...(plan.continued.length === 0
-        ? []
-        : [`Headless turns cut, which the new Daemon continues: ${plan.continued.join(", ")}.`]),
-      ...(plan.approvals.length === 0
-        ? []
-        : [
-            `Waiting on an Approval, which expires, so not continued: ${plan.approvals.join(", ")}.`,
-          ]),
-      ...(plan.attached.length === 0
-        ? []
-        : [`Attached TUIs, which stay Attached: ${plan.attached.join(", ")}.`]),
+      `Restarting the regent Daemon${pid === undefined ? "" : ` (pid ${pid})`} from version ${describeBuild(build)} to ${describeBuild(BUILD_VERSION)}.`,
+      ...(plan.continued.length > 0
+        ? threads("Headless turns cut, which the new Daemon continues", plan.continued)
+        : plan.turns > 0
+          ? [
+              `Headless turns cut, which the new Daemon continues: ${plan.turns} Thread${plan.turns === 1 ? "" : "s"}.`,
+            ]
+          : []),
+      ...threads("Waiting on an Approval, which expires, so not continued", plan.approvals),
+      ...threads("Attached TUIs, which stay Attached", plan.attached),
       ...(plan.background === 0
         ? []
         : [
@@ -116,6 +118,7 @@ const announceRestart = (plan: RestartPlan) =>
           ]),
     ].join("\n"),
   );
+};
 
 const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
   Command.withDescription(

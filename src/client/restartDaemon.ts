@@ -1,31 +1,17 @@
 /**
- * `regent daemon restart` (#210): a planned stop of the running Daemon, then a start of this
- * CLI's build, for moving a busy Daemon onto a new build after a `git pull`.
- *
- * Before it stops anything it checks that this build can run on the state database, and says
- * what the restart does to each Thread:
- * - A Headless turn in progress is cut, and continued free by the new Daemon, as after
- *   `regent daemon stop` (#13).
- * - A Thread waiting on an Approval is not continued: the Approval expires (amendment 9 of #1).
- * - A Claude or pi TUI stays Attached: recovery keeps a running TUI's Lease, and its Adapter and
- *   wrapper reconnect to the new Daemon.
- * - A Codex TUI shares the Headless process, which the stop ends, and an Attach still handing
- *   off or opening never starts. Either ends the Attach, so `restart` refuses and names them.
- * A Daemon on another protocol cannot be asked about its Threads: it restarts only when its
- * handshake reports nothing Attached.
- *
- * After t3code's "Update everything" (latest main fc5ddf3d,
- * `apps/web/src/components/sidebar/updateEverything.logic.ts`), which counts the threads it will
- * stop and continue before it restarts, and `apps/server/src/cloud/servicePreflight.ts`, which
- * runs the new build against the database first and leaves the old server running if it fails.
- * t3code has no Attached TUI. A small window remains between the check and the stop, in which a
- * Thread can start a turn or an Attach.
+ * `regent daemon restart` (#210): a planned stop, then a start of this CLI's build. It checks
+ * this build against the state database and announces what it does to each Thread first. It
+ * refuses to end an Attach: a Codex TUI shares the Headless process the stop ends, and an Attach
+ * not yet running never starts, while recovery keeps a running Claude or pi TUI Attached.
+ * After t3code's "Update everything" and `servicePreflight.ts`, at main fc5ddf3d: the `.repos`
+ * pin, 73c1866, predates both. t3code has no Attached TUI.
  */
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { compareBuilds, describeBuild } from "../buildIdentity.ts";
 import * as Database from "../daemon/Database.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { StatePaths } from "../paths.ts";
@@ -45,28 +31,37 @@ export class DaemonRestartRefused extends Schema.TaggedError<DaemonRestartRefuse
   }
 }
 
+/** A running Daemon. */
+type DaemonIdentity = Versions & { readonly pid: number };
+
 /** What a restart does to the running Daemon's Threads, each as `project/name`. */
 export interface RestartPlan {
-  /** Its pid is unknown only for a Daemon on another protocol that has no runtime record. */
+  /** The pid is unknown for a Daemon on another protocol that has no runtime record. */
   readonly daemon: Versions & { readonly pid: number | undefined };
-  /** Headless turns the stop cuts, which the new Daemon continues. */
+  /** Threads with a Headless turn the stop cuts, which the new Daemon continues free. */
+  readonly turns: number;
+  /** Those Threads, when this CLI can ask the Daemon for them. */
   readonly continued: ReadonlyArray<string>;
-  /** Threads waiting on an Approval, which expires; they are not continued. */
+  /** Their Approvals expire, so they are not continued. */
   readonly approvals: ReadonlyArray<string>;
-  /** Threads whose TUI stays Attached. */
   readonly attached: ReadonlyArray<string>;
-  /** Threads whose Harness background work the stop ends. */
+  /** How many Threads' Harness background work the stop ends. */
   readonly background: number;
 }
 
 export type RestartOutcome =
   /** No Daemon ran, so this only started one. */
-  | { readonly _tag: "Started"; readonly to: Versions & { readonly pid: number } }
-  | {
-      readonly _tag: "Restarted";
-      readonly plan: RestartPlan;
-      readonly to: Versions & { readonly pid: number };
-    };
+  | { readonly _tag: "Started"; readonly to: DaemonIdentity }
+  | { readonly _tag: "Restarted"; readonly plan: RestartPlan; readonly to: DaemonIdentity };
+
+const identity = ({ pid, protocol, build }: DaemonIdentity): DaemonIdentity => ({
+  pid,
+  protocol,
+  build,
+});
+
+const label = (thread: { readonly project: string; readonly name: string }) =>
+  `${thread.project}/${thread.name}`;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -78,6 +73,19 @@ const attachEnds = (attach: NonNullable<ThreadDetail["attach"]>) => {
   return undefined;
 };
 
+/**
+ * A Daemon newer than this CLI stays: restarting would move it to an older build, as
+ * `connectOrStart` never does.
+ */
+const refuseNewer = (daemon: Versions, client: Versions) =>
+  daemon.protocol > client.protocol || compareBuilds(daemon.build, client.build) > 0
+    ? Effect.fail(
+        new DaemonRestartRefused({
+          reason: `it runs a newer version (protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}) than this CLI (protocol ${client.protocol}, build ${describeBuild(client.build)}). Run \`regent daemon restart\` from its checkout`,
+        }),
+      )
+    : Effect.void;
+
 /** The plan for a Daemon this CLI can talk to, or a refusal naming the Attaches it would end. */
 const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClient.DaemonClient) {
   const list = yield* daemon.query(ThreadList, { all: true });
@@ -85,11 +93,10 @@ const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClie
   const attached: Array<string> = [];
   for (const thread of list.threads) {
     if (thread.mode !== "attached") continue;
-    const label = `${thread.project}/${thread.name}`;
     const detail = yield* daemon.query(ThreadShow, { ref: thread.id });
     const ends = detail.attach === null ? undefined : attachEnds(detail.attach);
-    if (ends === undefined) attached.push(label);
-    else ending.push(`${label} (${ends})`);
+    if (ends === undefined) attached.push(label(thread));
+    else ending.push(`${label(thread)} (${ends})`);
   }
   if (ending.length > 0) {
     return yield* new DaemonRestartRefused({
@@ -99,13 +106,10 @@ const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClie
   const headless = list.threads.filter((thread) => thread.mode === "headless");
   const { welcome } = daemon;
   return {
-    daemon: { pid: welcome.pid, protocol: welcome.protocol, build: welcome.build },
-    continued: headless
-      .filter((thread) => thread.turnState === "working")
-      .map((thread) => `${thread.project}/${thread.name}`),
-    approvals: headless
-      .filter((thread) => thread.turnState === "blocked-on-approval")
-      .map((thread) => `${thread.project}/${thread.name}`),
+    daemon: identity(welcome),
+    turns: welcome.activity?.turns ?? 0,
+    continued: headless.filter((thread) => thread.turnState === "working").map(label),
+    approvals: headless.filter((thread) => thread.turnState === "blocked-on-approval").map(label),
     attached,
     background: welcome.activity?.background ?? 0,
   } satisfies RestartPlan;
@@ -134,6 +138,7 @@ const planAcrossProtocols = (
       protocol: daemon.protocol,
       build: daemon.build,
     },
+    turns: activity.turns,
     continued: [],
     approvals: [],
     attached: [],
@@ -174,6 +179,7 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
   );
   let plan: RestartPlan | undefined;
   if (running._tag === "Success") {
+    yield* refuseNewer(running.success.welcome, client);
     plan = yield* planFor(DaemonClient.make(running.success));
   } else {
     const failure = running.failure;
@@ -182,6 +188,7 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
       failure.error.code === "protocol_mismatch" &&
       failure.daemon !== undefined
     ) {
+      yield* refuseNewer(failure.daemon, client);
       plan = yield* planAcrossProtocols(paths, failure.daemon);
     } else if (failure._tag !== "DaemonUnreachable") {
       return yield* failure;
@@ -199,12 +206,7 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
         ),
       );
   }
-  const started = yield* connectOrStart(paths, { ...options, ...client }, launcher);
-  const to = {
-    pid: started.welcome.pid,
-    protocol: started.welcome.protocol,
-    build: started.welcome.build,
-  };
+  const to = identity((yield* connectOrStart(paths, { ...options, ...client }, launcher)).welcome);
   return plan === undefined
     ? ({ _tag: "Started", to } satisfies RestartOutcome)
     : ({ _tag: "Restarted", plan, to } satisfies RestartOutcome);

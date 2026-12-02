@@ -77,6 +77,7 @@ describe("regent daemon restart", () => {
         expect(plans).toEqual([
           {
             daemon: expect.objectContaining({ pid: process.pid }),
+            turns: 1,
             continued: [label(thread)],
             approvals: [],
             attached: [],
@@ -90,7 +91,7 @@ describe("regent daemon restart", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps a pi TUI Attached across the restart", () =>
+  it.effect("keeps a pi TUI Attached across the restart, and its Adapter reconnects", () =>
     Effect.gen(function* () {
       const { first, plans, restart, next } = yield* restartable();
       const { thread } = yield* first.idleThread;
@@ -100,6 +101,7 @@ describe("regent daemon restart", () => {
 
       expect(plans[0]?.attached).toEqual([label(thread)]);
       expect((yield* next().regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      yield* eventually(next().regent.show(thread.id), (detail) => detail.attach?.adapter === true);
     }).pipe(Effect.scoped),
   );
 
