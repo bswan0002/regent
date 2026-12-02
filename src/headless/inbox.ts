@@ -132,8 +132,6 @@ export interface Staged {
   readonly finishing: ReadonlyArray<string> | "unchecked";
   readonly requeued?: Requeued;
   readonly reset?: Reset;
-  /** The Attach state this command commits: Headless again, or a live Adapter. */
-  readonly attach?: "headless" | "live";
 }
 
 /**
@@ -154,7 +152,6 @@ export interface DeliverIntent {
 export interface ContinueOptions {
   /** Spends no Wake: a planned restart's (prior-art comment on #1, section 18). */
   readonly free?: boolean;
-  readonly attach?: Staged["attach"];
 }
 
 /** What a send or a composed Message did at once, and the events and effects that do it. */
@@ -284,7 +281,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (staged.reset?.holdReleased !== true && (yield* holdOf(threadId)) !== undefined) {
       return none;
     }
-    if (staged.attach === undefined && (yield* awaitingTui(threadId))) return none;
+    if (yield* awaitingTui(threadId)) return none;
     const released = staged.reset?.released ?? new Set<string>();
     // A Message Ben released goes free, as the reset's projector records.
     const rows = (yield* readModel.inbox(threadId)).filter(
@@ -320,8 +317,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /**
    * Delivers what waited in the Thread's Inbox, once nothing else is under way, unless the caller
-   * delivers `despiteUnderWay`. Returns the deliveries, and the Messages the Wake budget held. A
-   * caller that stages its events passes a `DeliverIntent`; one that does not yet, a `Staged`.
+   * delivers `despiteUnderWay`. Returns the deliveries, and the Messages the Wake budget held.
    */
   const deliver = Effect.fn("inbox.deliver")(function* (
     commandId: string,
@@ -718,18 +714,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return { events: [...events, ...next.events], effects: next.effects } satisfies Planned;
   });
 
-  /**
-   * A lost session that may be live holds the Thread (#14): what waits in its Inbox, `requeued`
-   * included, is held with it.
-   */
-  const sessionHeld = Effect.fn("inbox.sessionHeld")(function* (
-    threadId: string,
-    requeued?: Requeued,
-  ) {
-    const waiting = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) || requeued?.messageIds.has(row.message_id) === true,
-    );
-    return outcomeChange(waiting, "held");
+  /** A lost session that may be live holds the Thread (#14): what waits in its Inbox with it. */
+  const sessionHeld = Effect.fn("inbox.sessionHeld")(function* (threadId: string) {
+    return outcomeChange((yield* readModel.inbox(threadId)).filter(deliverable), "held");
   });
 
   /**
@@ -750,15 +737,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     } satisfies Reset;
   });
 
-  /**
-   * Holds the Thread's Inbox until Ben next speaks to it. `again`: Ben spoke earlier in this same
-   * command, which released a hold the read model still shows.
-   */
+  /** Holds the Thread's Inbox until Ben next speaks to it. */
   const hold = Effect.fn("inbox.hold")(function* (
     threadId: string,
-    options: { readonly reason?: InboxHoldReason; readonly again?: boolean } = {},
+    options: { readonly reason?: InboxHoldReason } = {},
   ) {
-    if (options.again !== true && (yield* holdOf(threadId)) !== undefined) return [];
+    if ((yield* holdOf(threadId)) !== undefined) return [];
     const { reason } = options;
     return [newEvent(InboxHeld, reason === undefined ? {} : { reason })] satisfies Array<NewEvent>;
   });
@@ -767,7 +751,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    * A Message from regent, delivered alone so it runs before anything else waiting: a
    * Continuation. Its turn's start spends a Wake (#7), so with none left it waits, held, for Ben;
    * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, as
-   * `deliver` holds what waits, unless this command stages the Attach state (`attach`).
+   * `deliver` holds what waits.
    */
   const continueWith = Effect.fn("inbox.continueWith")(function* (
     commandId: string,
@@ -787,7 +771,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         outcome,
         ...(free ? { free: true } : {}),
       });
-    if (options.attach === undefined && (yield* awaitingTui(threadId))) {
+    if (yield* awaitingTui(threadId)) {
       return { events: [queued("queued")], effects: [] } satisfies Planned;
     }
     const size = budgetSize();

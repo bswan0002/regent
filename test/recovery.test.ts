@@ -298,6 +298,27 @@ describe("a planned restart", () => {
       expect(next.fake.prompts[0]).not.toContain("Continue where you left off.");
     }).pipe(Effect.scoped),
   );
+
+  it.effect("charges no Wake when the Continuation's turn starts", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread } = yield* midTurn(daemons.first);
+      const before = yield* daemons.first.regent.show(thread.id);
+      expect(before.wakeBudgetLeft).toBe(before.wakeBudget);
+
+      const next = yield* daemons.stop();
+
+      yield* waitFor(() => next.fake.prompts.length === 1);
+      expect(next.fake.prompts[0]).toContain("regent was restarted");
+      yield* next.fake.latest.startTurn;
+      const after = yield* eventually(
+        next.regent.show(thread.id),
+        (detail) =>
+          detail.recentTurns[0]?.origin === "continuation" && detail.turnState === "working",
+      );
+      expect(after.wakeBudgetLeft).toBe(before.wakeBudget);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("the crash-loop cap", () => {
