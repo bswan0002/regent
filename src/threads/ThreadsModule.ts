@@ -99,6 +99,7 @@ import {
   ROLE_LIST,
   RoleList as RoleListQuery,
   type SetResult,
+  type ArchiveBusy,
   type ArchiveResult,
   type DelegateResult,
   type ListResult,
@@ -868,6 +869,35 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
   });
 
+  /** What keeps `archive --if-idle` from archiving these Threads (#174). */
+  const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
+    threads: ReadonlyArray<ThreadRow>,
+  ) {
+    const busy: Array<ArchiveBusy> = [];
+    const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+    for (const thread of threads) {
+      const id = thread.thread_id;
+      const name = `${thread.project}/${thread.name}`;
+      const add = (kind: ArchiveBusy["kind"], what: string) =>
+        busy.push({ id, thread: name, kind, reason: `${name} ${what}.` });
+      const turnState = yield* readModel.turnState(id);
+      if (turnState === "working") add("working", "is mid-turn");
+      if (turnState === "blocked-on-approval") add("blocked-on-approval", "waits for an Approval");
+      // A Message being delivered is the running turn's.
+      const waiting = (yield* readModel.inbox(id)).filter((m) => m.status !== "delivering");
+      if (waiting.length > 0) add("inbox", `has ${count(waiting.length, "undelivered Message")}`);
+      const incoming = (yield* Requests.openIncoming(sql, id)).length;
+      if (incoming > 0)
+        add("incoming-requests", `has ${count(incoming, "open Request")} to answer`);
+      const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
+      if (outgoing > 0)
+        add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
+      const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${id}`;
+      if (attached.length > 0) add("attached", "is Attached");
+    }
+    return busy;
+  });
+
   type Planned = Effect.Success<ReturnType<typeof planThread>>;
 
   /**
@@ -1237,13 +1267,21 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       // before its Parent, all in this one transaction, under every archived Thread's lock.
       [THREAD_ARCHIVE]: command(
         ThreadArchive,
-        ({ commandId, threadId }, { now }) =>
+        ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             const { settings } = yield* loadValidConfig;
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
             const row = yield* threadById(threadId);
             if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            const empty = { archived: [], failedMessages: [], busy: [] };
             if (row.archived_at !== null) {
+              // A Hook runs at least once, so its replay finds the work done (ADR-0015).
+              if (payload.ifIdle === true) {
+                return {
+                  events: [],
+                  result: { outcome: "already-archived", ...empty } satisfies ArchiveResult,
+                };
+              }
               return yield* reject(
                 `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
               );
@@ -1255,6 +1293,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               if (childRow !== undefined) order.push(childRow);
             }
             order.push(row);
+            if (payload.ifIdle === true) {
+              const busy = yield* busyWork(order);
+              if (busy.length > 0) {
+                return {
+                  events: [],
+                  result: { outcome: "busy", ...empty, busy } satisfies ArchiveResult,
+                };
+              }
+            }
             const ids = order.map((thread) => thread.thread_id);
             const attached = yield* sql<{ readonly thread_id: string }>`
               SELECT thread_id FROM attachments WHERE ${sql.in("thread_id", ids)}
@@ -1294,8 +1341,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ],
               },
               result: {
+                outcome: "archived",
                 archived: order.map((thread) => toView({ ...thread, archived_at: now }, settings)),
                 failedMessages,
+                busy: [],
               } satisfies ArchiveResult,
             };
           }),

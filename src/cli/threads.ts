@@ -34,6 +34,7 @@ import {
   type DelegatedChild,
   delegatePayload,
   parseDelegateArgs,
+  type ArchiveResult,
   RoleList,
   ThreadArchive,
   ThreadCreate,
@@ -498,34 +499,73 @@ const renameCommand = Command.make("rename", {
   ),
 );
 
+/**
+ * `archive --if-idle`'s exit code when outstanding work kept the Thread live (#174): not 1, so a
+ * script can tell it from a failure.
+ */
+const ARCHIVE_BUSY_EXIT_CODE = 2;
+
+/** `regent archive`'s text. `target` is the Thread asked for, which `already-archived` names. */
+const formatArchive = (
+  result: ArchiveResult,
+  target: ThreadView,
+  party: (sender: string) => string,
+): ReadonlyArray<string> => {
+  if (result.outcome === "already-archived") {
+    return [`${qualified(target)} (${target.id}) is already archived. Nothing changed.`];
+  }
+  if (result.outcome === "busy") {
+    return [
+      `Left ${qualified(target)} (${target.id}) live: it has work outstanding.`,
+      ...result.busy.map((item) => `  ${item.reason}`),
+    ];
+  }
+  const failed = result.failedMessages;
+  return [
+    ...result.archived.map(
+      (thread) =>
+        `Archived ${qualified(thread)} (${thread.id}). Read it with \`regent show ${thread.id}\`.`,
+    ),
+    ...(failed.length === 0
+      ? []
+      : [
+          `${failed.length} undelivered Message${failed.length === 1 ? "" : "s"} failed and will not be delivered:`,
+          ...failed.map(
+            (message) => `  from ${party(message.sender)}: ${message.body.split("\n")[0]}`,
+          ),
+        ]),
+  ];
+};
+
 const archiveCommand = Command.make("archive", {
   thread: threadArgument,
+  ifIdle: Flag.Boolean("if-idle").pipe(
+    Flag.withDescription(
+      `Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
+    ),
+    Flag.withDefault(false),
+  ),
   project: projectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Archive a Thread. It is never deleted: `regent show <id>` still reads it, and its name is free.",
+    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const result = yield* daemon.dispatch(ThreadArchive, {}, { threadId: target.id });
-        if (flags.json) return yield* printJson(result);
-        for (const thread of result.archived) {
-          yield* Console.log(
-            `Archived ${qualified(thread)} (${thread.id}). Read it with \`regent show ${thread.id}\`.`,
-          );
+        const result = yield* daemon.dispatch(ThreadArchive, flags.ifIdle ? { ifIdle: true } : {}, {
+          threadId: target.id,
+        });
+        if (result.outcome === "busy") {
+          yield* Effect.sync(() => {
+            process.exitCode = ARCHIVE_BUSY_EXIT_CODE;
+          });
         }
-        const failed = result.failedMessages;
-        const party = partyNamer(process.env);
-        if (failed.length > 0) {
-          yield* Console.log(
-            `${failed.length} undelivered Message${failed.length === 1 ? "" : "s"} failed and will not be delivered:`,
-          );
-          for (const message of failed) {
-            yield* Console.log(`  from ${party(message.sender)}: ${message.body.split("\n")[0]}`);
-          }
+        if (flags.json) return yield* printJson(result);
+        for (const line of formatArchive(result, target, partyNamer(process.env))) {
+          yield* Console.log(line);
         }
       }),
     ),

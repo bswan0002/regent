@@ -32,6 +32,7 @@ import type {
   StreamOperation,
 } from "../src/engine/Operation.ts";
 import type { Versions } from "../src/protocol.ts";
+import type { ThreadArchive } from "../src/threads/operations.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { type FakeHiddenTuiOptions, makeFakeHiddenTui } from "./fakeHiddenTui.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
@@ -268,7 +269,8 @@ export const makeWorld = (options: WorldOptions = {}) =>
       /** A Message from Ben. */
       send: (threadId: string, body: string, deliveryMode?: DeliveryMode) =>
         dispatch("message.send", messagePayload({ body, mode: deliveryMode }), threadId),
-      archive: (threadId: string) => dispatch("thread.archive", {}, threadId),
+      archive: (threadId: string, payload: PayloadOf<typeof ThreadArchive> = {}) =>
+        dispatch("thread.archive", payload, threadId),
       show: (threadId: string) => query("thread.show", { ref: threadId }),
       peek: (threadId: string) => subscribe("thread.peek", { threadId }),
       attention: (all = false) =>

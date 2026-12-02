@@ -485,16 +485,44 @@ const FailedMessage = Schema.Struct({
   body: Schema.String,
 });
 
+/** Work that keeps `archive --if-idle` from archiving a Thread (#174). */
+const ArchiveBusy = Schema.Struct({
+  id: Schema.String,
+  /** `project/name`. */
+  thread: Schema.String,
+  kind: Schema.Literals([
+    "working",
+    "blocked-on-approval",
+    "inbox",
+    "incoming-requests",
+    "outgoing-requests",
+    "attached",
+  ]),
+  /** One sentence naming the Thread and the work. */
+  reason: Schema.String,
+});
+export type ArchiveBusy = typeof ArchiveBusy.Type;
+
 export const ArchiveResult = Schema.Struct({
+  /**
+   * `archived`; or, only with `ifIdle`, `busy` when work kept every Thread live, and
+   * `already-archived` when there was nothing to do.
+   */
+  outcome: Schema.Literals(["archived", "busy", "already-archived"]),
   /** Every Thread archived. */
   archived: Schema.Array(ThreadView),
   /** Messages that were waiting in the Inbox and will not be delivered. */
   failedMessages: Schema.Array(FailedMessage),
+  /** Why nothing was archived, for each Thread the archive would reach, Children first. */
+  busy: Schema.Array(ArchiveBusy),
 });
 export type ArchiveResult = typeof ArchiveResult.Type;
 
 export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    /** `regent archive --if-idle` (#174). */
+    ifIdle: Schema.optionalKey(Schema.Boolean),
+  }),
   result: ArchiveResult,
 });
 
