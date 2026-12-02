@@ -53,7 +53,7 @@ export default defineConfig({
   title: "regent",
   description: "Harness-agnostic orchestrator for coding agents",
   cleanUrls: true,
-  srcExclude: ["CONTRIBUTING.md"],
+  srcExclude: ["CONTRIBUTING.md", "examples/**"],
   head: [["link", { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }]],
   markdown: {
     theme: {
@@ -99,6 +99,7 @@ export default defineConfig({
           { text: "Messages, Requests, and delegation", link: "/concepts/messages-and-delegation" },
           { text: "Attention, Approvals, and the Inbox", link: "/concepts/attention-and-inbox" },
           { text: "Roles", link: "/concepts/roles" },
+          { text: "Hooks", link: "/concepts/hooks" },
           { text: "Projects and Workspaces", link: "/concepts/projects-and-workspaces" },
           { text: "Harnesses", link: "/concepts/harnesses" },
         ],
@@ -110,6 +111,7 @@ export default defineConfig({
           { text: "Triage after being away", link: "/guides/triage" },
           { text: "Watch the fleet with <code>regent tui</code>", link: "/guides/watch-the-fleet" },
           { text: "Write a Role", link: "/guides/write-a-role" },
+          { text: "Compose workflows", link: "/guides/compose-workflows" },
         ],
       },
       {

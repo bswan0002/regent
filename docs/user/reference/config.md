@@ -31,7 +31,7 @@ wake_budget = 10
 
 ### `[hooks]`
 
-A Hook is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
+A [Hook](../concepts/hooks.md) is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
 
 | Event                | Runs                                                    | Extra field in the input |
 | -------------------- | ------------------------------------------------------- | ------------------------ |
@@ -174,7 +174,21 @@ A Layout is a command that places an Attached TUI in Rex. Write it as a script p
 
 Without a Layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the Project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and regent creates the session if it is missing. The new tab takes focus only when the Attach asks for focus, as yours do and an agent's doesn't.
 
-regent runs the Layout with a JSON request on stdin. The request names the Thread, its Project and Rex session, the Rex block you asked from (`origin`), the Parent and its block when the Parent is Attached, who asked (`ben`, `agent`, or `hook:<name>`), and whether to take focus. Its `command` is the `regent attach <thread> --here` line to run: start it in the block you choose, as is, with no shell. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why.
+regent runs the Layout with the Layout request, one line of JSON, on stdin:
+
+| Field         | What it holds                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| `thread`      | The Thread's `id` and `name`                                                                   |
+| `project`     | The Project's `name`, `root`, and `rexSession`                                                 |
+| `harness`     | `claude`, `pi`, or `codex`                                                                     |
+| `cwd`         | The directory to start `command` in                                                            |
+| `origin`      | The Rex `block` the Attach was asked from, or `null`                                           |
+| `parent`      | The Parent's `id`, `name`, and `block` (`null` unless it's Attached), or `null` for no Parent  |
+| `requestedBy` | Who asked: `ben`, `agent`, or `hook:<name>`                                                    |
+| `focus`       | Whether to take focus                                                                          |
+| `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to regent |
+
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. Give it a PATH that finds your Harness, as a new Rex tab's does. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 

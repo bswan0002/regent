@@ -29,7 +29,33 @@ The file name is the Role's name. The fields in this example do the following:
 
 [Config files](../reference/config.md#roles-name-toml) gives what each field falls back to when you leave it out.
 
-## 2. Check it
+## 2. Pass your Harness's own settings
+
+regent passes `model` to the Harness unchanged. Write it as your Harness takes it, with any provider prefix or reasoning suffix your setup uses. Put every other Harness setting in a `[launch]` table, shaped like this:
+
+```toml
+[launch]
+args = ["--some-flag", "some-value"]
+env = { SOME_VARIABLE = "1" }
+```
+
+- `args` adds flags to the Harness's command line. regent refuses a flag it sets itself, such as the model or the session, and a value with no flag before it.
+- `env` adds environment variables. regent refuses names that start with `REGENT_`.
+
+So a provider, a reasoning level, or an extension's switch reaches the Harness without regent knowing about it. Your Harness's own docs list its flags and variables.
+
+## 3. React to events with Hooks
+
+A `[hooks]` table runs [Hooks](../concepts/hooks.md) for this Role's Threads only. For example, this runs the `archive-when-closed.sh` script from [Compose workflows](./compose-workflows.md#_4-the-advisor) when you close a Thread's TUI, to archive the Thread unless it still has work:
+
+```toml
+[hooks.post-detach]
+archive = "hooks/archive-when-closed.sh"
+```
+
+A script path is relative to regent's config directory. Compose workflows also builds a reviewer whose Hooks open it beside its Parent.
+
+## 4. Check it
 
 From a Project's directory, run:
 
@@ -65,7 +91,7 @@ Disabled:
 
 Fix the file and run `regent roles` again. regent reads Role files on every use, so you never restart anything.
 
-## 3. Change it for one Project
+## 5. Change it for one Project
 
 To change a field for one Project only, add a `[roles.reviewer]` table to that Project's file, `~/.config/regent/projects/<name>.toml`:
 
@@ -76,7 +102,7 @@ model = "sonnet"
 
 In that Project, `regent roles` now shows `model  sonnet  project (…)`. The other fields still come from the global file. A table for a name with no global file defines a Role that only this Project has.
 
-## 4. Use it
+## 6. Use it
 
 ```sh
 regent delegate --role reviewer "Review the changes on branch fix-login against main"
