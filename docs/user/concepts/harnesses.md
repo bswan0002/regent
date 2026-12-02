@@ -8,25 +8,22 @@ Each Harness runs as itself, with its own tools and settings. regent adds messag
 
 All three run Headless and Attach to their native TUI. They differ in the rest:
 
-|                                                                | Claude Code                           | pi                                     | Codex                                    |
-| -------------------------------------------------------------- | ------------------------------------- | -------------------------------------- | ---------------------------------------- |
-| Attach cuts off a running turn, which resumes in the TUI       | Yes                                   | Yes                                    | No (the TUI joins the running process)   |
-| A new session is born                                          | In a hidden TUI (default) or Headless | Headless                               | Headless                                 |
-| Opens in its TUI before its first turn (`regent new --attach`) | Yes (born in that TUI)                | No (send a first Message, then Attach) | Yes (starts Headless, and the TUI joins) |
-| Enforces Permission modes                                      | Yes                                   | No (pi records the mode only)          | Yes                                      |
-| Asks for Approvals while Headless                              | Yes                                   | No                                     | Yes                                      |
-| `regent set --model` while Headless                            | Applies at once                       | When it is next idle                   | When it is next idle                     |
-| `regent set --permission-mode` while Headless                  | Applies at once                       | Recorded only                          | When it is next idle                     |
-| `steer` and `interrupt` while Attached                         | Queued for the next turn              | Yes                                    | Yes                                      |
-| Warns when something outside regent wrote to the session       | Yes                                   | Yes                                    | No                                       |
+|                                                                | Claude Code              | pi                                     | Codex                                    |
+| -------------------------------------------------------------- | ------------------------ | -------------------------------------- | ---------------------------------------- |
+| Attach cuts off a running turn, which resumes in the TUI       | Yes                      | Yes                                    | No (the TUI joins the running process)   |
+| Opens in its TUI before its first turn (`regent new --attach`) | Yes (born in that TUI)   | No (send a first Message, then Attach) | Yes (starts Headless, and the TUI joins) |
+| Enforces Permission modes                                      | Yes                      | No (pi records the mode only)          | Yes                                      |
+| Asks for Approvals while Headless                              | Yes                      | No                                     | Yes                                      |
+| `regent set --model` while Headless                            | Applies at once          | When it is next idle                   | When it is next idle                     |
+| `regent set --permission-mode` while Headless                  | Applies at once          | Recorded only                          | When it is next idle                     |
+| `steer` and `interrupt` while Attached                         | Queued for the next turn | Yes                                    | Yes                                      |
+| Warns when something outside regent wrote to the session       | Yes                      | Yes                                    | No                                       |
 
 "When it is next idle" means regent restarts the Thread's process with the new setting once the Thread is idle. You don't need to do anything.
 
-## Claude Code is born in a hidden TUI
+## A new session starts Headless
 
-By default, a Claude Code session starts in a TUI you never see, which runs its first turn. The Thread then continues Headless. A session born this way keeps Claude Code's interactive prompt and tools, so it behaves like your own session when you Attach it. Set `born = "headless"` in a Role, or pass `--born headless`, to skip the hidden TUI.
-
-If the hidden TUI can't run, for example because Claude Code wants you to trust the Project's directory first, the Thread is born Headless instead and you get an [Attention item](./attention-and-inbox.md).
+Every new session is born Headless, unless its TUI opens before its first turn: with `regent new --attach`, or a `pre-start` Hook that Attaches it. A Claude Code session born Headless gets Claude Code's interactive tools, such as Claude in Chrome, whenever you Attach it.
 
 ## Codex shares one process across Modes
 
@@ -46,7 +43,7 @@ While a Thread is Attached, its TUI asks you for permission itself, so regent ra
 
 ## What you can do
 
-| To                                  | Run                                        |
-| ----------------------------------- | ------------------------------------------ |
-| Choose a Harness for a new Thread   | `regent new --harness <claude\|pi\|codex>` |
-| Choose how a Claude session is born | `regent new --born <tui\|headless>`        |
+| To                                | Run                                        |
+| --------------------------------- | ------------------------------------------ |
+| Choose a Harness for a new Thread | `regent new --harness <claude\|pi\|codex>` |
+| Open a new Thread in its TUI      | `regent new --attach`                      |

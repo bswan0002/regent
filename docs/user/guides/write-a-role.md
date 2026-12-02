@@ -76,7 +76,6 @@ reviewer: Reviews a change and reports problems. Edits nothing.
   isolation        shared                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
   instructions     "Review the change you are given. Read the code and run the tests, but don't edit files."…  global (/Users/you/.config/regent/roles/reviewer.toml)
   overridable      ["model"]                                                                                   global (/Users/you/.config/regent/roles/reviewer.toml)
-  born             (the Harness's default)                                                                     -
   layout           (the Project's)                                                                             -
 ```
 

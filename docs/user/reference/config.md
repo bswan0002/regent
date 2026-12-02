@@ -135,17 +135,16 @@ A `[roles.<name>]` table defines or overrides a Role for this Project. It takes 
 
 The file name is the Role's name. [Write a Role](../guides/write-a-role.md) builds one step by step.
 
-| Key               | When the Role leaves it out                                          | What it sets                                                                                                            |
-| ----------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `description`     | none                                                                 | One line on what the Role is for                                                                                        |
-| `harness`         | the creating Thread's, then the Project's                            | `claude`, `pi`, or `codex`                                                                                              |
-| `model`           | the creating Thread's if the Harness is the same, then the Project's | The model                                                                                                               |
-| `permission_mode` | the creating Thread's, then the Project's                            | What the Thread may do without asking                                                                                   |
-| `born`            | `tui` for Claude Code, `headless` for pi and Codex                   | `tui` or `headless`. See [Harnesses](../concepts/harnesses.md)                                                          |
-| `isolation`       | `shared`                                                             | `shared` or `isolated` Workspace for a Child                                                                            |
-| `layout`          | the Project's                                                        | The [Layout](#layouts) that opens the Thread's TUI. An agent's override must be a script path                           |
-| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                         |
-| `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `born`, `isolation`, and `layout` an agent may change when it Delegates |
+| Key               | When the Role leaves it out                                          | What it sets                                                                                                    |
+| ----------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `description`     | none                                                                 | One line on what the Role is for                                                                                |
+| `harness`         | the creating Thread's, then the Project's                            | `claude`, `pi`, or `codex`                                                                                      |
+| `model`           | the creating Thread's if the Harness is the same, then the Project's | The model                                                                                                       |
+| `permission_mode` | the creating Thread's, then the Project's                            | What the Thread may do without asking                                                                           |
+| `isolation`       | `shared`                                                             | `shared` or `isolated` Workspace for a Child                                                                    |
+| `layout`          | the Project's                                                        | The [Layout](#layouts) that opens the Thread's TUI. An agent's override must be a script path                   |
+| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                 |
+| `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `isolation`, and `layout` an agent may change when it Delegates |
 
 The `[launch]` table passes extra settings to the Harness:
 

@@ -35,7 +35,6 @@ import type {
 import type { Versions } from "../src/protocol.ts";
 import type { ThreadArchive } from "../src/threads/operations.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
-import { type FakeHiddenTuiOptions, makeFakeHiddenTui } from "./fakeHiddenTui.ts";
 import { makeFakeHookRunner } from "./fakeHookRunner.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
@@ -81,7 +80,6 @@ export interface WorldOptions {
   readonly transcriptOf?: (sessionRef: string) => string;
   /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
   readonly transcriptTips?: Readonly<Record<string, number>>;
-  readonly hiddenTui?: FakeHiddenTuiOptions;
   readonly workspaces?: DaemonPorts["workspaces"];
   /** Reuse a root (config and Projects) and state directory, to boot a second Daemon on them. */
   readonly root?: string;
@@ -98,19 +96,15 @@ export interface WorldOptions {
   readonly streamBuffer?: number;
 }
 
-/** The `claude` on a test machine's PATH: a hidden TUI's command line names it; nothing runs it. */
-export const FAKE_CLAUDE = "/fake/bin/claude";
-
 /**
- * The built-in registry entries on the test machine: the real facts, with Claude at a fake path
- * and its transcripts where the test puts them, and a `pi` that loads no Adapter, since its TUI
+ * The built-in registry entries on the test machine: the real facts, with Claude's transcripts
+ * where the test puts them, and a `pi` that loads no Adapter, since its TUI
  * never runs (tests load regent's extension into a fake pi instead).
  */
 const testMachineHarnesses = (
   transcriptOf: ((sessionRef: string) => string) | undefined,
 ): ReadonlyArray<HarnessDefinition> => [
   makeClaudeHarness({
-    findClaude: () => FAKE_CLAUDE,
     transcriptPath: (_env, _cwd, sessionRef) =>
       transcriptOf?.(sessionRef) ?? `/fake/transcripts/${sessionRef}.jsonl`,
   }),
@@ -199,14 +193,12 @@ export const makeWorld = (options: WorldOptions = {}) =>
             },
     );
     const layout = makeFakeLayout();
-    const tui = makeFakeHiddenTui(options.hiddenTui);
     const notifier = makeFakeNotifier();
     const hooks = makeFakeHookRunner();
     const composed = composeDaemon({
       configDir,
       harnesses: makeHarnessRegistry({ definitions, drivers }),
       layout: layout.layout,
-      hiddenTui: tui.hiddenTui,
       hooks: options.hookRunner ?? hooks.runner,
       ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
     });
@@ -343,7 +335,6 @@ export const makeWorld = (options: WorldOptions = {}) =>
       writeRole,
       ...fakes,
       layout,
-      tui,
       notifier,
       hooks,
       /** The module factories the Daemon booted with, in order. */

@@ -111,7 +111,7 @@ describe("the Layout request", () => {
       const { fake, layout, regent, dispatch } = yield* setupAttach({
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
       });
-      const thread = yield* regent.create(undefined, undefined, "floater");
+      const thread = yield* regent.create(undefined, "floater");
       yield* regent.send(thread.id, "First task.");
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
       yield* fake.latest.startTurn;

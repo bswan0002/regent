@@ -1,6 +1,6 @@
 /**
  * A Claude Role's `[launch]` table (#64): which args a Role may set, and how they reach the
- * Agent SDK. The TUI launches (birth, Attach) pass them as written.
+ * Agent SDK. The Attached TUI's launch passes them as written.
  *
  * Follows t3code's `buildClaudeQueryOptions` (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2616-2650`,
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md: launch args are parsed into flags, which

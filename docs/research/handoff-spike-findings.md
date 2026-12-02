@@ -2,6 +2,8 @@
 
 **Verdict: headless-with-native-handoff holds for both Claude Code and pi**, provided that regent enforces the lease. Neither harness locks sessions, and a second writer forks the transcript silently. Claude has one further condition: the daemon must create sessions with the `claude_code` system-prompt preset and an explicit permission mode. Claude Code fixes the prompt and tool set for the session's lifetime when the session is created.
 
+> **Superseded in part (2026-12-01).** On Claude Code 2.1.334, only the system prompt is fixed when a session is created. Tools, skills, and MCP servers follow the process that runs each turn, so a session born headless gets the interactive set whenever it is Attached. See [`sdk-birth-parity-2.1.334.md`](./sdk-birth-parity-2.1.334.md). Findings 1 and 5 below describe 2.1.332. regent retired TUI birth in #208.
+
 Run 2026-11-30 on Claude Code 2.1.332 (Agent SDK `@anthropic-ai/claude-agent-sdk` 0.3.332, bundled CLI 2.1.332) and pi 1.7.0 with Ben's normal `pi` launcher (`openai-codex/gpt-6.2-sol`, Codex-conversion package). TUIs were driven in Rex tabs with `rex send` and `rex capture`. Every test tab was closed afterwards.
 
 ## Claude Code matrix

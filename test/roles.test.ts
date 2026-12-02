@@ -134,7 +134,6 @@ describe("regent roles", () => {
       const { roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
       writeRole("good", `model = "m"\n`);
       writeRole("typo", `modle = "m"\n`);
-      writeRole("tui-pi", `harness = "pi"\nborn = "tui"\n`);
       writeRole("nowhere", `harness = "nope"\n`);
       writeRole("launcher", `harness = "pi"\n[launch]\nargs = "--fast"\n`);
       writeRole("broken", `model = \n`);
@@ -143,11 +142,6 @@ describe("regent roles", () => {
       expect(list.roles.map((role) => role.name)).toEqual(["general", "good"]);
       const problems = Object.fromEntries(list.problems.map((problem) => [problem.role, problem]));
       expect(problems.typo).toMatchObject({ file: roleFile("typo"), key: "modle" });
-      expect(problems["tui-pi"]).toMatchObject({
-        file: roleFile("tui-pi"),
-        key: "born",
-        problem: expect.stringContaining("pi Threads cannot be born"),
-      });
       expect(problems.nowhere).toMatchObject({
         key: "harness",
         problem: expect.stringContaining('Unknown Harness "nope"'),
@@ -286,30 +280,28 @@ describe("regent roles", () => {
 });
 
 describe("regent new --role", () => {
-  it.effect(
-    "creates a Thread with the Role's Harness, model, Permission mode, born, and Layout",
-    () =>
-      Effect.gen(function* () {
-        const { create, writeRole, alpha, query } = yield* setup;
-        NodeFS.writeFileSync(NodePath.join(alpha, "layout.sh"), "#!/bin/sh\n");
-        writeRole(
-          "implementor",
-          `harness = "claude"\nmodel = "opus"\npermission_mode = "acceptEdits"\nborn = "headless"\nlayout = "layout.sh"\n`,
-        );
-        const thread = yield* create({ role: "implementor" });
-        expect(thread).toMatchObject({
-          name: "implementor-1",
-          role: "implementor",
-          harness: "claude",
-          model: "opus",
-          permissionMode: "acceptEdits",
-          layout: [NodePath.join(NodeFS.realpathSync(alpha), "layout.sh")],
-        });
-        const second = yield* create({ role: "implementor" });
-        expect(second.name).toBe("implementor-2");
-        const shown = yield* query("thread.show", { ref: thread.id });
-        expect(shown).toMatchObject({ role: "implementor", harness: "claude" });
-      }),
+  it.effect("creates a Thread with the Role's Harness, model, Permission mode, and Layout", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, alpha, query } = yield* setup;
+      NodeFS.writeFileSync(NodePath.join(alpha, "layout.sh"), "#!/bin/sh\n");
+      writeRole(
+        "implementor",
+        `harness = "claude"\nmodel = "opus"\npermission_mode = "acceptEdits"\nlayout = "layout.sh"\n`,
+      );
+      const thread = yield* create({ role: "implementor" });
+      expect(thread).toMatchObject({
+        name: "implementor-1",
+        role: "implementor",
+        harness: "claude",
+        model: "opus",
+        permissionMode: "acceptEdits",
+        layout: [NodePath.join(NodeFS.realpathSync(alpha), "layout.sh")],
+      });
+      const second = yield* create({ role: "implementor" });
+      expect(second.name).toBe("implementor-2");
+      const shown = yield* query("thread.show", { ref: thread.id });
+      expect(shown).toMatchObject({ role: "implementor", harness: "claude" });
+    }),
   );
 
   it.effect("Ben's flags override any field, and he is uncapped", () =>
@@ -325,14 +317,32 @@ describe("regent new --role", () => {
     }),
   );
 
-  it.effect("a Role's born is checked against an inherited Harness at creation", () =>
+  it.effect("a Role that still sets born is disabled, and says the hidden TUI was retired", () =>
     Effect.gen(function* () {
-      const { create, writeRole } = yield* setup;
-      writeRole("tui", `born = "tui"\n`);
+      const { create, roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
+      writeRole("tui", `harness = "claude"\nborn = "tui"\n`);
+      writeRole("lets", `overridable = ["model", "born"]\n`);
+      writeProject(`[roles.local]\nborn = "headless"\n`);
+      const problems = Object.fromEntries(
+        (yield* roles()).problems.map((problem) => [problem.role, problem]),
+      );
+      const retired = expect.stringContaining(
+        "no longer runs a Claude Thread's first turn in a hidden TUI",
+      );
+      expect(problems.tui).toMatchObject({ file: roleFile("tui"), key: "born", problem: retired });
+      expect(problems.lets).toMatchObject({
+        file: roleFile("lets"),
+        key: "overridable",
+        problem: retired,
+      });
+      expect(problems.local).toMatchObject({
+        file: projectFile,
+        key: "roles.local.born",
+        problem: retired,
+      });
       const refused = yield* rejected(create({ role: "tui" }));
-      expect(refused.error.message).toContain("pi Threads cannot be born");
-      const claude = yield* create({ role: "tui", harness: "claude" });
-      expect(claude).toMatchObject({ harness: "claude", role: "tui" });
+      expect(refused.error.message).toContain("`born` was removed");
+      expect(refused.error.message).toContain("Delete the key");
     }),
   );
 

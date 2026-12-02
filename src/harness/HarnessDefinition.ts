@@ -11,8 +11,8 @@
  *   per Harness, so there is no `create(instanceId, config)`, no instance environment, and no
  *   multiple-instance metadata.
  * - The entry also holds what t3code derives at run time from the provider's snapshot and
- *   capabilities: `born` modes, Permission mode enforcement, the subagent tool, context
- *   re-injection, and doctor checks (t3code's are its health probes).
+ *   capabilities: Permission mode enforcement, the subagent tool, context re-injection, and
+ *   doctor checks (t3code's are its health probes).
  * - `loadDriver` imports the Driver on demand, so the CLI, which reads the registry for names
  *   and doctor checks, never loads a Harness SDK. An entry and the helpers its facts use import
  *   no Harness SDK (`test/harnessRegistry.test.ts` checks).
@@ -23,8 +23,8 @@
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { Check, DoctorHost } from "../doctor/probe.ts";
-import type { DriverError, HeadlessDriver } from "../headless/Driver.ts";
-import type { Born, PermissionMode } from "../threads/vocabulary.ts";
+import type { HeadlessDriver } from "../headless/Driver.ts";
+import type { PermissionMode } from "../threads/vocabulary.ts";
 
 /**
  * A Harness's registry key: what Thread records, config, the CLI, and the protocol call it. A
@@ -57,31 +57,6 @@ export interface HarnessDoctor {
     host: DoctorHost,
     projects: ReadonlyArray<DoctorProject>,
   ) => ReadonlyArray<Check>;
-}
-
-/** A session's birth in a hidden TUI (#11): what the TUI runs its first turn on. */
-export interface BirthSpec {
-  /** The new session's id. */
-  readonly sessionId: string;
-  readonly cwd: string;
-  readonly model: string;
-  readonly permissionMode: PermissionMode;
-  /** The first turn's prompt. */
-  readonly prompt: string;
-  /** Already scrubbed, with the Role's `[launch] env` and regent's variables set. */
-  readonly env: Readonly<Record<string, string>>;
-  /**
-   * The Role's `[launch] args` (#64), checked against the Harness's `roleLaunch` when the Role
-   * was validated. `birthCommand` maps them onto the TUI's command line.
-   */
-  readonly launchArgs: ReadonlyArray<string>;
-}
-
-export interface BirthCommand {
-  /** The TUI's command line, its executable first. */
-  readonly argv: ReadonlyArray<string>;
-  /** Where the TUI writes the session's transcript. */
-  readonly transcriptPath: string;
 }
 
 /** What the native TUI needs to continue a Thread's Harness session (#1, story 45). */
@@ -166,19 +141,10 @@ export interface HarnessDefinition {
   /** Builds the Headless Driver, which runs the Harness's Headless processes. */
   readonly loadDriver: () => Promise<HeadlessDriver>;
   readonly turnLedger: TurnLedgerSource;
-  /**
-   * How to run a birth in a hidden TUI. Defined exactly when the Harness's Threads can be born
-   * `tui`.
-   */
-  readonly birthCommand:
-    | ((spec: BirthSpec) => Effect.Effect<BirthCommand, DriverError>)
-    | undefined;
   /** How the native TUI Attaches. Undefined: regent cannot Attach the Harness yet. */
   readonly attach: HarnessAttach | undefined;
   /** Undefined: regent cannot read the Harness's transcripts. */
   readonly transcript: TranscriptReaders | undefined;
-  /** The `born` modes a Thread may choose, and the one it gets when it chooses none. */
-  readonly born: { readonly supported: ReadonlyArray<Born>; readonly default: Born };
   /**
    * Whether the Harness enforces Permission modes. One that does not only records the mode, so
    * changing it restarts nothing.

@@ -290,7 +290,6 @@ describe("lifecycle Hooks", () => {
             yield* client.dispatch(ThreadCreate, {
               project: "alpha",
               name: run.payload.event === "post-attention" ? "told" : `t${run.payload.depth + 1}`,
-              born: "headless",
             });
             return OK;
           }),
