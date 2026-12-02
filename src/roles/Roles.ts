@@ -8,10 +8,10 @@
  * The built-in `general` Role is the bottom layer of `general` unless a global file defines it.
  *
  * A field a Role leaves out falls back, at creation, to the Creator's (a Thread's Harness, model,
- * and Permission mode, when it creates its own Child or in its own Project), then the Project's
- * `[defaults]`, then regent's own. `[launch]` is a
- * single field: a Project table that sets it replaces the global one whole. Its shape is the
- * Harness's (`HarnessDefinition.roleLaunch`, ADR-0010).
+ * and Permission mode, unless it creates in another Project or under another Parent), then the
+ * Project's `[defaults]`, then regent's own. `[launch]` is a single field: a Project table that
+ * sets it replaces the global one whole. Its shape is the Harness's (`HarnessDefinition.roleLaunch`,
+ * ADR-0010).
  *
  * As in `../config/Config.ts`: unknown keys are errors, and a bad layer disables only its Role,
  * with the file, key, and problem. The check that needs the Harness (`[launch]`) runs when
@@ -156,7 +156,7 @@ export interface RoleContext {
 
 const GENERAL: RoleFile = {
   description:
-    "The Creator's Harness, model, and Permission mode, in the Creator's Workspace. The default Role.",
+    "The Creator's Harness, model, and Permission mode in its own Project, else the Project's, in a shared Workspace. The default Role.",
   isolation: "shared",
   // Everything; the Permission cap still refuses a broader mode.
   overridable: [...OVERRIDABLE_FIELDS],

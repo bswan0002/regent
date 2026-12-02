@@ -25,7 +25,7 @@ Flags on `regent new` and `regent delegate` override the Role's fields. An agent
 
 ## The built-in Role is `general`
 
-regent ships one Role, `general`. A Thread made from it uses its creator's Harness, model, and Permission mode, and works in its creator's Workspace. `general` is the default when you name no Role. A Project can choose a different default for Delegates with `default_role`.
+regent ships one Role, `general`. It sets no Harness, model, or Permission mode, so a Thread made from it gets them as above, in a shared Workspace. `general` is the default when you name no Role. A Project can choose a different default for Delegates with `default_role`.
 
 ## Role files come from two places
 
