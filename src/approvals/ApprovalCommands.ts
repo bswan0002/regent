@@ -26,7 +26,8 @@ import {
   type QueryHandler,
 } from "../engine/Module.ts";
 import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
-import * as Supervisor from "../headless/Supervisor.ts";
+import * as Reports from "../headless/reports.ts";
+import type * as Supervisor from "../headless/Supervisor.ts";
 import {
   answerOf,
   APPROVAL_ANSWERED,
@@ -48,28 +49,8 @@ import { APPROVAL_ANSWER, APPROVAL_GET, ApprovalAnswer, ApprovalGet } from "./op
 const APPROVAL_SETTLE = "approval.settle";
 const APPROVAL_DELIVER_EFFECT = "approval.deliver";
 
-const RequestPayload = Schema.Struct({
-  generation: Schema.String,
-  requestId: Schema.String,
-  tool: Schema.String,
-  input: Schema.Unknown,
-  suggestions: Schema.Array(Schema.Unknown),
-  title: Schema.optionalKey(Schema.String),
-  reason: Schema.optionalKey(Schema.String),
-  blockedPath: Schema.optionalKey(Schema.String),
-});
-const WithdrawnPayload = Schema.Struct({ generation: Schema.String, requestId: Schema.String });
 const DeliverPayload = Schema.Struct({ approvalId: Schema.String });
 
-/** The Supervisor records a held tool call. */
-const ApprovalRequest = commandOperation(Supervisor.APPROVAL_REQUEST, {
-  payload: RequestPayload,
-  result: Schema.Struct({ approvalId: Schema.String }),
-});
-const ApprovalWithdrawn = commandOperation(Supervisor.APPROVAL_WITHDRAWN, {
-  payload: WithdrawnPayload,
-  result: NoResult,
-});
 const ApprovalSettle = commandOperation(APPROVAL_SETTLE, {
   payload: Schema.Struct({ approvalId: Schema.String, delivered: Schema.Boolean }),
   result: NoResult,
@@ -103,8 +84,8 @@ export const makeApprovalCommands = (deps: {
   return {
     commands: {
       // The Supervisor records a held tool call. Only the Lease holder's process may ask.
-      [Supervisor.APPROVAL_REQUEST]: command(
-        ApprovalRequest,
+      [Reports.APPROVAL_REQUEST]: command(
+        Reports.ApprovalRequest,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return yield* reject("An Approval needs a Thread.");
@@ -156,8 +137,8 @@ export const makeApprovalCommands = (deps: {
           }),
       ),
       // Claude withdrew the call, as an interrupt does: it did not run.
-      [Supervisor.APPROVAL_WITHDRAWN]: command(
-        ApprovalWithdrawn,
+      [Reports.APPROVAL_WITHDRAWN]: command(
+        Reports.ApprovalWithdrawn,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return {};
