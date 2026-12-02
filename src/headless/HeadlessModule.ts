@@ -765,7 +765,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return { effects: held.effects };
     }
     const seed = yield* seedFor(thread, lost);
-    // Read before the replacement is staged, as the Thread was: a held session still holds it.
+    // Read as the command found the Thread, before the replacement is staged.
     const next = yield* inbox.deliver(commandId, threadId);
     const replaced = combine(
       {

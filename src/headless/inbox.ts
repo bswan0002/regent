@@ -320,8 +320,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /**
    * Delivers what waited in the Thread's Inbox, once nothing else is under way, unless the caller
-   * delivers `despiteUnderWay`. Returns the deliveries, and the Messages the Wake budget held. A
-   * caller that stages its events passes a `DeliverIntent`; one that does not yet, a `Staged`.
+   * delivers `despiteUnderWay`. Returns the deliveries, and the Messages the Wake budget held.
    */
   const deliver = Effect.fn("inbox.deliver")(function* (
     commandId: string,

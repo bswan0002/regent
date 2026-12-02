@@ -299,8 +299,6 @@ describe("a planned restart", () => {
     }).pipe(Effect.scoped),
   );
 
-  // The Wake-spend check reads the Continuation's delivery before the turn's start is staged,
-  // which marks it done (#286).
   it.effect("charges no Wake when the Continuation's turn starts", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
