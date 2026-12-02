@@ -3,8 +3,9 @@
  * process to the Harness's native TUI in Rex, and back when the TUI exits.
  *
  * Attach (#1, "Attach / Detach and the attached-run wrapper"):
- * 1. `thread.attach` refuses an archived Thread, and an agent's Attach of anything but its own
- *    descendant while it is Attached itself (#160). It focuses the block of one already Attached, and
+ * 1. `thread.attach` refuses an agent's Attach of a Thread that is not its descendant, or while the
+ *    agent is not Attached itself (#160), and any Attach of an archived Thread. It focuses the block
+ *    of one already Attached, and
  *    otherwise records the Attach, cancels the Thread's unsettled effects (amendment 2), and
  *    asks the Headless module to yield: interrupt a running turn at its next tool boundary, then
  *    stop the process and wait for its exit.
@@ -340,12 +341,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     );
   }, Effect.scoped);
 
-  /**
-   * The agent Attach rule (#160): an agent may Attach only its own descendants, and only while it
-   * is itself Attached, so a pane opens only where Ben is already looking. The agent's own block
-   * is the Origin, whatever its shell named. Ben's Attaches are not limited.
-   */
-  const agentOrigin = Effect.fn("AttachModule.agentOrigin")(function* (
+  /** The agent Attach rule (#160). The agent's own block is the Origin, whatever its shell named. */
+  const authorizeAgentAttach = Effect.fn("AttachModule.authorizeAgentAttach")(function* (
     agent: AgentThread,
     target: Decisions.ThreadRow,
   ) {
@@ -357,8 +354,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     }
     const own = yield* anyAttachment(agent.thread_id);
     if (own?.status !== "running") {
+      const state = own === undefined ? "is Headless" : "is not Attached yet";
       return yield* reject(
-        `${asker} is Headless, so it cannot Attach ${describe(target)}: an agent may Attach its descendants only while it is Attached itself, so a pane opens only where the human is already looking.`,
+        `${asker} ${state}, so it cannot Attach ${describe(target)}: an agent may Attach its descendants only while it is Attached itself, so a pane opens only where the human is already looking.`,
       );
     }
     return own.block;
@@ -501,11 +499,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const focus = payload.focus ?? requestedBy === "ben";
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          const origin =
+            agent === undefined
+              ? (payload.origin ?? null)
+              : yield* authorizeAgentAttach(agent, thread);
           if (thread.archived_at !== null) {
             return yield* reject(`Thread ${describe(thread)} is archived and cannot be Attached.`);
           }
-          const origin =
-            agent === undefined ? (payload.origin ?? null) : yield* agentOrigin(agent, thread);
           const project = projectOf(thread);
           const rexSession = project?.rexSession ?? thread.project;
           const current = yield* anyAttachment(threadId);

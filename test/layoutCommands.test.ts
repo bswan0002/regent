@@ -143,7 +143,7 @@ describe("an agent's Attach (#160)", () => {
 
   it.effect("opens an Attached agent's deeper descendant, with the agent's block as Origin", () =>
     Effect.gen(function* () {
-      const { layout, regent, lead, grandkid, attachRunning, dispatch } = yield* family;
+      const { layout, lead, grandkid, attachRunning, dispatch } = yield* family;
       const { wrapper, tui } = yield* attachRunning(lead.id);
       const asLead = { threadId: lead.id, token: wrapper.env.REGENT_TOKEN, session: tui.args[1]! };
       const result = yield* dispatch("thread.attach", { from: asLead }, grandkid.thread.id);
@@ -155,7 +155,6 @@ describe("an agent's Attach (#160)", () => {
         requestedBy: "agent",
         focus: false,
       });
-      void regent;
     }).pipe(Effect.scoped),
   );
 
