@@ -298,6 +298,7 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
     roleEnv: claimed.launch.env,
     // This process's env is the pane the TUI runs in, so its pane variables are the TUI's own.
     ownPane: ownPaneEnv(process.env),
+    headlessPath: claimed.launch.path,
   });
   const child = yield* runChild(claimed.launch, env);
   yield* report(AttachStarted.name, (daemon, proof, options) =>

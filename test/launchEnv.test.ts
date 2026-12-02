@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { launchEnv } from "../src/headless/launchEnv.ts";
 
 const base = { threadId: "t1", socketPath: "/s.sock", token: "tok" };
-const PANE = { REX_BLOCK: "block:pane", REX_SESSION: "session:pane", REX_SERVER: "unix:///pane" };
+const PANE = {
+  REX_BLOCK: "block:pane",
+  REX_SESSION: "session:pane",
+  REX_SERVER: "unix:///pane",
+  PATH: "/pane/bin:/usr/bin:/bin:/shared/bin",
+};
 
 describe("launchEnv", () => {
   const saved: Record<string, string | undefined> = {};
@@ -37,5 +42,43 @@ describe("launchEnv", () => {
     expect(env["REX_BLOCK"]).toBe("block:own");
     expect(env["REX_SESSION"]).toBeUndefined();
     expect(env["REX_SERVER"]).toBe("unix:///role");
+  });
+
+  it("gives an attached TUI the pane's PATH, then the Headless PATH's entries the pane lacks", () => {
+    const env = launchEnv({
+      ...base,
+      headless: false,
+      roleEnv: {},
+      headlessPath: "/daemon/bin:/shared/bin:/usr/bin:/bin",
+    });
+    // `/shared/bin` keeps the pane's place, after `/bin`, not the Daemon's, before `/usr/bin`.
+    expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/daemon/bin");
+  });
+
+  it("puts a Role's PATH, which the Headless PATH is, after the pane's", () => {
+    const env = launchEnv({
+      ...base,
+      headless: false,
+      roleEnv: { PATH: "/role/bin:/bin" },
+      headlessPath: "/role/bin:/bin",
+    });
+    expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/role/bin");
+  });
+
+  it("drops an empty PATH entry, which would mean the working directory", () => {
+    const env = launchEnv({
+      ...base,
+      headless: false,
+      roleEnv: {},
+      headlessPath: "/daemon/bin::/bin:",
+    });
+    expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/daemon/bin");
+  });
+
+  it("leaves PATH alone without a Headless PATH, as from an older Daemon", () => {
+    expect(launchEnv({ ...base, headless: false, roleEnv: {} })["PATH"]).toBe(PANE.PATH);
+    expect(launchEnv({ ...base, headless: false, roleEnv: { PATH: "/role/bin" } })["PATH"]).toBe(
+      "/role/bin",
+    );
   });
 });

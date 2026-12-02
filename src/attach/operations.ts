@@ -213,6 +213,11 @@ export const WrapperLaunch = Schema.Struct({
   cwd: Schema.String,
   /** The Role's `[launch] env` (#64), which the wrapper sets under regent's variables. */
   env: Schema.Record(Schema.String, Schema.String),
+  /**
+   * The PATH the Thread's Headless process gets, whose entries the pane lacks the wrapper adds
+   * after the pane's (#220). Unset from a Daemon older than it, or one with no PATH.
+   */
+  path: Schema.optionalKey(Schema.String),
 });
 export type WrapperLaunch = typeof WrapperLaunch.Type;
 

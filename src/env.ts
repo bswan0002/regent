@@ -13,6 +13,8 @@
  * own entrypoint (the Agent SDK's `sdk-ts`, a TUI's `cli`), and the Claude Driver turns artifacts
  * on another way (#207, `./claude/ClaudeDriver.ts`).
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- PATH's delimiter, for a pure string merge.
+import * as NodePath from "node:path";
 import { HOOK_CREDENTIAL_VARIABLE } from "./hooks/HookRuns.ts";
 
 const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
@@ -162,6 +164,24 @@ export const hookEnv = (
   extra: Readonly<Record<string, string>>,
 ): Record<string, string> =>
   without(base, new Set([...DAEMON_DENY, "REGENT_THREAD", "REGENT_TOKEN"]), extra);
+
+/**
+ * `preferred`'s PATH entries, then `added`'s that it lacks. t3code's `mergePathEntries`
+ * (`packages/shared/src/shell.ts:207-229`, commit 902d26d), POSIX only. As there, an empty entry,
+ * which would mean the working directory, is dropped.
+ */
+export const mergePathEntries = (
+  preferred: string | undefined,
+  added: string | undefined,
+): string | undefined => {
+  const merged = new Set<string>();
+  for (const path of [preferred, added]) {
+    for (const entry of (path ?? "").split(NodePath.delimiter)) {
+      if (entry !== "") merged.add(entry);
+    }
+  }
+  return merged.size === 0 ? undefined : [...merged].join(NodePath.delimiter);
+};
 
 /** Applies `daemonEnv`'s deny-list to this process, for the Daemon's own environment. */
 export const scrubProcessEnv = (): void => {
