@@ -710,7 +710,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
       readonly id: string;
     };
-    yield* world.regent.send(thread.id, "Say hello.");
+    yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Say hello." });
     yield* waitFor(() => fake.received.length === 1);
     const sessionId = fake.options!.sessionId!;
     const hook = (event: string, input: Record<string, unknown>) =>
@@ -743,7 +743,10 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
   it.effect("steers the running turn", () =>
     Effect.gen(function* () {
       const { fake, world, thread } = yield* selfStarted;
-      expect(yield* world.regent.send(thread.id, "Also this.", "steer")).toMatchObject({
+      expect(
+        (yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Also this.", mode: "steer" }))
+          .sent,
+      ).toMatchObject({
         outcome: "steer-requested",
       });
       yield* waitFor(() => fake.received.length === 2);
@@ -762,7 +765,10 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
   it.effect("interrupts the running turn", () =>
     Effect.gen(function* () {
       const { fake, world, thread } = yield* selfStarted;
-      expect(yield* world.regent.send(thread.id, "Stop.", "interrupt")).toMatchObject({
+      expect(
+        (yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Stop.", mode: "interrupt" }))
+          .sent,
+      ).toMatchObject({
         outcome: "interrupt-requested",
       });
       yield* waitFor(() => fake.interrupts === 1);
