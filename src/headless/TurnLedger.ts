@@ -267,7 +267,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         newEvent(DeliverySent, { deliveryId: delivery.delivery_id, messageIds, done: true }),
       );
     }
-    return { events, deliveryIds: folded.map((delivery) => delivery.delivery_id) };
+    return { events };
   });
 
   /** The origin a turn takes from its delivery or, without one, from who typed it. */
@@ -366,12 +366,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   ) {
     const open = yield* readModel.openTurn(threadId);
     let ending: EndingTurn | undefined;
-    let endingDelivery: string | null = null;
     let cut: TurnRow | undefined;
     const starting: Array<NewEvent> = [];
     if (open?.turn_id === input.turnId) {
       ending = open;
-      endingDelivery = open.delivery_id;
     } else if (input.started !== undefined) {
       if ((yield* readModel.turn(input.turnId)) !== undefined) return {};
       const { started } = input;
@@ -393,7 +391,6 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         origin: started.origin,
         prompt_id: started.promptId ?? null,
       };
-      endingDelivery = deliveryId ?? null;
     }
     // A prompt the Harness accepted that folded into this turn was read in it, so this turn
     // serves its Request too. Read before a start recorded here marks its delivery done.
@@ -415,16 +412,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
       effects.push(...ben.effects);
+      // The Reply reads the deliveries the turn read, and the one that started it, as delivered.
       yield* stage(read.events);
       if (!source.endCheckedLater) {
         const reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
           turnId: input.turnId,
           outcome: input.outcome,
           origin: ben.corrected.has(ending.turn_id) ? "harness" : ending.origin,
-          deliveryIds: [
-            ...(endingDelivery === null ? [] : [endingDelivery]),
-            ...read.deliveryIds.filter((deliveryId) => deliveryId !== endingDelivery),
-          ],
           finalText: input.finalText ?? null,
           backgroundPending: input.backgroundPending ?? false,
         });
@@ -471,14 +465,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     if (turn === undefined || turn.status === "open") return {};
     const read = yield* readDeliveries(threadId, source, input.read);
     // Read before the turn's reads are staged, so the Reply covers only the delivery that
-    // started it.
+    // started it (#301).
     const reply =
       turn.status === "completed" && input.outcome === "completed"
         ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
             turnId: turn.turn_id,
             outcome: "completed",
             origin: turn.origin,
-            deliveryIds: turn.delivery_id === null ? [] : [turn.delivery_id],
             finalText: turn.final_text,
             backgroundPending: turn.background_pending === 1,
           })

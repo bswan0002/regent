@@ -1073,8 +1073,37 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           const messageId = SecureRandom.uuidV4Unsafe();
+          const fromBen = sender === undefined && hookSender === undefined;
+          // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
+          // him stay open until he reads them, so `attention` and `inbox` always agree. Read as
+          // the command found them, before anything is staged.
+          const answered = fromBen
+            ? [
+                ...(yield* resolveAttention(
+                  sql,
+                  {
+                    threadId,
+                    kinds: [
+                      "dialog-cancelled",
+                      // No longer raised (#208), but items from before still clear.
+                      "birth-fallback",
+                      "lost-session",
+                      "session-held",
+                      "crash-loop",
+                      "session-diverged",
+                    ],
+                  },
+                  "You sent the Thread a Message.",
+                )),
+                // Ben has seen the expired Approval, so Continuation may run again.
+                ...(yield* acknowledgeExpired(sql, threadId, "You sent the Thread a Message.")),
+              ]
+            : [];
           // Ben's Message also resets the Wake budget, releases what it and his stop held, and
-          // replaces a session held as lost (#7, #14, amendment 11 of #1).
+          // replaces a session held as lost (#7, #14, amendment 11 of #1): staged first, so the
+          // send routes past them.
+          const ben = fromBen ? yield* inbox.benSends(thread) : { events: [], effects: [] };
+          yield* stage(ben.events);
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
             sender: sender?.thread_id ?? hookSender ?? "ben",
@@ -1083,34 +1112,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             body: payload.body,
             deliveryMode,
           });
-          // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
-          // him stay open until he reads them, so `attention` and `inbox` always agree.
-          const answered =
-            sender === undefined && hookSender === undefined
-              ? [
-                  ...(yield* resolveAttention(
-                    sql,
-                    {
-                      threadId,
-                      kinds: [
-                        "dialog-cancelled",
-                        // No longer raised (#208), but items from before still clear.
-                        "birth-fallback",
-                        "lost-session",
-                        "session-held",
-                        "crash-loop",
-                        "session-diverged",
-                      ],
-                    },
-                    "You sent the Thread a Message.",
-                  )),
-                  // Ben has seen the expired Approval, so Continuation may run again.
-                  ...(yield* acknowledgeExpired(sql, threadId, "You sent the Thread a Message.")),
-                ]
-              : [];
+          yield* stage([...sent.events, ...answered]);
           return {
-            events: [...sent.events, ...answered],
-            effects: sent.effects,
+            effects: [...sent.effects, ...ben.effects],
             result: {
               messageId,
               outcome: sent.outcome,

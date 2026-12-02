@@ -24,3 +24,15 @@ The hook waits up to one second for the Daemon's result before it exits, so the 
 The client sends payloads as given, so the Daemon's own decoding still reports a bad payload. It checks each result against its Schema but hands on the value as the Daemon sent it, so a result stored by an earlier build replays with every field and needs no migration. The engine keeps its string-keyed handlers underneath, so engine tests register probe modules without the catalogue.
 
 t3code declares its operations in a separate contracts package (`Rpc.make` in `packages/contracts/src/rpc.ts`) and keeps client permissions in a separate list. regent keeps each declaration beside its handler and puts Ben-only on the operation, which replaces the old list of names.
+
+## Amendment: deciders stage their events (#283)
+
+A decider stages its events as it decides (`stage`, in `src/engine/Module.ts`), and a decision returns no events. The engine provides staging for one dispatch. It inserts each staged event and runs its projectors at once, inside the write transaction it already holds, so a read after a stage sees the event. A rejection rolls back everything the command staged. The receipt is reserved before the decider runs, so a command id that another dispatch already committed stages nothing.
+
+Before this, a decider could not read what it had decided, so a caller of the Inbox passed it a description of its own uncommitted state: the deliveries it finished, what it requeued, whether Ben spoke, and which deliveries a Reply covered. That protocol produced #98, #117 and #119, and its stand-in values hid the few arguments that state what a caller wants. The Inbox now takes only those: `holdBack`, `despiteUnderWay`, and recovery's `resend`. The stop and archive cascades read the Requests they have already ended, so they need no list of them either.
+
+Only deciders stage. Helpers such as the Inbox, the Request lifecycle, and approvals return what they plan, and the caller stages it. A caller can then discard a plan, as recovery drops a Wake-budget hold the Inbox planned when it delivers nothing. `planners` makes the type checker refuse a helper that stages.
+
+t3code's decider also emits events that a later read sees, but it folds the pending events over its projection in memory (`Orchestrator.ts` `getProjectionWithPendingEvents`, commit 73c1866). regent projects them in SQL inside the transaction, because its projections are SQL tables that its deciders already read. A second, in-memory projection would duplicate every projector.
+
+The cost is a read-order hazard. The same read before or after a `stage` answers a different question, and nothing in the types shows which. By convention, a decider first reads the state as the command found it, then stages. A read that must stay ahead of a later stage carries a comment that says why, as turnStarted's Wake spend does. Each intent has a test that fails if the intent is removed, because a misplaced read changes delivery without any error.

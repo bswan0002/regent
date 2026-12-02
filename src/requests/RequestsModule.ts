@@ -425,7 +425,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       Effect.map((rows) => [threadId, ...rows.map((row) => row.thread_id)]),
     );
 
-  /** Commits a stop cascade of each root as a decision. */
+  /** Stages a stop cascade of each root, and returns the rest of the decision. */
   const decideStop = Effect.fn("RequestsModule.decideStop")(function* (
     commandId: string,
     now: number,
@@ -437,7 +437,6 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     return {
       cascade,
       decision: {
-        events: cascade.events,
         effects: cascade.effects,
         cancelUnsettledEffects: cascade.cancelUnsettledEffects,
       },

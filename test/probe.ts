@@ -18,6 +18,7 @@ import {
   type ModuleFactory,
   projector,
   query,
+  stage,
 } from "../src/engine/Module.ts";
 import { queryOperation } from "../src/engine/Operation.ts";
 
@@ -135,28 +136,29 @@ export const makeProbe = () => {
         "probe.start": command(StartPayload, ({ commandId, payload }) =>
           payload.key.startsWith("reject")
             ? Effect.fail(new CommandRejected({ reason: `Probe ${payload.key} is refused.` }))
-            : Effect.succeed({
-                events: [newEvent(ProbeStarted, payload)],
-                effects: [
-                  {
-                    id: `probe:${commandId}`,
-                    type: payload.processBound === true ? "probe.bound-effect" : "probe.effect",
-                    payload: {
-                      key: payload.key,
-                      failTimes: payload.failTimes ?? 0,
-                      ...(payload.hang === undefined ? {} : { hang: payload.hang }),
+            : stage([newEvent(ProbeStarted, payload)]).pipe(
+                Effect.as({
+                  effects: [
+                    {
+                      id: `probe:${commandId}`,
+                      type: payload.processBound === true ? "probe.bound-effect" : "probe.effect",
+                      payload: {
+                        key: payload.key,
+                        failTimes: payload.failTimes ?? 0,
+                        ...(payload.hang === undefined ? {} : { hang: payload.hang }),
+                      },
+                      ...(payload.delayMs === undefined ? {} : { delayMs: payload.delayMs }),
                     },
-                    ...(payload.delayMs === undefined ? {} : { delayMs: payload.delayMs }),
-                  },
-                ],
-                ...(payload.cancelOthers === true
-                  ? { cancelUnsettledEffects: { reason: "Superseded." } }
-                  : {}),
-                result: { started: payload.key },
-              }),
+                  ],
+                  ...(payload.cancelOthers === true
+                    ? { cancelUnsettledEffects: { reason: "Superseded." } }
+                    : {}),
+                  result: { started: payload.key },
+                }),
+              ),
         ),
         "probe.done": command(DonePayload, ({ payload }) =>
-          Effect.succeed({ events: [newEvent(ProbeDone, payload)] }),
+          stage([newEvent(ProbeDone, payload)]).pipe(Effect.as({})),
         ),
         /** Decides from another Thread's `probe.started` count, read twice (`deciding`). */
         "probe.decide-twice": command(
@@ -167,17 +169,14 @@ export const makeProbe = () => {
               yield* Deferred.succeed(deciding.read, undefined);
               yield* Deferred.await(deciding.resume);
               const second = yield* countStarted(payload.otherThreadId);
-              return {
-                events: [newEvent(ProbeDecided, { first, second })],
-                result: { first, second },
-              };
+              yield* stage([newEvent(ProbeDecided, { first, second })]);
+              return { result: { first, second } };
             }),
         ),
         "probe.cancel": command(Schema.Struct({}), () =>
-          Effect.succeed({
-            events: [newEvent(ProbeCancelled, {})],
-            cancelUnsettledEffects: { reason: "Probe cancelled." },
-          }),
+          stage([newEvent(ProbeCancelled, {})]).pipe(
+            Effect.as({ cancelUnsettledEffects: { reason: "Probe cancelled." } }),
+          ),
         ),
       },
       projectors: [
