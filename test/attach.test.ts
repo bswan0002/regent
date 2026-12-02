@@ -592,8 +592,8 @@ describe("the pi extension", () => {
           previousSessionFile: process.sessionRef,
         });
 
-        // What waited goes to it at once, without waiting for the steer to be read (#283,
-        // `despiteUnderWay`).
+        // What waited goes to it at once, though the steer is still under way: the Adapter's
+        // delivery does not wait for other deliveries to finish (#283).
         yield* waitFor(() => next.sent.length === 1);
         expect(next.sent[0]).toMatchObject({ content: "Queued.", deliverAs: "followUp" });
         expect(pi.sent).toHaveLength(1);

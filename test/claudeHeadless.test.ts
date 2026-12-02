@@ -173,7 +173,7 @@ describe("a Headless Claude Thread", () => {
   );
 
   it.effect(
-    "continues a turn that took the process down before it read the last Continuation",
+    "queues a second Continuation when the process dies in another turn before reading the first",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup;
@@ -183,15 +183,16 @@ describe("a Headless Claude Thread", () => {
         yield* waitFor(
           () => fixture.fake.processes.length === 2 && fixture.fake.latest.prompts.length === 1,
         );
-        const second = fixture.fake.latest;
-        expect(second.prompts[0]).toContain(CONTINUATION_TEXT);
+        const relaunched = fixture.fake.latest;
+        expect(relaunched.prompts[0]).toContain(CONTINUATION_TEXT);
         // The new process accepted the Continuation, but a background task's notice starts a
         // turn first, and the process dies in that turn.
-        yield* hooksOf(second).prompt("n1", "<task-notification>done</task-notification>");
-        yield* second.exit(1);
+        yield* hooksOf(relaunched).prompt("n1", "<task-notification>done</task-notification>");
+        yield* relaunched.exit(1);
 
-        // That turn gets a Continuation of its own, though the first one waits unread (#283's
-        // pending-Continuation `holdBack`; #289 decides whether this is right).
+        // That turn gets a Continuation of its own, though the first one waits unread: the check
+        // for a waiting Continuation does not see one this exit requeues. This pins main's
+        // behaviour through the staging migration (#283); #289 decides whether it is right.
         yield* waitFor(
           () => fixture.fake.processes.length === 3 && fixture.fake.latest.prompts.length === 1,
         );
