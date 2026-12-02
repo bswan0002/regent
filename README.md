@@ -19,7 +19,7 @@ vp i                            # installs dependencies and the pre-commit hook
 vp check                        # checks formatting and lints (oxfmt and oxlint)
 vp run fmt                      # formats every file
 vp run typecheck
-vp test run test/cli.test.ts    # runs one test file
+vp test run test/cliDaemon.test.ts    # runs one test file
 vp run test                     # runs every test except the live tests
 vp run test:live                # runs the live tests (below)
 vp run knip:check               # finds unused files, exports, and dependencies
