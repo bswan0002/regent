@@ -14,7 +14,7 @@ import {
   type FleetState,
   type FleetThread,
 } from "../src/tui/fleetModel.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 const field = (text: string, key: string) =>
@@ -55,8 +55,9 @@ describe("the fleet stream", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
-        const { regent, pi } = fixture;
-        const lead = yield* regent.create("lead");
+        const { regent, verbs, pi } = fixture;
+        const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+          .thread;
         const leadProcess = yield* fixture.wake(pi, lead.id);
         const link = yield* fixture.linkOf(leadProcess);
         const fleet = yield* watchFleet(fixture);
@@ -100,10 +101,12 @@ describe("the fleet stream", () => {
   it.effect("shows archived Threads on request, and the open Attention items", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, pi } = fixture;
+      const { regent, verbs, pi } = fixture;
       const fleet = yield* watchFleet(fixture, { archived: true });
       // Ben's own Delegate: its Reply opens a message-to-ben Attention item.
-      const started = yield* regent.delegate({ task: "Say hi." });
+      const started = single(
+        (yield* verbs.ben.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
+      );
       const childProcess = yield* fixture.processOf(pi, started.thread.id);
       yield* waitFor(() => childProcess.prompts.length === 1);
       yield* piTurn(childProcess, "hi");
@@ -119,8 +122,8 @@ describe("the fleet stream", () => {
   it.effect("regent_threads names each Thread's Role, Parent, and the Request it serves", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, pi } = fixture;
-      const lead = yield* regent.create("lead");
+      const { regent, verbs, pi } = fixture;
+      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
       const leadProcess = yield* fixture.wake(pi, lead.id);
       const link = yield* fixture.linkOf(leadProcess);
       const sent = yield* link.delegate({ task: "Check the tests.\nAll of them." });

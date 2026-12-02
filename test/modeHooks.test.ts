@@ -17,6 +17,7 @@ import { setupAttach } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection, rejected } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
+import { single } from "./delegateFixture.ts";
 
 const OK: HookOutcome = { ok: true };
 
@@ -31,7 +32,7 @@ const MODE_HOOKS = [
 describe("the Mode Hooks", () => {
   it.effect("post-attach and post-detach run with the Attach's requestedBy and Origin", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, here, hooks } = yield* setupAttach({ config: MODE_HOOKS });
+      const { verbs, idleThread, here, hooks } = yield* setupAttach({ config: MODE_HOOKS });
       const { thread } = yield* idleThread;
       const terminal = here(thread.id, { origin: "block:origin" });
       yield* terminal.ready("block:tui");
@@ -51,7 +52,7 @@ describe("the Mode Hooks", () => {
         depth: 0,
       });
 
-      yield* regent.detach(thread.id);
+      yield* verbs.ben.detach({ thread: { ref: thread.id } });
       yield* terminal.instruction;
       yield* terminal.exited(129);
       const detached = yield* hooks.next;
@@ -75,13 +76,20 @@ describe("the Mode Hooks", () => {
 
   it.effect("a Parent's Attach and Detach run the parent Hooks for each Child", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning, hooks } = yield* setupAttach({
+      const { fake, verbs, idleThread, attachRunning, hooks } = yield* setupAttach({
         config: MODE_HOOKS,
       });
       const { thread: parent } = yield* idleThread;
       const children = [];
       for (const task of ["Review it.", "Test it."]) {
-        const child = yield* regent.delegate({ task, role: "general" }, parent.id);
+        const child = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task,
+            role: "general",
+            parent: { ref: parent.id },
+          })).delegated,
+        );
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
         children.push(child.thread.id);
       }
@@ -197,9 +205,13 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
       const { thread: parent } = yield* fixture.idleThread;
       yield* fixture.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
       // Ben's own Delegate under the Parent may be broader than it.
-      yield* fixture.regent.delegate(
-        { task: "Wait.", overrides: { permissionMode: "bypassPermissions" } },
-        parent.id,
+      single(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Wait.",
+          overrides: { permissionMode: "bypassPermissions" },
+          parent: { ref: parent.id },
+        })).delegated,
       );
       const { wrapper } = yield* fixture.attachRunning(parent.id);
       // The TUI closes by itself, which is not counted as Ben's Detach.
@@ -216,11 +228,18 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
 describe("regent hooks test for the Mode Hooks", () => {
   it.effect("shows the Attach as post-attach gave it, and the Parent's for a Child", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, here, hooks } = yield* setupAttach({
+      const { fake, regent, verbs, idleThread, here, hooks } = yield* setupAttach({
         config: MODE_HOOKS,
       });
       const { thread: parent } = yield* idleThread;
-      const child = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+      const child = single(
+        (yield* verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Review it.",
+          role: "general",
+          parent: { ref: parent.id },
+        })).delegated,
+      );
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
       const test = (event: Config.HookEvent, ref: string) =>
         regent.query("hook.test", { project: "alpha", event, ref });
@@ -293,10 +312,17 @@ describe("the follow-the-Parent recipe", () => {
         '[hooks.post-request-end]\nfollow = ["follow-parent"]',
       ].join("\n"),
     });
-    const { fake, layout, regent, idleThread, attachRunning, wrapperFor, hooks } = fixture;
+    const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor, hooks } = fixture;
     hooks.play(follow(fixture.socketPath));
     const { thread: parent } = yield* idleThread;
-    const child = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+    const child = single(
+      (yield* verbs.ben.delegate({
+        where: { project: "alpha" },
+        task: "Review it.",
+        role: "general",
+        parent: { ref: parent.id },
+      })).delegated,
+    );
     yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
     const childProcess = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
     yield* childProcess.startTurn;

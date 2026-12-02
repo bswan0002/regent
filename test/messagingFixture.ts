@@ -4,8 +4,6 @@
  * and pi extension tests.
  */
 import * as Effect from "effect/Effect";
-import type { PayloadOf } from "../src/engine/Operation.ts";
-import type { ThreadCreate } from "../src/threads/operations.ts";
 import { makeWorld } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
@@ -19,11 +17,8 @@ export const setupMessaging = Effect.gen(function* () {
   const fake = world.pi;
   const { dispatch, query } = world;
 
+  /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
   const regent = {
-    create: (name: string, project = "alpha", extra: PayloadOf<typeof ThreadCreate> = {}) =>
-      dispatch("thread.create", { project, name, ...extra }),
-    /** A Message from Ben. */
-    send: world.regent.send,
     archive: world.regent.archive,
     show: world.regent.show,
     attention: world.regent.attention,
@@ -38,6 +33,7 @@ export const setupMessaging = Effect.gen(function* () {
     fake,
     notifier: world.notifier,
     regent,
+    verbs: world.verbs,
     dispatch,
     wake,
     linkOf: world.linkOf,

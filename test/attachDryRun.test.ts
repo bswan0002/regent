@@ -12,6 +12,7 @@ import { runCli } from "./cliProcess.ts";
 import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
 import { connect, rejected, type TestClient } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
+import { single } from "./delegateFixture.ts";
 
 describe("an Attach's dry run", () => {
   it.effect(
@@ -19,10 +20,17 @@ describe("an Attach's dry run", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
-        const { fake, layout, regent, idleThread, attachRunning, dispatch } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, dispatch } = fixture;
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
-        const child = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+        const child = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Review it.",
+            role: "general",
+            parent: { ref: parent.id },
+          })).delegated,
+        );
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
         yield* process.startTurn;
@@ -69,7 +77,7 @@ describe("an Attach's dry run", () => {
   );
   it.effect("gives a Hook's dry run the request its Attach sends, as hook:<name>", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, hooks, socketPath } = yield* setupAttach({
+      const { layout, verbs, idleThread, hooks, socketPath } = yield* setupAttach({
         config: '[hooks.post-create]\nopener = ["opener"]',
       });
       const { thread } = yield* idleThread;
@@ -97,7 +105,7 @@ describe("an Attach's dry run", () => {
               }),
             ).pipe(Effect.orDie),
       );
-      yield* regent.create("trigger");
+      yield* verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
       yield* waitFor(() => layout.opens.length === 1);
       const [dryRun] = asked as ReadonlyArray<typeof AttachDryRun.result.Type>;
       expect(dryRun!.request).toEqual(layout.opens[0]!.request);
@@ -106,7 +114,7 @@ describe("an Attach's dry run", () => {
   );
   it.effect("refuses a Hook whose run has ended, as its Attach would be", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, hooks, socketPath } = yield* setupAttach({
+      const { verbs, idleThread, hooks, socketPath } = yield* setupAttach({
         config: '[hooks.post-create]\nopener = ["opener"]',
       });
       const { thread } = yield* idleThread;
@@ -124,7 +132,7 @@ describe("an Attach's dry run", () => {
               Effect.ensuring(Deferred.succeed(ended, undefined)),
             ),
       );
-      yield* regent.create("trigger");
+      yield* verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
       const client = yield* Deferred.await(left);
       yield* Deferred.await(ended);
       const refused = yield* rejected(client.query(AttachDryRun, { threadId: thread.id }));
@@ -136,14 +144,15 @@ describe("an Attach's dry run", () => {
 describe("the Layout a dry run names", () => {
   it.effect("is the Thread's own from its Role, ahead of the Project's from its file", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setupAttach({
+      const { fake, regent, verbs } = yield* setupAttach({
         projectKeys: `layout = ["rex-tab"]\n`,
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
       });
       const born = (role?: string) =>
         Effect.gen(function* () {
-          const thread = yield* regent.create(undefined, role);
-          yield* regent.send(thread.id, "First task.");
+          const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: role }))
+            .thread;
+          yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
           yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
           yield* fake.latest.startTurn;
           yield* fake.latest.endTurn("completed", "Done.");
@@ -185,10 +194,10 @@ describe("a dry run of a Thread an Attach would not open", () => {
 
   it.effect("refuses a Thread the Attach would refuse, with the Attach's reason", () =>
     Effect.gen(function* () {
-      const { regent } = yield* setupAttach();
-      const archived = yield* regent.create();
+      const { regent, verbs } = yield* setupAttach();
+      const archived = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       yield* regent.archive(archived.id);
-      const attach = yield* rejected(regent.attach(archived.id));
+      const attach = yield* rejected(verbs.ben.attach({ thread: { ref: archived.id } }));
       const dryRun = yield* rejected(regent.query("attach.dry-run", { threadId: archived.id }));
       expect(attach.error.message).toMatch(/is archived and cannot be Attached/);
       expect(dryRun.error.message).toBe(attach.error.message);

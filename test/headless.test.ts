@@ -56,12 +56,8 @@ const boot = (
       probes: options.probes ?? [],
     });
     const alpha = world.dir("alpha");
+    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
     const regent = {
-      create: (payload: Record<string, unknown> = {}) =>
-        world
-          .dispatch("thread.create", { cwd: alpha, ...payload })
-          .pipe(Effect.map((view) => view as { id: string; name: string })),
-      send: world.regent.send,
       archive: world.regent.archive,
       show: world.regent.show,
       peek: world.regent.peek,
@@ -70,6 +66,7 @@ const boot = (
       fixture: { root: world.root, configDir: world.configDir, alpha },
       fake: world.pi,
       regent,
+      verbs: world.verbs,
     };
   });
 
@@ -82,10 +79,10 @@ const setup = (
 describe("a Headless pi Thread", () => {
   it.effect("is created with a first Message and runs its first turn Headless", () =>
     Effect.gen(function* () {
-      const { fixture, fake, regent } = yield* setup();
-      const thread = yield* regent.create();
+      const { fixture, fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
 
-      const sent = yield* regent.send(thread.id, "Say hello.");
+      const sent = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Say hello." })).sent;
       expect(sent).toMatchObject({ outcome: "woke" });
 
       yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
@@ -124,15 +121,15 @@ describe("a Headless pi Thread", () => {
 
   it.effect("queues Messages to a busy Thread and delivers them together, in order", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "First task.");
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
 
-      const second = yield* regent.send(thread.id, "Second.");
-      const third = yield* regent.send(thread.id, "Third.");
+      const second = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." })).sent;
+      const third = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Third." })).sent;
 
       expect(second).toMatchObject({ outcome: "queued" });
       expect(third).toMatchObject({ outcome: "queued" });
@@ -166,16 +163,18 @@ describe("a Headless pi Thread", () => {
 
   it.effect("reuses the warm process for a Message sent before the idle timeout", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "One.");
+      const { fake, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "One." });
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn();
       yield* fake.latest.handled;
 
       yield* TestClock.adjust("100 seconds");
-      expect(yield* regent.send(thread.id, "Two.")).toMatchObject({ outcome: "woke" });
+      expect((yield* verbs.ben.send({ to: { ref: thread.id }, body: "Two." })).sent).toMatchObject({
+        outcome: "woke",
+      });
       yield* waitFor(() => fake.prompts.length === 2);
 
       expect(fake.processes).toHaveLength(1);
@@ -187,9 +186,9 @@ describe("a Headless pi Thread", () => {
     "exits after the idle timeout, releases the Lease only on exit, and resumes the same session",
     () =>
       Effect.gen(function* () {
-        const { fake, regent } = yield* setup({ holdStops: true });
-        const thread = yield* regent.create();
-        yield* regent.send(thread.id, "Work.");
+        const { fake, regent, verbs } = yield* setup({ holdStops: true });
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work." });
         yield* waitFor(() => fake.prompts.length === 1);
         const first = fake.latest;
         yield* first.startTurn;
@@ -210,7 +209,9 @@ describe("a Headless pi Thread", () => {
         yield* first.exit(0);
         yield* eventually(regent.show(thread.id), (detail) => detail.lease === null);
 
-        expect(yield* regent.send(thread.id, "More work.")).toMatchObject({ outcome: "woke" });
+        expect(
+          (yield* verbs.ben.send({ to: { ref: thread.id }, body: "More work." })).sent,
+        ).toMatchObject({ outcome: "woke" });
         yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
         expect(fake.latest.spec.sessionRef).toBe(first.sessionRef);
         const detail = yield* eventually(regent.show(thread.id), (detail) => detail.lease !== null);
@@ -225,13 +226,13 @@ describe("a Headless pi Thread", () => {
     Effect.gen(function* () {
       // The whole idle timeout passes the moment the turn end commits: only a timer armed
       // before the report sees it.
-      const { fake, regent } = yield* setup(
+      const { fake, verbs } = yield* setup(
         {},
         [],
         afterCommit("turn.ended", TestClock.adjust("120 seconds")),
       );
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Work.");
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work." });
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn();
@@ -244,9 +245,9 @@ describe("a Headless pi Thread", () => {
     "records a turn cut off when the process dies mid-turn, and continues it in a new process",
     () =>
       Effect.gen(function* () {
-        const { fake, regent } = yield* setup();
-        const thread = yield* regent.create();
-        yield* regent.send(thread.id, "Long job.");
+        const { fake, regent, verbs } = yield* setup();
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long job." });
         yield* waitFor(() => fake.prompts.length === 1);
         const first = fake.latest;
         yield* first.startTurn;
@@ -265,9 +266,9 @@ describe("a Headless pi Thread", () => {
 
   it.effect("puts a prompt back in the Inbox when the process dies before reading it", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Unread.");
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Unread." });
       yield* waitFor(() => fake.prompts.length === 1);
       yield* eventually(
         regent.show(thread.id),
@@ -283,7 +284,7 @@ describe("a Headless pi Thread", () => {
       yield* settle;
       expect(fake.processes).toHaveLength(1);
 
-      yield* regent.send(thread.id, "Hello again.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello again." });
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
       expect(fake.latest.prompts[0]).toMatch(/Unread\.[\s\S]*Hello again\./);
     }).pipe(Effect.scoped),
@@ -291,12 +292,14 @@ describe("a Headless pi Thread", () => {
 
   it.effect("delivers Messages queued behind a delivery that failed", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       // Exactly the first delivery's five attempts fail.
       fake.failNextStarts(5);
-      yield* regent.send(thread.id, "Doomed.");
-      expect(yield* regent.send(thread.id, "Behind it.")).toMatchObject({ outcome: "queued" });
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Doomed." });
+      expect(
+        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Behind it." })).sent,
+      ).toMatchObject({ outcome: "queued" });
 
       yield* eventually(
         Effect.sync(() => fake.prompts.length),
@@ -311,9 +314,9 @@ describe("a Headless pi Thread", () => {
 
   it.effect("follows the Harness to a new session and keeps the old one", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Hi.");
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hi." });
       yield* waitFor(() => fake.prompts.length === 1);
       const old = fake.latest.sessionRef;
 
@@ -329,11 +332,13 @@ describe("a Headless pi Thread", () => {
 
   it.effect("fails the Messages when the process cannot start, after retrying", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       fake.failNextStarts(100);
 
-      expect(yield* regent.send(thread.id, "Hello?")).toMatchObject({ outcome: "woke" });
+      expect(
+        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello?" })).sent,
+      ).toMatchObject({ outcome: "woke" });
 
       const detail = yield* eventually(
         regent.show(thread.id),
@@ -349,18 +354,21 @@ describe("a Headless pi Thread", () => {
     "refuses a Message to a Harness it cannot run Headless, and to an archived Thread",
     () =>
       Effect.gen(function* () {
-        const { regent } = yield* setup();
-        const claude = yield* regent.create({ harness: "claude" });
-        const pi = yield* regent.create();
+        const { regent, verbs } = yield* setup();
+        const claude = (yield* verbs.ben.create({ where: { project: "alpha" }, harness: "claude" }))
+          .thread;
+        const pi = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
         yield* regent.archive(pi.id);
 
-        expect(yield* rejected(regent.send(claude.id, "Hi."))).toMatchObject({
+        expect(
+          yield* rejected(verbs.ben.send({ to: { ref: claude.id }, body: "Hi." })),
+        ).toMatchObject({
           error: {
             code: "rejected",
             message: expect.stringMatching(/cannot run claude Threads Headless/),
           },
         });
-        expect(yield* rejected(regent.send(pi.id, "Hi."))).toMatchObject({
+        expect(yield* rejected(verbs.ben.send({ to: { ref: pi.id }, body: "Hi." }))).toMatchObject({
           error: { code: "rejected", message: expect.stringMatching(/is archived/) },
         });
       }).pipe(Effect.scoped),
@@ -392,14 +400,14 @@ const refuseFailedMessages = () => {
 describe("archiving a Headless Thread", () => {
   it.effect("stops the process, cancels its pending delivery, and fails undelivered Messages", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Working on it.");
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Working on it." });
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
-      yield* regent.send(thread.id, "Waiting one.");
-      yield* regent.send(thread.id, "Waiting two.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waiting one." });
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waiting two." });
 
       const archived = yield* regent.archive(thread.id);
 
@@ -422,13 +430,13 @@ describe("archiving a Headless Thread", () => {
   it.effect("fails the Inbox, cancels deliveries, and stops the process in one transaction", () =>
     Effect.gen(function* () {
       const refusal = refuseFailedMessages();
-      const { fake, regent } = yield* setup({}, [refusal.module]);
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Working on it.");
+      const { fake, regent, verbs } = yield* setup({}, [refusal.module]);
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Working on it." });
       yield* waitFor(() => fake.prompts.length === 1);
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
-      yield* regent.send(thread.id, "Waiting.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waiting." });
 
       expect(yield* rejected(regent.archive(thread.id))).toMatchObject({
         error: { code: "rejected", message: "Refused by the test." },
@@ -449,10 +457,10 @@ describe("archiving a Headless Thread", () => {
   it.effect("cancels deliveries in the same transaction", () =>
     Effect.gen(function* () {
       const refusal = refuseFailedMessages();
-      const { fake, regent } = yield* setup({}, [refusal.module]);
-      const thread = yield* regent.create();
+      const { fake, regent, verbs } = yield* setup({}, [refusal.module]);
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       fake.failNextStarts(1);
-      yield* regent.send(thread.id, "Soon.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Soon." });
       // The first start fails, so the delivery waits out its retry backoff with no turn open:
       // only the unfinished delivery makes the Thread `working`.
       yield* settle;
@@ -473,10 +481,10 @@ describe("archiving a Headless Thread", () => {
 
   it.effect("cancels a delivery the worker has not run yet", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       fake.failNextStarts(1);
-      yield* regent.send(thread.id, "Soon.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Soon." });
       // The first start fails, so the delivery waits out its retry backoff.
       yield* settle;
 
@@ -493,8 +501,8 @@ describe("archiving a Headless Thread", () => {
 describe("regent peek", () => {
   it.effect("streams Messages, turns, and tool activity", () =>
     Effect.gen(function* () {
-      const { fake, regent } = yield* setup();
-      const thread = yield* regent.create();
+      const { fake, regent, verbs } = yield* setup();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       const seen: Array<PeekEvent> = [];
       yield* regent.peek(thread.id).pipe(
         Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
@@ -503,7 +511,7 @@ describe("regent peek", () => {
       yield* waitFor(() => seen.length === 1);
       expect(seen[0]).toMatchObject({ type: "snapshot", turnState: "idle", pid: null, inbox: [] });
 
-      yield* regent.send(thread.id, "Look around.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Look around." });
       yield* waitFor(() => fake.prompts.length === 1);
       const process = fake.latest;
       yield* process.startTurn;
@@ -558,9 +566,12 @@ describe("a Daemon restart", () => {
         const stateDir = yield* tempStateDir;
         const before = yield* Effect.scoped(
           Effect.gen(function* () {
-            const { fake, regent } = yield* boot({ root, stateDir });
-            const thread = yield* regent.create();
-            yield* regent.send(thread.id, "Mid-turn when the Daemon stops.");
+            const { fake, regent, verbs } = yield* boot({ root, stateDir });
+            const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+            yield* verbs.ben.send({
+              to: { ref: thread.id },
+              body: "Mid-turn when the Daemon stops.",
+            });
             yield* waitFor(() => fake.prompts.length === 1);
             yield* fake.latest.startTurn;
             yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");

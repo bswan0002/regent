@@ -94,7 +94,9 @@ describe("the Turn ledger", () => {
         const { world, thread, show, fake } = yield* boot("pi");
         const process = yield* world.wake(fake, thread.id, "Say hello.");
         yield* process.startTurn;
-        expect(yield* world.regent.send(thread.id, "Next.")).toMatchObject({ outcome: "queued" });
+        expect(
+          (yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Next." })).sent,
+        ).toMatchObject({ outcome: "queued" });
 
         yield* process.endTurnByBen;
         yield* process.handled;

@@ -20,10 +20,7 @@ import { type Claimed, claimHere, type ClaimOptions } from "../src/attach/wrappe
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { Versions } from "../src/protocol.ts";
-import type { ThreadDelegate } from "../src/threads/operations.ts";
-import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
@@ -210,41 +207,28 @@ export const setupAttach = ({
           }),
     });
     const fake = world[harness];
-    const { layout, dispatch, query } = world;
+    const { layout, query } = world;
     const alpha = world.dir("alpha");
     const show = world.regent.show;
+    /**
+     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as Ben,
+     * `verbs.ben`; as a Thread, `verbs.of(process)`.
+     */
     const regent = {
-      create: (name?: string, role?: string) =>
-        dispatch("thread.create", {
-          cwd: alpha,
-          ...(name === undefined ? {} : { name }),
-          ...(role === undefined ? {} : { role }),
-        }),
-      send: world.regent.send,
-      attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
-      /** Ben's `regent detach`. */
-      detach: (threadId: string) => dispatch("thread.detach", {}, threadId),
-      /** Ben's own Delegate (#48), under `parentId` when given. */
-      delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "cwd">, parentId?: string) =>
-        dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId).pipe(Effect.map(single)),
       query,
       peek: world.regent.peek,
       archive: world.regent.archive,
-      /** Ben's `regent stop` (#50), through the stop verb. */
-      stop: (threadId: string, reason?: string) =>
-        world.verbs.ben
-          .stop({ thread: { ref: threadId }, reason })
-          .pipe(Effect.map(({ stopped }) => stopped)),
       show,
       /** Open Attention items. */
       attention: world.regent.attention(),
       messages: world.regent.messages,
     };
+    const ben = world.verbs.ben;
 
     /** A Thread with a Headless process that has run one turn and is idle. */
     const idleThread = Effect.gen(function* () {
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "First task.");
+      const { thread } = yield* ben.create({ where: { project: "alpha" } });
+      yield* ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
       const process = fake.latest;
       yield* process.startTurn;
@@ -343,7 +327,7 @@ export const setupAttach = ({
     const attachRunning = (threadId: string) =>
       Effect.gen(function* () {
         const before = layout.opens.length;
-        yield* regent.attach(threadId);
+        yield* ben.attach({ thread: { ref: threadId } });
         yield* waitFor(() => layout.opens.length > before);
         const wrapper = wrapperFor(layout.opens.at(-1)!.request);
         const tui = yield* wrapper.ready();
@@ -363,6 +347,8 @@ export const setupAttach = ({
       setTranscriptTip: world.setTranscriptTip,
       layout,
       regent,
+      verbs: world.verbs,
+      client: world.client,
       notifier: world.notifier,
       idleThread,
       processOf: world.processOf,

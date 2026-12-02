@@ -68,7 +68,10 @@ describe("regent new outside every Project's directories", () => {
       const second = yield* fixture.dispatch("thread.create", { cwd: outside("other"), ...PI });
       expect(second).toMatchObject({ project: "~", name: "pi-2" });
       // A Project's Thread may share the name.
-      const inAlpha = yield* fixture.regent.create("pi-1");
+      const inAlpha = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "pi-1",
+      })).thread;
       expect(inAlpha).toMatchObject({ project: "alpha", name: "pi-1" });
 
       expect(
@@ -156,8 +159,12 @@ describe("addressing Threads outside any Project", () => {
         name: "dev",
         ...PI,
       });
-      const inAlpha = yield* fixture.regent.create("dev");
-      const only = yield* fixture.regent.create("only");
+      const inAlpha = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "dev",
+      })).thread;
+      const only = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "only" }))
+        .thread;
       const resolve = (input: Record<string, string>) =>
         fixture.query("thread.resolve", input as { ref: string }).pipe(Effect.map((t) => t.id));
 

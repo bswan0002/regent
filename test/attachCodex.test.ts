@@ -13,9 +13,9 @@ import { eventually, settle, waitFor } from "./probe.ts";
 /** A Codex Thread whose TUI runs on its idle Headless process. */
 const attachedThread = Effect.gen(function* () {
   const setup = yield* setupAttach({ harness: "codex" });
-  const { layout, regent, idleThread, wrapperFor } = setup;
+  const { layout, regent, verbs, idleThread, wrapperFor } = setup;
   const { thread, process } = yield* idleThread;
-  yield* regent.attach(thread.id);
+  yield* verbs.ben.attach({ thread: { ref: thread.id } });
   yield* waitFor(() => layout.opens.length === 1);
   const wrapper = wrapperFor(layout.opens[0]!.request);
   const tui = yield* wrapper.ready();
@@ -61,9 +61,9 @@ describe("Attach for Codex", () => {
 
   it.effect("starts the app-server for a Thread with no process, and with no session yet", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, wrapperFor } = yield* setupAttach({ harness: "codex" });
-      const thread = yield* regent.create();
-      expect(yield* regent.attach(thread.id)).toMatchObject({
+      const { fake, layout, regent, verbs, wrapperFor } = yield* setupAttach({ harness: "codex" });
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
         midTurn: false,
       });
@@ -80,7 +80,7 @@ describe("Attach for Codex", () => {
       expect((yield* regent.show(thread.id)).session.current).toBe(process.sessionRef);
 
       // `regent new --attach` then sends the first Message, which runs on the same process.
-      yield* regent.send(thread.id, "First task.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => process.prompts.length === 1);
       expect(fake.processes).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -88,8 +88,8 @@ describe("Attach for Codex", () => {
 
   it.effect("delivers Messages through the shared process, and its turns show in the TUI", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, process } = yield* attachedThread;
-      yield* regent.send(thread.id, "Second task.");
+      const { fake, regent, verbs, thread, process } = yield* attachedThread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second task." });
       yield* waitFor(() => process.prompts.length === 2);
       yield* process.startTurn;
       yield* process.endTurn("completed", "Done again.");
@@ -105,10 +105,10 @@ describe("Attach for Codex", () => {
 
   it.effect("records Ben's Esc as an interrupted turn that holds the Inbox", () =>
     Effect.gen(function* () {
-      const { regent, thread, process } = yield* attachedThread;
+      const { regent, verbs, thread, process } = yield* attachedThread;
       yield* process.startTurnByBen;
       yield* process.handled;
-      yield* regent.send(thread.id, "Wait for Ben.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Wait for Ben." });
       yield* process.endTurnByBen;
       yield* process.handled;
       const detail = yield* eventually(
@@ -140,8 +140,10 @@ describe("Attach for Codex", () => {
 
   it.effect("focuses the TUI of an already Attached Thread", () =>
     Effect.gen(function* () {
-      const { layout, regent, thread } = yield* attachedThread;
-      expect(yield* regent.attach(thread.id)).toMatchObject({ outcome: "focused" });
+      const { layout, verbs, thread } = yield* attachedThread;
+      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+        outcome: "focused",
+      });
       yield* waitFor(() => layout.focuses.length === 1);
       expect(layout.focuses).toEqual(["block:test"]);
       expect(layout.opens).toHaveLength(1);
@@ -150,9 +152,9 @@ describe("Attach for Codex", () => {
 
   it.effect("gives up an Attach whose TUI never starts, and leaves the process running", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread } = yield* setupAttach({ harness: "codex" });
+      const { layout, regent, verbs, idleThread } = yield* setupAttach({ harness: "codex" });
       const { thread, process } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       yield* TestClock.adjust("61 seconds");
       // The watch loop's next poll may be set after that adjust: move the clock until it runs.
@@ -167,12 +169,12 @@ describe("Attach for Codex", () => {
 describe("Detach for Codex", () => {
   it.effect("ends the Attach when the app-server the TUI shared exits", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, process } = yield* attachedThread;
+      const { fake, regent, verbs, thread, process } = yield* attachedThread;
       yield* process.exit(1);
       const detail = yield* eventually(regent.show(thread.id), (detail) => detail.attach === null);
       expect(detail).toMatchObject({ mode: "headless", lease: null });
       // The next Message starts a new app-server, which serves no TUI.
-      yield* regent.send(thread.id, "After the crash.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the crash." });
       yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
       expect(fake.latest.tui).toEqual([]);
     }).pipe(Effect.scoped),
@@ -180,7 +182,7 @@ describe("Detach for Codex", () => {
 
   it.effect("leaves the app-server running, and the next Message runs Headless on it", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, process, wrapper } = yield* attachedThread;
+      const { fake, regent, verbs, thread, process, wrapper } = yield* attachedThread;
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "shared" } });
       const detail = yield* eventually(regent.show(thread.id), (detail) => detail.attach === null);
       expect(detail.mode).toBe("headless");
@@ -189,7 +191,7 @@ describe("Detach for Codex", () => {
       expect(process.tui).toEqual([true, false]);
       expect(process.stopRequested).toBe(false);
 
-      yield* regent.send(thread.id, "After the TUI.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the TUI." });
       yield* waitFor(() => process.prompts.length === 2);
       expect(fake.processes).toHaveLength(1);
     }).pipe(Effect.scoped),
