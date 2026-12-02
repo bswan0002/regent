@@ -566,6 +566,44 @@ describe("the pi extension", () => {
       expect(pi.sent).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "delivers what waits to an Adapter that takes over mid-turn, though a steer is still unread",
+    () =>
+      Effect.gen(function* () {
+        const { regent, verbs, idleThread, attachRunning, loadExtension } = yield* setupAttach();
+        const { thread, process } = yield* idleThread;
+        const { pi, wrapper } = yield* attachRunning(thread.id);
+        yield* pi.benTypes;
+        yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+        // pi is steered while Attached, so this delivery is under way until pi reads it.
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+        yield* waitFor(() => pi.sent.length === 1);
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Queued.", mode: "queue" });
+        yield* eventually(regent.messages(thread.id), (messages) =>
+          messages.some((m) => m[0] === "Queued." && m[2] === "pending"),
+        );
+
+        // A session switch: a second Adapter takes over the running Attach.
+        yield* pi.emit("session_shutdown", { reason: "new" });
+        const next = loadExtension(wrapper.env, "/fake/sessions/new.jsonl");
+        yield* next.emit("session_start", {
+          reason: "new",
+          previousSessionFile: process.sessionRef,
+        });
+
+        // What waited goes to it at once, though the steer is still under way: the Adapter's
+        // delivery does not wait for other deliveries to finish (#283).
+        yield* waitFor(() => next.sent.length === 1);
+        expect(next.sent[0]).toMatchObject({ content: "Queued.", deliverAs: "followUp" });
+        expect(pi.sent).toHaveLength(1);
+        expect(yield* regent.messages(thread.id)).toContainEqual([
+          "Steer me.",
+          "steer-requested",
+          "delivering",
+        ]);
+      }).pipe(Effect.scoped),
+  );
 });
 
 describe("Detach", () => {
