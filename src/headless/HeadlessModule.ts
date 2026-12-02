@@ -1153,10 +1153,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               )),
             );
           }
-          yield* stage(events);
-          if (threadId === undefined || payload.disposition !== "handled" || !idle) return {};
-          const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
-          yield* stage(next.events);
+          // Planned before a late steer's Wake is staged, so the budget it reads does not count
+          // that Wake yet.
+          const next =
+            threadId !== undefined && payload.disposition === "handled" && idle
+              ? yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true })
+              : { events: [], effects: [] };
+          yield* stage([...events, ...next.events]);
           return { effects: next.effects };
         }),
       ),

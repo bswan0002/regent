@@ -368,6 +368,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     let ending: EndingTurn | undefined;
     let endingDelivery: string | null = null;
     let cut: TurnRow | undefined;
+    const starting: Array<NewEvent> = [];
     if (open?.turn_id === input.turnId) {
       ending = open;
       endingDelivery = open.delivery_id;
@@ -375,17 +376,18 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       if ((yield* readModel.turn(input.turnId)) !== undefined) return {};
       const { started } = input;
       const { deliveryId } = started;
-      const startedEvents = yield* startEvents(threadId, {
-        turnId: input.turnId,
-        origin: started.origin,
-        deliveryId,
-        promptId: started.promptId,
-      });
       if (started.cutsOpen) {
         cut = open;
-        yield* stage(cutTurn(open, "another turn ended before it finished"));
+        starting.push(...cutTurn(open, "another turn ended before it finished"));
       }
-      yield* stage(startedEvents);
+      starting.push(
+        ...(yield* startEvents(threadId, {
+          turnId: input.turnId,
+          origin: started.origin,
+          deliveryId,
+          promptId: started.promptId,
+        })),
+      );
       ending = {
         turn_id: input.turnId,
         origin: started.origin,
@@ -393,8 +395,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       };
       endingDelivery = deliveryId ?? null;
     }
+    // A prompt the Harness accepted that folded into this turn was read in it, so this turn
+    // serves its Request too. Read before a start recorded here marks its delivery done.
+    const read =
+      ending === undefined ? undefined : yield* readDeliveries(threadId, source, input.read);
+    yield* stage(starting);
     const effects: Array<NewEffect> = [];
-    if (ending !== undefined) {
+    if (ending !== undefined && read !== undefined) {
       yield* stage([
         newEvent(TurnEndedEvent, {
           turnId: input.turnId,
@@ -408,9 +415,6 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
       effects.push(...ben.effects);
-      // A prompt the Harness accepted that folded into this turn was read in it, so this turn
-      // serves its Request too.
-      const read = yield* readDeliveries(threadId, source, input.read);
       yield* stage(read.events);
       if (!source.endCheckedLater) {
         const reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
