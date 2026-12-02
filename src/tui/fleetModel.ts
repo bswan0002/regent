@@ -78,9 +78,15 @@ export interface TreeView {
 }
 
 /** The Projects the fleet has Threads in, in order. */
-export const projectsOf = (state: FleetState): ReadonlyArray<string> => [
+const projectsOf = (state: FleetState): ReadonlyArray<string> => [
   ...new Set(state.threads.map((thread) => thread.project)),
 ];
+
+/** The open Attention items in a Project, or in every Project. */
+export const attentionIn = (state: FleetState, project: string | null) =>
+  project === null
+    ? state.attention
+    : state.attention.filter((item) => item.thread?.startsWith(`${project}/`) === true);
 
 /** The rows shown: a heading per Project, then its Threads depth first. */
 export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> => {

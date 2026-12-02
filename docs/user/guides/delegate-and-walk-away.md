@@ -42,7 +42,7 @@ Each of these is read-only, so look as often as you like:
 
 - `regent peek general-1` follows the Thread's turns and tool calls live. Press Ctrl-C to stop.
 - `regent requests` shows the open Request and how long ago you sent it. For a Batch, `regent requests <batch>` shows every Request in it.
-- `regent tui` shows the whole fleet. See [Watch the fleet](./watch-the-fleet.md).
+- `regent tui` shows the Project's Threads as a live tree. See [Watch the fleet](./watch-the-fleet.md).
 
 ## 4. Walk away
 
