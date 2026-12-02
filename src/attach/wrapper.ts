@@ -1,39 +1,48 @@
 /**
- * The attached-run wrapper (#1, "Attach / Detach and the attached-run wrapper"): what a Layout
- * runs in the Rex block. It reads its private launch file, tells the Daemon it is ready (getting
- * the TUI's command line back), starts the TUI as its child with regent's launch env, reports
- * the TUI's pid, waits, and reports its exit, which Detaches the Thread. The Lease thus holds a
- * real pid, and the exit is reported even when the Rex block is closed: the wrapper ignores the
- * SIGHUP that closing it sends, outlives the TUI, and only then exits.
+ * The attached-run wrapper (#1, "Attach / Detach and the attached-run wrapper"), which is
+ * `regent attach <thread> --here` (ADR-0013): what a Layout runs in the Rex block, and what Ben
+ * can type in any terminal.
+ *
+ * `claimHere` asks for the Attach with `here`, which claims the Attach a Layout started for the
+ * Thread or starts its own, waits until the Headless process has handed it off, and reports
+ * `attach.wrapper-ready` with a token it made, getting the TUI's command line back. `runTui`
+ * then starts the TUI as its child with regent's launch env, reports the TUI's pid, waits, and
+ * reports its exit, which Detaches the Thread. The Lease thus holds a real pid, and the exit is
+ * reported even when the Rex block is closed: the wrapper ignores the SIGHUP that closing it
+ * sends, outlives the TUI, and only then exits.
  *
  * The exit report is retried, starting the Daemon if it is gone, so a TUI that outlives a Daemon
  * restart still Detaches. t3code has no counterpart (ADR-0003); its provider processes are the
  * server's own children.
+ *
+ * Deviation from #156 ("the launch token reaches it over the socket"): the wrapper makes the
+ * token and sends it in its first report, so the Daemon keeps only its hash and no stored
+ * command result holds it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The wrapper reads its launch file and runs the TUI as a child with an inherited terminal, which only node:child_process gives.
+// @effect-diagnostics nodeBuiltinImport:off -- The wrapper runs the TUI as a child with an inherited terminal, which only node:child_process gives.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Exit from "effect/Exit";
+import * as Stream from "effect/Stream";
 import type * as DaemonClient from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { ownPaneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
+import { newToken } from "../headless/launchToken.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import { statePaths } from "../paths.ts";
-import { LaunchFile } from "./AttachModule.ts";
+import type { StatePaths } from "../paths.ts";
 import {
+  AttachClaimable,
   AttachExited,
+  type AttachResult,
   AttachStarted,
   AttachWrapperReady,
+  ThreadAttach,
   type WrapperLaunch,
 } from "./operations.ts";
-
-const decodeLaunchFile = Schema.decodeUnknownEffect(Schema.fromJsonString(LaunchFile));
 
 /** Tries to report the TUI's exit this many times, a second apart and more. */
 const EXIT_REPORT_ATTEMPTS = 10;
@@ -51,10 +60,106 @@ export interface TuiExit {
   readonly signal: string | null;
 }
 
+/** The Attach this wrapper took, with the token that proves it. */
+export interface Claimed {
+  readonly _tag: "Claimed";
+  readonly threadId: string;
+  readonly attachId: string;
+  readonly token: string;
+  readonly launch: WrapperLaunch;
+  readonly attach: AttachResult;
+}
+
+/** The Thread is already Attached elsewhere: its block was focused, when regent knows it. */
+export interface Elsewhere {
+  readonly _tag: "Elsewhere";
+  readonly attach: AttachResult;
+}
+
+export interface ClaimOptions {
+  /** The Rex block the Attach was asked from (`--rex-block`, else `REX_BLOCK`). */
+  readonly origin?: string | undefined;
+  /** The Rex block this process runs in (`REX_BLOCK`), so a later Attach can focus it. */
+  readonly block?: string | undefined;
+}
+
+/** Asks for the Attach `--here`: it claims the Thread's pending Attach, or starts its own. */
+export const askHere = (
+  daemon: DaemonClient.DaemonClient,
+  threadId: string,
+  origin: string | undefined,
+) =>
+  daemon.dispatch(
+    ThreadAttach,
+    { here: true, ...(origin === undefined ? {} : { origin }) },
+    { threadId },
+  );
+
+/**
+ * Waits until the asked-for Attach is ready for its TUI, then reports this process as its
+ * wrapper with a token it makes.
+ */
+export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
+  daemon: DaemonClient.DaemonClient,
+  threadId: string,
+  attach: AttachResult,
+  block: string | undefined,
+) {
+  if (attach.attachId === undefined) return { _tag: "Elsewhere", attach } satisfies Elsewhere;
+  const attachId = attach.attachId;
+  const settled = yield* daemon
+    .subscribe(AttachClaimable, { threadId, attachId })
+    .pipe(Stream.runHead);
+  if (settled._tag === "None") {
+    return yield* new WrapperFailed({ detail: "The Daemon ended attach.claimable early." });
+  }
+  if (settled.value.state === "ended") {
+    return yield* new WrapperFailed({
+      detail: `The Attach ended before its TUI started: ${settled.value.detail}.`,
+    });
+  }
+  const token = newToken();
+  const launch = yield* daemon
+    .dispatch(
+      AttachWrapperReady,
+      {
+        attachId,
+        token,
+        pid: process.pid,
+        processStart: processStart(process.pid) ?? "",
+        ...(block === undefined ? {} : { block }),
+      },
+      { threadId },
+    )
+    .pipe(
+      Effect.mapError(
+        (error) => new WrapperFailed({ detail: `regent refused the Attach: ${error.message}` }),
+      ),
+    );
+  return { _tag: "Claimed", threadId, attachId, token, launch, attach } satisfies Claimed;
+});
+
+/**
+ * Claims the Thread's Attach for a TUI this process runs: the client half of
+ * `regent attach --here`.
+ */
+export const claimHere = (
+  daemon: DaemonClient.DaemonClient,
+  threadId: string,
+  options: ClaimOptions = {},
+) =>
+  askHere(daemon, threadId, options.origin).pipe(
+    Effect.flatMap((attach) => claimAsked(daemon, threadId, attach, options.block)),
+  );
+
 /** Runs the TUI with an inherited terminal and resolves on its exit. */
 const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
   Effect.callback<{ readonly pid: number; readonly exited: Promise<TuiExit> }, WrapperFailed>(
     (resume) => {
+      // Closing the Rex block hangs up the terminal. The TUI exits on it; the wrapper must
+      // outlive the TUI to report its exit. The TUI reads Ctrl+C from the terminal itself.
+      process.on("SIGHUP", () => {});
+      process.on("SIGINT", () => {});
       const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
         cwd: launch.cwd,
         env,
@@ -72,27 +177,12 @@ const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
     },
   );
 
-export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
-  launchFilePath: string,
-  /** The Rex block the wrapper runs in (`REX_BLOCK`), so a later Attach can focus it. */
-  block: string | undefined,
-) {
-  const text = yield* Effect.try({
-    try: () => NodeFS.readFileSync(launchFilePath, "utf8"),
-    catch: (error) =>
-      new WrapperFailed({ detail: `cannot read the launch file ${launchFilePath}: ${error}` }),
-  });
-  // One use only: the token in it proves this wrapper to the Daemon.
-  NodeFS.rmSync(launchFilePath, { force: true });
-  const launch = yield* decodeLaunchFile(text).pipe(
-    Effect.mapError((error) => new WrapperFailed({ detail: `bad launch file: ${error.message}` })),
-  );
-  const paths = statePaths(NodePath.dirname(launch.socketPath));
-
+/** Runs the claimed Attach's TUI to its exit, reporting its start and its exit. */
+export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed: Claimed) {
   let held:
     | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
-  /** Reports to the Daemon as this Attach: `send` adds the launch file's id and token. */
+  /** Reports to the Daemon as this Attach: `send` adds its id and token. */
   const report = Effect.fn("wrapper.report")(function* <A>(
     type: string,
     send: (
@@ -109,8 +199,11 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
       );
       held = { daemon, scope };
     }
-    const proof = { attachId: launch.attachId, token: launch.token };
-    const options = { commandId: `wrapper:${launch.attachId}:${type}`, threadId: launch.threadId };
+    const proof = { attachId: claimed.attachId, token: claimed.token };
+    const options = {
+      commandId: `wrapper:${claimed.attachId}:${type}`,
+      threadId: claimed.threadId,
+    };
     return yield* send(held.daemon, proof, options).pipe(
       Effect.tapError((error) =>
         error._tag === "ConnectionLost"
@@ -124,33 +217,16 @@ export const runWrapper = Effect.fn("wrapper.runWrapper")(function* (
     );
   });
 
-  const tui: WrapperLaunch = yield* report(AttachWrapperReady.name, (daemon, proof, options) =>
-    daemon.dispatch(
-      AttachWrapperReady,
-      {
-        ...proof,
-        pid: process.pid,
-        processStart: processStart(process.pid) ?? "",
-        ...(block === undefined ? {} : { block }),
-      },
-      options,
-    ),
-  ).pipe(
-    Effect.mapError(
-      (error) => new WrapperFailed({ detail: `regent refused the Attach: ${error.message}` }),
-    ),
-  );
-
   const env = launchEnv({
-    threadId: launch.threadId,
-    socketPath: launch.socketPath,
-    token: launch.token,
+    threadId: claimed.threadId,
+    socketPath: paths.socket,
+    token: claimed.token,
     headless: false,
-    roleEnv: tui.env,
-    // This process's env is the pane regent's Layout opened, so its pane variables are the TUI's own.
+    roleEnv: claimed.launch.env,
+    // This process's env is the pane the TUI runs in, so its pane variables are the TUI's own.
     ownPane: ownPaneEnv(process.env),
   });
-  const child = yield* runChild(tui, env);
+  const child = yield* runChild(claimed.launch, env);
   yield* report(AttachStarted.name, (daemon, proof, options) =>
     daemon.dispatch(
       AttachStarted,

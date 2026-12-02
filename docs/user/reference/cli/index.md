@@ -12,13 +12,13 @@ Run `regent <command> --help` for the same text in your terminal.
 
 ## Commands
 
-- [`regent new`](./new): Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead.
+- [`regent new`](./new): Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
 - [`regent list`](./list): List Threads with their Project, Harness, Mode, turn state, Inbox count, and Wake budget left. Inside a Project's directory, lists that Project's.
 - [`regent show`](./show): Show a Thread's record, Harness session, Lease holder, recent turns, and recent Messages.
 - [`regent rename`](./rename): Rename a Thread. The old name stops resolving at once; no redirect is kept.
 - [`regent archive`](./archive): Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.
 - [`regent stop`](./stop): Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.
-- [`regent attach`](./attach): Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
+- [`regent attach`](./attach): Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
 - [`regent set`](./set): Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.
 - [`regent send`](./send): Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.
 - [`regent peek`](./peek): Tail a Thread's live events: turns, Messages, and tool activity. Read-only; Ctrl-C stops.

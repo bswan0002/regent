@@ -303,7 +303,7 @@ describe("regent new --role", () => {
           harness: "claude",
           model: "opus",
           permissionMode: "acceptEdits",
-          layout: NodePath.join(NodeFS.realpathSync(alpha), "layout.sh"),
+          layout: [NodePath.join(NodeFS.realpathSync(alpha), "layout.sh")],
         });
         const second = yield* create({ role: "implementor" });
         expect(second.name).toBe("implementor-2");

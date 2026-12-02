@@ -14,7 +14,7 @@ Each field is optional:
 | `permission_mode` | What the Thread may do without asking                                                     |
 | `born`            | Whether a new session starts in a hidden TUI or Headless. See [Harnesses](./harnesses.md) |
 | `isolation`       | Whether a Child shares its Parent's Workspace or gets its own                             |
-| `layout`          | The Rex script that arranges the Thread's TUI when you Attach it                          |
+| `layout`          | The command that places the Thread's TUI in Rex when you Attach it                        |
 | `instructions`    | Standing instructions the Thread gets before its first Message                            |
 | `overridable`     | Which of these fields an agent may change when it Delegates with this Role                |
 | `[launch]`        | Extra arguments and environment for the Harness itself                                    |

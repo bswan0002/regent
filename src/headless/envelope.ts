@@ -188,8 +188,8 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
 /** A Hook's Messages are from `hook:<name>` (ADR-0015). */
 const HOOK_SENDER_PREFIX = "hook:";
 
-/** The sender a Hook's Messages are stored under. */
-export const hookSenderOf = (name: string) => `${HOOK_SENDER_PREFIX}${name}`;
+/** The principal a Hook's Messages and Attaches are recorded under. */
+export const hookSenderOf = (name: string): `hook:${string}` => `${HOOK_SENDER_PREFIX}${name}`;
 
 const answerWith = (reply: string | undefined) =>
   reply === undefined

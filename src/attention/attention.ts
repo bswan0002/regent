@@ -113,6 +113,11 @@ const AttentionKind = Schema.Literals([
    * later shows the chain has stopped.
    */
   "hook-chain",
+  /**
+   * An Attach's Layout failed, or never started `regent attach --here`, so the Thread stayed
+   * Headless (#157). Resolved when an Attach of the Thread next starts its TUI.
+   */
+  "attach-failed",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 

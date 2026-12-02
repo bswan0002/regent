@@ -1,12 +1,10 @@
 /**
  * Attach scenario (ticket #9): one Project (alpha) of one Harness, pi by default, on a fake
- * Driver, with helpers that play the attached-run wrapper over the socket and run regent's real
- * pi extension in a fake pi. The TUI command lines are the registry entries' own.
+ * Driver, with helpers that play `regent attach --here` over the socket (its real client half,
+ * `claimHere`) and run regent's real pi extension in a fake pi. The TUI command lines are the
+ * registry entries' own.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures read the wrapper's launch file, as a wrapper does.
-import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import {
   makeExtension,
   type PiContext,
@@ -14,8 +12,8 @@ import {
   type PiExtensionApi,
   type PiTool,
 } from "../src/adapters/pi/extension.ts";
-import { LaunchFile } from "../src/attach/AttachModule.ts";
 import type { LayoutRequest } from "../src/attach/Layout.ts";
+import { type Claimed, claimHere, type ClaimOptions } from "../src/attach/wrapper.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
@@ -29,7 +27,6 @@ import { makeWorld, nextCommandId } from "./world.ts";
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
 const CODEX_MODEL = "gpt-6-luna@low";
-const decodeLaunchFile = Schema.decodeUnknownSync(Schema.fromJsonString(LaunchFile));
 
 /** A fake pi API that regent's real extension loads into, as pi loads it. */
 const makeFakePi = (sessionFile: string) => {
@@ -220,50 +217,82 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       return { thread, process };
     });
 
-    /** Plays the wrapper the Layout was asked to run: its launch file, then its reports. */
-    const wrapperFor = (request: LayoutRequest) => {
-      const launch = decodeLaunchFile(NodeFS.readFileSync(request.argv[2]!, "utf8"));
-      const proof = { attachId: launch.attachId, token: launch.token };
-      const commandId = (type: string) => `${type}:${launch.attachId}:${nextCommandId()}`;
+    /**
+     * Plays `regent attach <thread> --here` in a terminal: `ready` claims the Thread's Attach
+     * (the one a Layout started, or its own) and reports the wrapper ready; the rest report as
+     * this Attach.
+     */
+    const here = (threadId: string, options: ClaimOptions = {}) => {
+      let claimed: Claimed | undefined;
       const me = { pid: process.pid, processStart: processStart(process.pid)! };
+      const proof = () => {
+        if (claimed === undefined) throw new Error("The wrapper has not claimed the Attach yet.");
+        return { attachId: claimed.attachId, token: claimed.token };
+      };
+      const commandId = (type: string) => `${type}:${claimed!.attachId}:${nextCommandId()}`;
       return {
-        launch,
-        ready: (block = "block:test") =>
-          world.dispatch(
-            "attach.wrapper-ready",
-            { ...proof, ...me, block },
-            launch.threadId,
-            commandId("attach.wrapper-ready"),
+        /** Claims the Attach: the launch, or the result when it is Attached elsewhere. */
+        claim: claimHere(world.client, threadId, { block: "block:test", ...options }).pipe(
+          Effect.tap((outcome) =>
+            Effect.sync(() => {
+              if (outcome._tag === "Claimed") claimed = outcome;
+            }),
           ),
-        started: world.dispatchReply(
-          "attach.started",
-          { ...proof, ...me },
-          launch.threadId,
-          commandId("attach.started"),
+        ),
+        ready: (block = "block:test") =>
+          claimHere(world.client, threadId, { ...options, block }).pipe(
+            Effect.flatMap((outcome) =>
+              outcome._tag === "Claimed"
+                ? Effect.sync(() => {
+                    claimed = outcome;
+                    return outcome.launch;
+                  })
+                : Effect.die(new Error(`Attached elsewhere: ${outcome.attach.outcome}`)),
+            ),
+          ),
+        started: Effect.suspend(() =>
+          world.dispatchReply(
+            "attach.started",
+            { ...proof(), ...me },
+            threadId,
+            commandId("attach.started"),
+          ),
         ),
         /** Reports a TUI pid of its own choosing, such as one that is not running. */
         startedAs: (pid: number, start: string) =>
-          world.dispatchReply(
-            "attach.started",
-            { ...proof, pid, processStart: start },
-            launch.threadId,
-            commandId("attach.started"),
+          Effect.suspend(() =>
+            world.dispatchReply(
+              "attach.started",
+              { ...proof(), pid, processStart: start },
+              threadId,
+              commandId("attach.started"),
+            ),
           ),
         exited: (code = 0) =>
-          world.dispatchReply(
-            "attach.exited",
-            { ...proof, code, signal: null },
-            launch.threadId,
-            commandId("attach.exited"),
+          Effect.suspend(() =>
+            world.dispatchReply(
+              "attach.exited",
+              { ...proof(), code, signal: null },
+              threadId,
+              commandId("attach.exited"),
+            ),
           ),
-        /** The env the wrapper gives the TUI, as the pi extension reads it. */
-        env: {
-          REGENT_THREAD: launch.threadId,
-          REGENT_TOKEN: launch.token,
-          REGENT_SOCKET: world.socketPath,
+        get attachId() {
+          return proof().attachId;
+        },
+        /** The env the wrapper gives the TUI, as the pi extension reads it, once it is ready. */
+        get env() {
+          return {
+            REGENT_THREAD: threadId,
+            REGENT_TOKEN: proof().token,
+            REGENT_SOCKET: world.socketPath,
+          };
         },
       };
     };
+
+    /** Plays the command the Layout was asked to run: `regent attach <thread> --here`. */
+    const wrapperFor = (request: LayoutRequest) => here(request.thread.id);
 
     /**
      * Attaches the Thread and plays the Layout's wrapper and the TUI's pi extension until the
@@ -295,6 +324,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       processOf: world.processOf,
       linkOf: world.linkOf,
       wrapperFor,
+      here,
       attachRunning,
       /** Loads regent's extension into a fresh fake pi, as pi does on a session switch. */
       loadExtension: (env: Record<string, string>, sessionFile: string) => {
@@ -303,6 +333,10 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
         return pi;
       },
       socketPath: world.socketPath,
+      hooks: world.hooks,
+      dispatch: world.dispatch,
+      configDir: world.configDir,
+      alpha,
       dirs: { root: world.root, stateDir: world.stateDir },
     };
   });

@@ -168,12 +168,15 @@ export interface WorkspaceKeys {
   readonly base?: string;
 }
 
+/** A `layout` as written: a script path, or an argv. */
+export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
+
 const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
   rex_session: Schema.optionalKey(NonEmptyString),
-  /** A Rex script that opens Attached TUIs. Absent: a new tab in the Rex session. */
-  layout: Schema.optionalKey(NonEmptyString),
+  /** The Layout command that opens Attached TUIs. Absent: a new tab in the Rex session. */
+  layout: Schema.optionalKey(LayoutValue),
   defaults: Schema.optionalKey(
     Schema.Struct({
       harness: Schema.optionalKey(BuiltInHarnessName),
@@ -203,8 +206,8 @@ export interface Project {
   /** Repo directories, absolute. A single-repo Project has its root as its one Repo. */
   readonly repos: ReadonlyArray<string>;
   readonly rexSession: string;
-  /** The Layout script, absolute, or undefined for the default Layout (a new Rex tab). */
-  readonly layout: string | undefined;
+  /** The Layout command, or undefined for the default Layout (a new Rex tab). */
+  readonly layout: ReadonlyArray<string> | undefined;
   readonly defaults: {
     readonly harness: HarnessName | undefined;
     readonly model: string | undefined;
@@ -286,7 +289,7 @@ export const decode = <A>(
   };
 };
 
-export const expandHome = (path: string) =>
+const expandHome = (path: string) =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
 
 /**
@@ -316,6 +319,31 @@ const resolveHooks = (
     }
   }
   return hooks;
+};
+
+/** The path a `layout` runs, `~` expanded, or undefined for a command PATH finds. */
+export const layoutPath = (value: string | ReadonlyArray<string>): string | undefined => {
+  if (typeof value === "string") return expandHome(value);
+  const program = value[0]!;
+  return program.includes("/") || program.startsWith("~") ? expandHome(program) : undefined;
+};
+
+/**
+ * A `layout` value as the argv a Layout runs (ADR-0013). A string is a script path. In an argv,
+ * a first element with a `/` or a leading `~` is a path too; otherwise PATH finds it. A path
+ * is absolute, `~/`, or relative to `root`, and must exist.
+ */
+export const resolveLayout = (
+  value: string | ReadonlyArray<string>,
+  root: string,
+): { readonly argv: ReadonlyArray<string> } | { readonly problem: string } => {
+  const program = layoutPath(value);
+  if (program === undefined) return { argv: value as ReadonlyArray<string> };
+  const args = typeof value === "string" ? [] : value.slice(1);
+  const path = NodePath.resolve(root, program);
+  return NodeFS.existsSync(path)
+    ? { argv: [path, ...args] }
+    : { problem: `${path} does not exist` };
 };
 
 const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
@@ -403,12 +431,13 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
     }
     repos.push(real);
   }
-  let layout: string | undefined;
+  let layout: ReadonlyArray<string> | undefined;
   if (value.layout !== undefined) {
-    layout = NodePath.resolve(root, expandHome(value.layout));
-    if (!NodeFS.existsSync(layout)) {
-      return disabled({ file, key: "layout", problem: `${layout} does not exist` }, root);
+    const resolved = resolveLayout(value.layout, root);
+    if ("problem" in resolved) {
+      return disabled({ file, key: "layout", problem: resolved.problem }, root);
     }
+    layout = resolved.argv;
   }
   return {
     name,
