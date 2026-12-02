@@ -4,11 +4,14 @@
  * The Claude deny-list is t3code's `CLAUDE_HOST_SESSION_VARIABLES`
  * (`apps/server/src/provider/Drivers/ClaudeHome.ts:49-64`, commit 73c1866, MIT, see
  * THIRD_PARTY_NOTICES.md): a Claude Code session that started regent exports these, and a
- * `claude` that inherits them acts as part of that session. Everything else, including
- * `CLAUDE_CONFIG_DIR` and provider settings like `CLAUDE_CODE_USE_BEDROCK`, is kept.
+ * `claude` that inherits them acts as part of that session. Apart from these and Claude's artifact
+ * switches (below), Claude configuration such as `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_USE_BEDROCK`
+ * is kept.
  *
- * Deviation: t3code overwrites `CLAUDE_CODE_ENTRYPOINT` with its own name. regent removes
- * it, so each launch (Agent SDK or TUI) reports its own entrypoint instead of the pane's.
+ * Deviation: t3code overwrites `CLAUDE_CODE_ENTRYPOINT` with its own name, which is what gives
+ * its Headless turns the built-in `Artifact` tool. regent removes it, so each launch reports its
+ * own entrypoint (the Agent SDK's `sdk-ts`, a TUI's `cli`), and the Claude Driver turns artifacts
+ * on another way (#207, `./claude/ClaudeDriver.ts`).
  */
 import { HOOK_CREDENTIAL_VARIABLE } from "./hooks/HookRuns.ts";
 
@@ -101,6 +104,15 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
 const REX_SERVER = "REX_SERVER";
 
 /**
+ * Claude Code's artifact switches. A launch drops them, so only the Claude Driver (Headless) or a
+ * Role's `[launch] env` sets them, never the shell that started regent.
+ */
+const CLAUDE_ARTIFACT_VARIABLES: ReadonlyArray<string> = [
+  "CLAUDE_CODE_ARTIFACT",
+  "CLAUDE_CODE_BRIDGE_CHILD_ARTIFACT",
+];
+
+/**
  * A Hook run's credential (`hooks/HookRuns.ts`): a Daemon a Hook's shell started must not hand it
  * to the processes it launches.
  */
@@ -111,7 +123,11 @@ const DAEMON_DENY: ReadonlySet<string> = new Set([
   ...TERMINAL_PANE_VARIABLES,
   ...HOOK_VARIABLES,
 ]);
-const LAUNCH_DENY: ReadonlySet<string> = new Set([...DAEMON_DENY, REX_SERVER]);
+const LAUNCH_DENY: ReadonlySet<string> = new Set([
+  ...DAEMON_DENY,
+  REX_SERVER,
+  ...CLAUDE_ARTIFACT_VARIABLES,
+]);
 
 const without = (
   base: NodeJS.ProcessEnv,
@@ -127,7 +143,7 @@ const without = (
 
 /**
  * The env of a Harness process: a copy of `base` without Claude's host session, the starting
- * pane's identity, or the Rex server, plus `extra`.
+ * pane's identity, the Rex server, or Claude's artifact switches, plus `extra`.
  */
 export const scrubbedEnv = (
   base: NodeJS.ProcessEnv,
