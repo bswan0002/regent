@@ -16,6 +16,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Stream from "effect/Stream";
 import type { HookRuns } from "../hooks/HookRuns.ts";
 import type { CommandEnvelope } from "../protocol.ts";
+import { PermissionMode } from "../threads/vocabulary.ts";
 import type { DispatchError, DispatchResult, QueryError } from "./Engine.ts";
 import type {
   CommandOperation,
@@ -27,19 +28,33 @@ import type {
 
 /**
  * A Hook as the sender of a command (ADR-0015): its name, the causation depth its commands carry
- * (the depth of the event that ran it, plus one), and the chain of events and Hooks that led here.
+ * (the depth of the event that ran it, plus one), the chain of events and Hooks that led here,
+ * and the Permission mode that caps the Threads it creates.
  */
 export interface HookPrincipal {
   readonly name: string;
   readonly depth: number;
   readonly chain: ReadonlyArray<string>;
+  /** Absent: Ben's, so uncapped. A principal stored before caps (#187) has none. */
+  readonly cap?: PermissionMode;
 }
 
 export const HookPrincipal: Schema.Codec<HookPrincipal> = Schema.Struct({
   name: Schema.String,
   depth: Schema.Number,
   chain: Schema.Array(Schema.String),
+  cap: Schema.optionalKey(PermissionMode),
 });
+
+const HOOK_SENDER_PREFIX = "hook:";
+
+/** The principal a Hook's Messages, Attaches, Threads, and stops are recorded under (ADR-0015). */
+export const hookSenderOf = (name: string): `hook:${string}` => `${HOOK_SENDER_PREFIX}${name}`;
+
+/** Whether a recorded principal (a sender, Creator, or canceller) is a Hook. */
+export const isHookSender = (id: string): boolean => id.startsWith(HOOK_SENDER_PREFIX);
+
+export const hookNameOf = (id: string): string => id.slice(HOOK_SENDER_PREFIX.length);
 
 export interface Command<P = unknown> {
   readonly commandId: string;

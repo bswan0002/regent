@@ -12,9 +12,10 @@ import { ThreadAttach, ThreadDetach } from "../src/attach/operations.ts";
 import type * as Config from "../src/config/Config.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
+import { ThreadCreate } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
-import { connect, rejected } from "./harness.ts";
+import { connect, isRejection, rejected } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
 const OK: HookOutcome = { ok: true };
@@ -165,6 +166,49 @@ describe("the Mode Hooks", () => {
         attach: { requestedBy: "hook:open", detachedBy: "hook:close" },
         depth: 2,
       });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the Mode Hooks' Permission cap (#187)", () => {
+  it.effect("a parent Hook is capped at the Parent's mode, whose TUI closed, not the Child's", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({
+        config: '[hooks]\npost-parent-detach = ["parent-detached"]',
+      });
+      const replies: Array<unknown> = [];
+      fixture.hooks.play((run) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const hook = yield* connect(fixture.socketPath, {
+              hook: { credential: run.credential },
+            });
+            replies.push(
+              yield* hook.tryDispatch(ThreadCreate, {
+                cwd: fixture.alpha,
+                name: "made",
+                permissionMode: "bypassPermissions",
+              }),
+            );
+            return OK;
+          }),
+        ).pipe(Effect.orDie),
+      );
+      const { thread: parent } = yield* fixture.idleThread;
+      yield* fixture.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
+      // Ben's own Delegate under the Parent may be broader than it.
+      yield* fixture.regent.delegate(
+        { task: "Wait.", overrides: { permissionMode: "bypassPermissions" } },
+        parent.id,
+      );
+      const { wrapper } = yield* fixture.attachRunning(parent.id);
+      // The TUI closes by itself, which is not counted as Ben's Detach.
+      yield* wrapper.exited(0);
+      yield* waitFor(() => replies.length === 1);
+      const reply = replies[0];
+      expect(isRejection(reply) ? reply.error.message : reply).toContain(
+        "Permission mode bypassPermissions is broader than manual",
+      );
     }).pipe(Effect.scoped),
   );
 });

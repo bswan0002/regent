@@ -302,7 +302,10 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
     targets: Schema.optionalKey(Schema.Array(DelegateTarget)),
     /** The Batch's Wake policy. A single target makes no Batch, so it changes nothing there. */
     wake: Schema.optionalKey(WakePolicy),
-    /** The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited. */
+    /**
+     * The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited, or a Hook,
+     * limited as its named Parent and capped by its event (#187).
+     */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: DelegateResult,

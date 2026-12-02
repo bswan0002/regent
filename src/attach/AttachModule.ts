@@ -73,6 +73,7 @@ import {
   type Decision,
   effect,
   type HookPrincipal,
+  hookSenderOf,
   type ModuleFactory,
   type NewEvent,
   query,
@@ -124,7 +125,6 @@ import { PINNED_BUILD } from "../protocol.ts";
 import { ancestorsOf } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
-import { hookSenderOf } from "../headless/envelope.ts";
 import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */

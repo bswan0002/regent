@@ -113,7 +113,7 @@ A **Thread** with a **Parent**. Usually created by its Parent through **Delegate
 _Avoid_: Subagent, worker
 
 **Creator**:
-The **Thread** that created another. It caps the new Thread's **Permission mode** and is otherwise only a record.
+Who created a **Thread**: Ben, another Thread, or a **Hook** (`hook:<name>`). A Thread caps the new Thread's **Permission mode**, and a Hook passes on the cap of the event that ran it. Otherwise the Creator is only a record.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send Ben Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls him "the human", and stored ids say `ben`.
@@ -168,7 +168,7 @@ Something only Ben can unblock or should know, surfaced rather than left silent:
 _Avoid_: Notification, alert
 
 **Hook**:
-A command from Ben's own config that regent runs when something happens to a **Thread**: it is created, Attached, Detached, or archived, a **Request** it serves ends, an **Attention item** is raised, or its **Parent** Attaches or Detaches. A Hook acts as itself, neither Ben nor an agent. One kind runs before a Thread's first turn, and regent waits for it.
+A command from Ben's own config that regent runs when something happens to a **Thread**: it is created, Attached, Detached, or archived, a **Request** it serves ends, an **Attention item** is raised, or its **Parent** Attaches or Detaches. A Hook acts as itself, neither Ben nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless Ben caused that event. One kind runs before a Thread's first turn, and regent waits for it.
 _Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces

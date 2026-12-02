@@ -17,8 +17,9 @@
  *   crash-loop cap, or lost a session regent cannot re-seed by itself (on hold).
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
  * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
- *   requester's Thread through the same effect. An ending of an `all` Batch always goes through
- *   the effect, even one nobody is told of, since it may complete the Batch (#147).
+ *   requester's Thread through the same effect. Ben is not told of a Reply to a Request a Hook
+ *   opened for him. An ending of an `all` Batch always goes through the effect, even one nobody
+ *   is told of, since it may complete the Batch (#147).
  * - `batchAwaits` is the rule that holds an `all` Batch's endings: until every Request in it has
  *   ended and every ending its requester is told of has reached its Inbox.
  *
@@ -41,7 +42,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { benReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
-import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
 import { MESSAGE_FAILED } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 import type { WakePolicy } from "../threads/operations.ts";
@@ -222,6 +223,14 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
   return planned;
 });
 
+/** Whether a Hook opened the Request for Ben: its responder is a Child the Hook created. */
+const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
+  request.requester !== "ben" || request.kind !== "delegate"
+    ? Effect.succeed(false)
+    : sql<{ readonly creator: string | null }>`
+        SELECT creator FROM threads WHERE thread_id = ${request.responder}
+      `.pipe(Effect.map((rows) => isHookSender(rows[0]?.creator ?? "")));
+
 /**
  * Ends an open Request, and delivers the ending to its requester: to Ben's Inbox in this same
  * command, or to the requester's Thread through an effect, which never spends its Wake budget.
@@ -262,7 +271,10 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
           )),
         ]
       : stalledResolved;
-  const quiet = input.quiet === true;
+  // A Hook's Delegate made with no Parent asks for Ben, but its Reply is the Hook's business: its
+  // `post-request-end` runs. A failure or cancel still reaches him (#187).
+  const quiet =
+    input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)));
   const ended: NewEvent = {
     type: REQUEST_ENDED,
     payload: {

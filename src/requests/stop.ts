@@ -25,12 +25,12 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { hookNameOf, isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
 import { STOP_CANCELS_EFFECTS, stopContribution } from "../headless/HeadlessModule.ts";
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
 
-/** A Thread was stopped: by whom (`ben` or a Thread id), and why. History only. */
+/** A Thread was stopped: by whom (`ben`, `hook:<name>`, or a Thread id), and why. History only. */
 const THREAD_STOPPED = "thread.stopped";
 
 export interface StoppedThread {
@@ -91,9 +91,9 @@ const cascadeOrder = Effect.fn("stop.cascadeOrder")(function* (
 });
 
 /**
- * Stops each root and every live Thread below it, for `by` (`ben` or the stopping Thread's id),
- * in one command: several roots for a Batch's cancel (#148). The caller checks that `by` may stop
- * every root, and locks their subtrees.
+ * Stops each root and every live Thread below it, for `by` (`ben`, `hook:<name>`, or the stopping
+ * Thread's id), in one command: several roots for a Batch's cancel (#148). The caller checks that
+ * `by` may stop every root, and locks their subtrees.
  */
 export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   sql: SqlClient.SqlClient,
@@ -110,7 +110,12 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   const inCascade = new Set(order.map(({ thread }) => thread.thread_id));
   const quiet = new Set([...inCascade, by]);
   const names = yield* threadLabels(sql, [by]);
-  const byLabel = by === "ben" ? "the human" : (names.get(by) ?? by);
+  const byLabel =
+    by === "ben"
+      ? "the human"
+      : isHookSender(by)
+        ? `the human's Hook "${hookNameOf(by)}"`
+        : (names.get(by) ?? by);
   const trimmed = reason?.trim() ?? "";
   const why = trimmed === "" ? "." : `: ${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."}`;
   const events: Array<NewEvent> = [];

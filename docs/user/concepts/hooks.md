@@ -8,7 +8,7 @@ Each Hook names the event it runs on:
 
 - **`post-create`** and **`post-archive`** run after a Thread is created or archived.
 - **`post-attach`** and **`post-detach`** run after the Thread's TUI opens or closes.
-- **`post-parent-attach`** and **`post-parent-detach`** run for each of a Thread's Children when the Thread's TUI opens or closes.
+- **`post-parent-attach`** and **`post-parent-detach`** run for each Child when its Parent's TUI opens or closes.
 - **`post-request-end`** runs after a Request the Thread serves ends.
 - **`post-attention`** runs after an Attention item opens.
 - **`pre-start`** runs before a new Thread's first turn, and the turn waits for it. It can't stop the Thread. If it Attaches the Thread, the first turn runs in that TUI, where you can see it.
@@ -21,11 +21,13 @@ Hooks come from `config.toml` for every Thread, a Project file for that Project'
 
 A Hook's `regent` commands act as `hook:<name>`, not as you or an agent. A Hook can Attach, Detach, archive, send, Delegate, and stop. It can't answer an Approval or a Question, or reset a Wake budget: only you unblock agents. Its Messages use up the receiving Thread's Wake budget, as an agent's do.
 
+A Thread a Hook creates names `hook:<name>` as its creator. Its Permission mode is no broader than that of the Thread whose event ran the Hook, so an agent can't gain a mode through a Hook. Your own events, such as your Attach, leave it uncapped. A Hook's Delegate counts toward its Parent's limits. Without a Parent, its Reply skips your Inbox, but you still hear if it fails or is cancelled.
+
 A Hook never takes over your screen. Its `regent attach` doesn't take focus, and its `regent detach` leaves open a TUI you opened or typed in.
 
 ## Make every Hook safe to run twice
 
-If the Daemon stops while a Hook runs, the Hook can run again for the same event. Write each Hook so that a second run does no harm:
+A Hook can run twice for one event if the Daemon stops while it runs. Write it so a second run does no harm:
 
 - Name the Thread by its id from the JSON, not by its name. A name stops working once its Thread is archived.
 - Use the commands that are safe to repeat. `regent attach` leaves an Attached Thread as it is, `regent detach` leaves a Headless one, and `regent archive --if-idle` leaves a Thread that still has work.
@@ -37,7 +39,7 @@ regent archive --if-idle "$id" || [ $? -eq 2 ]
 
 ## Depth stops loops
 
-A Hook's commands can cause events that run more Hooks. The JSON's `depth` counts the Hooks that led to an event. When Hooks keep causing each other, regent stops running them after a few levels and raises an Attention item that names the chain.
+The JSON's `depth` counts the Hooks that led to an event. When Hooks keep causing each other, regent stops after a few levels and raises an Attention item that names the chain.
 
 ## What you'll see
 
