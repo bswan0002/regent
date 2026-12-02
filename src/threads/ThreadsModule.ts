@@ -299,18 +299,14 @@ export const ThreadCreated = eventDefinition("thread.created", {
     model: Schema.optionalKey(Schema.String),
     permissionMode: PermissionMode,
     cwd: Schema.String,
-    // Absent on Threads created before Roles (#47).
-    role: Schema.optionalKey(Schema.String),
-    // A script path before Layouts as commands (#157), an argv since.
-    layout: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    role: Schema.String,
+    layout: Schema.optionalKey(Schema.Array(Schema.String)),
     launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     instructions: Schema.optionalKey(Schema.String),
-    // Absent on Threads created before Delegate (#48).
-    creator: Schema.optionalKey(Schema.String),
+    creator: Schema.String,
     parent: Schema.optionalKey(Schema.String),
     workspaceProvider: Schema.optionalKey(Schema.String),
     workspaceBranch: Schema.optionalKey(Schema.String),
-    // Absent on Threads created before isolated Workspaces (#53).
     workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
     workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
   }),
@@ -327,8 +323,8 @@ const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknow
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
 /** A created Thread's Layout as `threads.layout` keeps it: a JSON argv. */
-const layoutJson = (layout: string | ReadonlyArray<string> | undefined) =>
-  layout === undefined ? null : JSON.stringify(typeof layout === "string" ? [layout] : layout);
+const layoutJson = (layout: ReadonlyArray<string> | undefined) =>
+  layout === undefined ? null : JSON.stringify(layout);
 
 interface ThreadRow {
   readonly thread_id: string;
@@ -1589,9 +1585,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
-                ${created.role ?? null}, ${layoutJson(created.layout)},
+                ${created.role}, ${layoutJson(created.layout)},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
-                ${created.instructions ?? null}, ${created.creator ?? null},
+                ${created.instructions ?? null}, ${created.creator},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},
                 ${created.workspaceBranch ?? null}, ${created.workspaceState ?? null},
                 ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}

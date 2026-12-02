@@ -47,7 +47,7 @@ import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { MessageFailed } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
-import type { WakePolicy } from "../threads/operations.ts";
+import { WakePolicy } from "../threads/operations.ts";
 import { RequestKind } from "./operations.ts";
 
 /** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
@@ -55,7 +55,6 @@ export const REQUEST_DELIVER = "request.deliver";
 /** Asks a Thread to queue a Request or its ending: dispatches `REQUEST_DELIVER` on it. */
 export const REQUEST_SEND_EFFECT = "request.send";
 
-export type RequestKind = typeof RequestKind.Type;
 const EndedState = Schema.Literals(["replied", "failed", "cancelled"]);
 export type RequestState = "open" | typeof EndedState.Type;
 
@@ -73,7 +72,7 @@ export const BatchOpened = eventDefinition("batch.opened", {
   payload: Schema.Struct({
     batchId: Schema.String,
     requester: Schema.String,
-    wake: Schema.Literals(["each", "all"]),
+    wake: WakePolicy,
   }),
 });
 export const RequestEnded = eventDefinition("request.ended", {

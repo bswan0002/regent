@@ -44,8 +44,6 @@ export const WorkspaceState = Schema.Literals([
 ]);
 export type WorkspaceState = typeof WorkspaceState.Type;
 
-const OfThread = Schema.Struct({ threadId: Schema.String });
-const WithReason = Schema.Struct({ threadId: Schema.String, reason: Schema.String });
 export const WorkspaceReady = eventDefinition("workspace.ready", {
   payload: Schema.Struct({
     threadId: Schema.String,
@@ -53,10 +51,18 @@ export const WorkspaceReady = eventDefinition("workspace.ready", {
     checkouts: Schema.Array(Checkout),
   }),
 });
-export const WorkspaceFailed = eventDefinition("workspace.failed", { payload: WithReason });
-export const WorkspaceRemoving = eventDefinition("workspace.removing", { payload: OfThread });
-export const WorkspaceRemoved = eventDefinition("workspace.removed", { payload: OfThread });
-export const WorkspaceKept = eventDefinition("workspace.kept", { payload: WithReason });
+export const WorkspaceFailed = eventDefinition("workspace.failed", {
+  payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
+});
+export const WorkspaceRemoving = eventDefinition("workspace.removing", {
+  payload: Schema.Struct({ threadId: Schema.String }),
+});
+export const WorkspaceRemoved = eventDefinition("workspace.removed", {
+  payload: Schema.Struct({ threadId: Schema.String }),
+});
+export const WorkspaceKept = eventDefinition("workspace.kept", {
+  payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
+});
 
 /**
  * Hands a planned Workspace to its Thread (dispatches `WORKSPACE_BEGIN` on it), so the creation

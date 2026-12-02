@@ -159,7 +159,6 @@ const AttachOpening = eventDefinition("attach.opening", {
 const AttachReady = eventDefinition("attach.ready", {
   payload: Schema.Struct({
     block: Schema.NullOr(Schema.String),
-    // A shared Attach's row holds the wrapper instead of the Lease.
     pid: Schema.optionalKey(Schema.Number),
     processStart: Schema.optionalKey(Schema.String),
     tokenHash: Schema.optionalKey(Schema.String),

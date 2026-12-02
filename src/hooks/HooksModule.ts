@@ -135,7 +135,7 @@ const HookChainPayload = Schema.Struct({
 });
 
 /** A Hook run's report, which the event of the same name records unchanged. */
-const HookFinish = commandOperation(HookFinished.name, {
+const HookFinishedCommand = commandOperation(HookFinished.name, {
   payload: HookFinished.payload,
   result: NoResult,
 });
@@ -412,7 +412,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             }),
           );
     return {
-      type: HookFinish.name,
+      type: HookFinishedCommand.name,
       ...(run.threadId === null ? {} : { threadId: run.threadId }),
       payload: {
         event: run.event,
@@ -609,7 +609,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       }),
     },
     commands: {
-      [HookFinish.name]: command(HookFinish, ({ commandId, payload }, { now }) =>
+      [HookFinishedCommand.name]: command(HookFinishedCommand, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
           const finished = newEvent(HookFinished, payload);
           const cause = failedCause(payload, payload.threadId);
