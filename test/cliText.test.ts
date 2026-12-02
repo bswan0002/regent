@@ -8,7 +8,8 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { formatAttentionItem } from "../src/cli/attention.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
-import { formatDelegate, formatPeek } from "../src/cli/threads.ts";
+import { answerRefusal, formatDelegate, formatPeek } from "../src/cli/threads.ts";
+import { NoSuchQuestion, WrongSpeaker } from "../src/client/Verbs.ts";
 import type { DelegatedChild } from "../src/threads/operations.ts";
 
 const REFERENCE = NodePath.resolve(import.meta.dirname, "../docs/user/reference/cli");
@@ -132,6 +133,27 @@ describe("regent delegate's text", () => {
     );
     expect(formatDelegate(batch("each"), "parent").split("\n")[4]).toBe(
       "Each Reply goes to its Parent as it comes. `regent requests` lists open Requests.",
+    );
+  });
+});
+
+describe("regent answer's refusals", () => {
+  it("words a reference to something other than a Question as the Daemon's rejection", () => {
+    const refusal = answerRefusal(HUMAN_SHELL, new NoSuchQuestion({ reference: "request-1" }));
+    expect(refusal).toMatchObject({
+      _tag: "CallFailed",
+      error: { code: "rejected", message: "No Question request-1." },
+    });
+  });
+
+  it("words a Hook's refusal as any Ben-only command's in its shell", () => {
+    const refusal = answerRefusal(
+      { REGENT_HOOK_CREDENTIAL: "c" },
+      new WrongSpeaker({ verb: "answer a Question", speaker: "hook" }),
+    );
+    expect(refusal._tag).toBe("AgentShellRefused");
+    expect(refusal.message).toContain(
+      "Only the human can answer a Question, from their own shell.",
     );
   });
 });

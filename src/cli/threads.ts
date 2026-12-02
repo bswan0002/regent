@@ -18,7 +18,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
+import * as Verbs from "../client/Verbs.ts";
+import type { NoSuchQuestion, WrongSpeaker } from "../client/Verbs.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import {
@@ -68,7 +71,6 @@ import {
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import {
   type BatchView,
-  QuestionAnswer,
   RequestGet,
   RequestList,
   type RequestView,
@@ -81,6 +83,7 @@ import {
   cliConnectOptions,
   partyNamer,
   refuseUnless,
+  type ShellEnv,
   shellIdentity,
 } from "./shellIdentity.ts";
 
@@ -223,6 +226,25 @@ const sender = Effect.suspend(() => {
     ? Effect.fail(new AgentShellRefused({ reason: identity.reason }))
     : Effect.succeed(identity);
 });
+
+/** The verbs module as this shell's speaker; each verb connects, or starts the Daemon, itself. */
+const verbsFor = (identity: Effect.Success<typeof sender>) =>
+  Verbs.make(
+    identity.kind === "agent" ? { kind: "agent", credentials: () => identity.from } : identity,
+    connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
+  );
+
+/**
+ * The answer verb's own refusals, worded as before it existed: a Hook's as any Ben-only
+ * command's in its shell, and a reference to something other than a Question as the Daemon
+ * rejects answering it.
+ */
+export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestion) =>
+  error._tag === "WrongSpeaker"
+    ? new AgentShellRefused({ reason: benOnly(env, "answer a Question") ?? error.message })
+    : new CallFailed({
+        error: { code: "rejected", message: `No Question ${error.reference}.` },
+      });
 
 /** Sends as ben from Ben's shell, and as the Thread from an agent's (`shellIdentity.ts`). */
 const sendMessage = Effect.fn("cli/threads.sendMessage")(function* (
@@ -1403,32 +1425,25 @@ const answerCommand = Command.make("answer", {
     "Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, it answers as that agent, which must be the Parent asked. A Hook
-    // never answers (ADR-0015).
+    // From an agent's shell, it answers as that agent, which must be the Parent asked.
     Effect.flatMap(sender, (identity) =>
-      Effect.andThen(
-        refuseUnless(
-          identity.kind === "hook" ? benOnly(process.env, "answer a Question") : undefined,
+      verbsFor(identity)
+        .answer({ questionId: flags.question, answer: flags.answer })
+        .pipe(
+          Effect.scoped,
+          Effect.mapError((error) =>
+            error._tag === "WrongSpeaker" || error._tag === "NoSuchQuestion"
+              ? answerRefusal(process.env, error)
+              : error,
+          ),
+          Effect.flatMap((result) =>
+            flags.json
+              ? printJson(result)
+              : Console.log(
+                  `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+                ),
+          ),
         ),
-        withDaemon((daemon) =>
-          Effect.gen(function* () {
-            const from = identity.kind === "agent" ? { from: identity.from } : {};
-            const question = yield* daemon.query(RequestGet, {
-              requestId: flags.question,
-              ...from,
-            });
-            const result = yield* daemon.dispatch(
-              QuestionAnswer,
-              { questionId: flags.question, answer: flags.answer, ...from },
-              question.requesterId === null ? {} : { threadId: question.requesterId },
-            );
-            if (flags.json) return yield* printJson(result);
-            yield* Console.log(
-              `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
-            );
-          }),
-        ),
-      ),
     ),
   ),
 );
