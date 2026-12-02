@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { ApprovalAnswer } from "../src/approvals/operations.ts";
+import { BenInboxRead } from "../src/attention/operations.ts";
 import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
 import { QuestionAnswer } from "../src/requests/operations.ts";
 import { ThreadArchive, ThreadCreate } from "../src/threads/operations.ts";
@@ -198,7 +199,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a Hook's Approval, Question answer, and Wake budget reset", () =>
+  it.effect("refuses a Hook's Approval, Question answer, Wake budget reset, and Inbox read", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nmeddle = ["meddle"]' });
       const replies: Array<unknown> = [];
@@ -211,17 +212,17 @@ describe("lifecycle Hooks", () => {
               yield* client.tryDispatch(ApprovalAnswer, { approvalId: "a", decision: "allow" }),
               yield* client.tryDispatch(QuestionAnswer, { questionId: "q", answer: "yes" }),
               yield* client.tryDispatch(WakeBudgetReset, {}, { threadId }),
+              yield* client.tryDispatch(BenInboxRead, { messageIds: [] }),
             );
             return OK;
           }),
         ).pipe(Effect.orDie),
       );
       yield* fixture.regent.create("target");
-      yield* waitFor(() => replies.length === 3);
+      yield* waitFor(() => replies.length === 4);
       expect(replies.map(reasonOf)).toEqual(
-        ["approval.answer", "question.answer", "wake.budget.reset"].map(
-          (type) =>
-            `Hook "meddle" cannot send ${type}: only the human answers Approvals and Questions, resets Wake budgets, and changes settings.`,
+        ["approval.answer", "question.answer", "wake.budget.reset", "ben.inbox.read"].map(
+          (type) => `Hook "meddle" cannot send ${type}: only the human can.`,
         ),
       );
     }).pipe(Effect.scoped),
@@ -278,15 +279,17 @@ describe("lifecycle Hooks", () => {
 
   it.effect("a chain of Hooks past depth 8 stops, with an Attention item naming it", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nspawn = ["spawn"]' });
-      // Each new Thread's Hook creates the next one.
+      const fixture = yield* setupDelegate({
+        config: '[hooks.post-create]\nspawn = ["spawn"]\n[hooks.post-attention]\ntell = ["tell"]',
+      });
+      // Each new Thread's Hook creates the next one, and so does the post-attention Hook.
       fixture.hooks.play((run) =>
         Effect.scoped(
           Effect.gen(function* () {
             const client = yield* asHook(fixture, run);
             yield* client.dispatch(ThreadCreate, {
               project: "alpha",
-              name: `t${run.payload.depth + 1}`,
+              name: run.payload.event === "post-attention" ? "told" : `t${run.payload.depth + 1}`,
               born: "headless",
             });
             return OK;
@@ -297,7 +300,7 @@ describe("lifecycle Hooks", () => {
       const items = yield* eventually(fixture.regent.attention(), (list) =>
         list.some((item) => item.kind === "hook-chain"),
       );
-      expect(fixture.hooks.runs.map((run) => run.payload.depth)).toEqual([
+      expect(runsOf(fixture, "post-create").map((run) => run.payload.depth)).toEqual([
         0, 1, 2, 3, 4, 5, 6, 7, 8,
       ]);
       const chain = items.find((item) => item.kind === "hook-chain")!;
@@ -306,9 +309,21 @@ describe("lifecycle Hooks", () => {
       expect(chain.summary).toContain(
         "post-create alpha/t0 → hook:spawn; post-create alpha/t1 → hook:spawn;",
       );
+      // Ben hears of the stopped chain, at the cap, so what that Hook does runs no more Hooks.
+      const told = yield* eventually(
+        Effect.sync(() => runsOf(fixture, "post-attention")),
+        (runs) => runs.length === 1,
+      );
+      expect(told[0]!.payload).toMatchObject({ depth: 8, attention: { id: chain.id } });
+      yield* eventually(fixture.regent.list(), (threads) =>
+        threads.some((thread) => thread.name === "told"),
+      );
       yield* settle;
-      expect(fixture.hooks.runs).toHaveLength(9);
-      expect((yield* fixture.regent.list()).map((thread) => thread.name)).toContain("t9");
+      expect(runsOf(fixture, "post-create")).toHaveLength(9);
+      expect(runsOf(fixture, "post-attention")).toHaveLength(1);
+      expect(
+        (yield* fixture.regent.attention()).filter((item) => item.kind === "hook-chain"),
+      ).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 

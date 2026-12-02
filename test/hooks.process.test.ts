@@ -206,17 +206,18 @@ describe("the [hooks] config", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a missing script, an unknown event, and notify_command", () =>
-    Effect.gen(function* () {
-      const missing = (yield* settingsFrom('[hooks]\npost-create = "gone.sh"')).settings;
-      expect(missing).toMatchObject({
-        key: "hooks.post-create",
-        problem: expect.stringContaining("gone.sh does not exist"),
-      });
-      const unknown = (yield* settingsFrom('[hooks]\npost-turn = ["x"]')).settings;
-      expect(unknown).toMatchObject({ key: "hooks.post-turn" });
-      const notify = (yield* settingsFrom('notify_command = ["x"]')).settings;
-      expect(notify).toMatchObject({ key: "notify_command" });
-    }).pipe(Effect.scoped),
+  it.effect(
+    "refuses an unknown event and notify_command, but leaves a missing script to fail",
+    () =>
+      Effect.gen(function* () {
+        const { dir, settings } = yield* settingsFrom('[hooks]\npost-create = "gone.sh"');
+        expect("problem" in settings ? settings : settings.hooks[0]?.argv).toEqual([
+          NodePath.join(dir, "gone.sh"),
+        ]);
+        const unknown = (yield* settingsFrom('[hooks]\npost-turn = ["x"]')).settings;
+        expect(unknown).toMatchObject({ key: "hooks.post-turn" });
+        const notify = (yield* settingsFrom('notify_command = ["x"]')).settings;
+        expect(notify).toMatchObject({ key: "notify_command" });
+      }).pipe(Effect.scoped),
   );
 });

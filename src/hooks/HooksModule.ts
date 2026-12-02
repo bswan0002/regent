@@ -143,6 +143,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     stored: StoredEvent,
     cause: Command,
     data: Pick<HookRunPayload, "requestId" | "attention"> = {},
+    maxDepth = Infinity,
   ) {
     const settings = Config.load(options.configDir).settings;
     if ("problem" in settings) {
@@ -156,7 +157,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     if (hooks.length === 0) return [];
     const label = yield* labelOf(threadId);
     const id = `${cause.commandId}:${stored.sequence}`;
-    if (cause.hook !== undefined && cause.hook.depth > MAX_HOOK_DEPTH) {
+    const depth = Math.min(cause.hook?.depth ?? 0, maxDepth);
+    if (cause.hook !== undefined && depth > MAX_HOOK_DEPTH) {
       return [
         {
           id: `hook-chain:${id}`,
@@ -176,7 +178,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         argv: hook.argv,
         source: hook.source,
         threadId,
-        depth: cause.hook?.depth ?? 0,
+        depth,
         chain: cause.hook?.chain ?? [],
         label,
         ...data,
@@ -297,9 +299,17 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         `;
         const row = rows[0];
         if (row === undefined) return [];
-        return yield* hooksFor("post-attention", row.thread_id, event, cause, {
-          attention: toItemView(row, row.label),
-        });
+        // An item about Hooks runs post-attention even past the depth cap, so Ben hears of it, but
+        // at the cap, so nothing that Hook causes runs another. Its own items open at most once.
+        const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
+        return yield* hooksFor(
+          "post-attention",
+          row.thread_id,
+          event,
+          cause,
+          { attention: toItemView(row, row.label) },
+          aboutHooks ? MAX_HOOK_DEPTH : Infinity,
+        );
       }),
     },
     effects: {
@@ -348,7 +358,9 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "hook-chain",
             threadId: payload.threadId,
-            causeKey: `hook-chain:${payload.threadId ?? "regent"}`,
+            // One item for every chain, so a post-attention Hook that starts a chain on a new
+            // Thread each time cannot raise items without end.
+            causeKey: "hook-chain",
             summary: `regent ran no ${payload.event} Hooks for ${payload.label}: ${payload.principal.depth} Hooks in a row each caused the next, past the limit of ${MAX_HOOK_DEPTH}. The chain: ${payload.principal.chain.join("; ")}.`,
             hint: "Change the Hooks in the chain so one does not cause the event that runs another. This clears when the Daemon restarts.",
           });

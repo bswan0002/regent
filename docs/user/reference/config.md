@@ -57,9 +57,9 @@ What to expect:
 
 - A Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a Hook that runs longer than 60 seconds.
 - A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
-- A Hook that fails or times out raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there.
-- A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, or reset a Wake budget.
-- `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain.
+- A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
+- A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
+- `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
 
 ## `projects/<name>.toml`
 

@@ -88,7 +88,7 @@ describe("the command catalogue", () => {
         "wake.budget.reset",
         "workspace.remove",
       ]);
-      // A Hook may send none of those, nor answer a Question (ADR-0015).
+      // A Hook may send none of those, nor answer a Question or mark Ben's Inbox read (ADR-0015).
       const hookForbidden = modules.flatMap((module) =>
         Object.entries(module.commands ?? {}).filter(
           ([, handler]) => handler.operation?.hookForbidden,
@@ -96,6 +96,7 @@ describe("the command catalogue", () => {
       );
       expect(hookForbidden.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
+        "ben.inbox.read",
         "question.answer",
         "thread.set",
         "wake.budget.reset",

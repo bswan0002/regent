@@ -59,13 +59,12 @@ const inboxCommand = Command.make("inbox", {
   Command.withDescription("Read the Messages Threads sent you, oldest first, and mark them read."),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(
-        statePaths(defaultStateDir()),
-        cliConnectOptions(process.env),
-      );
+      const options = cliConnectOptions(process.env);
+      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), options);
       const { messages } = yield* daemon.query(BenInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
-      if (unread.length > 0) {
+      // A Hook reads Ben's Inbox but leaves it unread for him.
+      if (unread.length > 0 && options.hook === undefined) {
         yield* daemon.dispatch(BenInboxRead, {
           messageIds: unread.map((message) => message.id),
         });

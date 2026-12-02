@@ -289,22 +289,20 @@ export const decode = <A>(
 export const expandHome = (path: string) =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
 
-/** A Hook command's argv: an argv as given, or a script path resolved against `configDir`. */
-const hookArgv = (
-  configDir: string,
-  command: HookCommand,
-): ReadonlyArray<string> | { readonly problem: string } => {
-  if (typeof command !== "string") return command;
-  const script = NodePath.resolve(configDir, expandHome(command));
-  return NodeFS.existsSync(script) ? [script] : { problem: `${script} does not exist` };
-};
+/**
+ * A Hook command's argv: an argv as given, or a script path resolved against `configDir`. A
+ * missing script fails when it runs, raising that Hook's Attention item, rather than stopping
+ * every command as an invalid `config.toml` would.
+ */
+const hookArgv = (configDir: string, command: HookCommand): ReadonlyArray<string> =>
+  typeof command === "string" ? [NodePath.resolve(configDir, expandHome(command))] : command;
 
 /** The `[hooks]` table as a list, in event order and, within a named table, in key order. */
 const resolveHooks = (
   configDir: string,
   file: string,
   table: Partial<Record<HookEvent, typeof HookEntry.Type>>,
-): ReadonlyArray<ConfiguredHook> | ConfigProblem => {
+): ReadonlyArray<ConfiguredHook> => {
   const hooks: Array<ConfiguredHook> = [];
   for (const event of HookEvent.literals) {
     const entry = table[event];
@@ -314,10 +312,7 @@ const resolveHooks = (
         ? [[event, entry as HookCommand]]
         : Object.entries(entry);
     for (const [name, command] of named) {
-      const argv = hookArgv(configDir, command);
-      const key = name === event ? `hooks.${event}` : `hooks.${event}.${name}`;
-      if ("problem" in argv) return { file, key, problem: argv.problem };
-      hooks.push({ event, name, argv, source: file });
+      hooks.push({ event, name, argv: hookArgv(configDir, command), source: file });
     }
   }
   return hooks;
@@ -331,7 +326,6 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   const decoded = decode(SettingsFile, file, parsed.value);
   if (!decoded.ok) return decoded.problem;
   const hooks = resolveHooks(configDir, file, decoded.value.hooks ?? {});
-  if (!Array.isArray(hooks)) return hooks as ConfigProblem;
   return {
     wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
     headlessIdleTimeoutSeconds:

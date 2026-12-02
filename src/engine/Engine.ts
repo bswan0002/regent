@@ -461,7 +461,7 @@ export const make: (
         if (hook !== undefined && handler.operation?.hookForbidden === true) {
           return Effect.fail(
             new CommandRejected({
-              reason: `Hook "${hook.name}" cannot send ${envelope.type}: only the human answers Approvals and Questions, resets Wake budgets, and changes settings.`,
+              reason: `Hook "${hook.name}" cannot send ${envelope.type}: only the human can.`,
             }),
           );
         }
