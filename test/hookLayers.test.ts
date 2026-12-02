@@ -51,6 +51,22 @@ describe("Hook layers", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("pre-start Hooks layer as the rest do: global, Project, then Role", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        config: '[hooks]\npre-start = ["global"]',
+        project: '[hooks]\npre-start = ["project"]',
+        roles: { reviewer: '[hooks]\npre-start = ["role"]' },
+      });
+      const reviewer = yield* fixture.regent.create("rev", { role: "reviewer" });
+      const plain = yield* fixture.regent.create("plain");
+      yield* finished(fixture, reviewer.id, 3);
+      yield* finished(fixture, plain.id, 2);
+      expect(argvsOf(fixture, reviewer.id, "pre-start")).toEqual(["global", "project", "role"]);
+      expect(argvsOf(fixture, plain.id, "pre-start")).toEqual(["global", "project"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "a Project's [roles.<name>.hooks] entry replaces the global Role's for that event only",
     () =>

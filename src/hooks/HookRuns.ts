@@ -23,6 +23,12 @@ import type { HookPrincipal } from "../engine/Module.ts";
  */
 export const HOOK_CREDENTIAL_VARIABLE = "REGENT_HOOK_CREDENTIAL";
 
+/**
+ * The effect that runs one Hook. An Attach or archive of its Thread spares it, so a `pre-start`,
+ * which runs on the Thread's own queue, finishes.
+ */
+export const HOOK_RUN_EFFECT = "hook.run";
+
 export interface HookRunsRegistry {
   /** A token for `principal`, revoked when the scope closes. */
   readonly issue: (principal: HookPrincipal) => Effect.Effect<string, never, Scope.Scope>;

@@ -89,6 +89,7 @@ import {
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
+import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants } from "./tree.ts";
 import {
@@ -1337,11 +1338,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               cancelUnsettledEffects: {
                 reason: "Thread archived.",
                 threadIds: ids,
-                // A Workspace being made finishes, so its cleanup sees all of it (#53).
+                // A Workspace being made finishes, so its cleanup sees all of it (#53), and so
+                // does a pre-start Hook, as a post- Hook does.
                 spareEffectTypes: [
                   Requests.REQUEST_SEND_EFFECT,
                   WORKSPACE_START_EFFECT,
                   WORKSPACE_CREATE_EFFECT,
+                  HOOK_RUN_EFFECT,
                 ],
               },
               result: {
