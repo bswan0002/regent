@@ -1,6 +1,6 @@
 # Roles
 
-A Role is a named preset that a new Thread starts from. It captures how a kind of agent works, such as a reviewer on a cheap model in a read-only mode, so that nobody repeats the same flags every time.
+A Role is a named preset that a new Thread starts from. It captures how a kind of agent works, such as a reviewer on a cheap model in a read-only mode, so that nobody repeats its flags.
 
 ## What a Role sets
 
@@ -19,7 +19,7 @@ Each field is optional:
 | `[launch]`        | Extra arguments and environment for the Harness itself                     |
 | `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this Role       |
 
-When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it. Then the Project's defaults apply, then regent's own.
+When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another Project or under another Parent. Then the Project's defaults apply, then regent's own.
 
 Flags on `regent new` and `regent delegate` override the Role's fields. An agent that Delegates may change only the fields the Role lists as `overridable`. You may change any of them.
 
