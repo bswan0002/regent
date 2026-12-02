@@ -114,6 +114,7 @@ import {
 import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
+import { resolveLaunchCommand } from "../harness/executable.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { scrubbedEnv } from "../env.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
@@ -931,7 +932,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               },
             ],
             result: {
-              command: launch.command,
+              // Found here, on the PATH its Headless process gets, not on the pane's, which may
+              // be Rex's bare one (#214).
+              command: resolveLaunchCommand(launch.command, role.env),
               args: launch.args,
               cwd: settings.cwd,
               env: role.env,

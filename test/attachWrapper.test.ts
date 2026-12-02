@@ -41,6 +41,15 @@ const start = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv)
 const run = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
   Effect.scoped(Effect.flatMap(start(argv, cwd, env), (started) => started.exited));
 
+/** Sets this process's PATH, the in-process Daemon's, from its current value; returns that. */
+const setPath = (next: (before: string | undefined) => string | undefined) => {
+  const before = process.env["PATH"];
+  const value = next(before);
+  if (value === undefined) delete process.env["PATH"];
+  else process.env["PATH"] = value;
+  return before;
+};
+
 const inheritedNodeOptions = process.env.NODE_OPTIONS ?? "";
 
 describe("the attached-run wrapper", () => {
@@ -99,6 +108,39 @@ describe("the attached-run wrapper", () => {
         (detail) => detail.mode === "headless",
       );
       expect(detail.lease).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("finds the Harness on the Daemon's PATH when the pane's PATH lacks it (#214)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const bin = NodePath.join(dir, "bin");
+      const recordFile = NodePath.join(dir, "tui.txt");
+      NodeFS.mkdirSync(bin);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "regent-fake-tui"),
+        `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$1" > ${JSON.stringify(recordFile)}\nexit 3\n`,
+        { mode: 0o755 },
+      );
+      // The in-process Daemon's PATH has the Harness, as Ben's Daemon has his.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => setPath((before) => `${bin}${NodePath.delimiter}${before ?? ""}`)),
+        (before) => Effect.sync(() => setPath(() => before)),
+      );
+      const { layout, regent, idleThread } = yield* setupAttach({
+        tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
+      });
+      const { thread, process: headless } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const { request } = layout.opens[0]!;
+
+      // Rex's bare PATH, as a pane `session.new_layer` opens has.
+      const pane = { ...process.env, PATH: "/usr/bin:/bin", REGENT_THREAD: "", REGENT_TOKEN: "" };
+      expect(yield* run(request.command, request.cwd, pane)).toBe(3);
+      expect(NodeFS.readFileSync(recordFile, "utf8")).toBe(
+        `${NodePath.join(bin, "regent-fake-tui")}\n${headless.sessionRef}\n`,
+      );
     }).pipe(Effect.scoped),
   );
 

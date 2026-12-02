@@ -31,7 +31,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
       style: "handoff",
       // `--session` on a file that does not exist starts a new session there (#215).
       newSessionRef: newSessionFile,
-      // Ben's normal launcher, on the wrapper's PATH.
+      // Ben's normal launcher.
       command: (spec) => ({
         command: "pi",
         args: buildPiAttachLaunch({

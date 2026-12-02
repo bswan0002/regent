@@ -4,6 +4,7 @@
  * `claimHere`) and run regent's real pi extension in a fake pi. The TUI command lines are the
  * registry entries' own.
  */
+import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -152,6 +153,13 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   /** Runs Hooks for real (`world.ts`). The fake runner by default. */
   readonly hookRunner?: HookRunner;
 }
+
+/**
+ * Matches the command the wrapper gets for a Harness's TUI: the Daemon finds it on its own PATH
+ * (#214), so it is this machine's `claude`, `pi`, or `codex` where one is installed, else the
+ * bare name.
+ */
+export const tuiCommand = (name: string) => expect.stringMatching(new RegExp(`^(/.+/)?${name}$`));
 
 export const setupAttach = ({ config, hookRunner, ...options }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
