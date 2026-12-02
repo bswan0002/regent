@@ -177,6 +177,8 @@ export const ThreadDetail = Schema.Struct({
       requestedBy: RequestedBy,
       /** The Rex block it was asked from, when the asker named one. */
       origin: Schema.NullOr(Schema.String),
+      /** Who ran `regent detach` on it, while its TUI is being closed. */
+      closingBy: Schema.optionalKey(RequestedBy),
     }),
   ),
   /** Newest first. */

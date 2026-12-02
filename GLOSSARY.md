@@ -56,7 +56,7 @@ A read-only live view of a **Thread**, usually a **Headless** one. It sends no *
 _Avoid_: Watch, preview
 
 **Detach**:
-Moving a **Thread** from **Attached** back to **Headless**, triggered by the TUI exiting.
+Moving a **Thread** from **Attached** back to **Headless**, triggered by the TUI exiting, whether Ben closed it or `regent detach` told it to close.
 _Avoid_: Close, release
 
 **Continuation**:

@@ -641,6 +641,17 @@ const attachOrigin = Effect.gen(function* () {
   yield* sql`UPDATE threads SET layout = json_array(layout) WHERE layout IS NOT NULL`;
 });
 
+/**
+ * `regent detach` and the Mode Hooks (#177): the Hook that asked for each Attach, and who asked
+ * to close its TUI, with their causation depths (ADR-0015), as JSON principals.
+ */
+const detachRequests = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN hook TEXT`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN closing_by TEXT`;
+  yield* sql`ALTER TABLE attachments ADD COLUMN closing_hook TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -662,4 +673,5 @@ export const migrations = {
   "18_batches": batches,
   "19_quiet_endings": quietEndings,
   "20_attach_origin": attachOrigin,
+  "21_detach_requests": detachRequests,
 };

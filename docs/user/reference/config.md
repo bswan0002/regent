@@ -32,13 +32,17 @@ wake_budget = 10
 
 A Hook is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
 
-| Event              | Runs                                                 | Extra field in the input |
-| ------------------ | ---------------------------------------------------- | ------------------------ |
-| `pre-start`        | before a new Thread's first turn, which waits for it | none                     |
-| `post-create`      | after a Thread is created                            | none                     |
-| `post-archive`     | after a Thread is archived                           | none                     |
-| `post-request-end` | after a Request the Thread serves ends               | `request`                |
-| `post-attention`   | after an Attention item opens, for its Thread if any | `attention`              |
+| Event                | Runs                                                    | Extra field in the input |
+| -------------------- | ------------------------------------------------------- | ------------------------ |
+| `pre-start`          | before a new Thread's first turn, which waits for it    | none                     |
+| `post-create`        | after a Thread is created                               | none                     |
+| `post-archive`       | after a Thread is archived                              | none                     |
+| `post-request-end`   | after a Request the Thread serves ends                  | `request`                |
+| `post-attention`     | after an Attention item opens, for its Thread if any    | `attention`              |
+| `post-attach`        | after the Thread's TUI starts                           | `attach`                 |
+| `post-detach`        | after the Thread's TUI closes, and it is Headless again | `attach`                 |
+| `post-parent-attach` | after its Parent's TUI starts, for each of its Children | `attach` (the Parent's)  |
+| `post-parent-detach` | after its Parent's TUI closes, for each of its Children | `attach` (the Parent's)  |
 
 Each event takes an array of arguments, a script path (absolute, `~/`, or relative to the config directory), or a table of named commands, which run in order:
 
@@ -52,7 +56,7 @@ notify = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs y
 log = "hooks/log-attention.sh"
 ```
 
-A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
+A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
 
 What to expect:
 
@@ -60,6 +64,7 @@ What to expect:
 - A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
 - A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
 - A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
+- A Hook's `regent attach` doesn't take focus unless it passes `--focus`, and leaves an Attached Thread as it is. Its `regent detach` does nothing to a Headless Thread, and leaves open a TUI you opened or typed in, exiting with code 2, unless it passes `--force`. So `regent detach "$id" || [ $? -eq 2 ]` is safe in any Hook.
 - `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn, and any Attach of it, waits for it, for up to 30 seconds. It can't stop the Thread: if it fails or times out, the Thread starts anyway and you get an Attention item.
 - If `pre-start` Attaches a Claude Thread, its first turn runs in that TUI, so it is born where you can see it. This one opens a new Claude Thread beside its Parent when the Parent is Attached:
 

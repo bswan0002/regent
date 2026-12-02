@@ -25,23 +25,23 @@ Moving between them has three verbs:
 
 `regent list` shows each Thread with its Project, Harness, and Mode. It also shows whether a turn is running, the Thread's Inbox count, and its Wake budget left. `regent show` adds the Thread's Harness session, its recent turns, and its recent Messages.
 
-When you Attach a Claude Code or pi Thread in the middle of a turn, the turn is cut off and resumes in the TUI. The same happens the other way when you close the TUI mid-turn, and after a crash. regent tells the Thread where it stopped and what it was working on, so you don't have to repeat yourself. A Codex TUI joins the running turn instead, so nothing is cut off.
+When you Attach a Claude Code or pi Thread in the middle of a turn, the turn is cut off and resumes in the TUI. The same happens the other way when you close the TUI mid-turn, and after a crash. regent tells the Thread where it stopped, so you don't have to repeat yourself. A Codex TUI joins the running turn instead, so nothing is cut off.
 
 Sometimes a Thread can't continue on its own. If its Harness session is gone, or something outside regent wrote to a Claude Code or pi session, regent raises an [Attention item](./attention-and-inbox.md) that says what happened and what to do.
 
 ## What you can do
 
-| To                                               | Run                       |
-| ------------------------------------------------ | ------------------------- |
-| Create a Thread, optionally with a first Message | `regent new [message]`    |
-| Create one and open it straight in its TUI       | `regent new --attach`     |
-| See every Thread                                 | `regent list`             |
-| Read one Thread's record                         | `regent show <thread>`    |
-| See what a Thread is doing                       | `regent peek <thread>`    |
-| Take over in the native TUI                      | `regent attach <thread>`  |
-| Hand it back                                     | Close the TUI             |
-| Stop it and every Thread below it                | `regent stop <thread>`    |
-| Put it away for good                             | `regent archive <thread>` |
+| To                                               | Run                                        |
+| ------------------------------------------------ | ------------------------------------------ |
+| Create a Thread, optionally with a first Message | `regent new [message]`                     |
+| Create one and open it straight in its TUI       | `regent new --attach`                      |
+| See every Thread                                 | `regent list`                              |
+| Read one Thread's record                         | `regent show <thread>`                     |
+| See what a Thread is doing                       | `regent peek <thread>`                     |
+| Take over in the native TUI                      | `regent attach <thread>`                   |
+| Hand it back                                     | Close the TUI, or `regent detach <thread>` |
+| Stop it and every Thread below it                | `regent stop <thread>`                     |
+| Put it away for good                             | `regent archive <thread>`                  |
 
 Peek is read-only. To say something to a Thread while you Peek at it, send it a Message with `regent send`. See [Messages, Requests, and delegation](./messages-and-delegation.md).
 

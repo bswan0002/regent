@@ -5,6 +5,8 @@
  * registry entries' own.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import {
   makeExtension,
   type PiContext,
@@ -192,6 +194,8 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
         }),
       send: world.regent.send,
       attach: (threadId: string) => dispatch("thread.attach", {}, threadId),
+      /** Ben's `regent detach`. */
+      detach: (threadId: string) => dispatch("thread.detach", {}, threadId),
       /** Ben's own Delegate (#48), under `parentId` when given. */
       delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "cwd">, parentId?: string) =>
         dispatch("thread.delegate", { cwd: alpha, ...payload }, parentId).pipe(Effect.map(single)),
@@ -279,6 +283,12 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
               commandId("attach.exited"),
             ),
           ),
+        /** The Daemon's next instruction to this wrapper, as `regent attach --here` listens for it. */
+        instruction: Effect.suspend(() =>
+          world
+            .subscribe("attach.instructions", { threadId, ...proof() })
+            .pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+        ),
         get attachId() {
           return proof().attachId;
         },
