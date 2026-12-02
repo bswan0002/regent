@@ -13,22 +13,53 @@ Each error names the file, the key, and the problem. Every file is optional.
 
 ## `config.toml`
 
-| Key                                | Default | What it sets                                                                                                      |
-| ---------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `wake_budget`                      | `20`    | How many times other Threads' Messages can Wake a Thread before you next speak to it                              |
-| `headless_idle_timeout_seconds`    | `120`   | How long a Headless Thread's Harness process stays running after a turn. `0` stops it when the turn ends          |
-| `notify_command`                   | none    | A command, as an array of arguments, that regent runs for each new Attention item, with the item as JSON on stdin |
-| `max_delegate_depth`               | `4`     | How many levels of Children can sit below a Thread with no Parent                                                 |
-| `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                                        |
-| `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                                       |
-| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle               |
+| Key                                | Default | What it sets                                                                                             |
+| ---------------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `wake_budget`                      | `20`    | How many times other Threads' Messages can Wake a Thread before you next speak to it                     |
+| `headless_idle_timeout_seconds`    | `120`   | How long a Headless Thread's Harness process stays running after a turn. `0` stops it when the turn ends |
+| `max_delegate_depth`               | `4`     | How many levels of Children can sit below a Thread with no Parent                                        |
+| `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                               |
+| `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                              |
+| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle      |
 
 The two delegation limits apply to agents' Delegates only. Your own Delegates aren't limited.
 
 ```toml
 wake_budget = 10
-notify_command = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs you"]
 ```
+
+### `[hooks]`
+
+A Hook is a command regent runs after something happens to a Thread. Each key is an event:
+
+| Event              | Runs after                                            | Extra field in the input |
+| ------------------ | ----------------------------------------------------- | ------------------------ |
+| `post-create`      | a Thread is created                                   | none                     |
+| `post-archive`     | a Thread is archived                                  | none                     |
+| `post-request-end` | a Request the Thread serves ends, however it ended    | `request`                |
+| `post-attention`   | an Attention item opens, for its Thread if it has one | `attention`              |
+
+Each event takes an array of arguments, a script path (absolute, `~/`, or relative to the config directory), or a table of named commands, which run in order:
+
+```toml
+[hooks]
+post-create = ["~/bin/announce-thread"]
+post-archive = "hooks/cleanup.sh"
+
+[hooks.post-attention]
+notify = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs you"]
+log = "hooks/log-attention.sh"
+```
+
+A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
+
+What to expect:
+
+- A Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a Hook that runs longer than 60 seconds.
+- A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
+- A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
+- A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
+- `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
 
 ## `projects/<name>.toml`
 

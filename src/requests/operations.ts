@@ -113,6 +113,7 @@ export const QuestionAnswer = commandOperation(QUESTION_ANSWER, {
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: AnswerResult,
+  hookForbidden: true,
 });
 
 export const RequestView = Schema.Struct({

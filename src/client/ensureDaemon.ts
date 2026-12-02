@@ -262,6 +262,22 @@ const connectionOrStart: (
   options,
   launcher = processLauncher,
 ) {
+  // A Hook runs inside the Daemon that issued its credential: it never starts or restarts one.
+  if (options.hook !== undefined) {
+    return yield* Connection.connect(paths.socket, options).pipe(
+      Effect.catchTags({
+        DaemonUnreachable: (unreachable) =>
+          Effect.fail(
+            new Connection.HandshakeRejected({
+              error: {
+                code: "rejected",
+                message: `This Hook's Daemon is not running (${unreachable.message}), so its run has ended.`,
+              },
+            }),
+          ),
+      }),
+    );
+  }
   const client: Versions = {
     protocol: options.protocol ?? currentVersions.protocol,
     build: options.build ?? currentVersions.build,

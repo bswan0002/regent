@@ -98,6 +98,8 @@ export interface ConnectOptions {
   readonly build?: string;
   /** An Adapter's identity, sent in `hello`. */
   readonly adapter?: AdapterIdentity;
+  /** A Hook run's credential, sent in `hello` (`../hooks/HookRuns.ts`). */
+  readonly hook?: { readonly credential: string };
 }
 
 const decodeHelloResult = Schema.decodeUnknownExit(Schema.fromJsonString(HelloResult));
@@ -237,6 +239,7 @@ export const connect: (
     build: options.build ?? BUILD_VERSION,
     client: options.client,
     ...(options.adapter === undefined ? {} : { adapter: options.adapter }),
+    ...(options.hook === undefined ? {} : { hook: options.hook }),
   });
 
   return {

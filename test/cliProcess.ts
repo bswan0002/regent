@@ -15,17 +15,19 @@ export interface CliRun {
   readonly stderr: string;
 }
 
-/** Runs as Ben, even when the tests run inside a regent Thread's shell. */
+/** Runs as Ben, even when the tests run inside a regent Thread's or Hook's shell. */
 const asBen = (env: Record<string, string>) => ({
   ...process.env,
   REGENT_THREAD: "",
   REGENT_TOKEN: "",
+  REGENT_HOOK_CREDENTIAL: "",
   ...env,
 });
 
 /**
  * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
- * as Ben: `REGENT_THREAD` and `REGENT_TOKEN` are cleared unless `env` sets them.
+ * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, and `REGENT_HOOK_CREDENTIAL` are cleared unless `env`
+ * sets them.
  */
 export const runCli = (
   args: ReadonlyArray<string>,

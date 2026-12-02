@@ -160,8 +160,10 @@ export const afterCommit =
   (type: string, run: Effect.Effect<void>) =>
   (engine: EngineHandle): EngineHandle => ({
     ...engine,
-    dispatch: (command) =>
-      engine.dispatch(command).pipe(Effect.tap(() => (command.type === type ? run : Effect.void))),
+    dispatch: (command, options) =>
+      engine
+        .dispatch(command, options)
+        .pipe(Effect.tap(() => (command.type === type ? run : Effect.void))),
   });
 
 /**

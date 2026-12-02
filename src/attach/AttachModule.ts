@@ -103,6 +103,7 @@ import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
+import { hookSenderOf } from "../headless/envelope.ts";
 import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
@@ -461,13 +462,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   return {
     name: "attach",
     commands: {
-      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload }, { now }) =>
+      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
           let requestedBy: RequestedBy = "ben";
           if (payload.from !== undefined) {
             yield* authenticateAgent(sql, payload.from);
             requestedBy = "agent";
+          } else if (hook !== undefined) {
+            requestedBy = hookSenderOf(hook.name);
           }
           if (payload.here === true && requestedBy !== "ben") {
             return yield* reject(

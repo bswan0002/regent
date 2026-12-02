@@ -17,6 +17,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { coreModule } from "../engine/coreModule.ts";
 import * as Engine from "../engine/Engine.ts";
 import { DaemonEngine, DaemonModules, DaemonSocketPath } from "../engine/Module.ts";
+import { HookRuns, makeHookRuns } from "../hooks/HookRuns.ts";
 import * as Worker from "../engine/Worker.ts";
 import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
 import {
@@ -74,17 +75,23 @@ export const start: (
   // Modules are built before the engine, so their handle waits for it.
   const engineReady = yield* Deferred.make<Engine.Engine>();
   const handle = DaemonEngine.of({
-    dispatch: Effect.fn("Daemon.engineDispatch")(function* (command) {
+    dispatch: Effect.fn("Daemon.engineDispatch")(function* (command, options) {
       const engine = yield* Deferred.await(engineReady);
-      return yield* engine.dispatch(command);
+      return yield* engine.dispatch(command, options);
+    }),
+    query: Effect.fn("Daemon.engineQuery")(function* (name, input) {
+      const engine = yield* Deferred.await(engineReady);
+      return yield* engine.query(name, input);
     }),
     subscribe: Deferred.await(engineReady).pipe(Effect.flatMap((engine) => engine.subscribe)),
   });
+  const hookRuns = makeHookRuns();
   const modules = yield* Effect.forEach([coreModule, ...factories], (factory) =>
     factory.pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
       Effect.provideService(DaemonEngine, handle),
       Effect.provideService(DaemonSocketPath, paths.socket),
+      Effect.provideService(HookRuns, hookRuns),
     ),
   );
   const engine = yield* Engine.make(
@@ -158,6 +165,7 @@ export const start: (
   yield* SocketServer.listen(paths.socket, {
     versions,
     engine,
+    hookRuns,
     activity,
     status,
     requestStop: Deferred.succeed(stop, undefined).pipe(Effect.asVoid),

@@ -25,8 +25,9 @@ export const BenReceive = commandOperation(BEN_RECEIVE, {
   result: BenReceiveResult,
 });
 
-/** `regent inbox` marks what it showed as read. */
+/** `regent inbox` marks what it showed as read. A Hook reads Ben's Inbox without marking it. */
 export const BenInboxRead = commandOperation(BEN_INBOX_READ, {
+  hookForbidden: true,
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
   result: Schema.Struct({ read: Schema.Array(Schema.String) }),
 });
