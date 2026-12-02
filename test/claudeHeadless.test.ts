@@ -172,6 +172,43 @@ describe("a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "continues a turn that took the process down before it read the last Continuation",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { thread, process, hooks } = yield* woken(fixture);
+        yield* hooks.prompt("p1", "Say hello.");
+        yield* process.exit(1);
+        yield* waitFor(
+          () => fixture.fake.processes.length === 2 && fixture.fake.latest.prompts.length === 1,
+        );
+        const second = fixture.fake.latest;
+        expect(second.prompts[0]).toContain(CONTINUATION_TEXT);
+        // The new process accepted the Continuation, but a background task's notice starts a
+        // turn first, and the process dies in that turn.
+        yield* hooksOf(second).prompt("n1", "<task-notification>done</task-notification>");
+        yield* second.exit(1);
+
+        // That turn gets a Continuation of its own, though the first one waits unread (#283's
+        // pending-Continuation `holdBack`; #289 decides whether this is right).
+        yield* waitFor(
+          () => fixture.fake.processes.length === 3 && fixture.fake.latest.prompts.length === 1,
+        );
+        expect(fixture.fake.latest.prompts[0]).toContain(CONTINUATION_TEXT);
+        const detail = yield* fixture.regent.show(thread.id);
+        expect(detail.recentTurns.map((turn) => [turn.origin, turn.status])).toEqual([
+          ["harness", "interrupted"],
+          ["regent", "interrupted"],
+        ]);
+        expect(
+          detail.recentMessages
+            .filter((message) => message.sender === "regent")
+            .map((message) => message.status),
+        ).toEqual(["delivering", "pending"]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("ignores duplicate hook events and orphan SubagentStops", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
