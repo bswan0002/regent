@@ -118,6 +118,18 @@ describe("regent in an agent's shell", () => {
       tag: "AgentShellRefused",
       message: expect.stringContaining("will not act for the human"),
     });
+    // Nor rename or archive, which an agent may do only to its descendants (#272).
+    for (const args of [
+      ["rename", "lead", "boss"],
+      ["archive", "lead"],
+    ]) {
+      const refused = await runCli([...args, "--json"], { ...agent, CLAUDE_CODE_SESSION_ID: "" });
+      expect(refused.code).toBe(1);
+      expect(JSON.parse(refused.stdout).error).toMatchObject({
+        tag: "AgentShellRefused",
+        message: expect.stringContaining("cannot prove which Thread it is"),
+      });
+    }
     const reset = await runCli(["budget", "lead", "--reset"], {
       ...agent,
       CLAUDE_CODE_SESSION_ID: "s",

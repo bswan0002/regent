@@ -277,7 +277,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
     ) => client.subscribe(streamOf(named), input);
 
     /**
-     * Queries, and the Daemon commands no verb runs, such as archive. Verbs run through `verbs`
+     * Queries, and Ben's archive dispatched straight to the Daemon. Verbs run through `verbs`
      * (#249).
      */
     const regent = {

@@ -42,9 +42,7 @@ import {
   parseDelegateArgs,
   type ArchiveResult,
   RoleList,
-  ThreadArchive,
   ThreadList,
-  ThreadRename,
   ThreadResolve,
   ThreadSet,
   ThreadShow,
@@ -542,23 +540,22 @@ const renameCommand = Command.make("rename", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Rename a Thread. The old name stops resolving at once; no redirect is kept.",
+    "Rename a Thread. The old name stops resolving at once; no redirect is kept. Run from an agent's shell, it renames only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    withDaemon((daemon) =>
-      Effect.gen(function* () {
-        const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const renamed = yield* daemon.dispatch(
-          ThreadRename,
-          { name: flags.name },
-          { threadId: target.id },
-        );
-        yield* flags.json
-          ? printJson(renamed)
-          : Console.log(
-              `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
-            );
-      }),
+    Effect.flatMap(sender, (identity) =>
+      verbsFor(identity)
+        .rename({ thread: { ref: flags.thread, where: scopeOf(flags.project) }, name: flags.name })
+        .pipe(
+          asCommand,
+          Effect.flatMap(({ renamed }) =>
+            flags.json
+              ? printJson(renamed)
+              : Console.log(
+                  `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
+                ),
+          ),
+        ),
     ),
   ),
 );
@@ -613,25 +610,31 @@ const archiveCommand = Command.make("archive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.",
+    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Run from an agent's shell, it archives only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    withDaemon((daemon) =>
-      Effect.gen(function* () {
-        const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const result = yield* daemon.dispatch(ThreadArchive, flags.ifIdle ? { ifIdle: true } : {}, {
-          threadId: target.id,
-        });
-        if (result.outcome === "busy") {
-          yield* Effect.sync(() => {
-            process.exitCode = ARCHIVE_BUSY_EXIT_CODE;
-          });
-        }
-        if (flags.json) return yield* printJson(result);
-        for (const line of formatArchive(result, target, partyNamer(process.env))) {
-          yield* Console.log(line);
-        }
-      }),
+    Effect.flatMap(sender, (identity) =>
+      verbsFor(identity)
+        .archive({
+          thread: { ref: flags.thread, where: scopeOf(flags.project) },
+          ifIdle: flags.ifIdle,
+        })
+        .pipe(
+          asCommand,
+          Effect.flatMap(({ thread: target, archived: result }) =>
+            Effect.gen(function* () {
+              if (result.outcome === "busy") {
+                yield* Effect.sync(() => {
+                  process.exitCode = ARCHIVE_BUSY_EXIT_CODE;
+                });
+              }
+              if (flags.json) return yield* printJson(result);
+              for (const line of formatArchive(result, target, partyNamer(process.env))) {
+                yield* Console.log(line);
+              }
+            }),
+          ),
+        ),
     ),
   ),
 );
