@@ -105,8 +105,7 @@ export interface NewEffect {
 
 export interface Decision<Result = never> {
   /**
-   * Inserted after every staged event. Deciders not yet converted to `stage` still return events
-   * here; the last PR of #283 removes it.
+   * Inserted after every staged event, for deciders that do not stage yet (#283).
    */
   readonly events?: ReadonlyArray<NewEvent>;
   readonly effects?: ReadonlyArray<NewEffect>;
@@ -134,8 +133,8 @@ export interface Decision<Result = never> {
 /**
  * The engine's staging for one dispatch (#283). The engine inserts and projects each staged event
  * at once, in the write transaction it holds, so a later read in the same decision sees it. Only a
- * command's `decide` has it: a helper the decider calls returns what it plans, so the decider can
- * still discard it.
+ * command's `decide`, and the functions that decide for it, have it. A helper deciders share, such
+ * as the Inbox, returns what it plans, so a decider can still discard it (`planners`).
  */
 export class Staging extends Context.Service<
   Staging,
@@ -201,8 +200,8 @@ export interface CommandHandler {
    * dispatches (that would deadlock on the writer). One exception reads more: an isolated
    * Delegate plans its Workspace with quick synchronous git reads (`workspaces/providers.ts`
    * `planWorkspace`), which block the event loop anyway, so its branch and base are fixed at
-   * commit. No side effects: those go in `effects`. It records events with `stage`, after reading
-   * the state as the command found it (#283).
+   * commit. Its events go to `stage`, after it reads the state as the command found it, and its
+   * side effects go in `effects`.
    */
   readonly decide: (
     command: Command,

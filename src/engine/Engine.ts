@@ -343,7 +343,7 @@ export const make: (
           const storedEvents: Array<StoredEvent> = [];
           const reacted: Array<NewEffect> = [];
 
-          const insertAndProject = Effect.fn("Engine.stage")(function* (
+          const insertAndProject = Effect.fn("Engine.insertAndProject")(function* (
             events: ReadonlyArray<NewEvent>,
           ) {
             for (const event of events) {

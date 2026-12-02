@@ -147,7 +147,7 @@ describe("staging", () => {
       });
 
       expect(sent).toEqual({ result: { before: 0, after: 1 }, replayed: false });
-      // Returned events, from deciders not yet converted, follow the staged ones.
+      // Returned events follow the staged ones.
       expect(yield* history("t-1")).toEqual([
         { type: "probe.noted", payload: { key: "a" } },
         { type: "probe.returned", payload: { key: "a" } },
