@@ -3,7 +3,7 @@
  * `regent attach --here` end to end, with the real CLI, Daemon, and Claude Code, in a layer with
  * Rex's bare PATH, where the TUI and its agent's commands are found on the Daemon's PATH (#214,
  * #220), and the Advisor's Rex action run by `rex do`. Runs in the scratch Rex session `liveFixture.ts` creates and kills.
- * Opt-in: `pnpm test:live`.
+ * Opt-in: `vp run test:live`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI and writes the action's stand-in for regent.
 import * as NodeChildProcess from "node:child_process";

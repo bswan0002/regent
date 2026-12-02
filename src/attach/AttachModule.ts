@@ -288,7 +288,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const launchSettings = (threadId: string) =>
     sql<{
       readonly cwd: string;
-      readonly model: string;
+      readonly model: string | null;
       readonly permission_mode: PermissionMode;
       readonly launch: string | null;
     }>`SELECT cwd, model, permission_mode, launch FROM threads WHERE thread_id = ${threadId}`.pipe(
@@ -908,7 +908,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const role = roleLaunchSettings(settings.launch);
           const launch = attach?.command({
             cwd: settings.cwd,
-            model: settings.model,
+            model: settings.model ?? undefined,
             permissionMode: settings.permission_mode,
             sessionRef: thread.session_ref!,
             ...(newSession ? { newSession } : {}),

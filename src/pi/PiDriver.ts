@@ -168,6 +168,13 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
 
     const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
     const emit = (event: DriverEvent) => Queue.offer(out, event);
+    // pi's `--model` takes `provider/id`, so the Thread records it that way (#245).
+    const model = piRecordField(initial, "model");
+    const provider = piRecordString(model, "provider");
+    const id = piRecordString(model, "id");
+    if (provider !== undefined && id !== undefined) {
+      yield* emit({ type: "model-reported", model: `${provider}/${id}` });
+    }
 
     let inRun = false;
     let aborted = false;

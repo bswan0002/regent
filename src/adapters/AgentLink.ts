@@ -53,7 +53,7 @@ import {
 } from "../requests/operations.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
 import { ageOf } from "../fleet/age.ts";
-import { scopePhrase } from "../threads/vocabulary.ts";
+import { modelLabel, scopePhrase } from "../threads/vocabulary.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -393,6 +393,8 @@ export interface AgentLinkOptions {
   readonly harness: HarnessName;
   /** The Harness session the Adapter runs in now, if it knows it. */
   readonly session: () => string | undefined;
+  /** The model its Harness runs now, if the Adapter knows it. */
+  readonly model?: () => string | undefined;
   /** Overrides for tests that play an out-of-date Adapter. */
   readonly protocol?: number;
   readonly build?: string;
@@ -506,6 +508,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         reason: "the Adapter does not know its Harness session yet",
       };
     }
+    const model = options.model?.();
     const scope = yield* Scope.make();
     const opened = yield* Connection.connect(options.socketPath, {
       client: "adapter",
@@ -516,6 +519,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         token: options.token,
         session,
         harness: options.harness,
+        ...(model === undefined ? {} : { model }),
       },
     }).pipe(Scope.provide(scope), Effect.result);
     if (opened._tag === "Success") {
@@ -671,7 +675,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return [
         `thread: ${thread.project === scope.value ? thread.name : `${thread.project}/${thread.name}`}`,
         `request_id: ${child.requestId}`,
-        `role: ${thread.role ?? "none"} (${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
+        `role: ${thread.role ?? "none"} (${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
         `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,
         ...(child.workspace.note === undefined ? [] : [`workspace_note: ${child.workspace.note}`]),
       ].map((line, index) => (index === 0 ? line : `${indent}${line}`));

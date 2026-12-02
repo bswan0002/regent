@@ -64,7 +64,7 @@ import {
 } from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
-import { NO_PROJECT, PermissionMode, scopePhrase } from "../threads/vocabulary.ts";
+import { modelLabel, NO_PROJECT, PermissionMode, scopePhrase } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
   type FinishedDelegate,
@@ -346,7 +346,7 @@ const newCommand = Command.make("new", {
   ),
   model: Flag.String("model").pipe(
     Flag.withDescription(
-      "Model. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's defaults.model.",
+      "Model. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's defaults.model, else the Harness's own.",
     ),
     Flag.optional,
   ),
@@ -421,7 +421,7 @@ const newCommand = Command.make("new", {
             return;
           }
           yield* Console.log(
-            `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+            `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
           );
           for (const line of noProjectLine(thread)) yield* Console.log(line);
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
@@ -516,7 +516,7 @@ const showCommand = Command.make("show", {
             `  id               ${thread.id}`,
             `  Project          ${thread.project === NO_PROJECT ? "none" : thread.project}`,
             `  Harness          ${thread.harness}`,
-            `  model            ${thread.model}`,
+            `  model            ${modelLabel(thread.model, thread.harness)}`,
             `  Permission mode  ${thread.permissionMode}`,
             ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
             ...(thread.layout === null ? [] : [`  Layout           ${thread.layout.join(" ")}`]),
@@ -764,7 +764,7 @@ const setCommand = Command.make("set", {
               : result.changed
                   .map(
                     (change) =>
-                      `${name}: ${change.setting === "model" ? "model" : "Permission mode"} ${change.from} -> ${change.to}.`,
+                      `${name}: ${change.setting === "model" ? "model" : "Permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
                   )
                   .join("\n"),
           );
@@ -1116,7 +1116,8 @@ const budgetCommand = Command.make("budget", {
 /** How a field reads in `regent roles` when the Role leaves it out. */
 const UNSET: Readonly<Record<string, string>> = {
   harness: "the Creator's, unless in another Project or under another Parent; else the Project's",
-  model: "the Creator's, unless in another Project or under another Parent; else the Project's",
+  model:
+    "the Creator's, unless in another Project or under another Parent; else the Project's; else the Harness's own",
   permission_mode:
     "the Creator's, unless in another Project or under another Parent; else the Project's",
   isolation: "shared",
@@ -1265,7 +1266,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   model: Flag.String("model").pipe(
     Flag.withDescription(
-      "Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's.",
+      "Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's, else the Harness's own.",
     ),
     Flag.optional,
   ),
@@ -1339,7 +1340,7 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
-      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
       `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
     ];
   };

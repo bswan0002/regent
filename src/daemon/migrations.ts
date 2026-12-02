@@ -670,6 +670,70 @@ const retireBorn = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads DROP COLUMN born`;
 });
 
+/**
+ * The Harness's own model (#245): a Thread that nothing names a model for has none until its
+ * Harness reports the one it ran, so `model` loses its NOT NULL. SQLite cannot drop one, so
+ * `threads` is rebuilt with the same columns, in the same order, and its indexes.
+ */
+const harnessModel = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE threads_next (
+      thread_id TEXT PRIMARY KEY,
+      project TEXT NOT NULL,
+      name TEXT NOT NULL,
+      harness TEXT NOT NULL,
+      model TEXT,
+      permission_mode TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      archived_at INTEGER,
+      session_ref TEXT,
+      session_ending TEXT,
+      session_ending_generation TEXT,
+      session_held TEXT,
+      session_released TEXT,
+      session_seed TEXT,
+      session_left_at INTEGER,
+      role TEXT,
+      layout TEXT,
+      launch TEXT,
+      role_instructions TEXT,
+      parent TEXT,
+      creator TEXT,
+      workspace_provider TEXT,
+      workspace_branch TEXT,
+      pending_note TEXT,
+      workspace_state TEXT
+        CHECK (workspace_state IN ('creating', 'ready', 'failed', 'removing', 'removed', 'kept')),
+      workspace_checkouts TEXT,
+      workspace_reason TEXT
+    )
+  `;
+  yield* sql`
+    INSERT INTO threads_next (
+      thread_id, project, name, harness, model, permission_mode, cwd, created_at, archived_at,
+      session_ref, session_ending, session_ending_generation, session_held, session_released,
+      session_seed, session_left_at, role, layout, launch, role_instructions, parent, creator,
+      workspace_provider, workspace_branch, pending_note, workspace_state, workspace_checkouts,
+      workspace_reason
+    )
+    SELECT
+      thread_id, project, name, harness, model, permission_mode, cwd, created_at, archived_at,
+      session_ref, session_ending, session_ending_generation, session_held, session_released,
+      session_seed, session_left_at, role, layout, launch, role_instructions, parent, creator,
+      workspace_provider, workspace_branch, pending_note, workspace_state, workspace_checkouts,
+      workspace_reason
+    FROM threads
+  `;
+  yield* sql`DROP TABLE threads`;
+  yield* sql`ALTER TABLE threads_next RENAME TO threads`;
+  yield* sql`
+    CREATE UNIQUE INDEX threads_live_name ON threads (project, name) WHERE archived_at IS NULL
+  `;
+  yield* sql`CREATE INDEX threads_by_parent ON threads (parent)`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -693,4 +757,5 @@ export const migrations = {
   "20_attach_origin": attachOrigin,
   "21_detach_requests": detachRequests,
   "22_retire_born": retireBorn,
+  "23_harness_model": harnessModel,
 };

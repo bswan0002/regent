@@ -553,7 +553,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       .pipe(Effect.andThen(server.notify("initialized")), Effect.mapError(toDriverError("start")));
 
     const threadParams = {
-      model,
+      ...(model === undefined ? {} : { model }),
       cwd: spec.cwd,
       approvalPolicy: policy.approvalPolicy,
       approvalsReviewer: policy.approvalsReviewer,
@@ -604,6 +604,8 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       });
     }
     const codexThread = threadId;
+    const ran = stringField(opened, "model");
+    if (ran !== undefined) yield* emit({ type: "model-reported", model: ran });
     // Names the thread in Codex's own session list. It also makes Codex write a new thread's
     // rollout, which it otherwise does at the first turn: until then, `codex resume` cannot
     // open it, and an Attach before the first Message would fail (#60).
@@ -644,7 +646,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             input: textInput(text),
             clientUserMessageId: inputRef,
             turnTrigger: "regent",
-            model,
+            ...(model === undefined ? {} : { model }),
             ...(effort === undefined ? {} : { effort }),
           })
           .pipe(

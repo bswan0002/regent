@@ -123,6 +123,7 @@ export interface ThreadRow {
   readonly project: string;
   readonly name: string;
   readonly harness: HarnessName;
+  readonly model: string | null;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
   readonly session_ending: string | null;
@@ -188,7 +189,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, session_ref, archived_at, session_ending,
+        SELECT thread_id, project, name, harness, model, session_ref, archived_at, session_ending,
           session_ending_generation, session_held, session_released, session_seed, session_left_at,
           role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}

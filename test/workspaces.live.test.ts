@@ -1,6 +1,6 @@
 /**
  * The Real-Harness contract suite for isolated Workspaces (#16, #53): the real CLI, Daemon, git,
- * wt, Rex, and Claude Code on Haiku, in temp git repos under `~/Dev`. Opt-in: `pnpm test:live`
+ * wt, Rex, and Claude Code on Haiku, in temp git repos under `~/Dev`. Opt-in: `vp run test:live`
  * (see `liveFixture.ts`). wt needs git 2.43 or newer first on PATH; with an older one the wt
  * preset case skips and says why.
  *
