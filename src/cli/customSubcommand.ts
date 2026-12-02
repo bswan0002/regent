@@ -1,7 +1,6 @@
 /**
- * Custom subcommands, as `git <name>` runs `git-<name>`: `regent <name>`, when `<name>` is no
- * built-in command, runs the executable `regent-<name>` from PATH with the remaining arguments
- * verbatim, the terminal, and its exit code. Built-in commands always win. Worktrunk's `wt-<name>`
+ * Custom subcommands: `regent <name>` runs `regent-<name>` from PATH, as `git <name>` runs
+ * `git-<name>`, and a built-in command always wins. Worktrunk's `wt-<name>`
  * (`src/commands/custom.rs`) is the counterpart; regent has no aliases to try first.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the user's command as a child with an inherited terminal, which only node:child_process gives.

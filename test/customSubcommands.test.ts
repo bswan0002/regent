@@ -3,12 +3,11 @@
  * from PATH, as `git <name>` runs `git-<name>`. These run the real CLI with a temporary PATH.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes executables to a temporary PATH directory and runs the real CLI.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { BIN, runCli } from "./cliProcess.ts";
+import { runCli, spawnCli } from "./cliProcess.ts";
 
 const dirs: Array<string> = [];
 const tempDir = () => {
@@ -50,9 +49,15 @@ describe("regent <name> with regent-<name> on PATH", () => {
   it("gives it the terminal's stdin", async () => {
     const env = envWith({ "regent-echo": "cat" });
 
-    const run = await runCli(["echo"], env, undefined, undefined, "typed\n");
+    const child = spawnCli(["echo"], env);
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    const exited = new Promise<number | null>((done) => child.once("close", done));
 
-    expect(run).toEqual({ code: 0, stdout: "typed\n", stderr: "" });
+    child.stdin.end("typed\n");
+
+    expect(await exited).toBe(0);
+    expect(stdout).toBe("typed\n");
   });
 
   it("exits with 128 plus the signal that killed it", async () => {
@@ -67,10 +72,7 @@ describe("regent <name> with regent-<name> on PATH", () => {
     const env = envWith({
       "regent-wait": `trap 'echo terminated; exit 5' TERM; echo ready; while :; do sleep 1; done`,
     });
-    const child = NodeChildProcess.spawn(process.execPath, [BIN, "wait"], {
-      env: { ...process.env, ...env },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+    const child = spawnCli(["wait"], env);
     let stdout = "";
     const exited = new Promise<number | null>((done) => child.once("close", done));
     await new Promise<void>((ready) =>
