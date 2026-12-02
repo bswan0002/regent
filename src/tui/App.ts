@@ -1,26 +1,31 @@
 /**
- * `regent tui` (#54): a live, read-only tree of the fleet. One tree per Project, Children under
- * their Parent, a row per Thread with its Role, Harness, Mode, turn state, Inbox and held counts,
- * Attention marker, and the Request it serves, and a footer with the open Attention count.
+ * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own Project or every one. One
+ * tree per Project, Children under their Parent. A wide terminal gets a row per Thread with its
+ * Role, Harness, Mode, turn state, Inbox and held counts, Attention marker, and the Request it
+ * serves; a narrow pane gets one compact line per Thread. The footer counts open Attention items.
  *
  * It is a pure client of the Daemon socket: everything it shows comes from the `fleet` stream
- * (`feed`), and Enter opens Peek through the Rex executor port (`peek`). It changes nothing.
+ * (`feed`). Enter Attaches the selected Thread (`attach`) and `v` opens Peek through the Rex
+ * executor port (`peek`). Attaching is the only change it makes (spec #156, reversing #44).
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
  */
-import { Box, Text, useApp, useInput } from "ink";
+import { Box, Text, useApp, useInput, useWindowSize } from "ink";
 import { createElement as h, useEffect, useMemo, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
+import type { AttachStatus } from "./attach.ts";
 import {
   applyFleetEvent,
+  attachFailures,
   emptyFleet,
+  fleetIn,
   type FleetState,
   type FleetThread,
-  projectsOf,
   type Row,
+  type ThreadRow,
   treeRows,
 } from "./fleetModel.ts";
 
@@ -39,8 +44,14 @@ export interface FleetFeed {
 
 export interface AppProps {
   readonly feed: FleetFeed;
+  /** Attaches the Thread, resolving with what the status line says. */
+  readonly attach: (thread: FleetThread) => Promise<AttachStatus>;
   /** Opens Peek on the Thread beside the TUI. Resolves with a status line, or rejects. */
   readonly peek: (thread: FleetThread) => Promise<string>;
+  /** The TUI's own Project: `--project`, or the one whose directory holds its cwd. */
+  readonly home: string | null;
+  /** Start with every Project shown (`--all`); outside any Project, every one is. */
+  readonly all: boolean;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: () => number;
   /** How often the ages refresh, in milliseconds; 0 never. */
@@ -55,9 +66,31 @@ const STATE_COLORS: Readonly<Record<TurnState, string>> = {
   idle: "gray",
 };
 
+const STATE_GLYPHS: Readonly<Record<TurnState, string>> = {
+  working: "●",
+  waiting: "◐",
+  "cut-off": "◌",
+  "blocked-on-approval": "■",
+  idle: "○",
+};
+
 const colorOf = (state: TurnState) => ({ color: STATE_COLORS[state] });
 
-const HINTS = "↑↓ move  ←→ collapse  space toggle  p project  a archived  ⏎ peek  q quit";
+const HINTS = "↑↓ move  ←→ collapse  space toggle  p scope  a archived  ⏎ open  v peek  q quit";
+
+/** Below about this many columns, each Thread gets one compact line instead of a table row. */
+const NARROW_BELOW = 60;
+
+/** A Thread's tree prefix: its depth, and whether it has a subtree, open or collapsed. */
+const branchOf = (row: ThreadRow) =>
+  `${"  ".repeat(row.depth)}${row.children === 0 ? "  " : row.collapsed ? "▸ " : "▾ "}`;
+
+/** An Attach whose Layout is still running, and may yet fail. */
+interface Opening {
+  readonly threadId: string;
+  /** The `attach-failed` items open when it was asked, which are not its outcome. */
+  readonly earlierFailures: ReadonlySet<string>;
+}
 
 interface Cells {
   readonly name: string;
@@ -71,12 +104,11 @@ interface Cells {
   readonly request: string;
 }
 
-const cellsOf = (row: Extract<Row, { kind: "thread" }>, now: number): Cells => {
+const cellsOf = (row: ThreadRow, now: number): Cells => {
   const { thread } = row;
-  const branch = row.children === 0 ? "  " : row.collapsed ? "▸ " : "▾ ";
   const served = thread.servedRequest;
   return {
-    name: `${"  ".repeat(row.depth)}${branch}${thread.name}${row.collapsed ? ` (+${row.children})` : ""}`,
+    name: `${branchOf(row)}${thread.name}${row.collapsed ? ` (+${row.children})` : ""}`,
     role: thread.role ?? "",
     harness: thread.harness,
     mode: thread.archivedAt === null ? thread.mode : "archived",
@@ -126,16 +158,20 @@ const workspaceOf = (thread: FleetThread) => {
   return workspace.state === "ready" ? name : `${name} (${workspace.state})`;
 };
 
-export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
+export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: AppProps) => {
   const { exit } = useApp();
+  const { columns } = useWindowSize();
   const [fleet, setFleet] = useState<FleetState>(emptyFleet);
   const [archived, setArchived] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [project, setProject] = useState<string | null>(null);
+  const [everyProject, setEveryProject] = useState(all || home === null);
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
   const [ended, setEnded] = useState<string | null>(null);
   const [clock, setClock] = useState(now);
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const project = everyProject ? null : home;
+  const narrow = columns < NARROW_BELOW;
 
   useEffect(() => {
     setFleet(emptyFleet);
@@ -154,10 +190,19 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
     return () => clearInterval(timer);
   }, [now, refreshMs]);
 
+  // A Layout fails after the Daemon's reply, so its failure arrives as an Attention item.
+  useEffect(() => {
+    if (opening === null) return;
+    const failed = attachFailures(fleet, opening.threadId).find(
+      (id) => !opening.earlierFailures.has(id),
+    );
+    if (failed === undefined) return;
+    setOpening(null);
+    setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
+  }, [fleet, opening]);
+
   const rows = useMemo(() => treeRows(fleet, { collapsed, project }), [fleet, collapsed, project]);
-  const threadRows = rows.filter(
-    (row): row is Extract<Row, { kind: "thread" }> => row.kind === "thread",
-  );
+  const threadRows = rows.filter((row): row is ThreadRow => row.kind === "thread");
   const index = Math.max(
     0,
     threadRows.findIndex((row) => row.thread.id === selected),
@@ -172,6 +217,16 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       return next;
     });
 
+  const open = (thread: FleetThread) => {
+    setOpening(null);
+    setStatus(`Opening ${thread.name}…`);
+    const earlierFailures = new Set(attachFailures(fleet, thread.id));
+    void attach(thread).then((result) => {
+      setStatus(result.message);
+      if (result.opening) setOpening({ threadId: thread.id, earlierFailures });
+    });
+  };
+
   useInput((input, key) => {
     if (input === "q" || key.escape || (key.ctrl && input === "c")) return exit();
     const move = (by: number) => {
@@ -185,9 +240,13 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       return setStatus("");
     }
     if (input === "p") {
-      const projects = projectsOf(fleet);
-      const at = project === null ? -1 : projects.indexOf(project);
-      return setProject(at + 1 < projects.length ? projects[at + 1]! : null);
+      if (home === null) {
+        return setStatus(
+          "regent tui is not in a Project's directory, so it shows every Project. Run regent tui --project <name> to show one.",
+        );
+      }
+      setEveryProject((every) => !every);
+      return setStatus("");
     }
     if (current === undefined) return;
     if (key.leftArrow || input === "h") {
@@ -203,7 +262,8 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       if (current.children > 0) toggle(current.thread.id, !current.collapsed);
       return;
     }
-    if (key.return) {
+    if (key.return) return open(current.thread);
+    if (input === "v") {
       const thread = current.thread;
       setStatus(`Opening Peek on ${thread.name}…`);
       peek(thread).then(
@@ -213,6 +273,61 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       );
     }
   });
+
+  const attentionCount = fleetIn(fleet, project).attention.length;
+  const notices = [
+    ended === null ? null : h(Text, { color: "red" }, `Disconnected: ${ended}`),
+    !fleet.loaded && ended === null ? h(Text, { dimColor: true }, "Connecting…") : null,
+    fleet.loaded && rows.length === 0 ? h(Text, { dimColor: true }, "No Threads.") : null,
+  ];
+  const attentionLine = h(
+    Text,
+    attentionCount > 0 ? { color: "yellow", bold: true } : {},
+    `Attention: ${attentionCount} open`,
+  );
+  // Wrapped, not truncated: it may be the only place a failure's reason shows.
+  const statusLine = status === "" ? null : h(Text, { dimColor: true }, status);
+  const projectRow = (row: Extract<Row, { kind: "project" }>) =>
+    h(
+      Text,
+      { key: `project:${row.project}`, bold: true, color: "blue", wrap: "truncate-end" },
+      `${row.project} (${row.threads})`,
+    );
+
+  if (narrow) {
+    return h(
+      Box,
+      { flexDirection: "column", width: columns },
+      h(
+        Text,
+        { bold: true, wrap: "truncate-end" },
+        `regent · ${project ?? "all"}${archived ? " +archived" : ""}`,
+      ),
+      ...notices,
+      ...rows.map((row) => {
+        if (row.kind === "project") return projectRow(row);
+        const { thread } = row;
+        const isSelected = thread.id === current?.thread.id;
+        const attention = thread.attentionCount === 0 ? "" : ` !${thread.attentionCount}`;
+        const glyph = STATE_GLYPHS[thread.turnState];
+        const prefix = `${isSelected ? "› " : "  "}${branchOf(row)}`;
+        const room = Math.max(1, columns - prefix.length - 2 - attention.length);
+        const name = thread.name.length > room ? `${thread.name.slice(0, room - 1)}…` : thread.name;
+        return h(
+          Text,
+          { key: thread.id, inverse: isSelected, wrap: "truncate-end" },
+          prefix,
+          h(Text, { dimColor: thread.archivedAt !== null }, name),
+          " ",
+          h(Text, colorOf(thread.turnState), glyph),
+          h(Text, { color: "yellow", bold: true }, attention),
+        );
+      }),
+      h(Text, {}, " "),
+      attentionLine,
+      statusLine,
+    );
+  }
 
   const cells = threadRows.map((row) => cellsOf(row, clock));
   const widths = Object.fromEntries(
@@ -229,15 +344,12 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
     shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
   const scope = project === null ? "all Projects" : `Project ${project}`;
-  const attentionCount = fleet.attention.length;
   let threadIndex = -1;
   return h(
     Box,
     { flexDirection: "column" },
     h(Text, { bold: true }, `regent fleet · ${scope}${archived ? " · archived shown" : ""}`),
-    ended === null ? null : h(Text, { color: "red" }, `Disconnected: ${ended}`),
-    !fleet.loaded && ended === null ? h(Text, { dimColor: true }, "Connecting…") : null,
-    fleet.loaded && rows.length === 0 ? h(Text, { dimColor: true }, "No Threads.") : null,
+    ...notices,
     rows.length === 0
       ? null
       : h(
@@ -246,13 +358,7 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
           `  ${line(HEADINGS)}  ${HEADINGS.request}`,
         ),
     ...rows.map((row) => {
-      if (row.kind === "project") {
-        return h(
-          Text,
-          { key: `project:${row.project}`, bold: true, color: "blue" },
-          `${row.project} (${row.threads})`,
-        );
-      }
+      if (row.kind === "project") return projectRow(row);
       threadIndex++;
       const cell = cells[threadIndex]!;
       const isSelected = threadIndex === index;
@@ -288,16 +394,7 @@ export const App = ({ feed, peek, now, refreshMs = 5_000 }: AppProps) => {
       );
     }),
     h(Text, {}, " "),
-    h(
-      Text,
-      { wrap: "truncate-end" },
-      h(
-        Text,
-        attentionCount > 0 ? { color: "yellow", bold: true } : {},
-        `Attention: ${attentionCount} open`,
-      ),
-      h(Text, { dimColor: true }, `  ·  ${HINTS}`),
-    ),
-    status === "" ? null : h(Text, { dimColor: true }, status),
+    h(Text, { wrap: "truncate-end" }, attentionLine, h(Text, { dimColor: true }, `  ·  ${HINTS}`)),
+    statusLine,
   );
 };

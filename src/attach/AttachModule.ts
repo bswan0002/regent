@@ -809,14 +809,20 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const detached = yield* detach(kit, commandId, now, row, payload.reason);
           if (payload.layoutFailed !== true) return detached;
           const thread = (yield* threadById(threadId))!;
+          // Each failed Attach gets its own item, replacing an earlier one with its stale error.
+          const replaced = yield* resolveAttention(
+            sql,
+            { threadId, kinds: ["attach-failed"] },
+            "The Layout failed again.",
+          );
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "attach-failed",
             threadId,
-            causeKey: `attach-failed:${threadId}`,
+            causeKey: `attach-failed:${threadId}:${row.attach_id}`,
             summary: `${describe(thread)}'s TUI did not open: ${payload.reason}.`,
             hint: `Fix the Thread's Layout (its Role's or Project's \`layout\`), then run \`regent attach ${describe(thread)}\` again. \`regent attach ${describe(thread)} --here\` opens it in your terminal meanwhile.`,
           });
-          return { ...detached, ...combine(detached, raised) };
+          return { ...detached, ...combine(detached, { events: replaced }, raised) };
         }),
       ),
       [ADAPTER_LIVE]: command(AdapterLive, ({ commandId, threadId, payload }) =>
