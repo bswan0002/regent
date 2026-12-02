@@ -40,6 +40,13 @@
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
  * leaves this case open; an exact, unique match is not a fuzzy match.
  *
+ * A Thread created outside every Project's directories has no Project (ADR-0016, #240). It sits
+ * in the built-in `NO_PROJECT`, addressed `~/name`, which has no config: global Roles and
+ * limits only, no Workspace provider, so its Children share its directory. For #226 and #233 it
+ * counts as one more Project. A caller outside any Project finds a bare name there before the
+ * unique match above. Deviation: t3code has no thread outside a project, since its projects are
+ * folders added once in its UI.
+ *
  * `regent set` (ticket #12) changes a Thread's model and Permission mode. t3code changes them on a
  * live session with the Claude query's `setModel` and `setPermissionMode`
  * (`O2/Adapters/ClaudeAdapterV2.ts:2080-2113`) and pi's `set_model`; regent's decider records

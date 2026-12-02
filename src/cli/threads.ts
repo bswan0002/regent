@@ -325,7 +325,7 @@ const newCommand = Command.make("new", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
+    "Create a Thread in a Project, or, outside every Project's directories, one with no Project that runs in this directory. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
@@ -1214,7 +1214,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   isolation: Flag.Literals("isolation", Isolation.literals).pipe(
     Flag.withDescription(
-      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's.",
+      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured); outside any Project, refused. Defaults to the Role's.",
     ),
     Flag.optional,
   ),
