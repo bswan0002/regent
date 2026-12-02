@@ -27,9 +27,6 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     loadDriver: () => import("./PiDriver.ts").then((module) => module.makePiDriver()),
     // RPC events report every turn.
     turnLedger: "driver",
-    // Unattached, pi is born in RPC mode (#1, story 32). Attached, it is born in its TUI.
-    born: { supported: ["headless"], default: "headless" },
-    birthCommand: undefined,
     attach: {
       style: "handoff",
       // `--session` on a file that does not exist starts a new session there (#215).

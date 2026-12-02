@@ -6,8 +6,7 @@
  * A fixture owns one Daemon state directory, one config directory, and one scratch Rex session
  * that its Projects' `rex_session` names. `cleanup` (each suite's `afterAll`) stops the Daemon,
  * which stops its Headless processes; kills the scratch Rex session, which hangs up any
- * Attached TUI; kills any hidden-birth Rex session left for its Threads; and removes the temp
- * folders and the Harnesses' transcripts of them. It runs on failure too.
+ * Attached TUI; and removes the temp folders and the Harnesses' transcripts of them. It runs on failure too.
  *
  * Prior art: t3code has no live suite. It tests its provider adapters by replaying recorded
  * provider transcripts (`packages/provider-testing/src/replayTranscript.ts`, commit 73c1866).
@@ -54,9 +53,9 @@ const rexLabels = () =>
     .map((line) => line.trim().split(/\s+/)[0] ?? "")
     .filter((label) => label !== "");
 
-/** Whether the Rex session regent opens for a Thread's hidden-TUI birth is still open. */
-export const birthSessionOpen = (threadId: string) =>
-  rexLabels().includes(`regent-birth-${threadId}`);
+/** The Rex sessions whose label names a Thread. regent opens none for a Thread's birth. */
+export const rexSessionsFor = (threadId: string) =>
+  rexLabels().filter((label) => label.includes(threadId));
 
 /** Types a line into a Rex block, as Ben does. A block id names its session too. */
 export const typeInto = (block: string, text: string) => {
@@ -121,23 +120,6 @@ export const claudeChain = (rows: ReadonlyArray<Record<string, any>>): Chain =>
       .filter((row) => typeof row.uuid === "string" && row.isSidechain !== true)
       .map((row) => ({ id: row.uuid, parent: row.parentUuid ?? null })),
   );
-
-/**
- * Each query source's tool names in a Claude Code transcript, sorted: the union over its
- * `api-request` rows of the tools in the `api-request-shape` row each row's `shapeHash` names.
- */
-export const claudeToolsBySource = (
-  rows: ReadonlyArray<Record<string, any>>,
-): ReadonlyMap<string, ReadonlyArray<string>> => {
-  const shapes = toolsByShape(rows);
-  const bySource = new Map<string, Set<string>>();
-  for (const row of rows.filter((row) => row.type === "api-request")) {
-    const names = bySource.get(row.querySource) ?? new Set<string>();
-    for (const name of shapes.get(row.shapeHash) ?? []) names.add(name);
-    bySource.set(row.querySource, names);
-  }
-  return new Map([...bySource].map(([source, names]) => [source, [...names].sort()]));
-};
 
 /**
  * The tools Claude Code listed to the model at a transcript's last `api-request`: the tools in
@@ -247,18 +229,12 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     REGENT_BUILD: BUILD_VERSION,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
-  const threadIds: Array<string> = [];
   let rexStarted = false;
 
   const regent = async (...args: Array<string>) => {
     const run = await runCli([...args, "--json"], env);
     expect(run.stderr).toBe("");
-    const result = JSON.parse(run.stdout);
-    if (args[0] === "new" && typeof result.id === "string") threadIds.push(result.id);
-    if (args[0] === "delegate" && typeof result.thread?.id === "string") {
-      threadIds.push(result.thread.id);
-    }
-    return result;
+    return JSON.parse(run.stdout);
   };
 
   const show = (ref: string) => regent("show", ref);
@@ -427,11 +403,10 @@ export const makeLiveFixture = (label: string): LiveFixture => {
         }
       };
       await attempt("daemon stop", () => runCli(["daemon", "stop"], env));
-      const ours = new Set([rexSession, ...threadIds.map((id) => `regent-birth-${id}`)]);
-      const open = () => rexLabels().filter((session) => ours.has(session));
       await attempt("rex ls", async () => {
-        for (const session of open())
-          await attempt(`rex kill ${session}`, () => rex("kill", session));
+        if (rexLabels().includes(rexSession)) {
+          await attempt(`rex kill ${rexSession}`, () => rex("kill", rexSession));
+        }
       });
       for (const dir of made) {
         await attempt(`remove ${dir}`, () => {
@@ -444,7 +419,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
         });
       }
       expect(failures).toEqual([]);
-      expect(open()).toEqual([]);
+      expect(rexLabels()).not.toContain(rexSession);
     },
   };
 };

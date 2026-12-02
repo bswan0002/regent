@@ -26,7 +26,7 @@ import {
   readResult,
 } from "../src/claude/ClaudeDriver.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
-import { ADAPTER_PLUGIN_DIR, birthArgv } from "../src/claude/launch.ts";
+import { ADAPTER_PLUGIN_DIR } from "../src/claude/launch.ts";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import {
   CONTINUATION_TEXT,
@@ -263,7 +263,7 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it("adds a Role's [launch] args to the Attach and birth command lines", () => {
+  it("adds a Role's [launch] args to the Attach command line", () => {
     const attach = CLAUDE_HARNESS.attach!.command({
       cwd: "/w",
       model: "opus",
@@ -272,20 +272,6 @@ describe("the Claude Driver", () => {
       launchArgs: ["--effort", "high"],
     });
     expect(attach.args.slice(-2)).toEqual(["--effort", "high"]);
-    const argv = birthArgv({
-      claude: "claude",
-      pluginDir: "/p",
-      spec: {
-        sessionId: "s",
-        cwd: "/w",
-        model: "opus",
-        permissionMode: "auto",
-        prompt: "-starts with a dash",
-        env: {},
-        launchArgs: ["--effort", "high"],
-      },
-    });
-    expect(argv.slice(-4)).toEqual(["--effort", "high", "--", "-starts with a dash"]);
   });
 
   it.effect("resumes a session that has a transcript, and starts one that has none by id", () =>

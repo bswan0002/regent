@@ -247,7 +247,7 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         install(fixture.configDir, ["reviewer"]);
 
         // Ben opens the implementor, which Delegates a review.
-        const lead = yield* regent.create("lead", "tui");
+        const lead = yield* regent.create("lead");
         yield* regent.attach(lead.id);
         yield* waitFor(() => layout.opens.length === 1);
         const leadTui = wrapperFor(layout.opens[0]!.request);
@@ -447,7 +447,7 @@ describe("the example Roles", () => {
       ]);
 
       // The guide's check: what pre-start would run for a reviewer, and the JSON it would read.
-      const review = yield* fixture.regent.create("review-1", undefined, "reviewer");
+      const review = yield* fixture.regent.create("review-1", "reviewer");
       const test = yield* cli("hooks", "test", "pre-start", review.id);
       expect(test.problems).toEqual([]);
       expect(test.hooks).toEqual([

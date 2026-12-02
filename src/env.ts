@@ -36,9 +36,6 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   "CODEX_TOOL_CALL_ID",
 ];
 
-/** The `REX_*` that Rex sets for each block it opens: the block, and the server it lives on. */
-export const REX_BLOCK_VARIABLES: ReadonlyArray<string> = ["REX_BLOCK", "REX_SERVER"];
-
 /**
  * Variables that name the terminal pane, window, or session of the shell that started regent.
  * A process that inherits them acts as if it lived in that pane: with Rex's, an agent could
@@ -92,7 +89,7 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
 ];
 
 /**
- * The Rex server's address. The Daemon keeps it, so its Layout and hidden-birth `rex` calls reach
+ * The Rex server's address. The Daemon keeps it, so its Layout's `rex` calls reach
  * a Rex server that is not at the default socket. A Harness launch drops it, so a Headless agent
  * holds no Rex address of its own. That is not a sandbox: `rex` falls back to its default socket,
  * so an agent that runs `rex` still reaches a Rex server there, but with no block or session to

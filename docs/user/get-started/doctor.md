@@ -27,7 +27,7 @@ ok    claude: Claude Code 2.1.333.
 warn  pi: pi (`pi`) is not on PATH, so pi Threads cannot run. No Project defaults to pi.
       fix: Install pi 0.84.4 or later and put it on PATH.
 …
-FAIL  rex: Rex (`rex`) is not on PATH. Claude Threads are born in a hidden Rex session, and Attach opens a Rex tab.
+FAIL  rex: Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.
       fix: Install Rex and put its `rex` command on PATH.
 …
 

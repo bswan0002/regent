@@ -25,7 +25,6 @@ const boot = (harness: "pi" | "claude", config?: string) =>
     });
     const thread = (yield* world.dispatch("thread.create", {
       cwd: world.dir("alpha"),
-      ...(harness === "claude" ? { born: "headless" } : {}),
     })) as { id: string };
     const show = () => world.regent.show(thread.id);
     const turns = () =>

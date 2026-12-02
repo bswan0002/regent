@@ -1,6 +1,6 @@
 /**
  * Thread and Project vocabulary shared by config, the Threads module, and the CLI: the
- * Permission mode and `born` schemas, Thread name rules, and "did you mean" suggestions. Harness
+ * Permission mode schema, Thread name rules, and "did you mean" suggestions. Harness
  * names come from the Harness registry (`../harness/`, ADR-0010).
  *
  * t3code's counterpart is `RuntimeMode` (`packages/contracts/src/providerPolicy.ts:25-32`,
@@ -76,14 +76,6 @@ export const capPermissionMode = (options: {
     ? { mode: inherited }
     : { mode: creator, steppedDownFrom: inherited };
 };
-
-/**
- * How a Thread's Harness session is born. `tui`, the default for Claude, runs the first turn in
- * a hidden TUI so the session keeps Claude Code's interactive prompt and tools for life (#1,
- * story 26; built in #11). `headless` starts it through the Agent SDK or pi RPC.
- */
-export const Born = Schema.Literals(["tui", "headless"]);
-export type Born = typeof Born.Type;
 
 /**
  * `auto`, so Headless Threads can work while Ben is away. A Project or Thread can choose a

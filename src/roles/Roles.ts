@@ -13,7 +13,7 @@
  * Harness's (`HarnessDefinition.roleLaunch`, ADR-0010).
  *
  * As in `../config/Config.ts`: unknown keys are errors, and a bad layer disables only its Role,
- * with the file, key, and problem. Checks that need the Harness (`born`, `[launch]`) run when
+ * with the file, key, and problem. The check that needs the Harness (`[launch]`) runs when
  * the Role names its Harness; one that inherits its Harness is checked at creation.
  *
  * Prior art: t3code has no Role (its `role` enum adds one prompt line), so this is regent's own
@@ -27,7 +27,6 @@ import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
-  Born,
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
   NAME_PATTERN,
@@ -41,14 +40,7 @@ export const Isolation = Schema.Literals(["shared", "isolated"]);
 export type Isolation = typeof Isolation.Type;
 
 /** The fields a Role may let a Delegate override (`overridable`). */
-const OVERRIDABLE_FIELDS = [
-  "harness",
-  "model",
-  "permission_mode",
-  "born",
-  "isolation",
-  "layout",
-] as const;
+const OVERRIDABLE_FIELDS = ["harness", "model", "permission_mode", "isolation", "layout"] as const;
 export type OverridableField = (typeof OVERRIDABLE_FIELDS)[number];
 
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
@@ -58,7 +50,6 @@ const RoleFile = Schema.Struct({
   harness: Schema.optionalKey(NonEmptyString),
   model: Schema.optionalKey(NonEmptyString),
   permission_mode: Schema.optionalKey(PermissionMode),
-  born: Schema.optionalKey(Born),
   isolation: Schema.optionalKey(Isolation),
   /** A Layout command, as a Project's `layout`: paths are absolute, `~/`, or relative to the Project root. */
   layout: Schema.optionalKey(Config.LayoutValue),
@@ -113,7 +104,6 @@ export interface ResolvedRole {
   readonly permissionMode: PermissionMode;
   /** Set when the Role's (or a default) mode was broader than the Creator's and stepped down. */
   readonly steppedDownFrom?: PermissionMode;
-  readonly born: Born;
   readonly isolation: Isolation;
   /** The Layout command, or undefined for the Project's Layout. */
   readonly layout: ReadonlyArray<string> | undefined;
@@ -136,7 +126,6 @@ export interface RoleOverrides {
   readonly harness?: HarnessName | undefined;
   readonly model?: string | undefined;
   readonly permissionMode?: PermissionMode | undefined;
-  readonly born?: Born | undefined;
   readonly isolation?: Isolation | undefined;
   readonly layout?: string | undefined;
 }
@@ -145,7 +134,6 @@ const OVERRIDE_FIELD: Record<keyof RoleOverrides, OverridableField> = {
   harness: "harness",
   model: "model",
   permissionMode: "permission_mode",
-  born: "born",
   isolation: "isolation",
   layout: "layout",
 };
@@ -198,6 +186,28 @@ export const globalRoleNames = (configDir: string): Array<string> => {
   }
 };
 
+/**
+ * Why `born` is gone (#208). A Role that still sets it gets this, not an unknown-key error.
+ */
+const BORN_RETIRED =
+  "regent no longer runs a Claude Thread's first turn in a hidden TUI: on Claude Code 2.1.334, a session's tools follow the process that runs each turn, so that TUI gave its Headless turns nothing. Every Thread is born Headless, or in its TUI when it is Attached before its first turn (`regent new --attach`, or a `pre-start` Hook that Attaches).";
+
+/** The problem with a layer that still sets `born`, at the key that sets it, if it does. */
+const retiredBorn = (fields: unknown): { key: string; problem: string } | undefined => {
+  if (fields === null || typeof fields !== "object") return undefined;
+  if (Object.hasOwn(fields, "born")) {
+    return { key: "born", problem: `\`born\` was removed. ${BORN_RETIRED} Delete the key.` };
+  }
+  const overridable = (fields as { readonly overridable?: unknown }).overridable;
+  if (Array.isArray(overridable) && overridable.includes("born")) {
+    return {
+      key: "overridable",
+      problem: `lists "born", which was removed. ${BORN_RETIRED} Take it out of the list.`,
+    };
+  }
+  return undefined;
+};
+
 /** A Role's layers, bottom first; a problem when one is bad; undefined when no layer defines it. */
 const layersOf = (
   context: RoleContext,
@@ -215,6 +225,8 @@ const layersOf = (
     }
     const parsed = Config.readToml(file);
     if (!parsed.ok) return { role: name, ...parsed.problem };
+    const retired = retiredBorn(parsed.value);
+    if (retired !== undefined) return { role: name, file, ...retired };
     const decoded = Config.decode(RoleFile, file, parsed.value);
     if (!decoded.ok) return { role: name, ...decoded.problem };
     layers.push({ source: "global", file, prefix: "", fields: decoded.value });
@@ -230,6 +242,15 @@ const layersOf = (
         file: project.file,
         key: prefix,
         problem: invalidName(name),
+      };
+    }
+    const retired = retiredBorn(project.roleTables[name]);
+    if (retired !== undefined) {
+      return {
+        role: name,
+        file: project.file,
+        key: `${prefix}.${retired.key}`,
+        problem: retired.problem,
       };
     }
     const decoded = Config.decode(RoleFile, project.file, project.roleTables[name]);
@@ -275,12 +296,7 @@ const problemAt = (
   problem,
 });
 
-const withoutBorn = (merged: Merged): Merged => {
-  const { born: _born, ...rest } = merged;
-  return rest;
-};
-
-/** The checks that need the Harness: `born` and `[launch]` against `harness`. */
+/** The check that needs the Harness: `[launch]` against `harness`. */
 const checkAgainstHarness = (
   name: string,
   merged: Merged,
@@ -292,14 +308,6 @@ const checkAgainstHarness = (
   if (definition === undefined) {
     const message = unknownHarness(harness, harnesses.names);
     return harnessEntry === undefined ? message : problemAt(name, harnessEntry, message);
-  }
-  const born = merged.born;
-  if (born !== undefined && !definition.born.supported.includes(born.value as Born)) {
-    return problemAt(
-      name,
-      born,
-      `${harness} Threads cannot be born "${String(born.value)}"; ${harness} supports ${definition.born.supported.map((mode) => `"${mode}"`).join(" and ")}.`,
-    );
   }
   const launch = merged.launch;
   if (launch !== undefined) {
@@ -436,7 +444,7 @@ export const resolveRole = (
     harnesses.default.name;
   const harnessChecked = checkAgainstHarness(
     name,
-    overrides.born === undefined ? merged : withoutBorn(merged),
+    merged,
     harness,
     harnesses,
     overrides.harness === undefined ? merged.harness : undefined,
@@ -449,8 +457,6 @@ export const resolveRole = (
           : `Role "${name}" does not fit the ${harness} Harness. ${Config.formatProblem(harnessChecked)}`,
     };
   }
-  const definition = harnesses.get(harness)!;
-
   const model =
     overrides.model ??
     value<string>("model") ??
@@ -475,16 +481,6 @@ export const resolveRole = (
     explicit: overrides.permissionMode,
   });
   if ("refused" in capped) return { refused: capped.refused };
-
-  const born = overrides.born ?? value<Born>("born") ?? definition.born.default;
-  if (!definition.born.supported.includes(born)) {
-    const labels = definition.born.supported.map((mode) =>
-      mode === "headless" ? "Headless" : "in a TUI",
-    );
-    const can =
-      labels.length === 1 ? `are always born ${labels[0]}` : `can be born ${labels.join(" or ")}`;
-    return { refused: `${harness} Threads ${can}. Leave out --born ${born}.` };
-  }
 
   // An override is a script path only: an agent's override must not name a command line.
   const layoutValue = overrides.layout ?? value<string | ReadonlyArray<string>>("layout");
@@ -517,7 +513,6 @@ export const resolveRole = (
       model,
       permissionMode: capped.mode,
       ...(capped.steppedDownFrom === undefined ? {} : { steppedDownFrom: capped.steppedDownFrom }),
-      born,
       isolation: overrides.isolation ?? value<Isolation>("isolation") ?? "shared",
       layout,
       instructions: instructions === undefined || instructions === "" ? undefined : instructions,

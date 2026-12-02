@@ -5,7 +5,7 @@
  * The open-with-Parent recipe: Ben has a Claude Parent open in a tab, and Delegates a Child under
  * it. The Child's `pre-start` Hook sees the Parent Attached and runs `regent attach` with the
  * Parent's block as the Origin, so the Child is born in its visible TUI, opened by the default
- * Layout, and its first turn runs there. No hidden TUI opens for it.
+ * Layout, and its first turn runs there, not in a Headless process.
  *
  * pi follows the same recipe (#215): the Parent is born in its TUI with `regent new --attach`,
  * and the Child in its own, each on a session file regent names where pi keeps its sessions.
@@ -16,8 +16,8 @@ import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { BIN } from "./cliProcess.ts";
 import {
-  birthSessionOpen,
   CLAUDE_MODEL,
+  claudeRows,
   CLEANUP_TIMEOUT,
   LINEAR,
   LIVE,
@@ -84,13 +84,16 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
         requestedBy: "hook:follow",
         origin: parentBlock,
       });
-      // Its first turn, the Request, runs in that TUI: born there, never in a hidden one.
+      // Its first turn, the Request, runs in that TUI: born there, not Headless.
       const first = await live.turnEnded(ref, undefined);
       expect(first).toMatchObject({ status: "completed", origin: "regent" });
       const shown = await live.show(ref);
       expect(shown).toMatchObject({ mode: "attached", attach: { block: child.attach.block } });
       expect(shown.recentTurns).toHaveLength(1);
-      expect(birthSessionOpen(delegated.thread.id)).toBe(false);
+      expect(
+        claudeRows(shown.cwd, shown.session.current).find((row) => row.type === "api-request")
+          ?.querySource,
+      ).toBe("repl_main_thread");
       await expect
         .poll(async () => (await live.regent("requests", "--all")).requests, POLL)
         .toEqual(

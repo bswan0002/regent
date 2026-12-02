@@ -105,7 +105,7 @@ describe("Attach", () => {
       const { fake, layout, regent, wrapperFor } = yield* setupAttach({
         projectToml: `[roles.launcher.launch]\nargs = ["--thinking", "high"]\nenv = { ROLE_VAR = "yes" }\n`,
       });
-      const thread = yield* regent.create(undefined, undefined, "launcher");
+      const thread = yield* regent.create(undefined, "launcher");
       yield* regent.send(thread.id, "First task.");
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
       const process = fake.latest;
