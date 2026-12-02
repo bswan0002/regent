@@ -78,6 +78,7 @@ import {
   type HookPrincipal,
   hookSenderOf,
   type ModuleFactory,
+  projector,
   query,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -97,13 +98,11 @@ import {
   questionUnanswered,
   stalledRequests,
   REQUEST_DELIVER,
-  REQUEST_ENDED,
-  BATCH_OPENED,
-  REQUEST_OPENED,
+  RequestEnded,
+  BatchOpened,
+  RequestOpened,
   REQUEST_SEND_EFFECT,
-  type RequestKind,
   type RequestRow,
-  type RequestState,
   requestById,
 } from "./requests.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
@@ -747,22 +746,15 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ),
     },
     projectors: {
-      [BATCH_OPENED]: (event) => {
-        const p = event.payload as { batchId: string; requester: string; wake: string };
+      [BatchOpened.name]: projector(BatchOpened, (event) => {
+        const p = event.payload;
         return sql`
           INSERT INTO batches (batch_id, requester, wake_policy, created_at)
           VALUES (${p.batchId}, ${p.requester}, ${p.wake}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
-      },
-      [REQUEST_OPENED]: (event) => {
-        const p = event.payload as {
-          requestId: string;
-          kind: RequestKind;
-          requester: string;
-          responder: string;
-          task: string;
-          batchId?: string;
-        };
+      }),
+      [RequestOpened.name]: projector(RequestOpened, (event) => {
+        const p = event.payload;
         return sql`
           INSERT INTO requests (
             request_id, kind, requester, responder, task, state, batch_id, created_at
@@ -770,16 +762,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           VALUES (${p.requestId}, ${p.kind}, ${p.requester}, ${p.responder}, ${p.task}, 'open',
             ${p.batchId ?? null}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
-      },
-      [REQUEST_ENDED]: (event) => {
-        const p = event.payload as {
-          requestId: string;
-          state: RequestState;
-          outcome: string;
-          endedBy: string;
-          turnId: string | null;
-          quiet?: boolean;
-        };
+      }),
+      [RequestEnded.name]: projector(RequestEnded, (event) => {
+        const p = event.payload;
         // Whichever ending commits first wins (#44, "Requests").
         return sql`
           UPDATE requests SET state = ${p.state}, outcome = ${p.outcome}, ended_by = ${p.endedBy},
@@ -787,7 +772,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             quiet = ${p.quiet === true ? 1 : 0}
           WHERE request_id = ${p.requestId} AND state = 'open'
         `.pipe(Effect.asVoid);
-      },
+      }),
     },
     effects: {
       [REQUEST_ENDINGS_EFFECT]: effect(Schema.Struct({}), {

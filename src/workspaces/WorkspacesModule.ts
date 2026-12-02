@@ -28,6 +28,7 @@ import {
   DaemonEngine,
   effect,
   type ModuleFactory,
+  projector,
   query,
   stream,
 } from "../engine/Module.ts";
@@ -61,15 +62,15 @@ import {
   WORKSPACE_CLEANUP_EFFECT,
   WORKSPACE_CREATE_EFFECT,
   WORKSPACE_CREATED,
-  WORKSPACE_FAILED,
   WORKSPACE_FIND,
-  WORKSPACE_KEPT,
-  WORKSPACE_READY,
   WORKSPACE_REMOVE,
-  WORKSPACE_REMOVED,
-  WORKSPACE_REMOVING,
   WORKSPACE_SETTLED,
   WORKSPACE_START_EFFECT,
+  WorkspaceFailed,
+  WorkspaceKept,
+  WorkspaceReady,
+  WorkspaceRemoved,
+  WorkspaceRemoving,
   type WorkspaceState,
   type WorkspaceStatus,
 } from "./workspaces.ts";
@@ -282,21 +283,22 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
             return {
               events: [
-                { type: WORKSPACE_FAILED, payload: { threadId, reason } },
+                newEvent(WorkspaceFailed, { threadId, reason }),
                 ...failed.events,
                 ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
               ],
               effects: failed.effects,
             };
           }
-          const ready = {
-            type: WORKSPACE_READY,
-            payload: { threadId, path: payload.path, checkouts: payload.checkouts },
-          };
+          const ready = newEvent(WorkspaceReady, {
+            threadId,
+            path: payload.path,
+            checkouts: payload.checkouts,
+          });
           // Archived while it was being made: clean up what was made.
           if (row.archived_at !== null) {
             return {
-              events: [ready, { type: WORKSPACE_REMOVING, payload: { threadId } }],
+              events: [ready, newEvent(WorkspaceRemoving, { threadId })],
               effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
             };
           }
@@ -333,7 +335,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           }
           const force = payload.force === true;
           return {
-            events: [{ type: WORKSPACE_REMOVING, payload: { threadId } }],
+            events: [newEvent(WorkspaceRemoving, { threadId })],
             effects: [cleanupEffect(commandId, { threadId, force, explicit: true })],
             result: {
               ...statusOf(row),
@@ -351,7 +353,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (payload.outcome === "removed") {
             return {
               events: [
-                { type: WORKSPACE_REMOVED, payload: { threadId } },
+                newEvent(WorkspaceRemoved, { threadId }),
                 ...(yield* resolveAttention(
                   sql,
                   { causeKeys: [keptCause(threadId)] },
@@ -369,51 +371,47 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             hint: `Merge or push its branch${row.workspace_branch === null ? "" : ` ${row.workspace_branch}`} and run \`regent workspace rm ${threadId}\`, or discard it with \`regent workspace rm ${threadId} --force\`.`,
           });
           return {
-            events: [{ type: WORKSPACE_KEPT, payload: { threadId, reason } }, ...attention.events],
+            events: [newEvent(WorkspaceKept, { threadId, reason }), ...attention.events],
           };
         }),
       ),
     },
     projectors: {
-      [WORKSPACE_READY]: (event) => {
-        const p = event.payload as {
-          threadId: string;
-          path: string;
-          checkouts: ReadonlyArray<Checkout>;
-        };
+      [WorkspaceReady.name]: projector(WorkspaceReady, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'ready', cwd = ${p.path},
             workspace_checkouts = ${JSON.stringify(p.checkouts)}, workspace_reason = NULL
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_FAILED]: (event) => {
-        const p = event.payload as { threadId: string; reason: string };
+      }),
+      [WorkspaceFailed.name]: projector(WorkspaceFailed, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'failed', workspace_reason = ${p.reason}
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_REMOVING]: (event) => {
-        const p = event.payload as { threadId: string };
+      }),
+      [WorkspaceRemoving.name]: projector(WorkspaceRemoving, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'removing' WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_REMOVED]: (event) => {
-        const p = event.payload as { threadId: string };
+      }),
+      [WorkspaceRemoved.name]: projector(WorkspaceRemoved, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'removed', workspace_reason = NULL
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_KEPT]: (event) => {
-        const p = event.payload as { threadId: string; reason: string };
+      }),
+      [WorkspaceKept.name]: projector(WorkspaceKept, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'kept', workspace_reason = ${p.reason}
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
+      }),
     },
     effects: {
       [WORKSPACE_START_EFFECT]: effect(

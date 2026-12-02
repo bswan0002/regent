@@ -29,25 +29,26 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
+import { newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
 import {
-  DELIVERY_CANCELLED,
-  DELIVERY_SCHEDULED,
-  DELIVERY_SENT_EVENT,
+  DeliveryCancelled,
+  DeliveryScheduled,
+  DeliverySent,
   HEADLESS_DELIVER_EFFECT,
   HEADLESS_INTERRUPT_EFFECT,
   HEADLESS_STEER_EFFECT,
-  INBOX_HELD,
-  INBOX_RELEASED,
+  InboxHeld,
+  InboxReleased,
   type InboxHoldReason,
-  MESSAGE_OUTCOME,
-  MESSAGE_QUEUED,
+  MessageOutcomeChanged,
+  MessageQueued,
   type MessageOutcome,
   REGENT_SENDER,
   type SendOutcome,
-  SESSION_RELEASED,
+  SessionReleased,
   type ThreadRow,
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
@@ -73,10 +74,8 @@ export const quiet = (message: {
   readonly sender: string;
   readonly senderName: string;
   readonly body: string;
-}): NewEvent => ({
-  type: MESSAGE_QUEUED,
-  payload: { ...message, deliveryMode: QUIET_MODE, outcome: "queued", free: true },
-});
+}): NewEvent =>
+  newEvent(MessageQueued, { ...message, deliveryMode: QUIET_MODE, outcome: "queued", free: true });
 
 /**
  * A Message waiting in the Inbox that a delivery may take: not held by the Wake budget, and not
@@ -209,7 +208,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (messageIds.length === 0) return NOTHING();
     const deliveryId = `delivery:${commandId}`;
     return {
-      events: [{ type: DELIVERY_SCHEDULED, payload: { deliveryId, messageIds, kind } }],
+      events: [newEvent(DeliveryScheduled, { deliveryId, messageIds, kind })],
       effects: [
         {
           id: `effect:${deliveryId}`,
@@ -231,7 +230,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       .map((message) => message.message_id);
     return changed.length === 0
       ? []
-      : [{ type: MESSAGE_OUTCOME, payload: { messageIds: changed, outcome } }];
+      : [newEvent(MessageOutcomeChanged, { messageIds: changed, outcome })];
   };
 
   /** A steer that went back to the queue, through no fault of the Messages in it. */
@@ -462,7 +461,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const releaseHold = (threadId: string) =>
     holdOf(threadId).pipe(
       Effect.map((hold): Array<NewEvent> =>
-        hold === undefined ? [] : [{ type: INBOX_RELEASED, payload: {} }],
+        hold === undefined ? [] : [newEvent(InboxReleased, {})],
       ),
     );
 
@@ -508,19 +507,16 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       events: [
         ...(spoke?.events ?? []),
         ...(sessionReleased
-          ? [{ type: SESSION_RELEASED, payload: { sessionRef: thread.session_held } }]
+          ? [newEvent(SessionReleased, { sessionRef: thread.session_held })]
           : []),
-        {
-          type: MESSAGE_QUEUED,
-          payload: {
-            messageId,
-            sender,
-            senderName: message.senderName,
-            body: message.body,
-            deliveryMode,
-            outcome: routed.outcome,
-          },
-        },
+        newEvent(MessageQueued, {
+          messageId,
+          sender,
+          senderName: message.senderName,
+          body: message.body,
+          deliveryMode,
+          outcome: routed.outcome,
+        }),
         ...routed.events,
       ],
       effects: [...routed.effects, ...(spoke?.effects ?? [])],
@@ -547,9 +543,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       readonly wake?: boolean;
     },
   ): Effect.fn.Return<Sent, SqlError> {
-    const queued = (outcome: SendOutcome): NewEvent => ({
-      type: MESSAGE_QUEUED,
-      payload: {
+    const queued = (outcome: SendOutcome): NewEvent =>
+      newEvent(MessageQueued, {
         messageId: message.messageId,
         sender: message.sender,
         senderName: message.senderName,
@@ -559,8 +554,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         ...(message.free ? { free: true } : {}),
         ...(message.requestId === undefined ? {} : { requestId: message.requestId }),
         ...(message.requestPart === undefined ? {} : { requestPart: message.requestPart }),
-      },
-    });
+      });
     if (message.wake === false)
       return { outcome: "queued", events: [queued("queued")], effects: [] };
     const waits =
@@ -637,10 +631,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       cancelled.add(deliveryId);
       for (const message of found.messages) messageIds.add(message.message_id);
       events.push(
-        {
-          type: DELIVERY_CANCELLED,
-          payload: { deliveryId, requeue: found.messages.map((message) => message.message_id) },
-        },
+        newEvent(DeliveryCancelled, {
+          deliveryId,
+          requeue: found.messages.map((message) => message.message_id),
+        }),
         ...steerRequeued(found.messages),
       );
     }
@@ -653,14 +647,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (found === undefined) return [];
     return [
       ...(found.delivery.kind === "steer" ? outcomeChange(found.messages, "steered") : []),
-      {
-        type: DELIVERY_SENT_EVENT,
-        payload: {
-          deliveryId,
-          messageIds: found.messages.map((message) => message.message_id),
-          done: true,
-        },
-      },
+      newEvent(DeliverySent, {
+        deliveryId,
+        messageIds: found.messages.map((message) => message.message_id),
+        done: true,
+      }),
     ] satisfies Array<NewEvent>;
   });
 
@@ -740,9 +731,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ) {
     if (options.again !== true && (yield* holdOf(threadId)) !== undefined) return [];
     const { reason } = options;
-    return [
-      { type: INBOX_HELD, payload: reason === undefined ? {} : { reason } },
-    ] satisfies Array<NewEvent>;
+    return [newEvent(InboxHeld, reason === undefined ? {} : { reason })] satisfies Array<NewEvent>;
   });
 
   /**
@@ -759,9 +748,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ) {
     const free = options.free === true;
     const messageId = `continuation:${commandId}`;
-    const queued = (outcome: "woke" | "held" | "queued"): NewEvent => ({
-      type: MESSAGE_QUEUED,
-      payload: {
+    const queued = (outcome: "woke" | "held" | "queued"): NewEvent =>
+      newEvent(MessageQueued, {
         messageId,
         sender: REGENT_SENDER,
         senderName: REGENT_SENDER,
@@ -769,8 +757,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         deliveryMode: "queue",
         outcome,
         ...(free ? { free: true } : {}),
-      },
-    });
+      });
     if (options.attach === undefined && (yield* awaitingTui(threadId))) {
       return { events: [queued("queued")], effects: [] } satisfies Planned;
     }
@@ -803,8 +790,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const messageIds = joining.map((row) => row.message_id);
     return {
       events: [
-        { type: DELIVERY_SCHEDULED, payload: { deliveryId, messageIds, kind: "prompt" } },
-        { type: DELIVERY_SENT_EVENT, payload: { deliveryId, messageIds, done: true } },
+        newEvent(DeliveryScheduled, { deliveryId, messageIds, kind: "prompt" }),
+        newEvent(DeliverySent, { deliveryId, messageIds, done: true }),
       ] satisfies Array<NewEvent>,
       effects: [],
       text: yield* promptFor(threadId, joining),

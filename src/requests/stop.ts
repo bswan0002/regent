@@ -24,14 +24,18 @@
  *   Inbox (#44: "Queued Requests in a stopped Thread's Inbox are cancelled too").
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { hookNameOf, isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
 import { STOP_CANCELS_EFFECTS, stopContribution } from "../headless/HeadlessModule.ts";
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
 
 /** A Thread was stopped: by whom (`ben`, `hook:<name>`, or a Thread id), and why. History only. */
-const THREAD_STOPPED = "thread.stopped";
+const ThreadStopped = eventDefinition("thread.stopped", {
+  payload: Schema.Struct({ by: Schema.String, reason: Schema.NullOr(Schema.String) }),
+});
 
 export interface StoppedThread {
   readonly id: string;
@@ -153,7 +157,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
     });
     const stamped = on(id, {
       events: [
-        { type: THREAD_STOPPED, payload: { by, reason: reason ?? null } },
+        newEvent(ThreadStopped, { by, reason: reason ?? null }),
         ...headless.events,
         ...ended.events,
       ],
