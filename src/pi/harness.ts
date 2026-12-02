@@ -4,6 +4,7 @@ import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { piChecks } from "./doctor.ts";
 import { buildPiAttachLaunch, PI_ADAPTER_EXTENSION, PI_ROLE_LAUNCH } from "./launch.ts";
+import { newPiSessionFile } from "./sessionFile.ts";
 
 export interface PiHarnessOptions {
   /**
@@ -11,6 +12,8 @@ export interface PiHarnessOptions {
    * test machine whose `pi` never runs.
    */
   readonly extensionPath?: string | null;
+  /** Names a new session's file. Defaults to where pi would put it (`./sessionFile.ts`). */
+  readonly newSessionFile?: typeof newPiSessionFile;
 }
 
 export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition => {
@@ -18,6 +21,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     options.extensionPath === undefined
       ? PI_ADAPTER_EXTENSION
       : (options.extensionPath ?? undefined);
+  const newSessionFile = options.newSessionFile ?? newPiSessionFile;
   return {
     name: "pi",
     loadDriver: () => import("./PiDriver.ts").then((module) => module.makePiDriver()),
@@ -25,7 +29,8 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     turnLedger: "driver",
     attach: {
       style: "handoff",
-      createsSession: false,
+      // `--session` on a file that does not exist starts a new session there (#215).
+      newSessionRef: newSessionFile,
       // Ben's normal launcher, on the wrapper's PATH.
       command: (spec) => ({
         command: "pi",

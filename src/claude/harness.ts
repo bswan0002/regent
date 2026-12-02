@@ -23,7 +23,8 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
     turnLedger: "hooks",
     attach: {
       style: "handoff",
-      createsSession: true,
+      // `--session-id` creates the session under a UUID regent picks.
+      newSessionRef: (spec) => spec.id,
       // The wrapper runs it with regent's launch env, whose PATH finds the installed `claude`.
       command: (spec) => ({ command: "claude", args: attachArgv({ spec }) }),
     },

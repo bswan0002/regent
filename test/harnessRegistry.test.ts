@@ -38,7 +38,7 @@ describe("the built-in Harness registry", () => {
         expect(["driver", "hooks"]).toContain(harness.turnLedger);
         if (harness.attach !== undefined) {
           expect(["handoff", "shared"]).toContain(harness.attach.style);
-          expect(typeof harness.attach.createsSession).toBe("boolean");
+          expect(["undefined", "function"]).toContain(typeof harness.attach.newSessionRef);
           expect(typeof harness.attach.command).toBe("function");
         }
         if (harness.transcript !== undefined) {

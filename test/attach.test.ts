@@ -67,6 +67,39 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("births a Thread with no session yet in the TUI, on a session file regent names", () =>
+    Effect.gen(function* () {
+      // `regent new --attach`, or a pre-start Hook's Attach: the Thread has had no Message.
+      const { fake, regent, attachRunning } = yield* setupAttach();
+      const thread = yield* regent.create();
+      const { wrapper, pi, tui } = yield* attachRunning(thread.id);
+      const session = (yield* regent.show(thread.id)).session.current as string;
+      // Where pi would put a new session for the Thread's cwd.
+      expect(session).toMatch(
+        /\/pi-agent\/sessions\/--[^/]*-alpha--\/\d{4}-\d\d-\d\dT[\d-]+Z_[0-9a-f-]{36}\.jsonl$/,
+      );
+      expect(tui.args.slice(0, 2)).toEqual(["--session", session]);
+
+      // The first Message reaches the TUI through the extension.
+      expect(yield* regent.send(thread.id, "First task.")).toMatchObject({ outcome: "woke" });
+      yield* waitFor(() => pi.sent.length === 1);
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      yield* pi.settles();
+      const detail = yield* eventually(
+        regent.show(thread.id),
+        (detail) => detail.recentTurns[0]?.status === "completed",
+      );
+      expect(detail.recentTurns).toEqual([expect.objectContaining({ origin: "regent" })]);
+
+      // Detached, it resumes that session Headless.
+      yield* wrapper.exited(0);
+      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+      yield* regent.send(thread.id, "Next.");
+      yield* waitFor(() => fake.processes.length === 1);
+      expect(fake.latest.spec).toMatchObject({ sessionRef: session, mustResume: true });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("gives the wrapper the TUI's command line and env with the Role's [launch]", () =>
     Effect.gen(function* () {
       const { fake, layout, regent, wrapperFor } = yield* setupAttach({

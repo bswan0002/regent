@@ -186,11 +186,11 @@ describe("a dry run of a Thread an Attach would not open", () => {
   it.effect("refuses a Thread the Attach would refuse, with the Attach's reason", () =>
     Effect.gen(function* () {
       const { regent } = yield* setupAttach();
-      // pi cannot make a session for regent, so its Thread needs a first Message first.
-      const unborn = yield* regent.create();
-      const attach = yield* rejected(regent.attach(unborn.id));
-      const dryRun = yield* rejected(regent.query("attach.dry-run", { threadId: unborn.id }));
-      expect(attach.error.message).toMatch(/has no Harness session yet/);
+      const archived = yield* regent.create();
+      yield* regent.archive(archived.id);
+      const attach = yield* rejected(regent.attach(archived.id));
+      const dryRun = yield* rejected(regent.query("attach.dry-run", { threadId: archived.id }));
+      expect(attach.error.message).toMatch(/is archived and cannot be Attached/);
       expect(dryRun.error.message).toBe(attach.error.message);
     }).pipe(Effect.scoped),
   );
