@@ -32,8 +32,11 @@ const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
 const CODEX_MODEL = "gpt-6-luna@low";
 
-/** A fake pi API that regent's real extension loads into, as pi loads it. */
-const makeFakePi = (sessionFile: string) => {
+/**
+ * A fake pi API that regent's real extension loads into, as pi loads it, running `model`
+ * (`provider/id`).
+ */
+const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   const tools = new Map<string, PiTool>();
   const handlers = new Map<string, Array<(event: unknown, ctx: PiContext) => unknown>>();
   const sent: Array<{
@@ -44,7 +47,9 @@ const makeFakePi = (sessionFile: string) => {
   }> = [];
   let aborts = 0;
   let pending = false;
+  const [provider, id] = model.split("/") as [string, string];
   const ctx: PiContext = {
+    model: { provider, id },
     sessionManager: { getSessionFile: () => sessionFile },
     ui: { notify: () => {} },
     abort: () => {
@@ -333,7 +338,9 @@ export const setupAttach = ({ config, hookRunner, noModel, ...options }: AttachS
         const tui = yield* wrapper.ready();
         yield* wrapper.started;
         const session = tui.args[1]!;
-        const pi = makeFakePi(session);
+        // The TUI runs `--model`'s model, else pi's own default.
+        const modelAt = tui.args.indexOf("--model");
+        const pi = makeFakePi(session, modelAt === -1 ? undefined : tui.args[modelAt + 1]);
         makeExtension(wrapper.env)(pi.api);
         yield* pi.emit("session_start", { reason: "startup" });
         yield* eventually(regent.show(threadId), (detail) => detail.attach?.adapter === true);

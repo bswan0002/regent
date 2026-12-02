@@ -25,7 +25,6 @@ export const PI_ADAPTER_EXTENSION = NodePath.resolve(
  */
 export const buildPiRpcLaunch = (input: {
   readonly sessionPath: string | undefined;
-  /** Undefined: pi's own default (#245). */
   readonly model: string | undefined;
   /** The Role's `[launch] args`. */
   readonly launchArgs: ReadonlyArray<string>;

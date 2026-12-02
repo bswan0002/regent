@@ -85,11 +85,14 @@ describe.skipIf(!LIVE)("the Harness's own model, live", () => {
       const session: string = born.session.current;
       const recorded: string = born.model;
       expect(recorded).toContain("haiku");
-      expect(claudeModels(root, session)).toEqual([expect.stringContaining("haiku")]);
+      // One row per content block, all from the one model.
+      expect(new Set(claudeModels(root, session))).toEqual(
+        new Set([expect.stringContaining("haiku")]),
+      );
 
       // The default changes: a resume still passes the recorded model.
       await live.restartDaemonWith({ ANTHROPIC_MODEL: CLAUDE_OTHER });
-      let mark = await live.mark(ref);
+      const mark = await live.mark(ref);
       await live.regent("send", ref, "Reply with just: resumed");
       expect(await live.turnEnded(ref, mark)).toMatchObject({ status: "completed" });
       expect((await live.show(ref)).model).toBe(recorded);
@@ -98,9 +101,11 @@ describe.skipIf(!LIVE)("the Harness's own model, live", () => {
       // The Attached TUI runs on the recorded model, not Ben's own default.
       expect(await live.regent("attach", ref)).toMatchObject({ outcome: "attaching" });
       const block: string = (await live.attached(ref)).attach.block;
-      mark = await live.mark(ref);
+      // Read from the transcript: the TUI's hooks come from Ben's installed plugin, which may
+      // speak an older protocol than this checkout.
+      const before = claudeModels(root, session).length;
       typeInto(block, "Reply with just: typed");
-      expect(await live.turnEnded(ref, mark)).toMatchObject({ status: "completed" });
+      await expect.poll(() => claudeModels(root, session).length, POLL).toBeGreaterThan(before);
       expect(claudeModels(root, session).at(-1)).toContain("haiku");
       typeInto(block, "/exit");
       await expect.poll(async () => (await live.show(ref)).mode, POLL).toBe("headless");

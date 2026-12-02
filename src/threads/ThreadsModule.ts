@@ -106,6 +106,7 @@ import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants } from "./tree.ts";
+import { recordModel, THREAD_MODEL_RECORDED } from "./modelRecorded.ts";
 import {
   type CreateResult,
   type DelegatedChild,
@@ -267,15 +268,12 @@ const THREAD_RENAMED = "thread.renamed";
 /** @public The Workspaces module archives a Child whose Workspace could not be made. */
 export const THREAD_ARCHIVED = "thread.archived";
 const THREAD_SETTINGS_CHANGED = "thread.settings-changed";
-/** The model a Thread with none ran on, as its Harness reported it (#245). */
-const THREAD_MODEL_RECORDED = "thread.model-recorded";
 
 const CreatedEvent = Schema.Struct({
   threadId: Schema.String,
   project: Schema.String,
   name: Schema.String,
   harness: Schema.String,
-  // Absent when nothing named one: the Harness runs its own default (#245).
   model: Schema.optionalKey(Schema.String),
   permissionMode: PermissionMode,
   cwd: Schema.String,
@@ -313,7 +311,6 @@ interface ThreadRow {
   readonly project: string;
   readonly name: string;
   readonly harness: HarnessName;
-  /** Null until the Harness reports the default it ran (#245). */
   readonly model: string | null;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
@@ -1357,12 +1354,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      // Only a Thread with no model records one, so a later report never replaces it.
       [HEADLESS_MODEL_REPORTED]: command(ModelReported, ({ threadId, payload }) =>
         Effect.gen(function* () {
           const row = threadId === undefined ? undefined : yield* threadById(threadId);
-          if (row === undefined || row.archived_at !== null || row.model !== null) return {};
-          return { events: [{ type: THREAD_MODEL_RECORDED, payload: { model: payload.model } }] };
+          return { events: recordModel(row, payload.model) };
         }),
       ),
       [THREAD_SET]: command(ThreadSet, ({ commandId, threadId, payload }) =>
@@ -1382,11 +1377,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `Thread ${row.project}/${row.name} (${row.thread_id}) is archived, so its settings cannot change.`,
             );
           }
-          const model = payload.model ?? row.model;
+          const newModel =
+            payload.model === undefined || payload.model === row.model ? undefined : payload.model;
+          const model = newModel ?? row.model;
           const permissionMode = payload.permissionMode ?? row.permission_mode;
           const changed: Array<SetResult["changed"][number]> = [];
-          if (payload.model !== undefined && payload.model !== row.model) {
-            changed.push({ setting: "model", from: row.model, to: payload.model });
+          if (newModel !== undefined) {
+            changed.push({ setting: "model", from: row.model, to: newModel });
           }
           if (permissionMode !== row.permission_mode) {
             changed.push({
@@ -1399,9 +1396,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // A Harness with no permission prompts only records a new mode, so it never restarts.
           const enforces = harnesses.get(row.harness)?.enforcesPermissionModes !== false;
           const live = {
-            ...(payload.model === undefined || payload.model === row.model
-              ? {}
-              : { model: payload.model }),
+            ...(newModel === undefined ? {} : { model: newModel }),
             ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
           };
           return {

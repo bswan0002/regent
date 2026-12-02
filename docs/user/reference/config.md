@@ -196,7 +196,7 @@ A repository can carry its own Workspace defaults in a `.regent.toml` at the Pro
 
 When two places set the same thing, the first one in each list wins.
 
-- **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it (unless in another Project or under another Parent), the Project's `[defaults]`, regent's default. A model nothing names is the Harness's own default: regent records the model it first runs, and the Thread keeps it.
+- **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it (unless in another Project or under another Parent), the Project's `[defaults]`, then regent's default Harness and Permission mode, or the Harness's own default model, which the Thread keeps.
 - **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
 - **Delegation limits**: the Project file, `config.toml`, regent's default.
 - **Workspace settings**: the Project file, the repository's `.regent.toml`, regent's default.

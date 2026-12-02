@@ -466,7 +466,6 @@ export const SetResult = Schema.Struct({
   changed: Schema.Array(
     Schema.Struct({
       setting: Schema.Literals(["model", "permissionMode"]),
-      /** Null: a model the Harness had not reported yet. */
       from: Schema.NullOr(Schema.String),
       to: Schema.String,
     }),

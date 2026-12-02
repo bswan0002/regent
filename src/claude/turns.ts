@@ -45,6 +45,7 @@ import { contextReminder, type HarnessReminderKind } from "../requests/reminder.
 import * as Requests from "../requests/requests.ts";
 import { combine } from "../attention/attention.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
+import { recordModel } from "../threads/modelRecorded.ts";
 import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
 
 /**
@@ -213,7 +214,11 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     switch (event) {
       case "SessionStart":
         return {
-          events: [{ type: SESSION_STARTED_EVENT, payload: { sessionId, source: source ?? null } }],
+          events: [
+            { type: SESSION_STARTED_EVENT, payload: { sessionId, source: source ?? null } },
+            // A TUI born with no model names the one it runs (#245).
+            ...recordModel(thread, hookString(input, "model")),
+          ],
           // `/compact` keeps the session, so its SessionStart lands here.
           ...(source === "compact" ? yield* sessionStartOutput(thread, "compact") : {}),
         };

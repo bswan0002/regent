@@ -10,9 +10,9 @@
  * A field a Role leaves out falls back, at creation, to the Creator's (a Thread's Harness, model,
  * and Permission mode, unless it creates in another Project or under another Parent), then the
  * Project's `[defaults]`, then regent's own. A model nothing names is the Harness's own default
- * (#245): the Thread records the one its Harness reports running. `[launch]` is a single field: a Project table that
- * sets it replaces the global one whole. Its shape is the Harness's (`HarnessDefinition.roleLaunch`,
- * ADR-0010).
+ * (#245): the Thread records the one its Harness reports running. `[launch]` is a single field:
+ * a Project table that sets it replaces the global one whole. Its shape is the Harness's
+ * (`HarnessDefinition.roleLaunch`, ADR-0010).
  *
  * As in `../config/Config.ts`: unknown keys are errors, and a bad layer disables only its Role,
  * with the file, key, and problem. The check that needs the Harness (`[launch]`) runs when
@@ -103,7 +103,6 @@ export interface RoleList {
 export interface ResolvedRole {
   readonly name: string;
   readonly harness: HarnessName;
-  /** Undefined: nothing names one, so the Harness runs its own default (#245). */
   readonly model: string | undefined;
   readonly permissionMode: PermissionMode;
   /** Set when the Role's (or a default) mode was broader than the Creator's and stepped down. */
@@ -126,7 +125,6 @@ export type RoleCreator =
   | "ben"
   | {
       readonly harness: HarnessName;
-      /** Null until its Harness reports the default it ran (#245). */
       readonly model: string | null;
       readonly permissionMode: PermissionMode;
     }
@@ -476,6 +474,7 @@ export const resolveRole = (
     (fromCreator !== undefined && fromCreator.harness === harness
       ? (fromCreator.model ?? undefined)
       : project?.defaults.model);
+  if (model === "") return { refused: "The model cannot be empty." };
 
   const inherited =
     value<PermissionMode>("permission_mode") ??

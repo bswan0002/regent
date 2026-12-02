@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { ThreadCreate } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
+import { claudeSession } from "./claudeSession.ts";
+import { tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
@@ -106,6 +108,8 @@ describe("Attach of a Thread with no model named", () => {
       const born = yield* regent.create("born");
       const { tui } = yield* attachRunning(born.id);
       expect(tui.args).not.toContain("--model");
+      // Born in the TUI, it records the model pi's Adapter names at its handshake.
+      yield* eventually(regent.show(born.id), (detail) => detail.model === "fake/tui-default");
 
       const { thread, process } = yield* idleThread;
       yield* process.reportModel("anthropic/default-model");
@@ -118,6 +122,30 @@ describe("Attach of a Thread with no model named", () => {
       expect(ready.args).toEqual(expect.arrayContaining(["--model", "anthropic/default-model"]));
       yield* eventually(regent.show(thread.id), (detail) => detail.mode === "attached");
       expect(fake.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records the model a Claude TUI it was born in names at SessionStart", () =>
+    Effect.gen(function* () {
+      const { regent, layout, wrapperFor } = yield* setupAttach({
+        harness: "claude",
+        noModel: true,
+      });
+      const thread = yield* regent.create();
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      const tui = yield* wrapper.ready();
+      expect(tui.args).not.toContain("--model");
+      yield* wrapper.started;
+      const sessionId = (yield* regent.show(thread.id)).session.current as string;
+      const session = claudeSession({
+        env: { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId },
+        sessionId,
+        dir: yield* tempStateDir,
+      });
+      yield* session.fire("SessionStart", { source: "startup", model: "claude-opus-5-5" });
+      expect((yield* regent.show(thread.id)).model).toBe("claude-opus-5-5");
     }).pipe(Effect.scoped),
   );
 });

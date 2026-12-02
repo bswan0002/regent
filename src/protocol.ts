@@ -48,6 +48,8 @@ export const AdapterIdentity = Schema.Struct({
   session: Schema.String,
   /** The Adapter's own Harness. Not checked against the registry: it only names the Adapter. */
   harness: Schema.String,
+  /** The model its Harness runs, when the Adapter knows it (pi), for a Thread with none (#245). */
+  model: Schema.optionalKey(Schema.String),
 });
 export type AdapterIdentity = typeof AdapterIdentity.Type;
 

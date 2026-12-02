@@ -357,7 +357,7 @@ const newCommand = Command.make("new", {
             return;
           }
           yield* Console.log(
-            `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+            `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
           );
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
           if (attached !== undefined && flags.here) {
@@ -451,7 +451,7 @@ const showCommand = Command.make("show", {
             `  id               ${thread.id}`,
             `  Project          ${thread.project}`,
             `  Harness          ${thread.harness}`,
-            `  model            ${modelLabel(thread)}`,
+            `  model            ${modelLabel(thread.model, thread.harness)}`,
             `  Permission mode  ${thread.permissionMode}`,
             ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
             ...(thread.layout === null ? [] : [`  Layout           ${thread.layout.join(" ")}`]),
@@ -699,7 +699,7 @@ const setCommand = Command.make("set", {
               : result.changed
                   .map(
                     (change) =>
-                      `${name}: ${change.setting === "model" ? "model" : "Permission mode"} ${change.from ?? modelLabel({ model: null, harness: result.thread.harness })} -> ${change.to}.`,
+                      `${name}: ${change.setting === "model" ? "model" : "Permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
                   )
                   .join("\n"),
           );
@@ -1288,7 +1288,7 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
-      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
       `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
     ];
   };
