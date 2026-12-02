@@ -7,7 +7,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
-import { ThreadStop } from "../src/requests/operations.ts";
 import { type PermissionMode } from "../src/threads/vocabulary.ts";
 import { ThreadCreate, ThreadDelegate } from "../src/threads/operations.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
@@ -144,10 +143,14 @@ describe("the ending of a Request a Hook opened for Ben", () => {
 
       // So does a Hook's own cancel: the Hook is not the requester.
       const stopped = yield* fixture.regent.show("stopped");
-      playAsHook(fixture, (client, run) =>
-        run.payload.event === "post-create"
-          ? client.dispatch(ThreadStop, { reason: "Not needed." }, { threadId: stopped.id })
-          : Effect.void,
+      // Through the stop verb as the Hook, whose credential the module puts in its `hello`.
+      fixture.hooks.play((run) =>
+        (run.payload.event === "post-create"
+          ? fixture.verbs
+              .hook(run.credential)
+              .stop({ thread: { ref: stopped.id }, reason: "Not needed." })
+          : Effect.void
+        ).pipe(Effect.scoped, Effect.as(OK), Effect.orDie),
       );
       yield* fixture.regent.create("stopper");
       const cancelled = yield* eventually(

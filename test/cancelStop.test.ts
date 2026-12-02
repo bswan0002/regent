@@ -405,7 +405,7 @@ describe("a stop across a Daemon crash", () => {
       yield* waitFor(() => first.fake.processes.some((p) => p.spec.threadId === result.thread.id));
       const kid = first.fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
       yield* waitFor(() => kid.prompts.length === 1);
-      yield* first.regent.stop(result.thread.id, { reason: "Halt" });
+      yield* first.regent.stop(result.thread.id, "Halt");
       // The crash may fall before or after the notice was queued: either way it goes once.
       const image = yield* crashImage(dirs.stateDir);
       yield* Scope.close(scope, Exit.void);

@@ -162,6 +162,8 @@ const start = (
     transcript?: string;
     /** More launch env, as a Role's `[launch] env` gives it. */
     env?: Readonly<Record<string, string>>;
+    /** Undefined: Claude Code's own default (#245). */
+    model?: string | undefined;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -183,7 +185,7 @@ const start = (
     const process_ = yield* driver.start({
       threadId: "thread-1",
       cwd,
-      model: "claude-opus-5-5",
+      model: "model" in options ? options.model : "claude-opus-5-5",
       permissionMode: "manual",
       sessionRef: options.sessionRef,
       mustResume: options.mustResume ?? false,
@@ -301,6 +303,21 @@ describe("the Claude Driver", () => {
       });
       expect(fake.options).toMatchObject({ resume: sessionId });
       expect(fake.options?.sessionId).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("with no model, leaves it to Claude Code and reports the one its init names", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start({ model: undefined });
+      expect(fake.options).not.toHaveProperty("model");
+      fake.push({
+        type: "system",
+        subtype: "init",
+        session_id: process.sessionRef,
+        model: "claude-opus-5-5",
+      });
+      yield* waitFor(() => events.some((event) => event.type === "model-reported"));
+      expect(events).toEqual([{ type: "model-reported", model: "claude-opus-5-5" }]);
     }).pipe(Effect.scoped),
   );
 

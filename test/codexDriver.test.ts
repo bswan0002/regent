@@ -36,6 +36,8 @@ const start = (
     readonly permissionMode?: PermissionMode;
     readonly launchArgs?: ReadonlyArray<string>;
     readonly hasParent?: boolean;
+    /** Undefined: Codex's own default (#245). */
+    readonly model?: string | undefined;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -49,7 +51,7 @@ const start = (
       threadId: "thread-1",
       label: "alpha/one",
       cwd: dir,
-      model: "gpt-6-luna@low",
+      model: "model" in options ? options.model : "gpt-6-luna@low",
       permissionMode: options.permissionMode ?? "auto",
       sessionRef: options.sessionRef,
       mustResume: options.mustResume ?? false,
@@ -64,8 +66,14 @@ const start = (
       },
     });
     const events: Array<DriverEvent> = [];
+    /** The models the Driver reported (#245), kept apart from the turn's events. */
+    const models: Array<string> = [];
     const pump = yield* spawned.events.pipe(
-      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+      Stream.runForEach((event) =>
+        Effect.sync(() =>
+          event.type === "model-reported" ? models.push(event.model) : events.push(event),
+        ),
+      ),
       Effect.forkScoped,
     );
     const logged = () =>
@@ -77,7 +85,7 @@ const start = (
       logged()
         .filter((entry) => entry.method === method)
         .map((entry) => entry.params);
-    return { spawned, events, pump, logged, requests, dir };
+    return { spawned, events, models, pump, logged, requests, dir };
   });
 
 /** Waits until `count` events pass `check`. */
@@ -106,6 +114,20 @@ const untilAsked = (logged: () => ReadonlyArray<Record<string, any>>, method: st
     while (!logged().some((entry) => entry.asked === method)) {
       if ((yield* Clock.currentTimeMillis) > deadline) {
         return yield* Effect.die(new Error(`the fake app-server never asked ${method}`));
+      }
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
+      yield* Effect.sleep("5 millis");
+    }
+  });
+
+/** Waits until the Driver has reported a model. */
+const untilModelReported = (models: Array<string>) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- reports arrive from a real subprocess into a plain array, which signals nothing to await.
+    while (models.length === 0) {
+      if ((yield* Clock.currentTimeMillis) > deadline) {
+        return yield* Effect.die(new Error("the Driver reported no model"));
       }
       // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
       yield* Effect.sleep("5 millis");
@@ -222,6 +244,22 @@ describe("the Codex Driver", () => {
         sandbox: "workspace-write",
         config: { model_reasoning_effort: "low" },
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reports the model Codex runs: the one passed, else its own default (#245)", () =>
+    Effect.gen(function* () {
+      const named = yield* start();
+      yield* untilModelReported(named.models);
+      expect(named.models).toEqual(["gpt-6-luna"]);
+
+      const unnamed = yield* start({ model: undefined });
+      expect(unnamed.requests("thread/start")[0]).not.toHaveProperty("model");
+      yield* untilModelReported(unnamed.models);
+      expect(unnamed.models).toEqual(["fake-codex-default"]);
+      yield* unnamed.spawned.prompt("hello");
+      yield* untilTurnEnds(unnamed.events);
+      expect(unnamed.requests("turn/start")[0]).not.toHaveProperty("model");
     }).pipe(Effect.scoped),
   );
 
@@ -534,6 +572,17 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
         "check_for_update_on_startup=false",
       ],
     });
+    // A Thread with no model yet joins on Codex's own (#245).
+    expect(
+      harness.attach!.command({
+        cwd: "/work",
+        model: undefined,
+        permissionMode: "auto",
+        sessionRef: "019a-thread",
+        launchArgs: [],
+        endpoint: "unix:///tmp/rgnt-x/s.sock",
+      }).args,
+    ).not.toContain("-m");
   });
 
   it.live("names the thread, which persists a new one so a TUI can resume it", () =>

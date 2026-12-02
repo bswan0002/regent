@@ -78,6 +78,8 @@ export interface PiExtensionApi {
 
 export interface PiContext {
   readonly hasUI?: boolean;
+  /** The active model; pi's `--model` takes it as `provider/id`. */
+  readonly model?: { readonly provider: string; readonly id: string };
   readonly sessionManager: { readonly getSessionFile: () => string | undefined };
   readonly ui?: {
     readonly notify?: (message: string, level: "info" | "warning" | "error") => void;
@@ -186,6 +188,7 @@ export const makeExtension =
       return;
     }
     let session: string | undefined;
+    let model: string | undefined;
     /**
      * Injects the context reminder (`requests/reminder.ts`) as a custom message that rides with
      * the next turn's prompt, so it neither starts a turn nor counts as a delivery. After an
@@ -207,11 +210,13 @@ export const makeExtension =
       token,
       harness: "pi",
       session: () => session,
+      model: () => model,
       ...overrides,
     });
     const remember = (ctx: PiContext | undefined) => {
       const file = ctx?.sessionManager.getSessionFile();
       if (file !== undefined) session = file;
+      if (ctx?.model !== undefined) model = `${ctx.model.provider}/${ctx.model.id}`;
     };
 
     for (const tool of AgentLink.agentTools(PI_HARNESS.subagentTool)) {
