@@ -25,11 +25,14 @@ import { readBuild } from "./buildIdentity.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
 export const PROTOCOL_VERSION = 3;
+/**
+ * A build that tests pin with `REGENT_BUILD`: a live suite pins its CLIs and Daemon to one build,
+ * so a commit to the checkout mid-run does not make its later CLIs newer than its Daemon (#193).
+ */
+export const PINNED_BUILD: string | undefined = process.env["REGENT_BUILD"];
 /** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
-export const BUILD_VERSION: string = readBuild(
-  NodePath.resolve(import.meta.dirname, ".."),
-  packageJson.version,
-);
+export const BUILD_VERSION: string =
+  PINNED_BUILD ?? readBuild(NodePath.resolve(import.meta.dirname, ".."), packageJson.version);
 
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;
