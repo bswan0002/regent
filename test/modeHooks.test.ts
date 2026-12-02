@@ -9,11 +9,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { ThreadAttach, ThreadDetach } from "../src/attach/operations.ts";
+import type * as Config from "../src/config/Config.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
-import { connect } from "./harness.ts";
+import { connect, rejected } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
 const OK: HookOutcome = { ok: true };
@@ -164,6 +165,42 @@ describe("the Mode Hooks", () => {
         attach: { requestedBy: "hook:open", detachedBy: "hook:close" },
         depth: 2,
       });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent hooks test for the Mode Hooks", () => {
+  it.effect("shows the Attach as post-attach gave it, and the Parent's for a Child", () =>
+    Effect.gen(function* () {
+      const { fake, regent, idleThread, here, hooks } = yield* setupAttach({
+        config: MODE_HOOKS,
+      });
+      const { thread: parent } = yield* idleThread;
+      const child = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
+      const test = (event: Config.HookEvent, ref: string) =>
+        regent.query("hook.test", { project: "alpha", event, ref });
+
+      // Nothing is Attached yet, so there is no Attach to show.
+      const none = yield* rejected(test("post-attach", parent.id));
+      expect(none.error.message).toMatch(/is not Attached, so post-attach has no Attach to show/);
+
+      const terminal = here(parent.id, { origin: "block:origin" });
+      yield* terminal.ready("block:tui");
+      yield* terminal.started;
+      const real = yield* eventually(
+        Effect.sync(() => hooks.runs.find((run) => run.payload.event === "post-attach")),
+        (run) => run !== undefined,
+      );
+      const own = yield* test("post-attach", parent.id);
+      expect(own.hooks[0]!.input).toMatchObject({ attach: real!.payload["attach"] });
+      const followed = yield* test("post-parent-detach", child.thread.id);
+      expect(followed.hooks[0]!.input).toMatchObject({
+        parent: { id: parent.id },
+        attach: { ...(real!.payload["attach"] as object), detachedBy: null },
+      });
+      const orphan = yield* rejected(test("post-parent-attach", parent.id));
+      expect(orphan.error.message).toMatch(/has no Parent, so post-parent-attach never runs/);
     }).pipe(Effect.scoped),
   );
 });

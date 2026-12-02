@@ -81,6 +81,15 @@ import {
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+/** The Mode Hooks: whose TUI opening or closing runs each. */
+const MODE_EVENTS = {
+  "post-attach": { change: "attach", ofParent: false },
+  "post-detach": { change: "detach", ofParent: false },
+  "post-parent-attach": { change: "attach", ofParent: true },
+  "post-parent-detach": { change: "detach", ofParent: true },
+} as const;
+type ModeEvent = keyof typeof MODE_EVENTS;
+
 /** Events at a greater causation depth run no Hooks. */
 const MAX_HOOK_DEPTH = 8;
 const POST_TIMEOUT_MS = 60_000;
@@ -308,6 +317,29 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       }
       // As the item was when it opened, which is when post-attention runs.
       return { attention: toItemView({ ...row, resolved_at: null, resolution: null }, label) };
+    }
+    const mode = MODE_EVENTS[event as ModeEvent];
+    if (mode !== undefined) {
+      // The Attach as it is now: the Thread's own, or its Parent's.
+      const whose = mode.ofParent
+        ? ((yield* sql<{ readonly parent: string | null }>`
+            SELECT parent FROM threads WHERE thread_id = ${threadId}
+          `)[0]?.parent ?? null)
+        : threadId;
+      if (whose === null) {
+        return yield* new CommandRejected({
+          reason: `${label} has no Parent, so ${event} never runs for it.`,
+        });
+      }
+      const row = yield* decisions.anyAttachment(whose);
+      if (row === undefined) {
+        const who = mode.ofParent ? `${label}'s Parent` : label;
+        return yield* new CommandRejected({
+          reason: `${who} is not Attached, so ${event} has no Attach to show. Test it while it is.`,
+        });
+      }
+      const attach = attachViewOf(row);
+      return { attach: mode.change === "detach" ? { ...attach, detachedBy: null } : attach };
     }
     return {};
   });
