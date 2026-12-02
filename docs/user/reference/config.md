@@ -32,12 +32,16 @@ wake_budget = 10
 
 A Hook is a command regent runs after something happens to a Thread. Each key is an event:
 
-| Event              | Runs after                                            | Extra field in the input |
-| ------------------ | ----------------------------------------------------- | ------------------------ |
-| `post-create`      | a Thread is created                                   | none                     |
-| `post-archive`     | a Thread is archived                                  | none                     |
-| `post-request-end` | a Request the Thread serves ends, however it ended    | `request`                |
-| `post-attention`   | an Attention item opens, for its Thread if it has one | `attention`              |
+| Event                | Runs after                                            | Extra field in the input |
+| -------------------- | ----------------------------------------------------- | ------------------------ |
+| `post-create`        | a Thread is created                                   | none                     |
+| `post-archive`       | a Thread is archived                                  | none                     |
+| `post-request-end`   | a Request the Thread serves ends, however it ended    | `request`                |
+| `post-attention`     | an Attention item opens, for its Thread if it has one | `attention`              |
+| `post-attach`        | the Thread's TUI starts                               | `attach`                 |
+| `post-detach`        | the Thread's TUI closes, and it is Headless again     | `attach`                 |
+| `post-parent-attach` | its Parent's TUI starts, for each of its Children     | `attach` (the Parent's)  |
+| `post-parent-detach` | its Parent's TUI closes, for each of its Children     | `attach` (the Parent's)  |
 
 Each event takes an array of arguments, a script path (absolute, `~/`, or relative to the config directory), or a table of named commands, which run in order:
 
@@ -51,7 +55,7 @@ notify = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs y
 log = "hooks/log-attention.sh"
 ```
 
-A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
+A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
 
 What to expect:
 
@@ -59,6 +63,7 @@ What to expect:
 - A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
 - A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
 - A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
+- A Hook's `regent attach` doesn't take focus unless it passes `--focus`, and leaves an Attached Thread as it is. Its `regent detach` does nothing to a Headless Thread, and leaves open a TUI you opened or typed in, exiting with code 2, unless it passes `--force`. So `regent detach "$id" || [ $? -eq 2 ]` is safe in any Hook.
 - `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
 
 ## `projects/<name>.toml`

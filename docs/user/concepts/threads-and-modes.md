@@ -31,17 +31,17 @@ Sometimes a Thread can't continue on its own. If its Harness session is gone, or
 
 ## What you can do
 
-| To                                               | Run                       |
-| ------------------------------------------------ | ------------------------- |
-| Create a Thread, optionally with a first Message | `regent new [message]`    |
-| Create one and open it straight in its TUI       | `regent new --attach`     |
-| See every Thread                                 | `regent list`             |
-| Read one Thread's record                         | `regent show <thread>`    |
-| See what a Thread is doing                       | `regent peek <thread>`    |
-| Take over in the native TUI                      | `regent attach <thread>`  |
-| Hand it back                                     | Close the TUI             |
-| Stop it and every Thread below it                | `regent stop <thread>`    |
-| Put it away for good                             | `regent archive <thread>` |
+| To                                               | Run                                        |
+| ------------------------------------------------ | ------------------------------------------ |
+| Create a Thread, optionally with a first Message | `regent new [message]`                     |
+| Create one and open it straight in its TUI       | `regent new --attach`                      |
+| See every Thread                                 | `regent list`                              |
+| Read one Thread's record                         | `regent show <thread>`                     |
+| See what a Thread is doing                       | `regent peek <thread>`                     |
+| Take over in the native TUI                      | `regent attach <thread>`                   |
+| Hand it back                                     | Close the TUI, or `regent detach <thread>` |
+| Stop it and every Thread below it                | `regent stop <thread>`                     |
+| Put it away for good                             | `regent archive <thread>`                  |
 
 Peek is read-only. To say something to a Thread while you Peek at it, send it a Message with `regent send`. See [Messages, Requests, and delegation](./messages-and-delegation.md).
 
