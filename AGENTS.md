@@ -33,4 +33,9 @@ The public site at regent.benswanson.dev is built from `docs/user/` only. Before
 
 ## Prior art
 
-Before you design or build a component, find its counterpart in t3code (github.com/pingdotgg/t3code): read it in `.repos/t3code`, a read-only clone pinned to the commit `docs/research/t3code-vs-regent.md` studied. Follow it, or record why regent deviates in the spec, the ticket, or an ADR. `pnpm sync:repos` creates or updates the clone; run it first in a fresh worktree. Never edit or import from `.repos/`. Copied t3code code keeps its MIT notice: see `THIRD_PARTY_NOTICES.md`.
+Before you design or build a component, find its counterpart in prior art. Read it in `.repos/`, where each reference repo is a read-only clone pinned to one commit:
+
+- Worktrunk (github.com/max-sixty/worktrunk), in `.repos/worktrunk`, for extension points, Hooks, configuration layering, and composing CLIs.
+- t3code (github.com/pingdotgg/t3code), in `.repos/t3code`, for everything else. Its pin is the commit `docs/research/t3code-vs-regent.md` studied.
+
+Follow the counterpart, or record why regent deviates in the spec, the ticket, or an ADR. `pnpm sync:repos` creates or updates the clones; run it first in a fresh worktree. Never edit or import from `.repos/`. Copied code keeps its license notice: see `THIRD_PARTY_NOTICES.md`.
