@@ -18,9 +18,9 @@ Run `regent new` or `regent delegate` outside every Project's directories, and r
 
 Only global Roles, limits, and Hooks apply, and a Child shares its Parent's directory.
 
-Address such a Thread as `~/name`. Outside every Project, a bare name looks among these Threads first, then in every Project if exactly one Thread there has it. `regent list` shows `~` as their Project.
+Address such a Thread as `~/name` from anywhere. Outside every Project, a bare name looks among these Threads first, then in every Project if exactly one Thread there has it. `regent list` shows `~` as their Project.
 
-regent never touches the directory, even when archiving. If it goes missing, the Thread waits, with an Attention item, until you put it back and message it.
+regent never touches the directory, even when archiving. If it goes missing, the Thread waits, with an Attention item, until it's back.
 
 ## When a Thread gets its own Workspace
 

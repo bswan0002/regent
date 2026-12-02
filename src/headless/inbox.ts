@@ -52,6 +52,8 @@ import {
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
+import { realDirectory } from "../config/Config.ts";
+import { NO_PROJECT } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
@@ -156,28 +158,42 @@ export interface Unfinished {
   readonly messages: ReadonlyArray<ReadModel.MessageRow>;
 }
 
-const holdFallback = (hold: InboxHoldReason) => {
-  switch (hold) {
-    case "crash-loop":
-      return "the Thread kept losing its process, so regent stopped it, and Messages wait until the human next speaks to it";
-    case "stopped":
-      return "the Thread was stopped, so Messages wait until the human next speaks to it";
-    case "directory-missing":
-      return "the Thread's directory is missing, so Messages wait until the human next speaks to it";
-    case "ben-stopped":
-      return "the human stopped the Thread's last turn, so Messages wait until the human next speaks to it";
-  }
+const HOLD_CAUSE: Record<InboxHoldReason, string> = {
+  "crash-loop": "the Thread kept losing its process, so regent stopped it, and",
+  stopped: "the Thread was stopped, so",
+  "directory-missing": "the Thread's directory is missing, so",
+  "ben-stopped": "the human stopped the Thread's last turn, so",
 };
+
+const holdFallback = (hold: InboxHoldReason) =>
+  `${HOLD_CAUSE[hold]} Messages wait until the human next speaks to it`;
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
-  /** Why the Thread's Inbox is held until Ben next speaks to it, if it is. */
-  const holdOf = (threadId: string) =>
+  /** The hold recorded on the Thread's Inbox, which only Ben's speaking releases. */
+  const storedHold = (threadId: string) =>
     sql<{ readonly reason: InboxHoldReason }>`
       SELECT reason FROM inbox_holds WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]?.reason));
+
+  /**
+   * Why the Thread's Inbox is held until Ben next speaks to it, if it is. A missing directory
+   * (#242) is not recorded: it holds while its Attention item is open and the directory is still
+   * gone, so whatever comes once it is back delivers, and Ben's Message always tries again.
+   */
+  const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
+    const stored = yield* storedHold(threadId);
+    if (stored !== undefined) return stored;
+    const thread = yield* threadById(threadId);
+    if (thread?.project !== NO_PROJECT || realDirectory(thread.cwd) !== undefined) return undefined;
+    const open = yield* sql`
+      SELECT 1 FROM attention_items
+      WHERE cause_key = ${`directory-missing:${threadId}`} AND resolved_at IS NULL
+    `;
+    return open.length > 0 ? ("directory-missing" as const) : undefined;
+  });
 
   /**
    * An Attach that took the session from Headless and has no live Adapter yet: a handoff in
@@ -466,7 +482,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /** Ben spoke to the Thread: a hold his stop put on its Inbox is released (amendment 11). */
   const releaseHold = (threadId: string) =>
-    holdOf(threadId).pipe(
+    storedHold(threadId).pipe(
       Effect.map((hold): Array<NewEvent> =>
         hold === undefined ? [] : [{ type: INBOX_RELEASED, payload: {} }],
       ),
@@ -744,7 +760,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     threadId: string,
     options: { readonly reason?: InboxHoldReason; readonly again?: boolean } = {},
   ) {
-    if (options.again !== true && (yield* holdOf(threadId)) !== undefined) return [];
+    if (options.again !== true && (yield* storedHold(threadId)) !== undefined) return [];
     const { reason } = options;
     return [
       { type: INBOX_HELD, payload: reason === undefined ? {} : { reason } },

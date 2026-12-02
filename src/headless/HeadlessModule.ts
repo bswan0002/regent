@@ -770,7 +770,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         now,
         threadId,
         `${describe(thread)} lost its session (${lost.detail}), and regent cannot give it a new one by itself because ${why}, so it is on hold until its session is replaced.`,
-        requeued.messageIds,
       );
       return combine(
         {
@@ -1043,8 +1042,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               };
         }
         // Only a Workspace has a provider to make it again; a Thread outside any Project runs in
-        // a directory Ben made, which regent never recreates.
-        if (thread?.project === NO_PROJECT && realDirectory(thread.cwd) === undefined) {
+        // a directory Ben made, which regent never recreates. A running turn is left to finish.
+        if (
+          thread?.project === NO_PROJECT &&
+          realDirectory(thread.cwd) === undefined &&
+          (yield* readModel.openTurn(threadId)) === undefined
+        ) {
           return {
             type: DIRECTORY_MISSING,
             threadId,
@@ -1199,7 +1202,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             ...(yield* resolveAttention(
               sql,
               { threadId, kinds: ["directory-missing"] },
-              "A Message reached the Thread in its directory again.",
+              "A later delivery reached the Thread.",
             )),
           );
           if (payload.disposition !== "handled") return { events };
@@ -1345,8 +1348,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       // A delivery's start found the Thread's directory missing (#242). Its Messages go back to
-      // the Inbox, which holds them until Ben next speaks to the Thread; the process that ran in
-      // the old directory stops, so the next turn starts in whatever is there then.
+      // the Inbox, which holds them while the item is open and the directory is still gone
+      // (`inbox.ts`); the idle process that ran in the old directory stops, so the next turn
+      // starts in whatever is there then.
       [DIRECTORY_MISSING]: command(DirectoryMissing, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
@@ -1357,33 +1361,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             return { events: requeued.events };
           }
           const label = describe(thread);
-          // Nothing tells regent when the directory is back, so the requester should not wait for
-          // it (#44, story 35), as with a held session.
-          const failed = yield* Requests.failServedRequests(
-            sql,
-            commandId,
-            now,
-            threadId,
-            `${label}'s directory ${payload.cwd} is missing, so it is on hold until it is back.`,
-            requeued.messageIds,
-          );
           return combine(
             {
-              events: [
-                ...requeued.events,
-                ...(yield* inbox.hold(threadId, { reason: "directory-missing" })),
-              ],
+              events: requeued.events,
               effects: [
                 { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
               ],
             },
-            failed,
             yield* openAttention(sql, commandId, now, {
               kind: "directory-missing",
               threadId,
               causeKey: `directory-missing:${threadId}`,
               summary: `${label} is outside any Project, and its directory ${payload.cwd} is missing, so no turn can start. Its Messages wait in its Inbox.`,
-              hint: `Put the directory back (regent never recreates it), then send the Thread a Message (\`regent send ${label} "..."\`). If it is gone for good, archive the Thread with \`regent archive ${label}\`.`,
+              hint: `Put the directory back (regent never recreates it): the next Message to the Thread then runs it. A Message from you (\`regent send ${label} "..."\`) always tries again. If it is gone for good, archive the Thread with \`regent archive ${label}\`.`,
             }),
           );
         }),

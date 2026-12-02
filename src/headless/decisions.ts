@@ -42,7 +42,8 @@ export const RESUME_TAKEN = "resume.taken";
 
 /**
  * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
- * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50).
+ * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50), as `inbox_holds` records;
+ * or, never recorded, its directory outside any Project is missing (#242, `inbox.ts`).
  */
 export type InboxHoldReason = "ben-stopped" | "crash-loop" | "stopped" | "directory-missing";
 

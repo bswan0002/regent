@@ -4,7 +4,7 @@ When you come back to a busy fleet, two commands tell you what needs you. `regen
 
 ## Attention items are what needs you
 
-An Attention item is something only you can unblock, or should know. regent raises one instead of failing silently. You'll see one when:
+An Attention item is something only you can unblock, or something you should know. regent raises one instead of failing silently. You'll see one when:
 
 - a Thread waits for your Approval, or an Approval expired
 - a Question has gone unanswered
