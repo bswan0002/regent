@@ -4,7 +4,7 @@
  * prints the scope's part of the `fleet` stream's first snapshot instead, as every command
  * supports `--json`.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script for the Peek split.
+// @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script for Peek's command.
 import * as NodePath from "node:path";
 import { Command, Flag } from "effect/cli";
 import * as Effect from "effect/Effect";
@@ -23,14 +23,14 @@ import { App } from "../tui/App.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
-import { peekInRex } from "../tui/peek.ts";
+import { peekFromTui } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
 
 /**
- * This regent, as the Peek split runs it. Rex starts a split's command in a login shell's
- * environment, not this one's, so the state and config directories are passed on: Peek must
- * reach this TUI's Daemon, not start one of its own.
+ * This regent, as Peek's command runs it. Rex starts a block's command in its own environment,
+ * not this one's, so the state and config directories are passed on: Peek must reach this TUI's
+ * Daemon, not start one of its own.
  */
 const regentCommand = (env: NodeJS.ProcessEnv) => [
   "/usr/bin/env",
@@ -40,7 +40,7 @@ const regentCommand = (env: NodeJS.ProcessEnv) => [
   NodePath.join(REGENT_ROOT, "bin", "regent.ts"),
 ];
 
-/** The Rex block this shell runs in: the Origin of its Attaches, and where Peek goes beside. */
+/** The Rex block this shell runs in: the Origin of its Attaches and of Peek. */
 const rexBlock = (env: NodeJS.ProcessEnv) => env["REX_BLOCK"] || undefined;
 
 /**
@@ -75,7 +75,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek in a Rex split beside it, and p switches between this Project and every Project. It changes nothing else.",
+    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
@@ -95,11 +95,11 @@ export const tuiCommand = Command.make("tui", {
         return yield* printJson({ project: shown, threads, attention });
       }
       const block = rexBlock(process.env);
-      const peek = peekInRex({
+      const peek = peekFromTui({
         rex: makeRexLayout(),
-        anchor: block,
+        origin: block,
         regent: regentCommand(process.env),
-        cwd: process.cwd(),
+        configDir: defaultConfigDir(),
       });
       const attach = attachFromTui({
         dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),

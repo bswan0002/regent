@@ -412,7 +412,9 @@ describe("regent tui", () => {
       // A failed Peek, and a config.toml regent cannot read, say why on the status line.
       layout.failWith = "peek.sh exited with code 1: no window";
       yield* tui.press("v");
-      yield* waitFor(() => tui.text().includes("Peek failed: The Layout failed: peek.sh exited"));
+      yield* waitFor(() =>
+        tui.text().includes("Peek failed: peek.sh exited with code 1: no window"),
+      );
       writeConfig(`peek_layout = 3\n`);
       yield* tui.press("v");
       yield* waitFor(() => tui.text().includes("config.toml: peek_layout: "));
