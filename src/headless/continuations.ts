@@ -11,11 +11,12 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { continuationBlocked } from "../approvals/approvals.ts";
 import { openAttention } from "../attention/attention.ts";
+import { newEvent } from "../engine/Event.ts";
 import type { NewEvent } from "../engine/Module.ts";
 import { failServedRequests, servedRequests } from "../requests/requests.ts";
 import * as Decisions from "./decisions.ts";
 import {
-  CONTINUATION_COUNTED,
+  ContinuationCounted,
   REGENT_SENDER,
   type ResumeCause,
   type ThreadRow,
@@ -180,7 +181,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
           `lost its process ${CONTINUATION_CAP + 1} times within ${CONTINUATION_WINDOW_MS / 60_000} minutes (${input.why})`,
         );
       }
-      counted.push({ type: CONTINUATION_COUNTED, payload: { cause: input.cause } });
+      counted.push(newEvent(ContinuationCounted, { cause: input.cause }));
     }
     if (turnToContinue !== undefined) {
       const continued = yield* continuation(commandId, threadId, turnToContinue, input.why, {
@@ -252,10 +253,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       { free: true, attach: "headless" },
     );
     return {
-      events: [
-        { type: CONTINUATION_COUNTED, payload: { cause: "detach" } } satisfies NewEvent,
-        ...continued.events,
-      ],
+      events: [newEvent(ContinuationCounted, { cause: "detach" }), ...continued.events],
       effects: continued.effects,
       continued: true,
     };

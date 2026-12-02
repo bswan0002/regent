@@ -14,17 +14,98 @@ import { eventDefinition } from "../engine/Event.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
 
+/**
+ * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
+ * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50).
+ */
+export const InboxHoldReason = Schema.Literals(["ben-stopped", "crash-loop", "stopped"]);
+export type InboxHoldReason = typeof InboxHoldReason.Type;
+
+/** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
+export const ResumeCause = Schema.Literals(["daemon-crash", "process-exit", "daemon-stop"]);
+export type ResumeCause = typeof ResumeCause.Type;
+
+/**
+ * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
+ * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
+ * Message waits in its Inbox until Ben speaks to it (ticket #7). Changes after that are recorded
+ * on the Message as a `MessageOutcome`.
+ */
+export const SendOutcome = Schema.Literals([
+  "woke",
+  "queued",
+  "held",
+  "steer-requested",
+  "interrupt-requested",
+]);
+export type SendOutcome = typeof SendOutcome.Type;
+
+/**
+ * A Message's outcome as it stands. `steered`: the Harness read it into the running turn.
+ * `interrupted`: the running turn was stopped for it, and it goes out next. A steer that is
+ * declined, unread, or late becomes `queued` (amendment 3).
+ */
+export const MessageOutcome = Schema.Literals([...SendOutcome.literals, "steered", "interrupted"]);
+export type MessageOutcome = typeof MessageOutcome.Type;
+
+export const DeliveryKind = Schema.Literals(["prompt", "steer"]);
+export type DeliveryKind = typeof DeliveryKind.Type;
+export const TurnOrigin = Schema.Literals(["ben", "regent", "continuation", "subagent", "harness"]);
+export type TurnOrigin = typeof TurnOrigin.Type;
+const MessageIds = Schema.Array(Schema.String);
+
 // Events. Each carries what its projector (in the Headless module) writes.
-export const MESSAGE_QUEUED = "message.queued";
+export const MessageQueued = eventDefinition("message.queued", {
+  payload: Schema.Struct({
+    messageId: Schema.String,
+    sender: Schema.String,
+    /** How Peek names the sender. */
+    senderName: Schema.String,
+    body: Schema.String,
+    /** A send's `DeliveryMode`, or `quiet`. */
+    deliveryMode: Schema.String,
+    outcome: SendOutcome,
+    /** Spends no Wake: a planned restart's Continuation, a Request's ending, or a quiet one. */
+    free: Schema.optionalKey(Schema.Boolean),
+    /** The Request it carries (#48). */
+    requestId: Schema.optionalKey(Schema.String),
+    requestPart: Schema.optionalKey(Schema.Literals(["request", "ending"])),
+  }),
+});
 /** The Messages will never be delivered (the Requests module fails a Request's waiting ones). */
 export const MessageFailed = eventDefinition("message.failed", {
-  payload: Schema.Struct({ messageIds: Schema.Array(Schema.String), reason: Schema.String }),
+  payload: Schema.Struct({ messageIds: MessageIds, reason: Schema.String }),
 });
-export const MESSAGE_OUTCOME = "message.outcome";
-export const DELIVERY_SCHEDULED = "delivery.scheduled";
-export const DELIVERY_SENT_EVENT = "delivery.sent";
-export const DELIVERY_FAILED_EVENT = "delivery.failed";
-export const DELIVERY_CANCELLED = "delivery.cancelled";
+export const MessageOutcomeChanged = eventDefinition("message.outcome", {
+  payload: Schema.Struct({ messageIds: MessageIds, outcome: MessageOutcome }),
+});
+export const DeliveryScheduled = eventDefinition("delivery.scheduled", {
+  payload: Schema.Struct({ deliveryId: Schema.String, messageIds: MessageIds, kind: DeliveryKind }),
+});
+/** The Harness took the delivery. `done`: its Messages are delivered, not only accepted. */
+export const DeliverySent = eventDefinition("delivery.sent", {
+  payload: Schema.Struct({
+    deliveryId: Schema.String,
+    messageIds: MessageIds,
+    done: Schema.Boolean,
+  }),
+});
+export const DeliveryFailed = eventDefinition("delivery.failed", {
+  payload: Schema.Struct({
+    deliveryId: Schema.String,
+    messageIds: MessageIds,
+    error: Schema.String,
+  }),
+});
+/** `requeue`: the Messages that go back to the Inbox. */
+export const DeliveryCancelled = eventDefinition("delivery.cancelled", {
+  payload: Schema.Struct({
+    deliveryId: Schema.String,
+    requeue: MessageIds,
+    /** A stop's (#50): only if its effect is still unclaimed, checked in the transaction. */
+    unclaimedOnly: Schema.optionalKey(Schema.Boolean),
+  }),
+});
 /** A process holds the Thread's Lease: a Headless one, or an Attach's TUI. */
 export const LeaseAcquired = eventDefinition("lease.acquired", {
   payload: Schema.Struct({
@@ -48,7 +129,9 @@ export const SessionChanged = eventDefinition("session.changed", {
   payload: Schema.Struct({ sessionRef: Schema.String, previous: Schema.NullOr(Schema.String) }),
 });
 /** Ben's word, or a process that opened it, ends the hold on a lost session (#14). */
-export const SESSION_RELEASED = "session.released";
+export const SessionReleased = eventDefinition("session.released", {
+  payload: Schema.Struct({ sessionRef: Schema.String }),
+});
 /** The Thread's Claude session ended for `/clear`: the next `SessionStart` is its new one. */
 export const SessionEnding = eventDefinition("session.ending", {
   payload: Schema.Struct({ sessionRef: Schema.String, generation: Schema.String }),
@@ -63,24 +146,53 @@ export const SubagentStarted = eventDefinition("subagent.started", {
 export const SubagentEnded = eventDefinition("subagent.ended", {
   payload: Schema.Struct({ agentId: Schema.String }),
 });
-/** Ben stopped the Thread's turn: its Inbox waits until he next speaks to it (amendment 11). */
-export const INBOX_HELD = "inbox.held";
-export const INBOX_RELEASED = "inbox.released";
-/** An automatic Continuation after a lost process, which the crash-loop cap counts. */
-export const CONTINUATION_COUNTED = "continuation.counted";
-/** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */
-export const RESUME_PLANNED = "resume.planned";
-/** The next start took the planned resume. */
-export const RESUME_TAKEN = "resume.taken";
-
+/** A turn started. */
+export const TurnStartedEvent = eventDefinition("turn.started", {
+  payload: Schema.Struct({
+    turnId: Schema.String,
+    origin: TurnOrigin,
+    deliveryId: Schema.NullOr(Schema.String),
+    /** Claude's prompt_id. */
+    promptId: Schema.optionalKey(Schema.String),
+  }),
+});
 /**
- * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
- * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50).
+ * A turn ended, whatever its outcome. A later end (the result marking a completed turn failed)
+ * keeps the first end time and final text.
  */
-export type InboxHoldReason = "ben-stopped" | "crash-loop" | "stopped";
-
-/** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
-export type ResumeCause = "daemon-crash" | "process-exit" | "daemon-stop";
+export const TurnEndedEvent = eventDefinition("turn.ended", {
+  payload: Schema.Struct({
+    turnId: Schema.String,
+    outcome: Schema.Literals(["completed", "interrupted", "failed"]),
+    finalText: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    detail: Schema.optionalKey(Schema.String),
+    /** A Claude Stop hook listed background work that holds a Reply (#48). */
+    backgroundPending: Schema.optionalKey(Schema.Boolean),
+  }),
+});
+/**
+ * A turn the source read as Ben's was not his, by the source's later account (a scheduled
+ * wakeup or Monitor event in an Attached Claude TUI, #10): it becomes the Harness's.
+ */
+export const TurnOriginCorrected = eventDefinition("turn.origin-corrected", {
+  payload: Schema.Struct({ turnId: Schema.String, origin: TurnOrigin }),
+});
+/** Ben stopped the Thread's turn: its Inbox waits until he next speaks to it (amendment 11). */
+export const InboxHeld = eventDefinition("inbox.held", {
+  /** Absent: Ben stopped it. */
+  payload: Schema.Struct({ reason: Schema.optionalKey(InboxHoldReason) }),
+});
+export const InboxReleased = eventDefinition("inbox.released", { payload: Schema.Struct({}) });
+/** An automatic Continuation after a lost process, which the crash-loop cap counts. */
+export const ContinuationCounted = eventDefinition("continuation.counted", {
+  payload: Schema.Struct({ cause: Schema.Literals([...ResumeCause.literals, "detach"]) }),
+});
+/** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */
+export const ResumePlanned = eventDefinition("resume.planned", {
+  payload: Schema.Struct({ turnId: Schema.NullOr(Schema.String) }),
+});
+/** The next start took the planned resume. */
+export const ResumeTaken = eventDefinition("resume.taken", { payload: Schema.Struct({}) });
 
 /** The Headless process has exited for an Attach: the yield reports it to the Attach module. */
 export const ATTACH_HANDED_OFF = "attach.handed-off";
@@ -102,21 +214,6 @@ export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 
 /** The sender of a Continuation: regent itself, neither Ben nor a Thread. */
 export const REGENT_SENDER = "regent";
-
-/**
- * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
- * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
- * Message waits in its Inbox until Ben speaks to it (ticket #7). Changes after that are recorded
- * on the Message as a `MessageOutcome`.
- */
-export type SendOutcome = "woke" | "queued" | "held" | "steer-requested" | "interrupt-requested";
-
-/**
- * A Message's outcome as it stands. `steered`: the Harness read it into the running turn.
- * `interrupted`: the running turn was stopped for it, and it goes out next. A steer that is
- * declined, unread, or late becomes `queued` (amendment 3).
- */
-export type MessageOutcome = SendOutcome | "steered" | "interrupted";
 
 export interface ThreadRow {
   readonly thread_id: string;
