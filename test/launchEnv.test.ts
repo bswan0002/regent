@@ -55,14 +55,14 @@ describe("launchEnv", () => {
     expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/daemon/bin");
   });
 
-  it("puts a Role's PATH, which the Headless PATH is, after the pane's", () => {
+  it("puts a Role's PATH first, then the pane's, then the Headless PATH's entries still missing", () => {
     const env = launchEnv({
       ...base,
       headless: false,
       roleEnv: { PATH: "/role/bin:/bin" },
-      headlessPath: "/role/bin:/bin",
+      headlessPath: "/daemon/bin:/role/bin:/usr/bin",
     });
-    expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/role/bin");
+    expect(env["PATH"]).toBe("/role/bin:/bin:/pane/bin:/usr/bin:/shared/bin:/daemon/bin");
   });
 
   it("drops an empty PATH entry, which would mean the working directory", () => {

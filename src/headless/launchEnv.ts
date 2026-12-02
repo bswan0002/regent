@@ -16,10 +16,10 @@
  * host env and under the Role's env, so a Role that names a `REX_*` variable (Ben's explicit
  * choice) still wins.
  *
- * An attached TUI's PATH is the pane's, then the entries of its Headless process's PATH (the
- * Daemon's, or its Role's) that the pane lacks (#220). A PATH typed in a terminal thus wins, and
- * a Layout's pane with Rex's bare PATH still finds what the agent found Headless. Unlike the
- * Role's other variables, a Role's PATH goes under the pane's.
+ * An attached TUI's PATH is the Role's, then the pane's, then the entries of its Headless
+ * process's PATH that those lack (#220). A Role's PATH thus wins, as its other variables do, then
+ * a PATH typed in a terminal, and a Layout's pane with Rex's bare PATH still finds what the agent
+ * found Headless.
  */
 import { mergePathEntries, scrubbedEnv } from "../env.ts";
 import { REGENT_ROOT } from "../paths.ts";
@@ -55,7 +55,7 @@ export const launchEnv = (input: {
     REGENT_NODE: process.execPath,
   });
   if (input.headlessPath !== undefined) {
-    const path = mergePathEntries(process.env["PATH"], input.headlessPath);
+    const path = mergePathEntries(input.roleEnv["PATH"], process.env["PATH"], input.headlessPath);
     if (path !== undefined) env["PATH"] = path;
   }
   return env;

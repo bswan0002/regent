@@ -180,6 +180,37 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("gives the TUI a Role's PATH first, then the pane's (#220)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const recordFile = NodePath.join(dir, "path.txt");
+      const tui = NodePath.join(dir, "tui");
+      NodeFS.writeFileSync(
+        tui,
+        `#!/bin/sh\nprintf '%s' "$PATH" > ${JSON.stringify(recordFile)}\nexit 3\n`,
+        { mode: 0o755 },
+      );
+      const { layout, regent, idleThread } = yield* setupAttach({
+        tui: () => ({ command: tui, args: [] }),
+        // The Thread starts from general. Its Headless process gets this PATH, not the Daemon's.
+        projectToml: `[roles.general.launch]\nenv = { PATH = "/role/bin:/bin" }\n`,
+      });
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const { request } = layout.opens[0]!;
+
+      const pane = {
+        ...process.env,
+        PATH: "/pane/bin:/usr/bin:/bin",
+        REGENT_THREAD: "",
+        REGENT_TOKEN: "",
+      };
+      expect(yield* run(request.command, request.cwd, pane)).toBe(3);
+      expect(NodeFS.readFileSync(recordFile, "utf8")).toBe("/role/bin:/bin:/pane/bin:/usr/bin");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends this terminal's Rex block as the Origin, and --rex-block overrides it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();

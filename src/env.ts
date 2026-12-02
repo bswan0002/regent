@@ -166,16 +166,15 @@ export const hookEnv = (
   without(base, new Set([...DAEMON_DENY, "REGENT_THREAD", "REGENT_TOKEN"]), extra);
 
 /**
- * `preferred`'s PATH entries, then `added`'s that it lacks. t3code's `mergePathEntries`
- * (`packages/shared/src/shell.ts:207-229`, commit 902d26d), POSIX only. As there, an empty entry,
- * which would mean the working directory, is dropped.
+ * Each PATH's entries that the PATHs before it lack, in order. t3code's `mergePathEntries`
+ * (`packages/shared/src/shell.ts:207-229`, commit 902d26d), POSIX only, over any number of PATHs.
+ * As there, an empty entry, which would mean the working directory, is dropped.
  */
 export const mergePathEntries = (
-  preferred: string | undefined,
-  added: string | undefined,
+  ...paths: ReadonlyArray<string | undefined>
 ): string | undefined => {
   const merged = new Set<string>();
-  for (const path of [preferred, added]) {
+  for (const path of paths) {
     for (const entry of (path ?? "").split(NodePath.delimiter)) {
       if (entry !== "") merged.add(entry);
     }

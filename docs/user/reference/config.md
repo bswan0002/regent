@@ -148,10 +148,10 @@ The file name is the Role's name. [Write a Role](../guides/write-a-role.md) buil
 
 The `[launch]` table passes extra settings to the Harness:
 
-| Key    | Default | What it sets                                                                                                           |
-| ------ | ------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `args` | none    | Extra command-line flags. regent refuses a flag it sets itself, and a positional argument                              |
-| `env`  | none    | Extra environment variables. Names that start with `REGENT_` are refused. An Attached TUI puts its pane's `PATH` first |
+| Key    | Default | What it sets                                                                                                                    |
+| ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `args` | none    | Extra command-line flags. regent refuses a flag it sets itself, and a positional argument                                       |
+| `env`  | none    | Extra environment variables. Names that start with `REGENT_` are refused. An Attached TUI puts its pane's `PATH` after this one |
 
 A `[hooks]` table adds [Hooks](#hooks) for Threads started from this Role.
 
@@ -178,7 +178,7 @@ regent runs the Layout with the Layout request, one line of JSON, on stdin:
 | `focus`       | Whether to take focus                                                                          |
 | `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to regent |
 
-Start `command` in the block you choose, passing each element as its own argument, not as one shell line. The block needs no PATH. regent finds your Harness, and the agent finds your tools, on the PATH the Thread has Headless: the PATH of the shell you first ran regent in, or the one a Role's `[launch] env` sets. A PATH the block has comes first. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. The block needs no PATH. regent finds your Harness, and the agent finds your tools, on the PATH the Thread has Headless: the PATH of the shell you first ran regent in, or the one a Role's `[launch] env` sets. A Role's PATH comes first, then the block's. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 
