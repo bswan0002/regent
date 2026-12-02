@@ -448,7 +448,7 @@ export interface AgentLink {
   ) => Effect.Effect<void>;
   /**
    * Reports that the Harness is about to start a turn, and returns the quiet Messages that join
-   * it as text (#231), or undefined when none wait or the Daemon cannot say.
+   * it as text (#231), or undefined when none wait or the Daemon cannot say within a second.
    */
   readonly turnStarting: Effect.Effect<string | undefined>;
   /**
@@ -462,6 +462,7 @@ export interface AgentLink {
 }
 
 const LISTEN_BACKOFF_START_MS = 500;
+const TURN_STARTING_TIMEOUT = Duration.seconds(1);
 const LISTEN_BACKOFF_MAX_MS = 30_000;
 
 const isDeliveryMode = Schema.is(DeliveryMode);
@@ -998,8 +999,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return sent.value;
   });
 
+  // A turn waits on this, so a slow Daemon gets as long as Claude's hook gives it (#231).
   const turnStarting = report({ type: "turn-starting" }).pipe(
-    Effect.map((result) => result?.joined),
+    Effect.timeoutOption(TURN_STARTING_TIMEOUT),
+    Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
   );
 
   const listen = Effect.fn("AgentLink.listen")(function* (onFrame: (frame: AdapterFrame) => void) {

@@ -3,10 +3,10 @@
  * Parent, the Parent gets a plain Message naming the Child, its Creator, and its task. It never
  * Wakes the Parent and spends no Wake budget: it waits in the Inbox and arrives with the next
  * prompt regent delivers, or with any turn of a Claude Thread (the UserPromptSubmit hook) or an
- * Attached pi Thread (a `nextTurn` message the extension adds, #231). It is
- * never steered, since a late steer would run as a turn of its own. Driven over the Daemon socket
- * as the Adapters drive it, with fake pi processes, regent's pi extension in a fake Attached pi,
- * and the plugin's real Claude hook script.
+ * Attached pi Thread (a `nextTurn` message the extension adds, #231). It is never steered, since
+ * a late steer would run as a turn of its own. Driven over the Daemon socket as the Adapters drive
+ * it, with fake pi processes, regent's pi extension in a fake Attached pi, and the plugin's real
+ * Claude hook script.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

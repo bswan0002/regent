@@ -193,12 +193,14 @@ export const makeExtension =
      */
     const remind = async (kind: HarnessReminderKind) => {
       const reminder = await Effect.runPromise(link.contextReminder(kind));
-      if (reminder === undefined) return;
+      if (reminder !== undefined) forNextTurn(CONTEXT_MESSAGE_TYPE, reminder);
+    };
+    /** A message pi adds to the next run it prepares, after its prompt, starting no turn. */
+    const forNextTurn = (customType: string, content: string) =>
       pi.sendMessage?.(
-        { customType: CONTEXT_MESSAGE_TYPE, content: reminder, display: true, details: {} },
+        { customType, content, display: true, details: {} },
         { triggerTurn: false, deliverAs: "nextTurn" },
       );
-    };
     const link = AgentLink.make({
       socketPath,
       threadId,
@@ -268,9 +270,14 @@ export const makeExtension =
     if (!attached) return;
     watchSignals();
 
+    /** Runs `effect` after every report before it, in order. */
+    function inTurn<A>(effect: Effect.Effect<A>) {
+      const ran = reports.then(() => Effect.runPromise(effect));
+      reports = ran.then(() => undefined);
+      return ran;
+    }
     function report(event: AdapterEvent, session?: string) {
-      reports = reports.then(() => Effect.runPromise(link.report(event, session)));
-      return reports;
+      return inTurn(link.report(event, session));
     }
 
     /** Deliveries pushed and not yet read by pi. */
@@ -320,16 +327,11 @@ export const makeExtension =
             ? {}
             : { source: lastInput };
       lastInput = undefined;
-      // The quiet Messages waiting join this turn, however it started (#231). pi puts a
-      // `nextTurn` message into the run it is preparing, after the prompt, and starts no turn.
-      const joining = reports.then(() => Effect.runPromise(link.turnStarting));
-      reports = joining.then(() => undefined);
-      const joined = await joining;
-      if (joined === undefined) return;
-      pi.sendMessage?.(
-        { customType: DELIVERY_MESSAGE_TYPE, content: joined, display: true, details: {} },
-        { triggerTurn: false, deliverAs: "nextTurn" },
-      );
+      // The quiet Messages waiting join this turn, however it started (#231). The Daemon counts
+      // them delivered when it answers, so only a pi that can take them asks.
+      if (pi.sendMessage === undefined) return;
+      const joined = await inTurn(link.turnStarting);
+      if (joined !== undefined) forNextTurn(DELIVERY_MESSAGE_TYPE, joined);
     });
     pi.on("agent_start", () => {
       turnId = SecureRandom.uuidV4Unsafe();

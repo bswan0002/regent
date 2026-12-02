@@ -32,7 +32,7 @@ To Delegate is to create a new Thread with only its task, and send it that task 
 
 A Delegate can name any live Thread, in any Project, as the Child's Parent. The Child is created in the Parent's Project, under its Roles and limits. Its Reply goes to the Parent, not to the Thread that delegated. The Child's Permission mode is no broader than the delegating agent's or its Role's default.
 
-The Parent gets a notice naming the Child, who delegated it, and its task. The notice never Wakes the Parent: it comes with the Parent's next turn, or for Codex, its next Message.
+The Parent gets a notice naming the Child, who delegated it, and its task. It never Wakes the Parent, and comes with its next turn (Codex: its next Message).
 
 ## Several tasks make a Batch
 
