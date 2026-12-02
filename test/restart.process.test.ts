@@ -138,3 +138,20 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });
 });
+
+describe("a pinned build", () => {
+  it("passes a pinned build on to the Attach wrapper a Layout runs", async () => {
+    const config = tempDir("rgc-");
+    NodeFS.mkdirSync(NodePath.join(config, "projects"));
+    NodeFS.writeFileSync(
+      NodePath.join(config, "projects", "demo.toml"),
+      `root = "${tempDir("rgp-")}"\n[defaults]\nharness = "codex"\nmodel = "gpt-5"\n`,
+    );
+    const env = { REGENT_STATE_DIR: stateDir(), REGENT_CONFIG_DIR: config, REGENT_BUILD: "pinned" };
+    await runCli(["new", "--project", "demo", "--name", "one", "--json"], env);
+    const dryRun = await runCli(["attach", "demo/one", "--dry-run", "--json"], env);
+    expect(JSON.parse(dryRun.stdout).request.command).toContain("REGENT_BUILD=pinned");
+
+    await runCli(["daemon", "stop"], env);
+  });
+});
