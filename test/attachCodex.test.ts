@@ -7,7 +7,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import { setupAttach } from "./attachFixture.ts";
+import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
 /** A Codex Thread whose TUI runs on its idle Headless process. */
@@ -29,7 +29,7 @@ describe("Attach for Codex", () => {
     Effect.gen(function* () {
       const { fake, regent, thread, process, tui } = yield* attachedThread;
       expect(tui).toMatchObject({
-        command: "codex",
+        command: tuiCommand("codex"),
         args: [
           "resume",
           process.sessionRef,

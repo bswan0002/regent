@@ -8,7 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { setupAttach } from "./attachFixture.ts";
+import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import { claudeSession, startChannel } from "./claudeSession.ts";
 import { tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -88,7 +88,7 @@ describe("Attach for Claude", () => {
       const { tui, channel, session } = yield* attachRunning(thread.id);
       expect(layout.opens[0]!.request.harness).toBe("claude");
       expect(tui).toMatchObject({
-        command: "claude",
+        command: tuiCommand("claude"),
         args: [
           "--resume",
           process.sessionRef,

@@ -13,7 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { makeRexLayout } from "../src/attach/Layout.ts";
-import { setupAttach } from "./attachFixture.ts";
+import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import * as Deferred from "effect/Deferred";
 import { ThreadAttach } from "../src/attach/operations.ts";
 import { fakeRex } from "./fakeRex.ts";
@@ -339,7 +339,7 @@ describe("regent attach --here", () => {
       const { thread, process } = yield* idleThread;
       const terminal = here(thread.id, { origin: "block:typed" });
       expect(yield* terminal.ready("block:typed")).toMatchObject({
-        command: "pi",
+        command: tuiCommand("pi"),
         args: ["--session", process.sessionRef, "--model", process.spec.model],
       });
       yield* terminal.started;

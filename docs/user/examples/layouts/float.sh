@@ -7,7 +7,8 @@ origin=$(printf '%s' "$request" | jq -er '.origin.block') || {
   exit 1
 }
 window=$(rex block inspect -s "$origin" "$origin" --json | jq -r '.block.window_id')
-# The TUI gets this script's PATH, which is regent's, so it finds your Harness.
+# A layer gets Rex's bare PATH. regent finds your Harness without it, but pass
+# this script's PATH, which is regent's, so the agent's commands find your tools.
 printf '%s' "$request" | jq --arg window "$window" '{
   window_id: $window,
   bounds: [0.1, 0.1, 0.8, 0.8],

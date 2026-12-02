@@ -10,7 +10,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { setupAttach } from "./attachFixture.ts";
+import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import { rejected } from "./harness.ts";
@@ -55,7 +55,7 @@ describe("Attach", () => {
 
       const wrapper = wrapperFor(request);
       expect(yield* wrapper.ready()).toMatchObject({
-        command: "pi",
+        command: tuiCommand("pi"),
         args: ["--session", process.sessionRef, "--model", process.spec.model],
       });
       yield* wrapper.started;
@@ -85,7 +85,7 @@ describe("Attach", () => {
       yield* process.exit(0);
       yield* waitFor(() => layout.opens.length === 1);
       expect(yield* wrapperFor(layout.opens[0]!.request).ready()).toEqual({
-        command: "pi",
+        command: tuiCommand("pi"),
         args: [
           "--session",
           process.sessionRef,

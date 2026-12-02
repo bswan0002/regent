@@ -29,7 +29,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     attach: {
       style: "handoff",
       createsSession: false,
-      // Ben's normal launcher, on the wrapper's PATH.
+      // Ben's normal launcher.
       command: (spec) => ({
         command: "pi",
         args: buildPiAttachLaunch({

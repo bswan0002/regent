@@ -1,7 +1,7 @@
 /**
  * The workflow guide's examples (#168) in real Rex: the minimized-float Layout running
- * `regent attach --here` end to end, with the real CLI, Daemon, and Claude Code, and the Advisor's
- * Rex action run by `rex do`. Runs in the scratch Rex session `liveFixture.ts` creates and kills.
+ * `regent attach --here` end to end, with the real CLI, Daemon, and Claude Code, in a layer with
+ * Rex's bare PATH (#214), and the Advisor's Rex action run by `rex do`. Runs in the scratch Rex session `liveFixture.ts` creates and kills.
  * Opt-in: `pnpm test:live`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI and writes the action's stand-in for regent.
@@ -60,12 +60,21 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   it(
-    "float-minimized.sh runs attach --here in a minimized layer over the Origin's tab, and detach closes it",
+    "float-minimized.sh runs attach --here in a minimized layer over the Origin's tab, with Rex's bare PATH, and detach closes it",
     async () => {
-      live.appendProject(
-        "guide",
-        `[roles.floater]\nlayout = ${JSON.stringify(NodePath.join(EXAMPLES, "layouts", "float-minimized.sh"))}\n`,
+      // Without the PATH it passes, the layer has Rex's bare one, which lacks Claude (#214).
+      const script = NodePath.join(
+        NodeFS.mkdtempSync(NodePath.join(live.configDir, "float-")),
+        "float.sh",
       );
+      const shipped = NodeFS.readFileSync(
+        NodePath.join(EXAMPLES, "layouts", "float-minimized.sh"),
+        "utf8",
+      );
+      const bare = shipped.replace(', path_prepend: ($ENV.PATH | split(":"))', "");
+      expect(bare).not.toBe(shipped);
+      NodeFS.writeFileSync(script, bare, { mode: 0o755 });
+      live.appendProject("guide", `[roles.floater]\nlayout = ${JSON.stringify(script)}\n`);
       await live.regent(
         "new",
         "--project",

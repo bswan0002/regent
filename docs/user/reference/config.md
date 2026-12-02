@@ -179,7 +179,7 @@ regent runs the Layout with the Layout request, one line of JSON, on stdin:
 | `focus`       | Whether to take focus                                                                          |
 | `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to regent |
 
-Start `command` in the block you choose, passing each element as its own argument, not as one shell line. Give it a PATH that finds your Harness, as a new Rex tab's does. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. regent finds your Harness on the PATH its own processes get: the shell's you first ran regent in, or the one a Role's `[launch] env` sets. So the block needs no PATH to start the TUI. The commands the TUI's agent runs get the block's PATH, so pass yours if they need your tools. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 
