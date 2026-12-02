@@ -1,7 +1,7 @@
 /**
- * Event definitions (#247): a projector or reaction registered against a definition gets its
- * payload typed, beside a probe's bare one keyed by name alone, and the engine still dispatches
- * by name.
+ * Event definitions (#247, #254): a projector or reaction registered against a definition gets its
+ * payload typed, and the engine still dispatches by name. No event is built, projected, or reacted
+ * to without a definition; a probe module declares its own.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -11,8 +11,12 @@ import * as Schema from "effect/Schema";
 import { eventDefinition, isEvent, newEvent } from "../src/engine/Event.ts";
 import {
   command,
+  type Module,
   type ModuleFactory,
+  type NewEvent,
+  type Projector,
   projector,
+  type Reaction,
   reaction,
   type StoredEvent,
 } from "../src/engine/Module.ts";
@@ -21,6 +25,8 @@ import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 const Pinged = eventDefinition("probe.pinged", {
   payload: Schema.Struct({ key: Schema.String, count: Schema.Number }),
 });
+
+const Ponged = eventDefinition("probe.ponged", { payload: Schema.Struct({ key: Schema.String }) });
 
 /** Compiles only while `Pinged` has no `missing`: `pnpm typecheck` runs the check. */
 export const projectorReadsAFieldTheDefinitionLacks = projector(Pinged, (event) => {
@@ -41,6 +47,27 @@ export const peekReadsThroughTheDefinition = (event: StoredEvent) => {
   return isEvent(Pinged, event) ? [unchecked, event.payload.key] : [unchecked];
 };
 
+/** Compiles only while an event can be built from its definition alone. */
+export const emitterBuildsAnEventByName = (): NewEvent =>
+  // @ts-expect-error -- the type test: no event is built from a bare name and payload.
+  ({ type: Pinged.name, payload: { key: "a", count: 1 } });
+
+const bareProjector: Projector = () => Effect.void;
+const bareReaction: Reaction = () => Effect.succeed([]);
+
+/** Compiles only while a projector or reaction is registered against a definition. */
+export const moduleRegistersByName = (): Module => ({
+  name: "probe-bare",
+  projectors: {
+    // @ts-expect-error -- the type test: no projector is registered by name alone.
+    [Ponged.name]: bareProjector,
+  },
+  reactions: {
+    // @ts-expect-error -- the type test: no reaction is registered by name alone.
+    [Ponged.name]: bareReaction,
+  },
+});
+
 const pingModule = (seen: Array<string>, options: { readonly misfiled?: boolean } = {}) => {
   const module: ModuleFactory = Effect.succeed({
     name: "probe-ping",
@@ -49,22 +76,21 @@ const pingModule = (seen: Array<string>, options: { readonly misfiled?: boolean 
         Effect.succeed({
           events: [
             newEvent(Pinged, { key: payload.key, count: 1 }),
-            { type: "probe.ponged", payload: { key: payload.key } },
+            newEvent(Ponged, { key: payload.key }),
           ],
         }),
       ),
     },
     projectors: {
-      [options.misfiled === true ? "probe.ponged" : Pinged.name]: projector(Pinged, (event) =>
+      [options.misfiled === true ? Ponged.name : Pinged.name]: projector(Pinged, (event) =>
         Effect.sync(() => seen.push(`projected ${event.payload.key} ${event.payload.count}`)),
       ),
       ...(options.misfiled === true
         ? {}
         : {
-            "probe.ponged": (event: StoredEvent) =>
-              Effect.sync(() =>
-                seen.push(`projected bare ${(event.payload as { key: string }).key}`),
-              ),
+            [Ponged.name]: projector(Ponged, (event) =>
+              Effect.sync(() => seen.push(`projected ponged ${event.payload.key}`)),
+            ),
           }),
     },
     reactions: {
@@ -80,7 +106,7 @@ const pingModule = (seen: Array<string>, options: { readonly misfiled?: boolean 
 };
 
 describe("event definitions", () => {
-  it.effect("project and react to a defined event beside a bare one, by name", () =>
+  it.effect("project and react to each event through its definition, by name", () =>
     Effect.gen(function* () {
       const seen: Array<string> = [];
       const daemon = yield* bootDaemon({
@@ -97,7 +123,7 @@ describe("event definitions", () => {
       });
 
       expect(sent).toEqual({ result: null, replayed: false });
-      expect(seen).toEqual(["projected a 1", "projected bare a", "reacted a to probe.ping"]);
+      expect(seen).toEqual(["projected a 1", "projected ponged a", "reacted a to probe.ping"]);
     }).pipe(Effect.scoped),
   );
 

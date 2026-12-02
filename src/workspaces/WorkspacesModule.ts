@@ -32,7 +32,7 @@ import {
   query,
   stream,
 } from "../engine/Module.ts";
-import { newEvent } from "../engine/Event.ts";
+import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
 import { ThreadArchived } from "../threads/ThreadsModule.ts";
@@ -121,6 +121,15 @@ interface Row {
   readonly workspace_checkouts: string | null;
   readonly workspace_reason: string | null;
 }
+
+/** Every event that changes a Workspace's state: the settled stream reads again after each. */
+const WORKSPACE_EVENTS = [
+  WorkspaceReady,
+  WorkspaceFailed,
+  WorkspaceRemoving,
+  WorkspaceRemoved,
+  WorkspaceKept,
+];
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -510,7 +519,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             return Stream.make(statusOf(current));
           }
           return committed.pipe(
-            Stream.filter((event) => event.type.startsWith("workspace.")),
+            Stream.filter((event) => WORKSPACE_EVENTS.some((defined) => isEvent(defined, event))),
             Stream.mapEffect(() => rowOf(threadId).pipe(Effect.orDie)),
             Stream.filter(
               (row): row is Row => row !== undefined && isSettled(row.workspace_state ?? "ready"),
