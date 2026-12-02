@@ -76,6 +76,8 @@ import {
   type FailedMessage,
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
+import * as Inbox from "../headless/inbox.ts";
+import { isQuiet } from "../headless/operations.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
@@ -171,6 +173,46 @@ const underParentNext = (parent: string, count: number, wake: WakePolicy) =>
     : wake === "all"
       ? `Their Replies go to ${parent}, their Parent, once all ${count} have ended, not to you. ${ELSEWHERE}`
       : `Each of their Replies goes to ${parent}, their Parent, as it comes, not to you. ${ELSEWHERE}`;
+
+/**
+ * The quiet notice to a Parent of the Children another Thread created under it (#227): who, in
+ * which Project, and each Child's task. It arrives with the Parent's next turn and needs nothing
+ * from it now.
+ */
+const parentNotice = (input: {
+  readonly creator: ThreadRow;
+  readonly parent: ThreadRow;
+  readonly batch: { readonly batchId: string; readonly wake: WakePolicy } | undefined;
+  readonly children: ReadonlyArray<{
+    readonly name: string;
+    readonly requestId: string;
+    readonly task: string;
+  }>;
+}) => {
+  const { creator, parent, batch, children } = input;
+  const creatorLabel = `Thread "${creator.name}" in Project "${creator.project}"`;
+  const creatorAddress = `"${creator.project === parent.project ? creator.name : `${creator.project}/${creator.name}`}"`;
+  const note = (text: string, follows: string) =>
+    `[regent: ${creatorLabel} ${text}, not to ${creatorAddress}. Nothing is needed from you until then. ${follows}]`;
+  if (batch === undefined) {
+    const [child] = children as readonly [(typeof children)[number]];
+    return `${note(
+      `created your Child "${child.name}" (Request ${child.requestId}). You are its Parent, so its Reply comes to you`,
+      "Its task follows.",
+    )}\n\n${child.task}`;
+  }
+  const when = batch.wake === "all" ? `once all ${children.length} have ended` : "each as it comes";
+  return [
+    note(
+      `created ${children.length} Children under you, in Batch ${batch.batchId}. You are their Parent, so their Replies come to you, ${when}`,
+      "Their tasks follow.",
+    ),
+    ...children.map(
+      (child, index) =>
+        `[${index + 1}] "${child.name}" (Request ${child.requestId}):\n${child.task}`,
+    ),
+  ].join("\n\n");
+};
 
 /** How a refusal names a target: its place in the list, and its name if the call gave one. */
 const targetLabel = (index: number, name: string | undefined) =>
@@ -914,8 +956,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const turnState = yield* readModel.turnState(id);
       if (turnState === "working") add("working", "is mid-turn");
       if (turnState === "blocked-on-approval") add("blocked-on-approval", "waits for an Approval");
-      // A Message being delivered is the running turn's.
-      const waiting = (yield* readModel.inbox(id)).filter((m) => m.status !== "delivering");
+      // A Message being delivered is the running turn's, and a quiet one never needs a turn.
+      const waiting = (yield* readModel.inbox(id)).filter(
+        (m) => m.status !== "delivering" && !isQuiet(m),
+      );
       if (waiting.length > 0) add("inbox", `has ${count(waiting.length, "undelivered Message")}`);
       const incoming = (yield* Requests.openIncoming(sql, id)).length;
       if (incoming > 0)
@@ -1076,8 +1120,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             );
           }
           // An agent naming another Thread as Parent (#226). The Parent is the Child's requester
-          // and its limits apply; the caller is only the Creator, which caps the Child's mode.
-          // A notice to the Parent of who delegated (#227) belongs with this Delegate's events.
+          // and its limits apply; the caller is only the Creator, which caps the Child's mode,
+          // and the Parent gets a quiet notice of who delegated (#227).
           const underParent =
             caller !== undefined && parent !== undefined && parent.thread_id !== caller.thread_id
               ? parent
@@ -1217,6 +1261,26 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 } satisfies DelegateWorkspace),
             } satisfies DelegatedChild;
           });
+          // The Parent learns of its new Children with its next turn, without a Wake (#227).
+          if (underParent !== undefined && caller !== undefined) {
+            events.push(
+              Inbox.quiet({
+                messageId: `notice:${batchId ?? children[0]!.requestId}`,
+                sender: caller.thread_id,
+                senderName: `${caller.project}/${caller.name}`,
+                body: parentNotice({
+                  creator: caller,
+                  parent: underParent,
+                  batch: batchId === undefined ? undefined : { batchId, wake },
+                  children: children.map((child, index) => ({
+                    name: child.thread.name,
+                    requestId: child.requestId,
+                    task: plans[index]!.task,
+                  })),
+                }),
+              }),
+            );
+          }
           const elsewhere =
             underParent === undefined
               ? undefined

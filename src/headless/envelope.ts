@@ -25,10 +25,12 @@
  *   that fits, with a pointer to `regent_request`.
  * - The endings of a complete `all` Batch (#147) go out together, under one line that names the
  *   Batch, says it is complete, and says how many of its endings follow. t3code has no Batch.
+ * - A quiet notice (#227) is regent's own note about its sender, so it has no sender note.
  */
 
 import { firstLine } from "../requests/requests.ts";
 import { hookNameOf, isHookSender } from "../engine/Module.ts";
+import { isQuiet } from "./operations.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -200,13 +202,17 @@ export interface SenderLabel {
 const address = (sender: SenderLabel, recipientProject: string) =>
   sender.project === recipientProject ? sender.name : `${sender.project}/${sender.name}`;
 
+/** regent wrote it: a Continuation, or a quiet notice about its sender (#227). */
+const fromRegent = (message: EnvelopeMessage) => message.sender === "regent" || isQuiet(message);
+
 const describeSender = (
   message: EnvelopeMessage,
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
 ) => {
-  // Ben's text reads as typed; a Continuation from regent carries its own note.
-  if (message.sender === "ben" || message.sender === "regent") return undefined;
+  // Ben's text reads as typed; a Continuation from regent, or regent's quiet notice (#227),
+  // carries its own note.
+  if (message.sender === "ben" || fromRegent(message)) return undefined;
   if (isHookSender(message.sender)) {
     const name = hookNameOf(message.sender);
     return { who: `the human's Hook "${name}"`, reply: undefined };
@@ -256,7 +262,7 @@ export const formatPrompt = (
       const sender = describeSender(message, senders, recipientProject);
       const from =
         sender === undefined
-          ? `From ${message.sender === "regent" ? "regent" : "the human"}`
+          ? `From ${fromRegent(message) ? "regent" : "the human"}`
           : sender.reply === undefined
             ? `From ${sender.who} (not the human; it reads no answer)`
             : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;

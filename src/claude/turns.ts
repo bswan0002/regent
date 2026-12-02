@@ -226,7 +226,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           delivered: deliveryId !== undefined,
           attached,
         });
-        return yield* record({
+        const started = yield* record({
           type: "turn-started",
           turnId: `${threadId}:${promptId}`,
           ...(deliveryId === undefined ? {} : { deliveryId }),
@@ -235,6 +235,23 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           promptId,
           ...withTypedBy(payload),
         });
+        // The quiet Messages waiting join this turn as context the hook adds (#227).
+        const joined = yield* inbox.joinPrompt(commandId, threadId);
+        return {
+          ...combine(started, joined),
+          ...(joined.text === undefined
+            ? {}
+            : {
+                result: {
+                  hookOutput: {
+                    hookSpecificOutput: {
+                      hookEventName: "UserPromptSubmit",
+                      additionalContext: joined.text,
+                    },
+                  },
+                },
+              }),
+        };
       }
       case "Stop":
       case "StopFailure": {
