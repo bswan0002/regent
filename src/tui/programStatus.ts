@@ -6,24 +6,21 @@
 import { useStdout } from "ink";
 import { useEffect, useRef } from "react";
 
-const report = (pairs: string) => `\u001B]7501;${pairs}\u001B\\`;
+const osc7501 = (pairs: string) => `\u001B]7501;${pairs}\u001B\\`;
 
 /** Removes the root record, the only one the TUI reports. */
-const PROGRAM_STATUS_CLEAR = report("state=clear");
+const PROGRAM_STATUS_CLEAR = osc7501("state=clear");
 
 /** The report while `open` items need Ben. Each report replaces the record, so it repeats `app`. */
 const programStatusBlocked = (open: number) => {
   const msg = Buffer.from(`${open} need${open === 1 ? "s" : ""} you`, "utf8").toString("base64");
-  return report(`state=blocked:kind=question:app=regent:msg=${msg}`);
+  return osc7501(`state=blocked:kind=question:app=regent:msg=${msg}`);
 };
 
 /**
- * Reports `blocked` while `open` is above zero, and clears it when `open` falls to zero and on
- * unmount, which Ink does on every exit: `exit()`, a signal, or the process exiting. While `open`
- * is undefined, as when the fleet reloads, the last report stands.
- *
- * Writes straight to stdout, beside Ink's frames: the escape takes no cells, and Ink's own `write`
- * is a no-op once unmounting has begun.
+ * Clears on unmount, which Ink does on every exit path. While `open` is undefined, as when the
+ * fleet reloads, the last report stands. Writes straight to stdout: the escape takes no cells, and
+ * Ink's own `write` is a no-op once unmounting has begun.
  */
 export const useProgramStatus = (open: number | undefined) => {
   const { stdout } = useStdout();

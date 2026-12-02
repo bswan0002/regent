@@ -110,7 +110,6 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     const written = () => app.stdout.frames as ReadonlyArray<string>;
     // A Program Status report is written beside Ink's frames, not as one.
     const frame = () => plain(written().findLast((write) => !PROGRAM_STATUS.test(write)));
-    /** The Program Status reports written so far, read by `readProgramStatus`. */
     const statuses = () =>
       written()
         .filter((write) => PROGRAM_STATUS.test(write))
