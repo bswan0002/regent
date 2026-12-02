@@ -15,6 +15,14 @@ export interface CliRun {
   readonly stderr: string;
 }
 
+/** Runs as Ben, even when the tests run inside a regent Thread's shell. */
+const asBen = (env: Record<string, string>) => ({
+  ...process.env,
+  REGENT_THREAD: "",
+  REGENT_TOKEN: "",
+  ...env,
+});
+
 /**
  * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
  * as Ben: `REGENT_THREAD` and `REGENT_TOKEN` are cleared unless `env` sets them.
@@ -28,8 +36,7 @@ export const runCli = (
   new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
       ...(cwd === undefined ? {} : { cwd }),
-      // Run as Ben, even when the tests run inside a regent Thread's shell.
-      env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env },
+      env: asBen(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -38,6 +45,16 @@ export const runCli = (
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
+  });
+
+/**
+ * Starts this checkout's CLI with `args` as `runCli` does, and returns it running, with its stdin
+ * and stdout piped and its stderr this process's, for a test that talks to it while it runs.
+ */
+export const spawnCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
+  NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
+    env: asBen(env),
+    stdio: ["pipe", "pipe", "inherit"],
   });
 
 export const isAlive = (pid: number) => {
