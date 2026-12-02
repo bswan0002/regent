@@ -209,6 +209,67 @@ describe("regent Thread commands", () => {
   });
 });
 
+describe("regent tui", () => {
+  it("shows the Project of the cwd, --project's, or with --all or outside any Project, every one", async () => {
+    const root = newStateDir();
+    const config = NodePath.join(root, "config");
+    NodeFS.mkdirSync(NodePath.join(config, "projects"), { recursive: true });
+    for (const name of ["demo", "other"]) {
+      NodeFS.mkdirSync(NodePath.join(root, name), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(config, "projects", `${name}.toml`),
+        `root = "${NodePath.join(root, name)}"\n[defaults]\nmodel = "opus"\n`,
+      );
+    }
+    const env = { REGENT_STATE_DIR: NodePath.join(root, "state"), REGENT_CONFIG_DIR: config };
+    // Stopped before `root`, which holds it, is removed.
+    stateDirs.unshift(env.REGENT_STATE_DIR);
+    const json = async (args: ReadonlyArray<string>, cwd: string) => {
+      const run = await runCli([...args, "--json"], env, cwd);
+      expect(run.stderr).toBe("");
+      expect(run.code).toBe(0);
+      return JSON.parse(run.stdout) as {
+        project: string | null;
+        threads: ReadonlyArray<{ project: string; name: string }>;
+      };
+    };
+    const shown = async (args: ReadonlyArray<string>, cwd: string) => {
+      const fleet = await json(["tui", ...args], cwd);
+      return {
+        project: fleet.project,
+        threads: fleet.threads.map((t) => `${t.project}/${t.name}`),
+      };
+    };
+    const demo = NodePath.join(root, "demo");
+    await json(["new", "--name", "ours"], demo);
+    await json(["new", "--name", "theirs", "--project", "other"], demo);
+
+    expect(await shown([], demo)).toEqual({ project: "demo", threads: ["demo/ours"] });
+    expect(await shown(["--project", "other"], demo)).toEqual({
+      project: "other",
+      threads: ["other/theirs"],
+    });
+    const every = { project: null, threads: ["demo/ours", "other/theirs"] };
+    expect(await shown(["--all"], demo)).toEqual(every);
+    expect(await shown([], root)).toEqual(every);
+
+    const unknown = await runCli(["tui", "--project", "nope", "--json"], env, demo);
+    expect(unknown.code).toBe(1);
+    expect(JSON.parse(unknown.stdout).error.message).toContain('"nope"');
+  });
+
+  it("refuses to open Threads from an agent's shell, but prints --json there", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir() };
+    const agent = { ...env, REGENT_THREAD: "thread-1", REGENT_TOKEN: "token" };
+    const refused = await runCli(["tui"], agent);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("Only the human can open Threads from regent tui");
+    const json = await runCli(["tui", "--json"], agent);
+    expect(json.stderr).toBe("");
+    expect(JSON.parse(json.stdout)).toEqual({ project: null, threads: [], attention: [] });
+  });
+});
+
 describe("regent delegate with several targets", () => {
   it("sends several tasks, or a --targets file, as targets, and checks them first", async () => {
     const root = newStateDir();

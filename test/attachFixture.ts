@@ -337,6 +337,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       /** The hidden TUIs Claude births ran in. */
       hiddenTui: world.tui,
       dispatch: world.dispatch,
+      subscribe: world.subscribe,
       configDir: world.configDir,
       alpha,
       dirs: { root: world.root, stateDir: world.stateDir },

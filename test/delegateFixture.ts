@@ -183,6 +183,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       claude,
       codex,
       notifier: world.notifier,
+      layout: world.layout,
       hooks: world.hooks,
       regent,
       dispatch,

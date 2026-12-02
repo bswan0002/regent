@@ -2,7 +2,7 @@
 
 # regent tui
 
-Show a live tree of every Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. Read-only. Enter opens Peek in a Rex split beside it.
+Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek in a Rex split beside it, and p switches between this Project and every Project. It changes nothing else.
 
 ```sh
 regent tui [flags]
@@ -12,6 +12,8 @@ regent tui [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
+| `--project` | `string` | Show this Project. Defaults to the Project whose directory holds this one, or every Project outside any. |
+| `--all` |  | Start with every Project shown. p switches back to this one. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).
