@@ -40,12 +40,9 @@
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
  * leaves this case open; an exact, unique match is not a fuzzy match.
  *
- * A Thread created outside every Project's directories has no Project (ADR-0016, #240). It sits
- * in the built-in `NO_PROJECT`, addressed `~/name`, which has no config: global Roles and
- * limits only, no Workspace provider, so its Children share its directory. For #226 and #233 it
- * counts as one more Project. A caller outside any Project finds a bare name there before the
- * unique match above. Deviation: t3code has no thread outside a project, since its projects are
- * folders added once in its UI.
+ * A Thread outside every Project's directories sits in the built-in `NO_PROJECT` (ADR-0016),
+ * which counts as one more Project for #226 and #233. A caller outside any Project finds a bare
+ * name there first. Deviation: every t3code thread has a project, a folder added in its UI.
  *
  * `regent set` (ticket #12) changes a Thread's model and Permission mode. t3code changes them on a
  * live session with the Claude query's `setModel` and `setPermissionMode`
@@ -160,15 +157,20 @@ import {
 type Where = { readonly cwd?: string; readonly project?: string };
 
 /**
- * Where a new Thread goes: a declared Project, or no Project (ADR-0016), which is the built-in
- * `NO_PROJECT` with no config, so only global Roles, limits, and Hooks apply. `directory` is
- * where a Thread without a Parent starts: the Project's root, or the directory it was made in.
+ * Where a new Thread goes: a declared Project, or none (ADR-0016), with no config. `directory`
+ * is where a Thread without a Parent starts: the Project's root, or where it was made.
  */
 interface Home {
   readonly name: string;
   readonly project: Config.Project | undefined;
   readonly directory: string;
 }
+
+const noProjectHome = (directory: string): Home => ({
+  name: NO_PROJECT,
+  project: undefined,
+  directory,
+});
 
 /** Why a Child outside any Project shares its Parent's directory (ADR-0016). */
 const NO_PROVIDER = "A Thread outside any Project has no Workspace provider";
@@ -673,10 +675,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * Where a new Thread goes: `--project`, else the Project whose directory holds the cwd. A
-   * Project must be declared and its file valid. Outside every Project's directories, the
-   * Thread has no Project and runs in the cwd for life (ADR-0016); `--project ~` cannot choose
-   * that from inside a Project.
+   * Where a new Thread goes: `--project`, else the Project whose directory holds the cwd, which
+   * must be declared and valid. Outside every Project's directories, none (ADR-0016), which
+   * `--project ~` cannot choose.
    */
   const homeForNewThread = Effect.fn("ThreadsModule.homeForNewThread")(function* (
     config: Config.LoadedConfig,
@@ -710,17 +711,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `${where.cwd} is not an existing directory, so no Thread can run there.`,
       );
     }
-    return { name: NO_PROJECT, project: undefined, directory } satisfies Home;
+    return noProjectHome(directory);
   });
 
   /** A Parent's Home: its Project's, or, outside any Project, its own directory. */
   const homeOfParent = (config: Config.LoadedConfig, parent: ThreadRow) =>
     parent.project === NO_PROJECT
-      ? Effect.succeed({
-          name: NO_PROJECT,
-          project: undefined,
-          directory: parent.cwd,
-        } satisfies Home)
+      ? Effect.succeed(noProjectHome(parent.cwd))
       : homeForNewThread(config, { project: parent.project });
 
   /**

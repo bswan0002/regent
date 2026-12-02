@@ -104,6 +104,16 @@ describe("regent new outside every Project's directories", () => {
       expect(yield* fixture.dispatch("thread.create", { cwd: sub })).toMatchObject({
         project: "alpha",
       });
+      // A disabled Project still claims its worktrees, so the command is refused, not widened.
+      const file = NodePath.join(fixture.configDir, "projects", "alpha.toml");
+      const valid = NodeFS.readFileSync(file, "utf8");
+      NodeFS.writeFileSync(file, `${valid}\nbogus = 1\n`);
+      expect(
+        yield* rejected(fixture.dispatch("thread.create", { cwd: worktree, ...PI })),
+      ).toMatchObject({
+        error: { message: expect.stringContaining('Project "alpha" is disabled') },
+      });
+      NodeFS.writeFileSync(file, valid);
       // Another repository is no Project's.
       const other = outside("other-repo");
       gitIn(other, "init", "-q");
@@ -281,9 +291,7 @@ describe("what an agent outside any Project reads", () => {
       expect(listed.text).toContain("- peer: pi");
 
       const roles = yield* lead.link.roles;
-      expect(roles.text.split("\n")[0]).toBe(
-        "Roles outside any Project, global only (default: general):",
-      );
+      expect(roles.text.split("\n")[0]).toBe("Roles outside any Project (default: general):");
 
       const sent = yield* impl.link.send({ to: "~/lead", body: "Hello." });
       expect(sent.isError, sent.text).toBe(false);

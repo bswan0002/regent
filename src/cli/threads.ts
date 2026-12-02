@@ -57,7 +57,7 @@ import {
 } from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
-import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
+import { NO_PROJECT, PermissionMode, scopePhrase } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
   finishDelegate,
@@ -218,11 +218,11 @@ export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
 
-/** The line that says a new Thread has no Project (ADR-0016), or none when it has one. */
-const noProjectLine = (thread: ThreadView) =>
+/** The line that says new Threads have no Project (ADR-0016), or none when they have one. */
+const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong" = "It belongs") =>
   thread.project === NO_PROJECT
     ? [
-        `It belongs to no Project, so only global Roles, limits, and Hooks apply, and it runs in ${thread.cwd} for life.`,
+        `${subject} to no Project, so only global Roles, limits, and Hooks apply, and ${subject === "It belongs" ? "it runs" : "they run"} in ${thread.cwd} for life.`,
       ]
     : [];
 
@@ -424,11 +424,7 @@ const listCommand = Command.make("list", {
         }
         if (list.threads.length === 0) {
           return yield* Console.log(
-            list.project === null
-              ? "No Threads."
-              : list.project === NO_PROJECT
-                ? "No Threads outside any Project."
-                : `No Threads in Project ${list.project}.`,
+            list.project === null ? "No Threads." : `No Threads ${scopePhrase(list.project)}.`,
           );
         }
         yield* Console.log(
@@ -1102,9 +1098,7 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
           list.project === null
             ? "Global Roles (run inside a Project's directory, or pass --project, to see its Roles):"
             : list.projectProblem === undefined
-              ? list.project === NO_PROJECT
-                ? "Roles outside any Project, global only:"
-                : `Roles in Project ${list.project}:`
+              ? `Roles ${scopePhrase(list.project)}:`
               : `Project ${list.project} is disabled by an invalid config file, so only global Roles are listed. ${list.projectProblem}`,
         ];
         for (const role of list.roles) {
@@ -1340,9 +1334,7 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
       "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
     ),
     // A Batch's Children share one Parent, and so one Project or none.
-    ...(first === undefined || "failed" in first
-      ? []
-      : noProjectLine(first.thread).map((line) => line.replace("It belongs", "They belong"))),
+    ...(first === undefined || "failed" in first ? [] : noProjectLine(first.thread, "They belong")),
     result.wake === "all"
       ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
       : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,

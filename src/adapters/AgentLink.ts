@@ -65,7 +65,7 @@ import {
 import { delegateGuidance } from "../requests/guidance.ts";
 import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
 import { ageOf } from "../fleet/age.ts";
-import { NO_PROJECT } from "../threads/vocabulary.ts";
+import { scopePhrase } from "../threads/vocabulary.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -721,7 +721,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const field = (role: (typeof list.roles)[number], key: string) => role.fields[key]?.value;
     return ok(
       [
-        `${scope.value === NO_PROJECT ? "Roles outside any Project, global only" : `Roles in Project ${scope.value}`} (default: ${list.defaultRole}):`,
+        `Roles ${scopePhrase(scope.value)} (default: ${list.defaultRole}):`,
         ...list.roles.map((role) => {
           const description = field(role, "description");
           const harness = field(role, "harness") ?? "yours";
@@ -955,7 +955,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const now = yield* Clock.currentTimeMillis;
     return ok(
       [
-        `${scope.value === NO_PROJECT ? "Threads outside any Project" : `Threads in Project ${scope.value}`}:`,
+        `Threads ${scopePhrase(scope.value)}:`,
         `- ${HUMAN_ADDRESS}: the human. Always reachable: a Message to ${HUMAN_ADDRESS} goes to the human's Inbox and notifies them.`,
         ...list.threads.map((thread) =>
           [

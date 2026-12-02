@@ -491,10 +491,8 @@ const contains = (root: string, candidate: string) => {
  * its Repos. A disabled Project still claims its directory, so a command run there is
  * scoped to it and refused, never widened to every Project.
  *
- * Outside every Project's directories, a git worktree of a declared Repo belongs to that Repo's
- * Project, as t3code maps a worktree to its repository: an isolated Workspace, or Ben's own
- * worktree beside the Repo. This identifies a Repo Ben declared, so it is not the git-root
- * inference ADR-0016 rejects; any other directory is in no Project.
+ * Outside them, a git worktree of a declared Repo, such as an isolated Workspace, belongs to
+ * that Repo's Project (ADR-0016); any other directory is in no Project.
  */
 export const projectNameAt = (config: LoadedConfig, cwd: string): string | undefined => {
   const target = realDirectory(cwd) ?? NodePath.resolve(cwd);
@@ -526,7 +524,7 @@ const deepestClaim = (config: LoadedConfig, target: string): string | undefined 
  * several projects claim, the deepest claim wins, as it does for a plain directory.
  */
 const worktreeProjectAt = (config: LoadedConfig, directory: string): string | undefined => {
-  if (config.projects.length === 0) return undefined;
+  if (config.projects.length === 0 && config.projectProblems.length === 0) return undefined;
   const checkouts = checkoutsOf(directory).map((checkout) => realDirectory(checkout) ?? checkout);
   const own = checkouts
     .filter((checkout) => contains(checkout, directory))
