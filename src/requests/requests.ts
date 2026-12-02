@@ -43,7 +43,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { benReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
-import { MESSAGE_FAILED } from "../headless/decisions.ts";
+import { newEvent } from "../engine/Event.ts";
+import { MessageFailed } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 import type { WakePolicy } from "../threads/operations.ts";
 
@@ -534,10 +535,9 @@ export const failServedRequests = Effect.fn("requests.failServedRequests")(funct
     open.map((request) => request.request_id),
   );
   if (waiting.length > 0) {
-    planned.events.push({
-      type: MESSAGE_FAILED,
-      payload: { messageIds: waiting, reason: `Its Request failed: ${reason}` },
-    });
+    planned.events.push(
+      newEvent(MessageFailed, { messageIds: waiting, reason: `Its Request failed: ${reason}` }),
+    );
   }
   return planned;
 });

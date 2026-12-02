@@ -4,7 +4,6 @@ import { AdapterFrame } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { HookPrincipal } from "../engine/Module.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
-import { DetachResult } from "./detach.ts";
 
 export const THREAD_ATTACH = "thread.attach";
 export const ATTACH_WRAPPER_READY = "attach.wrapper-ready";
@@ -230,6 +229,14 @@ export const AttachWrapperReady = commandOperation(ATTACH_WRAPPER_READY, {
     block: Schema.optionalKey(Schema.String),
   }),
   result: WrapperLaunch,
+});
+
+/**
+ * How a Detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
+ * Headless process it shared (Codex), which runs on.
+ */
+export const DetachResult = Schema.Struct({
+  outcome: Schema.Literals(["continued", "idle", "held", "shared"]),
 });
 
 export const AttachStarted = commandOperation(ATTACH_STARTED, {

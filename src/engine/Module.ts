@@ -18,6 +18,7 @@ import type { HookRuns } from "../hooks/HookRuns.ts";
 import type { CommandEnvelope } from "../protocol.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import type { DispatchError, DispatchResult, QueryError } from "./Engine.ts";
+import type { EventDefinition, EventPayload } from "./Event.ts";
 import type {
   CommandOperation,
   EventOf,
@@ -75,7 +76,9 @@ export interface NewEvent {
   readonly threadId?: string;
 }
 
-export interface StoredEvent extends Omit<NewEvent, "threadId"> {
+export interface StoredEvent<P = unknown> {
+  readonly type: string;
+  readonly payload: P;
   readonly sequence: number;
   readonly commandId: string;
   readonly threadId: string | undefined;
@@ -211,6 +214,36 @@ export interface StreamHandler {
   ) => Effect.Effect<Stream.Stream<unknown>, CommandRejected | SqlError, Scope.Scope>;
 }
 
+export type Projector = (event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>;
+export type Reaction = (
+  event: StoredEvent,
+  command: Command,
+) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>;
+
+/**
+ * A projector or reaction registered against an event's definition, for product modules; probe
+ * modules may register a bare function. The engine checks it sits under the definition's name.
+ */
+export interface Defined<Handler> {
+  readonly event: EventDefinition;
+  readonly handle: Handler;
+}
+
+/** A projector whose event's payload is typed by its definition. */
+export const projector = <D extends EventDefinition>(
+  definition: D,
+  project: (event: StoredEvent<EventPayload<D>>) => Effect.Effect<void, CommandRejected | SqlError>,
+): Defined<Projector> => ({ event: definition, handle: project as Projector });
+
+/** A reaction whose event's payload is typed by its definition. */
+export const reaction = <D extends EventDefinition>(
+  definition: D,
+  react: (
+    event: StoredEvent<EventPayload<D>>,
+    command: Command,
+  ) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>,
+): Defined<Reaction> => ({ event: definition, handle: react as Reaction });
+
 export interface Module {
   readonly name: string;
   readonly commands?: Readonly<Record<string, CommandHandler>>;
@@ -219,20 +252,13 @@ export interface Module {
    * that fails with `CommandRejected` rolls the whole command back and records the rejection,
    * for invariants only the database can see, such as a unique index losing a race.
    */
-  readonly projectors?: Readonly<
-    Record<string, (event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
-  >;
+  readonly projectors?: Readonly<Record<string, Projector | Defined<Projector>>>;
   /**
    * Effects to enqueue for an event, keyed by event type: run in the command's transaction after
    * its projectors, so a module can react to another module's events durably without its
    * deciders calling it. Reads only, like a decider.
    */
-  readonly reactions?: Readonly<
-    Record<
-      string,
-      (event: StoredEvent, command: Command) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>
-    >
-  >;
+  readonly reactions?: Readonly<Record<string, Reaction | Defined<Reaction>>>;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;
   readonly streams?: Readonly<Record<string, StreamHandler>>;
