@@ -29,7 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected, command, type Decision } from "../engine/Module.ts";
-import { commandOperation, NoResult, type ResultOf } from "../engine/Operation.ts";
+import { commandOperation, type ResultOf } from "../engine/Operation.ts";
 import {
   SESSION_ENDING,
   SUBAGENT_ENDED,
@@ -39,7 +39,7 @@ import {
 } from "../headless/decisions.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { SESSION_STARTED_EVENT, type TurnRow } from "../headless/readModel.ts";
-import { TURN_RESULT } from "../headless/Supervisor.ts";
+import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/reports.ts";
 import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import * as Requests from "../requests/requests.ts";
@@ -77,20 +77,11 @@ const HookPayload = Schema.Struct({
   ),
 });
 
-const TurnResultPayload = Schema.Struct({
-  generation: Schema.String,
-  outcome: Schema.Literals(["completed", "interrupted", "failed"]),
-  deliveryIds: Schema.Array(Schema.String),
-  finalText: Schema.optionalKey(Schema.String),
-  detail: Schema.optionalKey(Schema.String),
-});
-
 /** A Claude hook event. Its result's `hookOutput` is what the hook script prints. */
 const ClaudeHook = commandOperation(CLAUDE_HOOK, {
   payload: HookPayload,
   result: Schema.NullOr(Schema.Struct({ hookOutput: Schema.optionalKey(Schema.Unknown) })),
 });
-const TurnResult = commandOperation(TURN_RESULT, { payload: TurnResultPayload, result: NoResult });
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 

@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
+import * as Verbs from "../src/client/Verbs.ts";
 import {
   composeDaemon,
   type DaemonModuleSet,
@@ -297,6 +298,24 @@ export const makeWorld = (options: WorldOptions = {}) =>
         ),
     };
 
+    /** The verbs module over this world's Daemon, as Ben or as the Thread of a running process. */
+    const verbs = {
+      ben: Verbs.make({ kind: "ben" }, Effect.succeed(client)),
+      /** As the Thread, with the credentials its Adapter would present in the process's session. */
+      of: (process: FakeProcess) =>
+        Verbs.make(
+          {
+            kind: "agent",
+            credentials: () => ({
+              threadId: process.spec.threadId,
+              token: process.spec.env["REGENT_TOKEN"]!,
+              session: process.sessionRef,
+            }),
+          },
+          Effect.succeed(client),
+        ),
+    };
+
     /** The newest process of a Thread on `fake`, once it has one. */
     const processOf = (fake: FakeDriver, threadId: string) =>
       Effect.gen(function* () {
@@ -361,6 +380,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       tryQuery,
       subscribe,
       regent,
+      verbs,
       processOf,
       wake,
       linkOf,
