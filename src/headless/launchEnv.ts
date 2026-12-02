@@ -15,9 +15,18 @@
  * TUI passes the pane variables of the pane regent opened for it as `ownPane`; they go over the
  * host env and under the Role's env, so a Role that names a `REX_*` variable (Ben's explicit
  * choice) still wins.
+ *
+ * An attached TUI's PATH is the Role's, then the pane's, then the entries of its Headless
+ * process's PATH that those lack (#220). A Role's PATH thus wins, as its other variables do, then
+ * a PATH typed in a terminal, and a Layout's pane with Rex's bare PATH still finds what the agent
+ * found Headless.
  */
-import { scrubbedEnv } from "../env.ts";
+import { mergePathEntries, scrubbedEnv } from "../env.ts";
 import { REGENT_ROOT } from "../paths.ts";
+
+/** The PATH of a Headless launch with the Role's `[launch] env`: the Daemon's, or the Role's own. */
+export const launchPath = (roleEnv: Readonly<Record<string, string>>): string | undefined =>
+  scrubbedEnv(process.env, roleEnv)["PATH"];
 
 export const launchEnv = (input: {
   readonly threadId: string;
@@ -30,8 +39,10 @@ export const launchEnv = (input: {
   readonly roleEnv: Readonly<Record<string, string>>;
   /** The pane variables of the pane an attached TUI runs in (`ownPaneEnv`). */
   readonly ownPane?: Readonly<Record<string, string>>;
-}): Record<string, string> =>
-  scrubbedEnv(process.env, {
+  /** For an attached TUI: the PATH its Headless process gets, from the Daemon. */
+  readonly headlessPath?: string | undefined;
+}): Record<string, string> => {
+  const env = scrubbedEnv(process.env, {
     ...input.ownPane,
     ...input.roleEnv,
     REGENT_THREAD: input.threadId,
@@ -43,3 +54,9 @@ export const launchEnv = (input: {
     REGENT_ROOT,
     REGENT_NODE: process.execPath,
   });
+  if (input.headlessPath !== undefined) {
+    const path = mergePathEntries(input.roleEnv["PATH"], process.env["PATH"], input.headlessPath);
+    if (path !== undefined) env["PATH"] = path;
+  }
+  return env;
+};

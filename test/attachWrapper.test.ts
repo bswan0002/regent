@@ -144,6 +144,73 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("gives the TUI the pane's PATH, then the Daemon's entries the pane lacks (#220)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const [paneOnly, daemonOnly, shared] = ["pane", "daemon", "shared"].map((name) => {
+        const bin = NodePath.join(dir, name);
+        NodeFS.mkdirSync(bin);
+        return bin;
+      }) as [string, string, string];
+      const recordFile = NodePath.join(dir, "path.txt");
+      const tui = NodePath.join(dir, "tui");
+      NodeFS.writeFileSync(
+        tui,
+        `#!/bin/sh\nprintf '%s' "$PATH" > ${JSON.stringify(recordFile)}\nexit 3\n`,
+        { mode: 0o755 },
+      );
+      // The in-process Daemon's PATH.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => setPath(() => [daemonOnly, shared, "/usr/bin", "/bin"].join(":"))),
+        (before) => Effect.sync(() => setPath(() => before)),
+      );
+      const { layout, regent, idleThread } = yield* setupAttach({
+        tui: () => ({ command: tui, args: [] }),
+      });
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const { request } = layout.opens[0]!;
+
+      const panePath = [paneOnly, "/usr/bin", "/bin", shared].join(":");
+      const pane = { ...process.env, PATH: panePath, REGENT_THREAD: "", REGENT_TOKEN: "" };
+      expect(yield* run(request.command, request.cwd, pane)).toBe(3);
+      // `shared` keeps the pane's place, after `/bin`, not the Daemon's, before `/usr/bin`.
+      expect(NodeFS.readFileSync(recordFile, "utf8")).toBe(`${panePath}:${daemonOnly}`);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives the TUI a Role's PATH first, then the pane's (#220)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const recordFile = NodePath.join(dir, "path.txt");
+      const tui = NodePath.join(dir, "tui");
+      NodeFS.writeFileSync(
+        tui,
+        `#!/bin/sh\nprintf '%s' "$PATH" > ${JSON.stringify(recordFile)}\nexit 3\n`,
+        { mode: 0o755 },
+      );
+      const { layout, regent, idleThread } = yield* setupAttach({
+        tui: () => ({ command: tui, args: [] }),
+        // The Thread starts from general. Its Headless process gets this PATH, not the Daemon's.
+        projectToml: `[roles.general.launch]\nenv = { PATH = "/role/bin:/bin" }\n`,
+      });
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const { request } = layout.opens[0]!;
+
+      const pane = {
+        ...process.env,
+        PATH: "/pane/bin:/usr/bin:/bin",
+        REGENT_THREAD: "",
+        REGENT_TOKEN: "",
+      };
+      expect(yield* run(request.command, request.cwd, pane)).toBe(3);
+      expect(NodeFS.readFileSync(recordFile, "utf8")).toBe("/role/bin:/bin:/pane/bin:/usr/bin");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends this terminal's Rex block as the Origin, and --rex-block overrides it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();

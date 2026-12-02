@@ -116,6 +116,7 @@ import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
+import { launchPath } from "../headless/launchEnv.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { scrubbedEnv } from "../env.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
@@ -917,6 +918,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ...(row.endpoint === null ? {} : { endpoint: row.endpoint }),
           });
           if (launch === undefined) return yield* reject(`regent cannot Attach ${thread.harness}.`);
+          const path = launchPath(role.env);
           const holder = {
             pid: payload.pid,
             processStart: payload.processStart,
@@ -938,6 +940,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               args: launch.args,
               cwd: settings.cwd,
               env: role.env,
+              // So the agent's commands find what they found Headless (#220).
+              ...(path === undefined ? {} : { path }),
             },
           } satisfies Decision<WrapperLaunch>;
         }),
