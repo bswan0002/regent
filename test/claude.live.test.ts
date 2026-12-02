@@ -13,6 +13,8 @@
  * - `regent new --attach` births a Thread in an Attached TUI; closing its Rex window mid-turn
  *   Detaches it, and the turn continues Headless.
  * - Steer and interrupt, Headless, with a steer sent as the turn opens (#65).
+ * - A Headless turn lists an artifact tool (#207). It publishes nothing: a publish would create
+ *   an artifact on Ben's account.
  * - A Thread in a folder Claude does not trust falls back to born Headless.
  * - After `/compact`, a Child serving a Request gets regent's context reminder from the
  *   `SessionStart` hook (#52), and its Request stays open.
@@ -23,6 +25,7 @@ import {
   CLEANUP_TIMEOUT,
   CLAUDE_MODEL,
   claudeChain,
+  claudeListedTools,
   claudeRows,
   claudeToolsBySource,
   LINEAR,
@@ -204,6 +207,30 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       await live.turnEnded(ref, undefined);
       await live.steerEarly(ref, sleepTurn);
       await live.steerAndInterrupt(ref, sleepTurn);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "lists an artifact tool in a Headless turn",
+    async () => {
+      live.project("artifacts", CLAUDE);
+      const created = await live.regent(
+        "new",
+        "--project",
+        "artifacts",
+        "--born",
+        "headless",
+        "Reply with just: ok",
+      );
+      const ref = `artifacts/${created.name}`;
+      expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
+      const detail = await live.show(ref);
+      const rows = claudeRows(detail.cwd, detail.session.current);
+      expect(
+        new Set(rows.filter((row) => row.type === "api-request").map((row) => row.querySource)),
+      ).toEqual(new Set(["sdk"]));
+      expect(claudeListedTools(rows)).toContain("Artifact");
     },
     SCENARIO_TIMEOUT,
   );

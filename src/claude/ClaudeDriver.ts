@@ -39,6 +39,12 @@
  *   (`:6864-6930`). Activity-free (`ambient`) tasks do not count.
  * Deviations:
  * - `settingSources` is passed explicitly (ADR-0003); t3code leaves it out (`:2613`).
+ * - Artifacts (#207): t3code sets `CLAUDE_CODE_ENTRYPOINT=t3-code` (`ClaudeHome.ts:75-90`), which
+ *   gives its Headless turns the built-in `Artifact` tool. regent keeps the SDK's `sdk-ts` and
+ *   sets `CLAUDE_CODE_ARTIFACT=1`: Claude Code 2.1.334 turns `Artifact` off for `sdk-*` unless it
+ *   is truthy ("not `claude -p` or the SDK, unless CLAUDE_CODE_ARTIFACT=1 is set"). A non-SDK
+ *   entrypoint would change the `cc_entrypoint` billing attribution and leave Claude Code's
+ *   known-entrypoint lists (the 400k auto-compact default among them). A Role's env wins.
  * - `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set (t3code sets it, `:1786-1800`): regent
  *   picks up a cut-off turn with its own Continuation (#13), and two "continue" signals would
  *   make the agent repeat work.
@@ -561,7 +567,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       cwd: spec.cwd,
       pathToClaudeCodeExecutable: claudePath,
       model: spec.model,
-      env: spec.env,
+      // Artifacts Headless (#207; see the header).
+      env: { CLAUDE_CODE_ARTIFACT: "1", ...spec.env },
       plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }, ...role.plugins],
       ...(role.additionalDirectories.length === 0
         ? {}

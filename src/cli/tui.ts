@@ -10,7 +10,6 @@ import { Command, Flag } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { render } from "ink";
 import { createElement } from "react";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { ThreadAttach } from "../attach/operations.ts";
@@ -24,6 +23,7 @@ import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
+import { runFullScreen } from "../tui/screen.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
 
@@ -75,7 +75,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.",
+    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its Layout, a click on a Project collapses it, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
@@ -105,7 +105,7 @@ export const tuiCommand = Command.make("tui", {
         dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),
         origin: block,
       });
-      const instance = render(
+      yield* runFullScreen(
         createElement(App, {
           feed: connectionFeed(daemon.subscribe),
           attach,
@@ -115,7 +115,6 @@ export const tuiCommand = Command.make("tui", {
           now: wallClock,
         }),
       );
-      yield* Effect.promise(() => instance.waitUntilExit());
     }).pipe(Effect.scoped),
   ),
 );

@@ -2,11 +2,11 @@
 
 **Verdict: the hidden TUI no longer gives a Claude session anything that works.** On 2.1.334, a session's tools, skills, and MCP servers come from the process that runs each turn, not from the process that created the session. Only the system prompt still comes from the creating process. So:
 
-- **Headless turns can't publish an artifact, however the session was born.** The hidden TUI was meant to keep publishing available, but it doesn't. A TUI-born session that resumes Headless loses `claude-artifacts`. On 2.1.333 the built-in `Artifact` tool stayed listed but refused to run ("switched off in this session").
+- **Headless turns with regent's options can't publish an artifact, however the session was born.** The hidden TUI was meant to keep publishing available, but it doesn't. A TUI-born session that resumes Headless loses `claude-artifacts`. On 2.1.333 the built-in `Artifact` tool stayed listed but refused to run ("switched off in this session").
 - **An Attached TUI gets everything, however the session was born.** An SDK-born session Attached to the TUI picked up `claude-artifacts`, `claude-in-chrome`, `SendFeedback`, `EndConversation`, and the `ship-local`, `steward`, and `claude-in-chrome` skills. It published an artifact.
 - **The only lasting difference is about 4.7k characters of system prompt.** The difference is the identity line, Chrome guidance, the `!` shell tip, an `easel` hint, and the `EndConversation` line. Apart from the identity line, each describes a tool that only an Attached TUI has, and Attaching an SDK-born session adds those tools anyway.
 
-**Recommendation: make `born = "headless"` Claude's default, and retire the hidden TUI.** Separately, consider a ticket for Headless publishing. t3code can publish Headless because it sets `CLAUDE_CODE_ENTRYPOINT=t3-code`, not because of its `tools` or `systemPrompt` options.
+**Recommendation: make `born = "headless"` Claude's default, and retire the hidden TUI.** Separately, consider a ticket for Headless publishing. t3code can publish Headless because it sets `CLAUDE_CODE_ENTRYPOINT=t3-code`, not because of its `tools` or `systemPrompt` options. #207 later found a switch that keeps `sdk-ts`: `CLAUDE_CODE_ARTIFACT=1`.
 
 Run 2026-12-01 on Claude Code **2.1.334** (installed `claude`, used as the TUI and as `pathToClaudeCodeExecutable`), with 2.1.333 from `~/.local/share/claude/versions/` for the version boundary. Agent SDK `@anthropic-ai/claude-agent-sdk` 0.3.332 (regent's lockfile), Node 24.21. Model `claude-opus-5-5`, Permission mode `auto` unless stated.
 
@@ -105,11 +105,7 @@ The probe ran these options (with no t3 append and no `t3-code` MCP server) thro
    - `regent new --attach`, which is born in a visible TUI.
    - The `pre-start` Hook that Attaches, so its first turn runs in a TUI.
      Both are deliberate TUI births, not hidden ones. Keeping `born = "tui"` as an opt-in is cheap if Ben wants the Claude Code identity line. It should not be the default.
-3. **Headless publishing is a separate decision.** It is on only for a non-SDK `CLAUDE_CODE_ENTRYPOINT`. regent removes that variable on purpose (`src/env.ts:10-11`). In these probes no option other than the entrypoint turned it on (E, F). Setting `CLAUDE_CODE_ENTRYPOINT=regent` would probably work (G), but it costs three things:
-   - The value goes into the `cc_entrypoint` billing attribution header.
-   - It leaves the CLI's `sdk-ts` set, which drives other behaviour. For example, the minified 2.1.334 binary appears to give a default 400k auto-compact window only to a fixed list of entrypoints, `cli` and `sdk-*` among them.
-   - It depends on undocumented behaviour that changed between 2.1.333 and 2.1.334.
-     A Headless publish also has no live subscription. Record this in its own ticket. Neither birth fixes it.
+3. **Headless publishing is a separate decision.** These probes turned it on only with a non-SDK `CLAUDE_CODE_ENTRYPOINT` (G, H), which regent removes on purpose (`src/env.ts`). No other option they tried did (E, F). Setting `CLAUDE_CODE_ENTRYPOINT=regent` would put the value into the `cc_entrypoint` billing attribution header and give up `sdk-ts`, which drives other behaviour: the 2.1.334 binary appears to give a default 400k auto-compact window only to a fixed list of entrypoints, `cli` and `sdk-*` among them. A Headless publish also has no live subscription under a non-SDK entrypoint. #207 then found the binary's own switch: it turns `Artifact` off for `sdk-*` unless `CLAUDE_CODE_ARTIFACT` is truthy, so `CLAUDE_CODE_ARTIFACT=1` turns publishing on and keeps `sdk-ts`.
 
 ### What still differs after the change
 
