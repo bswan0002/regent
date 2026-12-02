@@ -1,8 +1,8 @@
 -- The Regent Advisor: Cmd-Shift-A floats an Advisor over the tab you're in.
 -- An action's commands get no REX_BLOCK and a bare PATH. So pass the focused
 -- block, call regent by its absolute path, and give it a PATH that holds node,
--- rex, jq, and regent-advisor: `command -v regent` and `echo "$PATH"` in a
--- Rex tab print both values.
+-- rex, jq, regent, and regent-advisor: `command -v regent` and `echo "$PATH"`
+-- in a Rex tab print both values.
 local regent = "/absolute/path/to/regent"
 local path = "/your/PATH"
 

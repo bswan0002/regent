@@ -29,7 +29,7 @@ If the Daemon stops while a Hook runs, the Hook can run again for the same event
 
 - Name the Thread by its id from the JSON, not by its name. A name stops working once its Thread is archived.
 - Use the commands that are safe to repeat. `regent attach` leaves an Attached Thread as it is, `regent detach` leaves a Headless one, and `regent archive --if-idle` leaves a Thread that still has work.
-- Accept exit code 2. `regent detach` and `regent archive --if-idle` exit with 2 when they leave a Thread as it is.
+- Accept exit code 2. `regent detach` exits with 2 when it leaves open a TUI you opened or typed in, and `regent archive --if-idle` when the Thread still has work.
 
 ```sh
 regent archive --if-idle "$id" || [ $? -eq 2 ]
@@ -37,7 +37,7 @@ regent archive --if-idle "$id" || [ $? -eq 2 ]
 
 ## Depth stops loops
 
-A Hook's commands can cause events that run more Hooks. The JSON's `depth` counts the Hooks that led to an event. Past a depth of 8, regent stops running Hooks and raises an Attention item that names the chain.
+A Hook's commands can cause events that run more Hooks. The JSON's `depth` counts the Hooks that led to an event. When Hooks keep causing each other, regent stops running them after a few levels and raises an Attention item that names the chain.
 
 ## What you'll see
 

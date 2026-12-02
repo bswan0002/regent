@@ -18,7 +18,7 @@ cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
 cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
 ```
 
-Each Role below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
+The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run regent from. Each Role below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
 
 ## 2. A reviewer that follows its implementor
 

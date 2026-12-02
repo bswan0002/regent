@@ -89,6 +89,14 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
     SCENARIO_TIMEOUT,
   );
 
+  it("regent-advisor's question to Rex, a pane's working directory, gets an answer", () => {
+    const process = JSON.parse(rex("block", "call", "-s", origin, "-b", origin, "process")) as {
+      foreground?: { cwd?: string };
+      child?: { cwd?: string };
+    };
+    expect(process.foreground?.cwd ?? process.child?.cwd).toMatch(/^\//);
+  });
+
   it("the Advisor's Rex action runs regent advisor by absolute path, with the focused block", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(live.configDir, "advisor-"));
     const out = NodePath.join(dir, "args");

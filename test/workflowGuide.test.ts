@@ -229,7 +229,7 @@ const regentOnPath = Effect.gen(function* () {
 });
 
 /** Runs Hooks as real processes, with `bin`'s `regent` on their PATH. */
-const recipes =
+const processHooksWith =
   (bin: string): HookRunner =>
   (run) =>
     processHookRunner({ ...run, env: { ...run.env, PATH: `${bin}:${run.env["PATH"] ?? ""}` } });
@@ -242,7 +242,7 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
     (harness) =>
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
-        const fixture = yield* setupAttach({ harness, hookRunner: recipes(bin) });
+        const fixture = yield* setupAttach({ harness, hookRunner: processHooksWith(bin) });
         const { regent, layout, wrapperFor } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
@@ -288,7 +288,10 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
     () =>
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
-        const fixture = yield* setupAttach({ holdInterrupts: true, hookRunner: recipes(bin) });
+        const fixture = yield* setupAttach({
+          holdInterrupts: true,
+          hookRunner: processHooksWith(bin),
+        });
         const { fake, layout, regent, idleThread, attachRunning, wrapperFor } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
@@ -344,6 +347,52 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         yield* reviewTui.exited(129);
         yield* eventually(regent.show(review.thread.id), (d) => d.mode === "headless");
         expect((yield* regent.show(lead.id)).attach?.status).toBe("running");
+        expect(yield* hookFailures(fixture)).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+  it.effect(
+    "leaves open a reviewer Ben opened himself when the Parent closes: detach's exit 2",
+    () =>
+      Effect.gen(function* () {
+        const bin = yield* regentOnPath;
+        const fixture = yield* setupAttach({ hookRunner: processHooksWith(bin) });
+        const { fake, layout, regent, idleThread, attachRunning, wrapperFor } = fixture;
+        install(fixture.configDir, ["reviewer"]);
+        const { thread: lead } = yield* idleThread;
+        const leadTui = yield* attachRunning(lead.id);
+
+        // A pi reviewer opens only once it has run: pre-start leaves it Headless.
+        const review = yield* regent.delegate(
+          { task: "Review pull request 7.", role: "reviewer", overrides: { harness: "pi" } },
+          lead.id,
+        );
+        yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === review.thread.id));
+        const reviewProcess = fake.processes.find((p) => p.spec.threadId === review.thread.id)!;
+        yield* reviewProcess.startTurn;
+        yield* reviewProcess.endTurn("completed", "Found nothing.");
+        yield* reviewProcess.handled;
+        yield* eventually(regent.show(review.thread.id), (d) => d.servedRequest === null);
+
+        // Ben opens it himself; then he closes the implementor.
+        yield* regent.attach(review.thread.id);
+        yield* waitFor(() => layout.opens.length === 2);
+        expect(layout.opens[1]!.request.requestedBy).toBe("ben");
+        const reviewTui = wrapperFor(layout.opens[1]!.request);
+        yield* reviewTui.ready("block:review");
+        yield* reviewTui.started;
+        yield* leadTui.wrapper.exited(0);
+
+        // post-parent-detach's detach exits 2, which the recipe accepts: the pane stays open.
+        yield* eventually(
+          regent.show(review.thread.id),
+          (d) =>
+            d.recentHookRuns.some(
+              (run: { event: string; outcome: string }) =>
+                run.event === "post-parent-detach" && run.outcome === "succeeded",
+            ),
+          SLOW,
+        );
+        expect((yield* regent.show(review.thread.id)).attach?.status).toBe("running");
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
   );
@@ -415,17 +464,55 @@ describe("the example Roles", () => {
   );
 });
 
+describe("the Codex fan-out", () => {
+  it.effect("the guide's regent delegate starts one Headless ui-check Child per task", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ harness: "codex" });
+      install(fixture.configDir, ["ui-check"]);
+      const run = yield* Effect.promise(() =>
+        runCli(
+          [
+            "delegate",
+            "--role",
+            "ui-check",
+            "Check the new login form at http://localhost:3000/login.",
+            "Check the settings page at http://localhost:3000/settings.",
+            "--json",
+          ],
+          { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir },
+          fixture.alpha,
+        ),
+      );
+      expect(run).toMatchObject({ code: 0, stderr: "" });
+      yield* waitFor(() => fixture.fake.processes.length === 2);
+      const listed = yield* fixture.regent.query("thread.list", { all: true });
+      const checks = listed.threads.filter(
+        (thread: { role: string | null }) => thread.role === "ui-check",
+      );
+      expect(
+        checks.map((thread: { harness: string; mode: string }) => [thread.harness, thread.mode]),
+      ).toEqual([
+        ["codex", "headless"],
+        ["codex", "headless"],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("the Advisor", () => {
   it.effect(
     "regent advisor floats a new Advisor over the given block, and closing it archives it",
     () =>
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
-        const fixture = yield* setupAttach({ harness: "claude", hookRunner: recipes(bin) });
+        const fixture = yield* setupAttach({
+          harness: "claude",
+          hookRunner: processHooksWith(bin),
+        });
         const { regent, layout, wrapperFor } = fixture;
         install(fixture.configDir, ["advisor"]);
         const rexDir = yield* tempStateDir;
-        const rex = fakeRex(rexDir, [], {}, { "block:focused": fixture.alpha });
+        const rex = fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
 
         // The Rex action runs it outside any Project, with the pane Ben was in.
         const run = yield* Effect.promise(() =>

@@ -11,16 +11,14 @@ const REX_API = { description: "x".repeat(100_000) };
  * the blocks in `blocks` (block id to session label and window), and fails for any other block;
  * `window new --json` names the new window `window:new`; `window move` fails after `window:closed`.
  * `api call` with `-` records its input, and `session.new_layer` names the new layer `layer:new`.
- * `block call ... process` reports the cwd `cwds` gives the block. Each call's exact argv is kept
- * too, for arguments with spaces.
+ * `block call ... process` reports the cwd `cwds` gives the block.
  */
 export const fakeRex = (
   dir: string,
   sessions: ReadonlyArray<string>,
   blocks: Record<string, { readonly session: string; readonly window: string }> = {},
-  cwds: Record<string, string> = {},
+  { cwds = {} }: { readonly cwds?: Record<string, string> } = {},
 ) => {
-  const log = NodePath.join(dir, "rex.log");
   const argvLog = NodePath.join(dir, "rex.argv");
   const inputs = NodePath.join(dir, "rex.input");
   const listed = JSON.stringify({
@@ -38,11 +36,17 @@ export const fakeRex = (
     )
     .join("\n");
   const path = NodePath.join(dir, "rex");
+  const argvs = () =>
+    NodeFS.existsSync(argvLog)
+      ? NodeFS.readFileSync(argvLog, "utf8")
+          .split("\x1e")
+          .filter((call) => call !== "")
+          .map((call) => call.split("\x1f").slice(0, -1))
+      : [];
   NodeFS.writeFileSync(
     path,
     [
       "#!/bin/sh",
-      `printf '%s\\n' "$*" >> '${log}'`,
       `for arg in "$@"; do printf '%s\\037' "$arg"; done >> '${argvLog}'; printf '\\036' >> '${argvLog}'`,
       `if [ "$1" = ls ]; then printf '%s' '${listed}'; fi`,
       `if [ "$1 $2" = "window new" ]; then printf '%s' '{"window_id":"window:new"}'; fi`,
@@ -67,16 +71,10 @@ export const fakeRex = (
   );
   return {
     path,
-    calls: () =>
-      NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8").trim().split("\n") : [],
     /** Each call's argv, exactly. */
-    argvs: () =>
-      NodeFS.existsSync(argvLog)
-        ? NodeFS.readFileSync(argvLog, "utf8")
-            .split("\x1e")
-            .filter((call) => call !== "")
-            .map((call) => call.split("\x1f").slice(0, -1))
-        : [],
+    argvs,
+    /** Each call's argv, joined by spaces. */
+    calls: () => argvs().map((argv) => argv.join(" ")),
     /** Each `api call` input, parsed. */
     inputs: () =>
       NodeFS.existsSync(inputs)
