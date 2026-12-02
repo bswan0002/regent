@@ -2,7 +2,8 @@
  * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own Project or every one. One
  * tree per Project, Children under their Parent. A wide terminal gets a row per Thread with its
  * Role, Harness, Mode, turn state, Inbox and held counts, Attention marker, and the Request it
- * serves; a narrow pane gets one compact line per Thread. The footer counts open Attention items.
+ * serves; a narrow pane gets one compact line per Thread. The footer counts open Attention items,
+ * and while any are open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
  *
  * It is a pure client of the Daemon socket: everything it shows comes from the `fleet` stream
  * (`feed`). Enter Attaches the selected Thread (`attach`) and `v` opens Peek through the Rex
@@ -28,6 +29,7 @@ import {
   type ThreadRow,
   treeRows,
 } from "./fleetModel.ts";
+import { useProgramStatus } from "./programStatus.ts";
 
 /** The `fleet` stream, as the app follows it. */
 export interface FleetFeed {
@@ -275,6 +277,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   });
 
   const attentionCount = fleetIn(fleet, project).attention.length;
+  useProgramStatus(fleet.loaded ? attentionCount : undefined);
   const notices = [
     ended === null ? null : h(Text, { color: "red" }, `Disconnected: ${ended}`),
     !fleet.loaded && ended === null ? h(Text, { dimColor: true }, "Connecting…") : null,
