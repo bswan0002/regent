@@ -1,6 +1,7 @@
 /**
  * How Claude Code is launched: the `claude` executable, the Adapter plugin, and the Attached
- * TUI's command line. The Driver and the registry entry (`./harness.ts`) read these, so this file imports no Harness SDK and the CLI can load it.
+ * TUI's command line. The Driver and the registry entry (`./harness.ts`) read these, so this
+ * file imports no Harness SDK and the CLI can load it.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Resolves the Adapter plugin's path once, at module load, and checks PATH synchronously.
 import * as NodeFS from "node:fs";

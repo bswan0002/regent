@@ -655,10 +655,17 @@ const detachRequests = Effect.gen(function* () {
 /**
  * Every Thread is born Headless (#208): the hidden TUI that ran a Claude Thread's first turn is
  * retired, and `born` with it. A `birth` Lease that a crashed Daemon left becomes a Headless
- * one, which recovery stops and releases like any other.
+ * one, which recovery stops and releases like any other. If that birth's first turn never
+ * started, the Thread is unborn again, as recovery used to make it, so its next Message births
+ * a new session instead of resuming one that may not exist.
  */
-const headlessBirth = Effect.gen(function* () {
+const retireBorn = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    UPDATE threads SET session_ref = NULL, session_left_at = NULL
+    WHERE thread_id IN (SELECT thread_id FROM leases WHERE holder_kind = 'birth')
+      AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.thread_id = threads.thread_id)
+  `;
   yield* sql`UPDATE leases SET holder_kind = 'headless' WHERE holder_kind = 'birth'`;
   yield* sql`ALTER TABLE threads DROP COLUMN born`;
 });
@@ -685,5 +692,5 @@ export const migrations = {
   "19_quiet_endings": quietEndings,
   "20_attach_origin": attachOrigin,
   "21_detach_requests": detachRequests,
-  "22_headless_birth": headlessBirth,
+  "22_retire_born": retireBorn,
 };

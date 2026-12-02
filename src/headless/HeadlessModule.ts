@@ -970,7 +970,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
-   * A Headless process exited: release the Lease, cut its open turn, and deliver what waited. Accepted for archived Threads too: an exit must always release it.
+   * A Headless process exited: release the Lease, cut its open turn, and deliver what waited.
+   * Accepted for archived Threads too: an exit must always release it.
    */
   const decideExited: (
     commandId: string,
@@ -2021,8 +2022,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     busy: supervisor.withPendingWork,
     // Crash recovery (#13). Every Lease is checked against its holder's pid and start time
     // (amendment 5 of #1). A Headless process left by the last Daemon is stopped: its pipe
-    // watchdog should have, but make sure, and release its Lease only once it is seen gone, so two writers never share the session. One that will not die keeps its
-    // Lease, and its Thread is left alone. An Attached TUI still running stays Attached. Then
+    // watchdog should have, but make sure, and release its Lease only once it is seen gone, so
+    // two writers never share the session. One that will not die keeps its Lease, and its
+    // Thread is left alone. An Attached TUI still running stays Attached. Then
     // every Thread with something in flight gets the recovery command, whatever its Mode.
     recover: Effect.gen(function* () {
       const leases = yield* sql<ReadModel.LeaseRow>`SELECT * FROM leases`;
@@ -2039,7 +2041,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           pid: lease.pid,
         });
         yield* Effect.sync(() => {
-          // A Headless process leads its own process group; the pid too, in case it does not.
+          // A Headless process leads its own process group. Its pid is killed too, for one
+          // that left the group or never led it.
           for (const target of [-lease.pid, lease.pid]) {
             try {
               process.kill(target, "SIGKILL");

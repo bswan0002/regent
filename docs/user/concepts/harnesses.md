@@ -23,7 +23,7 @@ All three run Headless and Attach to their native TUI. They differ in the rest:
 
 ## A new session starts Headless
 
-Every new session is born Headless, unless you open its TUI before its first turn with `regent new --attach`. A Claude Code session born Headless gets Claude Code's interactive tools, such as Claude in Chrome, whenever you Attach it.
+Every new session is born Headless, unless its TUI opens before its first turn: with `regent new --attach`, or a `pre-start` Hook that Attaches it. A Claude Code session born Headless gets Claude Code's interactive tools, such as Claude in Chrome, whenever you Attach it.
 
 ## Codex shares one process across Modes
 
