@@ -19,7 +19,8 @@ import { waitFor } from "./probe.ts";
 
 /**
  * A Hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send`,
- * `regent budget --reset`, and `regent answer` as the Hook.
+ * `regent budget --reset`, `regent answer`, `regent daemon stop`, and `regent daemon restart` as
+ * the Hook.
  */
 const hookScript = (out: string) => `
 import * as fs from "node:fs";
@@ -38,6 +39,8 @@ const results = {
   send: regent("send", "target", "From the hook."),
   reset: regent("budget", "target", "--reset"),
   answer: regent("answer", "q-1", "yes"),
+  stop: regent("daemon", "stop"),
+  restart: regent("daemon", "restart"),
 };
 // Written whole, then renamed, so the test never reads half of it.
 fs.writeFileSync(${JSON.stringify(out + ".part")}, JSON.stringify(results));
@@ -51,6 +54,8 @@ interface ScriptResults {
   readonly send: { readonly code: number; readonly stdout: string; readonly stderr: string };
   readonly reset: { readonly code: number; readonly stderr: string };
   readonly answer: { readonly code: number; readonly stderr: string };
+  readonly stop: { readonly code: number; readonly stderr: string };
+  readonly restart: { readonly code: number; readonly stderr: string };
 }
 
 describe("a Hook process", () => {
@@ -80,6 +85,12 @@ describe("a Hook process", () => {
       );
       expect(results.answer.code).toBe(1);
       expect(results.answer.stderr).toContain("Only the human can answer a Question");
+      expect(results.stop.code).toBe(1);
+      expect(results.stop.stderr).toContain(
+        "so regent acts for the Hook, not the human. Only the human can stop the Daemon, from their own shell.",
+      );
+      expect(results.restart.code).toBe(1);
+      expect(results.restart.stderr).toContain("Only the human can restart the Daemon");
 
       const shown = yield* fixture.regent.show(target.id);
       expect(shown.recentMessages[0]).toMatchObject({

@@ -24,6 +24,7 @@
  * Deviation: regent's agents can run `regent` from their shell, so the CLI reuses the Adapter's
  * credentials (`agentIdentity.ts`) rather than trust the shell.
  */
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
 import type { ConnectOptions } from "../client/Connection.ts";
@@ -85,6 +86,10 @@ export const benOnly = (env: ShellEnv, what: string): string | undefined => {
   if (kind === "ben") return undefined;
   return `${kind === "hook" ? IN_HOOK_SHELL : IN_AGENT_SHELL} Only the human can ${what}, from their own shell.`;
 };
+
+/** Fails with `AgentShellRefused` for `reason`, such as `benOnly`'s, and succeeds without one. */
+export const refuseUnless = (reason: string | undefined) =>
+  reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
 
 /** How this shell's CLI connects: as itself, with a Hook's credential when it has one. */
 export const cliConnectOptions = (env: ShellEnv): ConnectOptions => {

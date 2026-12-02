@@ -17,7 +17,7 @@ import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { doctorCommand } from "./doctor.ts";
 import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
-import { cliConnectOptions } from "./shellIdentity.ts";
+import { benOnly, cliConnectOptions, refuseUnless } from "./shellIdentity.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { findCustomSubcommand, runCustomSubcommand } from "./customSubcommand.ts";
@@ -84,10 +84,12 @@ const reportStop = Effect.fn("cli/main.reportStop")(function* (
 
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds.",
+    "Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Refused in an agent's or a Hook's shell.",
   ),
   Command.withHandler(({ json }) =>
-    stopDaemon(statePaths(defaultStateDir()), { client: "cli" }).pipe(
+    // Ben only (#188), as `restart` is: an agent's or a Hook's shell may not stop the Daemon.
+    refuseUnless(benOnly(process.env, "stop the Daemon")).pipe(
+      Effect.andThen(stopDaemon(statePaths(defaultStateDir()), { client: "cli" })),
       Effect.flatMap((outcome) => reportStop(outcome, json)),
     ),
   ),
@@ -122,10 +124,11 @@ const announceRestart = (plan: RestartPlan) => {
 
 const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it.",
+    "Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Refused in an agent's or a Hook's shell.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
+      yield* refuseUnless(benOnly(process.env, "restart the Daemon"));
       const outcome = yield* restartDaemon(
         statePaths(defaultStateDir()),
         { client: "cli" },
