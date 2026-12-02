@@ -211,7 +211,7 @@ describe("a pi Thread", () => {
       expect(sent.deliverAs).toBe("nextTurn");
       expect(sent.content).toContain("[regent: Your context was compacted.");
       expect(sent.content).toContain(`You are serving Request ${result.requestId}`);
-      expect(sent.content).toContain("Use regent_delegate for subagents.");
+      expect(sent.content).toContain("regent_delegate starts a subagent as a Child Thread.");
     }).pipe(Effect.scoped),
   );
 
@@ -393,8 +393,12 @@ describe("Delegate guidance", () => {
     expect(delegate(claude)).toContain("Use your Harness's own subagent (Agent in the foreground)");
     expect(delegate(claude)).toContain("Never start a background Agent; delegate instead.");
     expect(AgentLink.agentInstructions("Agent")).toContain("Never start a background Agent");
-    expect(delegate(pi)).toContain("Use regent_delegate for subagents.");
-    expect(AgentLink.agentInstructions(undefined)).toContain("Use regent_delegate for subagents.");
+    expect(delegate(pi)).toContain("regent_delegate starts a subagent as a Child Thread.");
+    // A bare "use regent_delegate" read as a ban on `regent` in the shell (#278).
+    const shell =
+      "A `regent` command in your shell acts as your Thread too: run one when your task, Role, or the human gives it.";
+    expect(delegate(pi)).toContain(shell);
+    expect(AgentLink.agentInstructions(undefined)).toContain(shell);
     const batchGuidance =
       "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` Wakes you once with every Reply.";
     for (const text of [
