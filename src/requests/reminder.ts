@@ -3,7 +3,7 @@
  * lose when its Harness compacts or clears its context, or when regent re-seeds a lost session.
  * It holds the Role's standing instructions, the Delegate guidance, the Request the Thread
  * serves with its requester, and its open outgoing Requests, each with its responder and first
- * line. After compaction the task is cut to its first ~2 KB; after `/clear`, a pi new session,
+ * line, grouped under the open Batch they were sent in with its Wake policy (#150). After compaction the task is cut to its first ~2 KB; after `/clear`, a pi new session,
  * or a re-seed it is whole, with a note that the Thread still serves it, since the session no
  * longer holds it at all. Re-delivering it this way keeps the Request open.
  *
@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { roleBlock } from "../roles/Roles.ts";
+import type { WakePolicy } from "../threads/operations.ts";
 import { delegateGuidance } from "./guidance.ts";
 import { firstLine, type RequestRow, servedRequests } from "./requests.ts";
 
@@ -110,15 +111,44 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
     );
   }
   if (outgoing.length > 0) {
-    parts.push(
-      [
-        "Your open Requests. Each Reply Wakes you; don't poll:",
-        ...outgoing.map(
-          (request) =>
-            `- ${request.request_id} (${request.kind}) to ${who(request.responder)}: ${firstLine(request.task)}`,
-        ),
-      ].join("\n"),
+    const line = (request: RequestRow, indent: string) =>
+      `${indent}- ${request.request_id} (${request.kind}) to ${who(request.responder)}: ${firstLine(request.task)}`;
+    const batchIds = [
+      ...new Set(outgoing.flatMap((r) => (r.batch_id === null ? [] : [r.batch_id]))),
+    ];
+    const batches = new Map(
+      (batchIds.length === 0
+        ? []
+        : yield* sql<{
+            readonly batch_id: string;
+            readonly wake_policy: WakePolicy;
+            readonly size: number;
+          }>`
+            SELECT b.batch_id, b.wake_policy, COUNT(*) AS size
+            FROM batches b JOIN requests r ON r.batch_id = b.batch_id
+            WHERE ${sql.in("b.batch_id", batchIds)}
+            GROUP BY b.batch_id
+          `
+      ).map((batch) => [batch.batch_id, batch]),
     );
+    // A Batch is listed where its first open Request falls, with its open Requests beneath it.
+    const lines = outgoing.flatMap((request) => {
+      if (request.batch_id === null) return [line(request, "")];
+      const batch = batches.get(request.batch_id);
+      if (batch === undefined) return [line(request, "")];
+      const members = outgoing.filter((r) => r.batch_id === request.batch_id);
+      if (members[0] !== request) return [];
+      const open = `${members.length} of its ${batch.size} Requests ${members.length === 1 ? "is" : "are"} still open`;
+      const wakes =
+        batch.wake_policy === "all"
+          ? "Their Replies Wake you once, when all have ended."
+          : "Each Reply Wakes you.";
+      return [
+        `- Batch ${batch.batch_id}, wake ${batch.wake_policy}: ${open}. ${wakes}`,
+        ...members.map((member) => line(member, "  ")),
+      ];
+    });
+    parts.push(["Your open Requests. Their Replies Wake you; don't poll:", ...lines].join("\n"));
   }
   return `<regent-context>\n${parts.join("\n\n")}\n</regent-context>`;
 });

@@ -78,6 +78,16 @@ const makeFakePi = (sessionFile: string) => {
     setPending: (value: boolean) => {
       pending = value;
     },
+    /** The agent calls one of the tools regent's extension registered; resolves to its text. */
+    callTool: (name: string, params: Record<string, unknown>) =>
+      Effect.promise(() =>
+        tools.get(name)!.execute("call", params, undefined, undefined, ctx),
+      ).pipe(
+        Effect.map((result) => ({
+          text: result.content.map((part) => part.text).join("\n"),
+          isError: result.isError === true,
+        })),
+      ),
     /** Ben types a prompt and pi starts a turn on it. */
     benTypes: Effect.suspend(() =>
       Effect.all([

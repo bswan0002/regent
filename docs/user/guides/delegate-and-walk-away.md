@@ -28,12 +28,20 @@ Its Reply comes to your Inbox (`regent inbox`). `regent requests` lists open Req
 
 Add `--role <name>` to start from another Role. For a read-only task, leave out `--isolation`, and the Child works in the Project's directory. [Projects and Workspaces](../concepts/projects-and-workspaces.md) explains the difference.
 
+To hand out several tasks at once, give each its own argument. They start as one Batch, with a Child per task, sharing the flags:
+
+```sh
+regent delegate --isolation isolated "Fix the flaky date test." "Speed up the CSV import."
+```
+
+The Replies come to your Inbox together, as one Message, once every Child has ended. Add `--wake each` to get each Reply as it comes. To give the tasks different Roles or models, list them in a JSON file and pass `--targets <file>`, as [`regent delegate`](../reference/cli/delegate.md) describes.
+
 ## 3. Check on it
 
 Each of these is read-only, so look as often as you like:
 
 - `regent peek general-1` follows the Thread's turns and tool calls live. Press Ctrl-C to stop.
-- `regent requests` shows the open Request and how long ago you sent it.
+- `regent requests` shows the open Request and how long ago you sent it. For a Batch, `regent requests <batch>` shows every Request in it.
 - `regent tui` shows the whole fleet. See [Watch the fleet](./watch-the-fleet.md).
 
 ## 4. Walk away
