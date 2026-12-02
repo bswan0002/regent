@@ -70,6 +70,24 @@ export const gitRead = (cwd: string, args: ReadonlyArray<string>): string | unde
 export const commitOf = (repo: string, ref: string) =>
   gitRead(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
 
+/**
+ * The checkouts of the git repository holding `dir`, main and worktrees, or none outside git.
+ * Follows t3code's `listGitCheckouts` (`apps/server/src/cli/thread.ts`, commit ab091df).
+ */
+export const checkoutsOf = (dir: string): ReadonlyArray<string> => {
+  const list = (args: ReadonlyArray<string>) =>
+    gitRead(dir, ["worktree", "list", "--porcelain", ...args]);
+  // Pre-2.36 git rejects `worktree list -z`; its line output becomes NUL records.
+  const stdout = list(["-z"]) ?? list([])?.replaceAll("\n", "\0") ?? "";
+  return stdout.split("\0\0").flatMap((record) => {
+    const [first = "", ...attributes] = record.split("\0");
+    const prunable = attributes.some((attribute) => attribute.startsWith("prunable"));
+    return first.startsWith("worktree ") && !attributes.includes("bare") && !prunable
+      ? [first.slice("worktree ".length)]
+      : [];
+  });
+};
+
 /** The repo's local branch names. */
 export const localBranches = (repo: string): ReadonlyArray<string> =>
   (gitRead(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]) ?? "")

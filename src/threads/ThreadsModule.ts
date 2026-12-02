@@ -40,6 +40,10 @@
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
  * leaves this case open; an exact, unique match is not a fuzzy match.
  *
+ * A Thread outside every Project's directories sits in the built-in `NO_PROJECT` (ADR-0016),
+ * which counts as one more Project for #226 and #233. A caller outside any Project finds a bare
+ * name there first. Deviation: every t3code thread has a project, a folder added in its UI.
+ *
  * `regent set` (ticket #12) changes a Thread's model and Permission mode. t3code changes them on a
  * live session with the Claude query's `setModel` and `setPermissionMode`
  * (`O2/Adapters/ClaudeAdapterV2.ts:2080-2113`) and pi's `set_model`; regent's decider records
@@ -141,13 +145,35 @@ import {
 } from "./operations.ts";
 import {
   didYouMean,
+  inProject,
   isThreadId,
   nameProblem,
+  NO_PROJECT,
   PermissionMode,
   suggestionSuffix,
+  threadLabel,
 } from "./vocabulary.ts";
 
 type Where = { readonly cwd?: string; readonly project?: string };
+
+/**
+ * Where a new Thread goes: a declared Project, or none (ADR-0016), with no config. `directory`
+ * is where a Thread without a Parent starts: the Project's root, or where it was made.
+ */
+interface Home {
+  readonly name: string;
+  readonly project: Config.Project | undefined;
+  readonly directory: string;
+}
+
+const noProjectHome = (directory: string): Home => ({
+  name: NO_PROJECT,
+  project: undefined,
+  directory,
+});
+
+/** Why a Child outside any Project shares its Parent's directory (ADR-0016). */
+const NO_PROVIDER = "A Thread outside any Project has no Workspace provider";
 
 /** Marks of committed events a `fleet` reader may fall behind by before a re-snapshot. */
 const FLEET_BUFFER = 1_000;
@@ -190,7 +216,7 @@ const parentNotice = (input: {
   }>;
 }) => {
   const { creator, parent, batch, children } = input;
-  const creatorLabel = `Thread "${creator.name}" in Project "${creator.project}"`;
+  const creatorLabel = threadLabel(creator);
   const creatorAddress = `"${creator.project === parent.project ? creator.name : `${creator.project}/${creator.name}`}"`;
   const note = (text: string, follows: string) =>
     `[regent: ${creatorLabel} ${text}, not to ${creatorAddress}. Nothing is needed from you until then. ${follows}]`;
@@ -609,7 +635,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL AND project = ${project}`;
 
   const knownProjects = (config: Config.LoadedConfig) =>
-    sql<{ readonly project: string }>`SELECT DISTINCT project FROM threads`.pipe(
+    sql<{ readonly project: string }>`
+      SELECT DISTINCT project FROM threads WHERE project != ${NO_PROJECT}
+    `.pipe(
       Effect.map((rows) => [
         ...new Set([
           ...config.projects.map((project) => project.name),
@@ -637,6 +665,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     where: Where,
   ) {
     if (where.project !== undefined) {
+      if (where.project === NO_PROJECT) return NO_PROJECT;
       const known = yield* knownProjects(config);
       if (!known.includes(where.project)) return yield* unknownProject(config, where.project);
       return where.project;
@@ -645,20 +674,29 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return Config.projectNameAt(config, where.cwd);
   });
 
-  /** A Project that can take new Threads: declared, and its file valid. */
-  const projectForNewThread = Effect.fn("ThreadsModule.projectForNewThread")(function* (
+  /**
+   * Where a new Thread goes: `--project`, else the Project whose directory holds the cwd, which
+   * must be declared and valid. Outside every Project's directories, none (ADR-0016), which
+   * `--project ~` cannot choose.
+   */
+  const homeForNewThread = Effect.fn("ThreadsModule.homeForNewThread")(function* (
     config: Config.LoadedConfig,
     where: Where,
   ) {
-    const disabled = (name: string) =>
-      config.projectProblems.find((problem) => problem.project === name);
+    if (where.project === NO_PROJECT) {
+      return yield* reject(
+        "A Thread outside any Project is made by running regent outside every Project's directories, so --project ~ cannot choose it.",
+      );
+    }
     const name =
       where.project ??
       (where.cwd === undefined ? undefined : Config.projectNameAt(config, where.cwd));
     if (name !== undefined) {
       const found = config.projects.find((project) => project.name === name);
-      if (found !== undefined) return found;
-      const problem = disabled(name);
+      if (found !== undefined) {
+        return { name, project: found, directory: found.root } satisfies Home;
+      }
+      const problem = config.projectProblems.find((disabled) => disabled.project === name);
       if (problem !== undefined) {
         return yield* reject(
           `Project "${name}" is disabled by an invalid config file. ${Config.formatProblem(problem)}`,
@@ -666,19 +704,28 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       }
       return yield* unknownProject(config, name);
     }
-    const disabledNote =
-      config.projectProblems.length === 0
-        ? ""
-        : ` These Project files are invalid, so their Projects are disabled: ${config.projectProblems.map(Config.formatProblem).join("; ")}`;
-    return yield* reject(
-      `${where.cwd ?? "This directory"} is not inside a Project's directory. Pass --project, or declare a Project in ${options.configDir}/projects/<name>.toml.${disabledNote}`,
-    );
+    if (where.cwd === undefined) return yield* reject("Name a Project with --project.");
+    const directory = Config.realDirectory(where.cwd);
+    if (directory === undefined) {
+      return yield* reject(
+        `${where.cwd} is not an existing directory, so no Thread can run there.`,
+      );
+    }
+    return noProjectHome(directory);
   });
+
+  /** A Parent's Home: its Project's, or, outside any Project, its own directory. */
+  const homeOfParent = (config: Config.LoadedConfig, parent: ThreadRow) =>
+    parent.project === NO_PROJECT
+      ? Effect.succeed(noProjectHome(parent.cwd))
+      : homeForNewThread(config, { project: parent.project });
 
   /**
    * Resolves `ref` as an exact id, then `project/name`, then `name` in the current Project
    * (#1, "Thread record"). Names match live Threads only; ids match archived ones too.
-   * A miss fails with near names for the message; it never resolves to one.
+   * A miss fails with near names for the message; it never resolves to one. `~/name` names a
+   * Thread outside any Project, and a caller outside any Project finds a bare name there first
+   * (ADR-0016).
    */
   const resolve = Effect.fn("ThreadsModule.resolve")(function* (
     config: Config.LoadedConfig,
@@ -694,13 +741,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     if (slash !== -1) {
       const project = ref.slice(0, slash);
       const name = ref.slice(slash + 1);
-      const known = yield* knownProjects(config);
-      if (!known.includes(project)) return yield* unknownProject(config, project);
+      if (project !== NO_PROJECT) {
+        const known = yield* knownProjects(config);
+        if (!known.includes(project)) return yield* unknownProject(config, project);
+      }
       const rows = yield* liveInProject(project);
       const row = rows.find((candidate) => candidate.name === name);
       if (row !== undefined) return row;
       return yield* reject(
-        `No live Thread named "${name}" in Project "${project}".${suggestionSuffix(
+        `No live Thread named "${name}" ${inProject(project)}.${suggestionSuffix(
           didYouMean(
             ref,
             rows.map((candidate) => `${candidate.project}/${candidate.name}`),
@@ -709,7 +758,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       );
     }
     const current = yield* currentProjectName(config, input);
-    if (current !== undefined) {
+    if (current !== undefined && current !== NO_PROJECT) {
       const rows = yield* liveInProject(current);
       const row = rows.find((candidate) => candidate.name === ref);
       if (row !== undefined) return row;
@@ -723,6 +772,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       );
     }
     const rows = yield* liveThreads;
+    const outside = rows.find(
+      (candidate) => candidate.project === NO_PROJECT && candidate.name === ref,
+    );
+    if (outside !== undefined) return outside;
     const matches = rows.filter((candidate) => candidate.name === ref);
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) {
@@ -731,7 +784,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       );
     }
     return yield* reject(
-      `No live Thread named "${ref}" in any Project.${suggestionSuffix(
+      `No live Thread named "${ref}" anywhere.${suggestionSuffix(
         didYouMean(
           ref,
           rows.flatMap((candidate) => [candidate.name, `${candidate.project}/${candidate.name}`]),
@@ -742,7 +795,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const nameTaken = (project: string, name: string) =>
     reject(
-      `Project "${project}" already has a live Thread named "${name}". Pick another name, or rename or archive that Thread first.`,
+      `${project === NO_PROJECT ? `A live Thread outside any Project is already named "${name}"` : `Project "${project}" already has a live Thread named "${name}"`}. Pick another name, or rename or archive that Thread first.`,
     );
 
   /** The Thread the credentials prove, with its record: the Creator of what it creates. */
@@ -772,7 +825,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    */
   const planThread = Effect.fn("ThreadsModule.planThread")(function* (input: {
     readonly settings: Config.DaemonSettings;
-    readonly project: Config.Project;
+    readonly home: Home;
     readonly now: number;
     readonly roleName: string;
     /** What a default name starts with; the Harness's name when undefined. */
@@ -788,13 +841,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     /** Names this command gives other new Threads, which a default name must skip. */
     readonly reserved?: ReadonlySet<string>;
   }) {
-    const { project, caller, parent, hook } = input;
-    // Under another Parent (#226) or in another Project (#233) the caller only caps: the
-    // defaults are the Project's.
+    const { home, caller, parent, hook } = input;
+    // Under another Parent (#226) or in another Project (#233), no Project counting as one more
+    // (ADR-0016), the caller only caps: the defaults are the Project's.
     const elsewhere =
       caller !== undefined &&
       ((parent !== undefined && parent.thread_id !== caller.thread_id) ||
-        caller.project !== project.name);
+        caller.project !== home.name);
     const creator: RoleCreator =
       caller !== undefined
         ? elsewhere
@@ -805,7 +858,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           : "ben";
     const resolved = resolveRole({
       configDir: options.configDir,
-      project,
+      project: home.project,
       harnesses,
       name: input.roleName,
       creator,
@@ -815,7 +868,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     if ("refused" in resolved) return yield* reject(resolved.refused);
     const { role } = resolved;
     const { harness, model, permissionMode } = role;
-    const live = yield* liveInProject(project.name);
+    const live = yield* liveInProject(home.name);
     const taken = new Set(live.map((row) => row.name));
     let name = input.name;
     const reserved = input.reserved ?? new Set<string>();
@@ -829,17 +882,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     } else {
       const problem = nameProblem(name);
       if (problem !== undefined) return yield* reject(problem);
-      if (taken.has(name)) return yield* nameTaken(project.name, name);
+      if (taken.has(name)) return yield* nameTaken(home.name, name);
     }
     const created = {
       threadId: SecureRandom.uuidV4Unsafe(),
-      project: project.name,
+      project: home.name,
       name,
       harness,
       model,
       permissionMode,
       // A Child works in its Parent's Workspace (a shared Workspace, #44, story 108).
-      cwd: parent?.cwd ?? project.root,
+      cwd: parent?.cwd ?? home.directory,
       role: role.name,
       ...(role.layout === undefined ? {} : { layout: role.layout }),
       ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
@@ -980,6 +1033,21 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   type Planned = Effect.Success<ReturnType<typeof planThread>>;
 
+  /** A Child whose Role asked for an isolated Workspace, left in the shared one, and why. */
+  const stillShared = (planned: Planned, note: string) => ({
+    created: planned.created,
+    result: planned.result,
+    effect: undefined,
+    workspace: {
+      path: planned.created.cwd,
+      isolation: "shared",
+      provider: "shared",
+      branch: null,
+      state: "ready",
+      note,
+    } satisfies DelegateWorkspace,
+  });
+
   /**
    * An isolated Workspace for a planned Child (#44, "Workspace providers"): the Project's
    * provider, a free branch, and each Repo's start commit, read now; the Workspace itself is made
@@ -1001,19 +1069,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     }
     const settings = resolved.settings;
     if (settings.provider === "shared") {
-      return {
-        created: planned.created,
-        result: planned.result,
-        effect: undefined,
-        workspace: {
-          path: planned.created.cwd,
-          isolation: "shared",
-          provider: "shared",
-          branch: null,
-          state: "ready",
-          note: `Project ${project.name} uses workspace_provider = "shared", so the Child shares this Workspace.`,
-        } satisfies DelegateWorkspace,
-      };
+      return stillShared(
+        planned,
+        `Project ${project.name} uses workspace_provider = "shared", so the Child shares this Workspace.`,
+      );
     }
     // The Creator's checkout of each Repo: its HEAD is the base. Ben's is the Project's own.
     const creatorCheckouts =
@@ -1081,11 +1140,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       [THREAD_CREATE]: command(ThreadCreate, ({ payload, hook }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
-          const project = yield* projectForNewThread(config, payload);
+          const home = yield* homeForNewThread(config, payload);
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
           const planned = yield* planThread({
             settings,
-            project,
+            home,
             now,
             roleName: payload.role ?? GENERAL_ROLE,
             nameStem: payload.role,
@@ -1132,18 +1191,18 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               ? parent
               : undefined;
           // A Child belongs to its Parent's Project (#44, story 16), whichever Project its caller
-          // is in (#226).
-          const project =
+          // is in (#226), or to none, beside its Parent (ADR-0016).
+          const home =
             parent === undefined
-              ? yield* projectForNewThread(config, payload)
-              : yield* projectForNewThread(config, { project: parent.project });
+              ? yield* homeForNewThread(config, payload)
+              : yield* homeOfParent(config, parent);
           const targets = delegateTargets(payload);
           if ("refused" in targets) return yield* reject(targets.refused);
           // A list of one is a single-target Delegate (#144, story 7): no Batch.
           const batched = targets.list.length > 1;
           // Several targets Wake their sender once, when all have ended, unless it asks for each.
           const wake = payload.wake ?? "all";
-          const limits = { ...settings.limits, ...project.limits };
+          const limits = { ...settings.limits, ...home.project?.limits };
           // An agent's Delegate counts against its Parent: itself, or the Thread it names
           // (#226). A Hook's counts against the Parent it names, as if that Parent had delegated
           // (#187). Ben's, and a Hook's with no Parent, are unlimited.
@@ -1170,11 +1229,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             readonly isolated: Effect.Success<ReturnType<typeof planIsolated>> | undefined;
           }> = [];
           for (const [index, target] of targets.list.entries()) {
-            const roleName = target.role ?? project.defaultRole ?? GENERAL_ROLE;
+            const roleName = target.role ?? home.project?.defaultRole ?? GENERAL_ROLE;
             const plan = Effect.gen(function* () {
               const planned = yield* planThread({
                 settings,
-                project,
+                home,
                 now,
                 roleName,
                 nameStem: roleName,
@@ -1189,16 +1248,23 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               if (harnesses.get(planned.created.harness) === undefined) {
                 return yield* reject(`No Harness named ${planned.created.harness}.`);
               }
+              if (home.project === undefined && target.isolation === "isolated") {
+                return yield* reject(
+                  `${NO_PROVIDER}, so its Child can only share its directory. Leave isolation out, or ask for shared.`,
+                );
+              }
               const isolated =
-                planned.isolation === "isolated"
-                  ? yield* planIsolated({
-                      project,
-                      // Under another Parent, as under Ben's --parent: from the Project's HEAD.
-                      caller: underParent === undefined ? caller : undefined,
-                      planned,
-                      claimedBranches,
-                    })
-                  : undefined;
+                planned.isolation !== "isolated"
+                  ? undefined
+                  : home.project === undefined
+                    ? stillShared(planned, `${NO_PROVIDER}, so the Child shares this directory.`)
+                    : yield* planIsolated({
+                        project: home.project,
+                        // Under another Parent, as under Ben's --parent: from the Project's HEAD.
+                        caller: underParent === undefined ? caller : undefined,
+                        planned,
+                        claimedBranches,
+                      });
               return { task: target.task, planned, isolated };
             });
             const targetPlan = batched
