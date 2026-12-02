@@ -11,7 +11,7 @@ import type { FleetThread } from "./fleetModel.ts";
 
 export interface PeekFromTuiOptions {
   readonly rex: Pick<LayoutExecutor, "peek">;
-  /** The TUI's own Rex block (`REX_BLOCK`), or undefined outside Rex. */
+  /** The TUI's own Rex block (`REX_BLOCK`), the request's Origin; undefined outside Rex. */
   readonly origin: string | undefined;
   /** How to run this regent: the Node binary and the CLI script. */
   readonly regent: ReadonlyArray<string>;
@@ -20,7 +20,7 @@ export interface PeekFromTuiOptions {
 }
 
 /** The Peek request for the Thread and the `peek_layout` to run, or why Peek cannot open. */
-const plan = (options: PeekFromTuiOptions, thread: FleetThread) => {
+const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
   const config = load(options.configDir);
   if ("problem" in config.settings) return { refused: formatProblem(config.settings) };
   const layout = config.settings.peekLayout;
@@ -54,7 +54,7 @@ const plan = (options: PeekFromTuiOptions, thread: FleetThread) => {
 export const peekFromTui =
   (options: PeekFromTuiOptions) =>
   (thread: FleetThread): Promise<string> => {
-    const planned = plan(options, thread);
+    const planned = planPeek(options, thread);
     if ("refused" in planned) return Promise.reject(new Error(planned.refused));
     return Effect.runPromise(
       options.rex

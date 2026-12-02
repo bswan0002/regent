@@ -73,13 +73,10 @@ export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFail
  * What `config.toml`'s `peek_layout` gets on stdin when `v` in `regent tui` opens Peek (#164): the
  * Layout request's contract, for `regent peek`. Fields may be added.
  */
-export interface PeekRequest {
-  readonly version: 1;
-  readonly thread: { readonly id: string; readonly name: string };
-  readonly project: { readonly name: string; readonly root: string; readonly rexSession: string };
-  readonly cwd: string;
-  /** The TUI's own Rex block, or null outside Rex. */
-  readonly origin: { readonly block: string } | null;
+export interface PeekRequest extends Pick<
+  LayoutRequest,
+  "version" | "thread" | "project" | "cwd" | "origin"
+> {
   /** `regent peek <id>`, with absolute paths, to run as is, with no shell. */
   readonly command: ReadonlyArray<string>;
 }

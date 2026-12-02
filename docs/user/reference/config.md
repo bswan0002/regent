@@ -147,7 +147,7 @@ regent runs the Layout with a JSON request on stdin. The request names the Threa
 
 `v` in `regent tui` opens `regent peek <thread>` in a large floating layer over the TUI's own tab. Press Ctrl-C to close it.
 
-To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session, the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command` to start, as is, with no shell. If it exits with an error, the TUI's status line shows why.
+To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session, the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
 
 ## `.regent.toml`
 
