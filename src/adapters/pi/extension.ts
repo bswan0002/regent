@@ -8,7 +8,9 @@
  * ledger (#9; #1, "Adapters"): it registers as the live Adapter, delivers pushed Messages with
  * `pi.sendMessage(..., {triggerTurn, deliverAs})`, aborts the turn for an interrupt, and
  * reports `input{source}`, each turn's start (with what started it), each delivery pi read,
- * and each turn's end at `agent_settled`, with who stopped an aborted one. Headless pi Threads
+ * and each turn's end at `agent_settled`, with who stopped an aborted one. As each turn starts
+ * (`before_agent_start`), it fetches the quiet Messages waiting and adds them to the turn as a
+ * `nextTurn` message, as Claude's `UserPromptSubmit` hook does (#231). Headless pi Threads
  * get their Messages from the Driver's RPC prompt, and the Driver keeps their ledger.
  *
  * In both modes it puts regent's context back (#44, "Context after compaction and `/clear`";
@@ -308,7 +310,7 @@ export const makeExtension =
       lastInput = text(event, "source");
       return report({ type: "input", source: lastInput ?? "unknown" });
     });
-    pi.on("before_agent_start", (event) => {
+    pi.on("before_agent_start", async (event) => {
       const deliveryId =
         text(event, "messageType") === "custom" ? deliveryOf(field(event, "message")) : undefined;
       trigger =
@@ -318,6 +320,16 @@ export const makeExtension =
             ? {}
             : { source: lastInput };
       lastInput = undefined;
+      // The quiet Messages waiting join this turn, however it started (#231). pi puts a
+      // `nextTurn` message into the run it is preparing, after the prompt, and starts no turn.
+      const joining = reports.then(() => Effect.runPromise(link.turnStarting));
+      reports = joining.then(() => undefined);
+      const joined = await joining;
+      if (joined === undefined) return;
+      pi.sendMessage?.(
+        { customType: DELIVERY_MESSAGE_TYPE, content: joined, display: true, details: {} },
+        { triggerTurn: false, deliverAs: "nextTurn" },
+      );
     });
     pi.on("agent_start", () => {
       turnId = SecureRandom.uuidV4Unsafe();

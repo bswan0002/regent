@@ -2,7 +2,8 @@
  * The quiet notice (#227, spec #225 part 2): when an agent's Delegate names another Thread as
  * Parent, the Parent gets a plain Message naming the Child, its Creator, and its task. It never
  * Wakes the Parent and spends no Wake budget: it waits in the Inbox and arrives with the next
- * prompt regent delivers, or, for Claude, with any turn through the UserPromptSubmit hook. It is
+ * prompt regent delivers, or with any turn of a Claude Thread (the UserPromptSubmit hook) or an
+ * Attached pi Thread (a `nextTurn` message the extension adds, #231). It is
  * never steered, since a late steer would run as a turn of its own. Driven over the Daemon socket
  * as the Adapters drive it, with fake pi processes, regent's pi extension in a fake Attached pi,
  * and the plugin's real Claude hook script.
@@ -197,7 +198,7 @@ describe("the quiet notice to a Claude Parent", () => {
 });
 
 describe("the quiet notice to an Attached pi Parent", () => {
-  it.effect("waits through a turn Ben typed, and goes with the next delivery", () =>
+  it.effect("joins a turn Ben typed as a nextTurn message, without starting a turn", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const lead = yield* fixture.idleThread;
@@ -206,23 +207,28 @@ describe("the quiet notice to an Attached pi Parent", () => {
       const link = yield* fixture.linkOf(impl.process);
       const reply = yield* link.delegate({ task: "Fix the bug.", parent: lead.thread.name });
       expect(reply.isError, reply.text).toBe(false);
+      yield* settle;
+      expect(pi.sent).toHaveLength(0);
 
       yield* pi.benTypes;
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]).toMatchObject({ deliverAs: "nextTurn", triggerTurn: false });
+      expect(pi.sent[0]!.content).toContain(
+        `[regent: Thread "${impl.thread.name}" in Project "alpha" created your Child "`,
+      );
+      expect(pi.sent[0]!.content).toContain("Fix the bug.");
+      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 0 });
+
+      // No turn follows Ben's, and the next turn carries nothing more.
       yield* pi.settles();
       yield* eventually(
         fixture.regent.show(lead.thread.id),
         (detail) => detail.turnState === "waiting",
       );
       yield* settle;
-      expect(pi.sent).toHaveLength(0);
-
-      yield* fixture.regent.send(lead.thread.id, "What's new?");
-      yield* waitFor(() => pi.sent.length === 1);
-      expect(pi.sent[0]).toMatchObject({ deliverAs: "followUp" });
-      expect(pi.sent[0]!.content).toContain(
-        `[regent: Thread "${impl.thread.name}" in Project "alpha" created your Child "`,
-      );
-      expect(pi.sent[0]!.content).toContain("Fix the bug.");
+      expect(pi.sent).toHaveLength(1);
+      yield* pi.benTypes;
+      expect(pi.sent).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 });
