@@ -119,6 +119,7 @@ import {
   DaemonSocketPath,
   type Decision,
   effect,
+  hookSenderOf,
   type ModuleFactory,
   type NewEffect,
   type NewEvent,
@@ -200,7 +201,6 @@ import {
 } from "./operations.ts";
 import * as TurnLedger from "./TurnLedger.ts";
 import { cutOpenTurn, type TurnSource } from "./TurnLedger.ts";
-import { hookSenderOf } from "./envelope.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
 /** A session file written this recently may have a live writer, so it is never replaced (#14). */

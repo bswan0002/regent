@@ -28,6 +28,7 @@
  */
 
 import { firstLine } from "../requests/requests.ts";
+import { hookNameOf, isHookSender } from "../engine/Module.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -185,12 +186,6 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
     : `[regent: Your Question ${id} ("${task}") was ${question.state}.]`;
 };
 
-/** A Hook's Messages are from `hook:<name>` (ADR-0015). */
-const HOOK_SENDER_PREFIX = "hook:";
-
-/** The principal a Hook's Messages and Attaches are recorded under. */
-export const hookSenderOf = (name: string): `hook:${string}` => `${HOOK_SENDER_PREFIX}${name}`;
-
 const answerWith = (reply: string | undefined) =>
   reply === undefined
     ? "It is a command, not an agent, and reads no answer."
@@ -212,8 +207,8 @@ const describeSender = (
 ) => {
   // Ben's text reads as typed; a Continuation from regent carries its own note.
   if (message.sender === "ben" || message.sender === "regent") return undefined;
-  if (message.sender.startsWith(HOOK_SENDER_PREFIX)) {
-    const name = message.sender.slice(HOOK_SENDER_PREFIX.length);
+  if (isHookSender(message.sender)) {
+    const name = hookNameOf(message.sender);
     return { who: `the human's Hook "${name}"`, reply: undefined };
   }
   const sender = senders.get(message.sender);

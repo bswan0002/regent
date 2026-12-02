@@ -62,6 +62,8 @@ export const capPermissionMode = (options: {
   readonly creator: PermissionMode | "ben";
   readonly inherited: PermissionMode;
   readonly explicit?: PermissionMode | undefined;
+  /** Whose mode the cap is, for a refusal. The creating Thread's when undefined. */
+  readonly capIs?: string | undefined;
 }): CappedPermissionMode => {
   const { creator, inherited, explicit } = options;
   if (creator === "ben") return { mode: explicit ?? inherited };
@@ -69,7 +71,7 @@ export const capPermissionMode = (options: {
     return isNoBroaderThan(explicit, creator)
       ? { mode: explicit }
       : {
-          refused: `Permission mode ${explicit} is broader than ${creator}, the creating Thread's mode, so it is refused. Ask for ${creator} or a narrower mode, or leave the mode out to step down to ${creator}.`,
+          refused: `Permission mode ${explicit} is broader than ${creator}, ${options.capIs ?? "the creating Thread's mode"}, so it is refused. Ask for ${creator} or a narrower mode, or leave the mode out to step down to ${creator}.`,
         };
   }
   return isNoBroaderThan(inherited, creator)

@@ -75,6 +75,8 @@ import {
   CommandRejected,
   DaemonEngine,
   effect,
+  type HookPrincipal,
+  hookSenderOf,
   type ModuleFactory,
   query,
 } from "../engine/Module.ts";
@@ -394,6 +396,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     return [...new Set(subtrees.flat())];
   });
 
+  /**
+   * Who a stop is recorded as: the asker, or a Hook acting with Ben's reach. A Hook is not its
+   * requester, so the Request's ending still reaches Ben (#187).
+   */
+  const stopper = (asking: string, hook: HookPrincipal | undefined) =>
+    hook === undefined ? asking : hookSenderOf(hook.name);
+
   /** Who asks: Ben, or the Thread the credentials prove. */
   const asker = (from: AgentCredentials | undefined) =>
     from === undefined
@@ -440,7 +449,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
        */
       [THREAD_STOP]: command(
         ThreadStop,
-        ({ commandId, threadId, payload }, { now }) =>
+        ({ commandId, threadId, payload, hook }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return yield* reject("Stop needs a Thread.");
             const target = yield* treeThread(threadId);
@@ -451,10 +460,10 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                 `Thread ${targetLabel} is archived, so there is nothing to stop.`,
               );
             }
-            const by = yield* asker(payload.from);
-            if (by !== "ben" && !(yield* ancestorsOf(sql, threadId)).includes(by)) {
+            const asking = yield* asker(payload.from);
+            if (asking !== "ben" && !(yield* ancestorsOf(sql, threadId)).includes(asking)) {
               return yield* reject(
-                by === threadId
+                asking === threadId
                   ? "A Thread cannot stop itself with regent_stop: end your turn instead."
                   : `Only the human or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
               );
@@ -463,7 +472,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               commandId,
               now,
               [target],
-              by,
+              stopper(asking, hook),
               payload.reason,
             );
             return {
@@ -487,11 +496,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
        */
       [REQUEST_CANCEL]: command(
         RequestCancel,
-        ({ commandId, payload }, { now }) =>
+        ({ commandId, payload, hook }, { now }) =>
           Effect.gen(function* () {
-            const by = yield* asker(payload.from);
+            const asking = yield* asker(payload.from);
             const { batch, requests } = yield* cancelTarget(payload.requestId);
-            if ((batch?.requester ?? requests[0]?.requester) !== by) {
+            if ((batch?.requester ?? requests[0]?.requester) !== asking) {
               const what = batch === undefined ? "Request" : "Batch";
               return yield* reject(
                 `No ${what} ${payload.requestId} that you sent. Only a ${what}'s requester may cancel it; regent_request lists yours.`,
@@ -502,7 +511,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             const stop =
               roots.threads.length === 0
                 ? undefined
-                : yield* decideStop(commandId, now, roots.threads, by, payload.reason);
+                : yield* decideStop(
+                    commandId,
+                    now,
+                    roots.threads,
+                    stopper(asking, hook),
+                    payload.reason,
+                  );
             const stopped = stop?.cascade.stopped ?? [];
             const statuses = requests.map(cancelStatus);
             return {

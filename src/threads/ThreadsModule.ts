@@ -25,7 +25,9 @@
  * (`planThread`). An isolated Child's Workspace is planned here (branch, base, path) and made by
  * an effect after commit, which sends the Request once it is ready (#53, `workspaces.ts`).
  * Deviation: Ben's `--parent` makes the Parent the requester and Ben the Creator, so the Reply
- * goes to the Parent while Ben's Delegate stays uncapped.
+ * goes to the Parent while Ben's Delegate stays uncapped. A Hook is the Creator of what it makes
+ * (`hook:<name>`), capped by its principal's `cap`, and its Delegate counts against the Parent
+ * it names as if that Parent had delegated (#187).
  *
  * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
  * any Project when exactly one exists. #1 names only "`name` in the current Project", which
@@ -55,6 +57,7 @@ import {
   command,
   CommandRejected,
   DaemonEngine,
+  hookSenderOf,
   type ModuleFactory,
   query,
   stream,
@@ -87,7 +90,7 @@ import {
   type WorkspaceState,
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
-import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import type { HookPrincipal, NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -715,19 +718,23 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     /** What a default name starts with; the Harness's name when undefined. */
     readonly nameStem: string | undefined;
     readonly name: string | undefined;
-    /** The agent creating it; undefined for Ben. */
+    /** The agent creating it; undefined for Ben or a Hook. */
     readonly caller: ThreadRow | undefined;
+    /** The Hook creating it (#187): its Creator, and its cap unless Ben caused its event. */
+    readonly hook: HookPrincipal | undefined;
     readonly overrides: RoleOverrides;
     readonly overridesBy: "ben" | "agent";
     readonly parent: ThreadRow | undefined;
     /** Names this command gives other new Threads, which a default name must skip. */
     readonly reserved?: ReadonlySet<string>;
   }) {
-    const { project, caller, parent } = input;
+    const { project, caller, parent, hook } = input;
     const creator: RoleCreator =
-      caller === undefined
-        ? "ben"
-        : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode };
+      caller !== undefined
+        ? { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
+        : hook?.cap !== undefined
+          ? { hook: hook.name, permissionMode: hook.cap }
+          : "ben";
     const resolved = resolveRole({
       configDir: options.configDir,
       project,
@@ -769,7 +776,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ...(role.layout === undefined ? {} : { layout: role.layout }),
       ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
       ...(role.instructions === undefined ? {} : { instructions: role.instructions }),
-      creator: caller?.thread_id ?? "ben",
+      creator: caller?.thread_id ?? (hook === undefined ? "ben" : hookSenderOf(hook.name)),
       ...(parent === undefined ? {} : { parent: parent.thread_id }),
       workspaceProvider: "shared",
       // A shared Child's own Delegates start from its Parent's checkouts.
@@ -1001,7 +1008,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   return {
     name: "threads",
     commands: {
-      [THREAD_CREATE]: command(ThreadCreate, ({ payload }, { now }) =>
+      [THREAD_CREATE]: command(ThreadCreate, ({ payload, hook }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           const project = yield* projectForNewThread(config, payload);
@@ -1014,6 +1021,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             nameStem: payload.role,
             name: payload.name,
             caller,
+            hook,
             overrides: {
               harness: payload.harness,
               model: payload.model,
@@ -1028,7 +1036,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload }, { now }) =>
+      [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           // An agent delegates as itself, under its own lock; Ben with --parent under the
@@ -1055,11 +1063,18 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // Several targets Wake their sender once, when all have ended, unless it asks for each.
           const wake = payload.wake ?? "all";
           const limits = { ...settings.limits, ...project.limits };
-          if (caller !== undefined) {
-            const depth = (yield* ancestorsOf(caller.thread_id)).length + 1;
+          // An agent's Delegate counts against itself; a Hook's against the Parent it names, as
+          // if that Parent had delegated (#187). Ben's, and a Hook's with no Parent, are unlimited.
+          const limited = caller ?? (hook === undefined ? undefined : parent);
+          const limitedLabel =
+            limited === undefined || caller !== undefined
+              ? undefined
+              : `${limited.project}/${limited.name}`;
+          if (limited !== undefined) {
+            const depth = (yield* ancestorsOf(limited.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
               return yield* reject(
-                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. Do the work yourself, or ask the human.`,
+                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. ${limitedLabel === undefined ? "Do the work yourself, or ask the human." : `Name a Parent higher up, or none.`}`,
               );
             }
           }
@@ -1083,6 +1098,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 nameStem: roleName,
                 name: target.name,
                 caller,
+                hook,
                 overrides: { ...target.overrides, isolation: target.isolation },
                 overridesBy: caller === undefined ? "ben" : "agent",
                 parent,
@@ -1110,16 +1126,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (branch !== undefined && branch !== null) claimedBranches.push(branch);
             plans.push(targetPlan);
           }
-          if (caller !== undefined) {
+          if (limited !== undefined) {
             const live = yield* sql<{ readonly name: string }>`
-              SELECT name FROM threads WHERE parent = ${caller.thread_id} AND archived_at IS NULL
+              SELECT name FROM threads WHERE parent = ${limited.thread_id} AND archived_at IS NULL
             `;
             if (live.length + plans.length > limits.maxLiveChildren) {
               const asked = batched
                 ? `, and its ${plans.length} targets would make ${live.length + plans.length}`
                 : "";
               return yield* reject(
-                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: you already have ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
+                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: ${limitedLabel === undefined ? "you already have" : `${limitedLabel} already has`} ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
               );
             }
           }

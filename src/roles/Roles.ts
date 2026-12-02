@@ -112,14 +112,18 @@ export interface ResolvedRole {
   readonly launch: Readonly<Record<string, unknown>>;
 }
 
-/** Who creates the Thread: Ben, uncapped, or a Thread, whose settings are the defaults and cap. */
+/**
+ * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; or a
+ * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187).
+ */
 export type RoleCreator =
   | "ben"
   | {
       readonly harness: HarnessName;
       readonly model: string;
       readonly permissionMode: PermissionMode;
-    };
+    }
+  | { readonly hook: string; readonly permissionMode: PermissionMode };
 
 /** Per-Thread choices over the Role's fields: Ben's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
@@ -435,7 +439,7 @@ export const resolveRole = (
     }
   }
 
-  const fromCreator = creator === "ben" ? undefined : creator;
+  const fromCreator = creator === "ben" || "hook" in creator ? undefined : creator;
   const harness =
     overrides.harness ??
     value<string>("harness") ??
@@ -476,9 +480,13 @@ export const resolveRole = (
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
   const capped = capPermissionMode({
-    creator: fromCreator?.permissionMode ?? "ben",
+    creator: creator === "ben" ? "ben" : creator.permissionMode,
     inherited,
     explicit: overrides.permissionMode,
+    capIs:
+      creator !== "ben" && "hook" in creator
+        ? `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`
+        : undefined,
   });
   if ("refused" in capped) return { refused: capped.refused };
 
