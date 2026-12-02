@@ -181,6 +181,20 @@ import {
   TURN_CHECKED,
 } from "./decisions.ts";
 import * as ReadModel from "./readModel.ts";
+import * as Reports from "./reports.ts";
+import {
+  HeadlessContextCompacted,
+  HeadlessDialogCancelled,
+  HeadlessExited,
+  HeadlessSessionChanged,
+  HeadlessStarted,
+  HeadlessStopping,
+  InputDropped,
+  SteerLate,
+  SteerRead,
+  TurnEnded,
+  TurnStarted,
+} from "./reports.ts";
 import {
   type DeliveryKind,
   TURN_ENDED_EVENT,
@@ -260,32 +274,6 @@ export interface FailedMessage {
   readonly body: string;
 }
 
-const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
-
-const StartedPayload = Schema.Struct({
-  generation: Schema.String,
-  pid: Schema.Number,
-  processStart: Schema.String,
-  sessionRef: Schema.String,
-  tokenHash: Schema.optionalKey(Schema.String),
-  /** When the resumed session's transcript last had an entry, read before the process began. */
-  tipAt: Schema.optionalKey(Schema.Number),
-});
-const LostReport = Schema.Struct({
-  sessionRef: Schema.String,
-  detail: Schema.String,
-  modifiedAt: Schema.optionalKey(Schema.Number),
-});
-type LostReport = typeof LostReport.Type;
-const ExitedPayload = Schema.Struct({
-  generation: Schema.String,
-  code: Schema.optionalKey(Schema.Number),
-  detail: Schema.String,
-  /** The process could not resume its session after all. */
-  resumeFailed: Schema.optionalKey(LostReport),
-  /** regent stopped it: for a reason of its own, or because the Daemon is stopping. */
-  stoppedBy: Schema.optionalKey(Schema.Literals(["regent", "daemon"])),
-});
 const RecoverPayload = Schema.Struct({
   /** The Thread's Attached TUI is still running, so it stays Attached. */
   attachedAlive: Schema.Boolean,
@@ -294,26 +282,9 @@ const RecoverPayload = Schema.Struct({
 });
 const SessionLostPayload = Schema.Struct({
   deliveryId: Schema.String,
-  lost: LostReport,
+  lost: Reports.LostReport,
   /** Whether a process holding the Thread's Lease may still be running. */
   holderAlive: Schema.Boolean,
-});
-const SessionChangedPayload = Schema.Struct({
-  generation: Schema.String,
-  sessionRef: Schema.String,
-});
-const TurnStartedPayload = Schema.Struct({
-  turnId: Schema.String,
-  deliveryId: Schema.optionalKey(Schema.String),
-  /** Ben typed it, in a TUI that shares the Headless process (Codex, ADR-0012). */
-  byBen: Schema.optionalKey(Schema.Boolean),
-});
-const TurnEndedPayload = Schema.Struct({
-  turnId: Schema.String,
-  outcome: TurnOutcome,
-  finalText: Schema.optionalKey(Schema.String),
-  /** Ben stopped it in a TUI that shares the process (Codex, #60). */
-  byBen: Schema.optionalKey(Schema.Boolean),
 });
 const DeliverySentPayload = Schema.Struct({
   deliveryId: Schema.String,
@@ -335,14 +306,9 @@ const DeliveryFailedPayload = Schema.Struct({
   deliveryId: Schema.String,
   error: Schema.String,
 });
-const DialogCancelledPayload = Schema.Struct({
-  method: Schema.String,
-  title: Schema.String,
-  detail: Schema.optionalKey(Schema.String),
-});
 
 /** How Ben reads what a Harness asked him, by the request's method. */
-const dialogText = (payload: typeof DialogCancelledPayload.Type): string => {
+const dialogText = (payload: typeof Reports.DialogCancelledPayload.Type): string => {
   const title = payload.title === "" ? "" : `: ${payload.title}`;
   const detail =
     payload.detail === undefined || payload.detail === payload.title ? "" : `\n${payload.detail}`;
@@ -368,56 +334,12 @@ const DeliveryFail = commandOperation(DELIVERY_FAIL, {
   payload: DeliveryFailedPayload,
   result: NoResult,
 });
-const SteerRead = commandOperation(Supervisor.STEER_READ, {
-  payload: DeliverEffectPayload,
-  result: NoResult,
-});
-const SteerLate = commandOperation(Supervisor.STEER_LATE, {
-  payload: DeliverEffectPayload,
-  result: NoResult,
-});
-const InputDropped = commandOperation(Supervisor.INPUT_DROPPED, {
-  payload: DeliverEffectPayload,
-  result: NoResult,
-});
 const InterruptSettled = commandOperation(INTERRUPT_SETTLED, {
   payload: InterruptSettledPayload,
   result: NoResult,
 });
-const HeadlessStarted = commandOperation(Supervisor.HEADLESS_STARTED, {
-  payload: StartedPayload,
-  result: NoResult,
-});
-const HeadlessSessionChanged = commandOperation(Supervisor.HEADLESS_SESSION_CHANGED, {
-  payload: SessionChangedPayload,
-  result: NoResult,
-});
-const HeadlessContextCompacted = commandOperation(Supervisor.HEADLESS_CONTEXT_COMPACTED, {
-  payload: Schema.Struct({}),
-  result: NoResult,
-});
-const HeadlessDialogCancelled = commandOperation(Supervisor.HEADLESS_DIALOG_CANCELLED, {
-  payload: DialogCancelledPayload,
-  result: NoResult,
-});
-const HeadlessExited = commandOperation(Supervisor.HEADLESS_EXITED, {
-  payload: ExitedPayload,
-  result: NoResult,
-});
 const SessionLost = commandOperation(SESSION_LOST, {
   payload: SessionLostPayload,
-  result: NoResult,
-});
-const TurnStarted = commandOperation(Supervisor.TURN_STARTED, {
-  payload: TurnStartedPayload,
-  result: NoResult,
-});
-const TurnEnded = commandOperation(Supervisor.TURN_ENDED, {
-  payload: TurnEndedPayload,
-  result: NoResult,
-});
-const HeadlessStopping = commandOperation(Supervisor.HEADLESS_STOPPING, {
-  payload: Schema.Struct({}),
   result: NoResult,
 });
 const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
@@ -743,7 +665,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
    */
   const seedFor = Effect.fn("HeadlessModule.seedFor")(function* (
     thread: ThreadRow,
-    lost: LostReport,
+    lost: Reports.LostReport,
   ) {
     const messages = yield* sql<ReadModel.MessageRow>`
       SELECT * FROM messages WHERE thread_id = ${thread.thread_id} AND status = 'delivered'
@@ -813,7 +735,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     threadId: string,
     now: number,
     report: {
-      readonly lost: LostReport;
+      readonly lost: Reports.LostReport;
       readonly holderAlive: boolean;
       readonly requeued: Inbox.Requeued;
     },
@@ -888,7 +810,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const decideStarted: (
     commandId: string,
     threadId: string | undefined,
-    payload: typeof StartedPayload.Type,
+    payload: typeof Reports.StartedPayload.Type,
     now: number,
   ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn(
     "HeadlessModule.decideStarted",
@@ -976,7 +898,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const decideExited: (
     commandId: string,
     threadId: string | undefined,
-    payload: typeof ExitedPayload.Type,
+    payload: typeof Reports.ExitedPayload.Type,
     now: number,
   ) => Effect.Effect<Decision, SqlError> = Effect.fn("HeadlessModule.decideExited")(
     function* (commandId, threadId, payload, now) {
@@ -1106,7 +1028,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 payload: { deliveryId: payload.deliveryId, disposition: "queued" },
               }
             : {
-                type: Supervisor.INPUT_DROPPED,
+                type: Reports.INPUT_DROPPED,
                 threadId,
                 payload: { deliveryId: payload.deliveryId },
               };
@@ -1293,12 +1215,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.
-      [Supervisor.STEER_READ]: command(SteerRead, ({ payload }) =>
+      [Reports.STEER_READ]: command(SteerRead, ({ payload }) =>
         inbox.read(payload.deliveryId).pipe(Effect.map((events) => ({ events }))),
       ),
       // The turn ended before the Harness read the steer, so it runs as the next prompt: the
       // delivery stays accepted, and its turn's start delivers it.
-      [Supervisor.STEER_LATE]: command(SteerLate, ({ payload }) =>
+      [Reports.STEER_LATE]: command(SteerLate, ({ payload }) =>
         Effect.gen(function* () {
           const found = yield* inbox.unfinished(payload.deliveryId);
           if (found?.delivery.status !== "sent") return {};
@@ -1307,7 +1229,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The Harness dropped the prompt unread: its Messages go back to the Inbox, in their
       // arrival slots, and go out with the next delivery.
-      [Supervisor.INPUT_DROPPED]: command(InputDropped, ({ commandId, threadId, payload }) =>
+      [Reports.INPUT_DROPPED]: command(InputDropped, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const requeued = yield* inbox.requeue([payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
@@ -1330,12 +1252,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               payload.result === "idle",
             ),
       ),
-      [Supervisor.HEADLESS_STARTED]: command(
+      [Reports.HEADLESS_STARTED]: command(
         HeadlessStarted,
         ({ commandId, threadId, payload }, { now }) =>
           decideStarted(commandId, threadId, payload, now),
       ),
-      [Supervisor.HEADLESS_SESSION_CHANGED]: command(
+      [Reports.HEADLESS_SESSION_CHANGED]: command(
         HeadlessSessionChanged,
         ({ commandId, threadId, payload }, { now }) =>
           threadId === undefined
@@ -1345,7 +1267,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 sessionRef: payload.sessionRef,
               }),
       ),
-      [Supervisor.HEADLESS_CONTEXT_COMPACTED]: command(HeadlessContextCompacted, ({ threadId }) =>
+      [Reports.HEADLESS_CONTEXT_COMPACTED]: command(HeadlessContextCompacted, ({ threadId }) =>
         Effect.gen(function* () {
           const thread = threadId === undefined ? undefined : yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return {};
@@ -1358,7 +1280,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return { events: [{ type: CONTEXT_OWED, payload: { text: reminder } }] };
         }),
       ),
-      [Supervisor.HEADLESS_DIALOG_CANCELLED]: command(
+      [Reports.HEADLESS_DIALOG_CANCELLED]: command(
         HeadlessDialogCancelled,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
@@ -1377,7 +1299,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             });
           }),
       ),
-      [Supervisor.HEADLESS_EXITED]: command(
+      [Reports.HEADLESS_EXITED]: command(
         HeadlessExited,
         ({ commandId, threadId, payload }, { now }) =>
           decideExited(commandId, threadId, payload, now),
@@ -1401,7 +1323,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // Driver events pass straight to the Turn ledger: the Supervisor already named the turn
       // and the delivery that started it.
-      [Supervisor.TURN_STARTED]: command(TurnStarted, ({ commandId, threadId, payload }, { now }) =>
+      [Reports.TURN_STARTED]: command(TurnStarted, ({ commandId, threadId, payload }, { now }) =>
         threadId === undefined
           ? Effect.succeed({})
           : ledger.record(commandId, threadId, now, DRIVER_EVENTS, {
@@ -1411,7 +1333,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               byBen: payload.byBen === true,
             }),
       ),
-      [Supervisor.TURN_ENDED]: command(TurnEnded, ({ commandId, threadId, payload }, { now }) =>
+      [Reports.TURN_ENDED]: command(TurnEnded, ({ commandId, threadId, payload }, { now }) =>
         threadId === undefined
           ? Effect.succeed({})
           : ledger.record(commandId, threadId, now, DRIVER_EVENTS, {
@@ -1451,7 +1373,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ...translated,
       // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
       // about to cut is continued by the next start, free (#13).
-      [Supervisor.HEADLESS_STOPPING]: command(HeadlessStopping, ({ threadId }) =>
+      [Reports.HEADLESS_STOPPING]: command(HeadlessStopping, ({ threadId }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const open = yield* readModel.openTurn(threadId);
