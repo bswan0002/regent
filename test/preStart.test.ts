@@ -26,17 +26,28 @@ interface ShownThread {
   readonly attach: { readonly status: string; readonly block: string | null } | null;
 }
 
-/** `regent attach <thread>` as the Hook of `run` runs it, from `origin`. */
-const hookAttach = (socketPath: string, run: FakeHookRun, origin?: string) =>
+/** Runs `call` as the Hook of `run`'s `regent` would, with its credential, then succeeds. */
+const asHook = <A, E>(
+  socketPath: string,
+  run: FakeHookRun,
+  call: (
+    client: Effect.Success<ReturnType<typeof connect>>,
+    threadId: string,
+  ) => Effect.Effect<A, E>,
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const client = yield* connect(socketPath, { hook: { credential: run.credential } });
-      yield* client.dispatch(ThreadAttach, origin === undefined ? {} : { origin }, {
-        threadId: run.payload.thread!.id,
-      });
+      yield* call(client, run.payload.thread!.id);
       return OK;
     }),
   ).pipe(Effect.orDie);
+
+/** `regent attach <thread>` as the Hook of `run` runs it, from `origin`. */
+const hookAttach = (socketPath: string, run: FakeHookRun, origin?: string) =>
+  asHook(socketPath, run, (client, threadId) =>
+    client.dispatch(ThreadAttach, origin === undefined ? {} : { origin }, { threadId }),
+  );
 
 /**
  * The guide's open-with-Parent recipe: when the Parent is Attached, Attach the new Thread beside
@@ -144,26 +155,24 @@ describe("the pre-start Hook", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("finishes when it archives its own Thread", () =>
+  it.effect("finishes when it archives its own Thread, and the next one does not run", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["discard"]' });
+      const fixture = yield* setupDelegate({
+        config: '[hooks.pre-start]\ndiscard = ["discard"]\nprepare = ["prepare"]',
+      });
       const finished = yield* Deferred.make<void>();
       fixture.hooks.play((run) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const client = yield* connect(fixture.socketPath, {
-              hook: { credential: run.credential },
-            });
-            yield* client.dispatch(ThreadArchive, {}, { threadId: run.payload.thread!.id });
-            yield* Deferred.succeed(finished, undefined);
-            return OK;
-          }),
-        ).pipe(Effect.orDie),
+        asHook(fixture.socketPath, run, (client, threadId) =>
+          client
+            .dispatch(ThreadArchive, {}, { threadId })
+            .pipe(Effect.andThen(Deferred.succeed(finished, undefined))),
+        ),
       );
       const thread = yield* fixture.regent.create("brief");
       yield* Deferred.await(finished);
       expect((yield* fixture.regent.show(thread.id)).archivedAt).not.toBeNull();
       yield* settle;
+      expect(preStarts(fixture.hooks.runs).map((run) => run.payload.hook)).toEqual(["discard"]);
       expect(
         (yield* fixture.regent.attention()).filter((item) => item.kind.startsWith("hook-")),
       ).toEqual([]);
@@ -177,6 +186,8 @@ describe("the pre-start Hook", () => {
         config: '[hooks]\npre-start = ["prepare"]',
       });
       const { regent, hooks } = fixture;
+      const gate = yield* Deferred.make<void>();
+      hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
       const started = yield* regent.delegate({ task: "Fix it.", isolation: "isolated" });
       const settled = yield* regent.settled(started.thread.id);
       const run = yield* hooks.next;
@@ -185,6 +196,9 @@ describe("the pre-start Hook", () => {
         thread: { id: started.thread.id },
       });
       expect(run.cwd).toBe(NodeFS.realpathSync(settled.path));
+      yield* settle;
+      expect(fixture.pi.processes).toEqual([]);
+      yield* Deferred.succeed(gate, undefined);
       const process = yield* fixture.processOf(fixture.pi, started.thread.id);
       yield* waitFor(() => process.prompts.length === 1);
       expect(preStarts(hooks.runs)).toHaveLength(1);

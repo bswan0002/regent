@@ -60,13 +60,14 @@ What to expect:
 - A Hook can run twice for one event if the Daemon stops mid-run, so make it safe to repeat.
 - A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts.
 - A Hook's `regent` commands act as `hook:<name>`, not as you. Its Messages use up the Wake budget like an agent's. It can't answer an Approval or a Question, reset a Wake budget, change a Thread's settings, or remove a Workspace. `regent inbox` leaves your Messages unread.
-- `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn waits for it, for up to 30 seconds. It can't stop the Thread: if it fails or times out, the Thread starts anyway and you get an Attention item.
-- If `pre-start` Attaches the Thread, the first turn runs in that TUI, so a Claude Thread is born where you can see it. This one opens a new Thread beside its Parent when the Parent is Attached:
+- `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn, and any Attach of it, waits for it, for up to 30 seconds. It can't stop the Thread: if it fails or times out, the Thread starts anyway and you get an Attention item.
+- If `pre-start` Attaches a Claude Thread, its first turn runs in that TUI, so it is born where you can see it. This one opens a new Claude Thread beside its Parent when the Parent is Attached:
 
   ```sh
   #!/bin/sh
   input=$(cat)
-  block=$(echo "$input" | jq -r '.parent.attach | select(.status == "running") | .block // empty')
+  block=$(echo "$input" | jq -r 'select(.thread.harness == "claude") | .parent.attach
+    | select(.status == "running") | .block // empty')
   [ -z "$block" ] || regent attach "$(echo "$input" | jq -r .thread.id)" --rex-block "$block"
   ```
 

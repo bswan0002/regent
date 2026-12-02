@@ -1,5 +1,5 @@
 /**
- * Lifecycle Hooks (ADR-0015): commands from Ben's `config.toml` that run after something happens
+ * Lifecycle Hooks (ADR-0015): commands from Ben's `config.toml` that run when something happens
  * to a Thread, with a JSON account of it on stdin.
  *
  * - When. A reaction to the event (`Module.reactions`) enqueues one effect per Hook in the
@@ -19,11 +19,12 @@
  *   when that Hook next succeeds for that Thread.
  *
  * Prior art: t3code has no user lifecycle hooks. Worktrunk's `post-` hooks run in the background
- * after their event, from user config; regent reads the same `argv | script | named table`
- * shapes. Deviations from Worktrunk: a named table's commands run one after another, not
- * concurrently, so one Thread's Hooks keep their order; a failed Hook raises an Attention item
- * rather than writing a log line; and the input is JSON on stdin (as Claude Code's hooks), not
- * template variables.
+ * after their event, and its `pre-` hooks block it, from user config; regent reads the same
+ * `argv | script | named table` shapes. Deviations from Worktrunk: a named table's commands run
+ * one after another, not concurrently, so one Thread's Hooks keep their order; a failed Hook
+ * raises an Attention item rather than writing a log line; a failed `pre-start` does not stop
+ * the Thread, as a failed Worktrunk `pre-` hook stops its command (ADR-0015); and the input is
+ * JSON on stdin (as Claude Code's hooks), not template variables.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Resolves the Hook's cwd and home synchronously.
 import * as NodeFS from "node:fs";
@@ -236,8 +237,16 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       chain: [...run.chain, `${run.event} ${run.label} → hook:${run.name}`],
     };
     const built = yield* Effect.result(payloadOf(run));
-    const outcome =
-      built._tag === "Failure"
+    // The archive spared it to let a running one finish; one that never started has no Thread
+    // left to prepare.
+    const archived =
+      run.event === "pre-start" &&
+      built._tag === "Success" &&
+      (built.success.payload.thread as { readonly archivedAt?: unknown } | null)?.archivedAt !=
+        null;
+    const outcome = archived
+      ? { ok: true as const }
+      : built._tag === "Failure"
         ? {
             ok: false as const,
             detail: `regent could not build its input: ${String((built.failure as { message?: string }).message ?? built.failure)}`,
