@@ -209,6 +209,56 @@ describe("regent Thread commands", () => {
   });
 });
 
+describe("regent outside every Project's directories", () => {
+  it("makes a Thread with no Project there, and finds it as ~/name even when the shell expands ~", async () => {
+    const root = NodeFS.realpathSync(newStateDir());
+    const config = NodePath.join(root, "config");
+    const home = NodePath.join(root, "home");
+    const scratch = NodePath.join(root, "scratch");
+    for (const dir of [
+      NodePath.join(config, "projects"),
+      home,
+      scratch,
+      NodePath.join(root, "demo"),
+    ]) {
+      NodeFS.mkdirSync(dir, { recursive: true });
+    }
+    NodeFS.writeFileSync(
+      NodePath.join(config, "projects", "demo.toml"),
+      `root = "${NodePath.join(root, "demo")}"\n[defaults]\nmodel = "opus"\n`,
+    );
+    const env = {
+      REGENT_STATE_DIR: NodePath.join(root, "state"),
+      REGENT_CONFIG_DIR: config,
+      HOME: home,
+    };
+    stateDirs.unshift(env.REGENT_STATE_DIR);
+
+    const created = await runCli(["new", "--name", "scratch", "--model", "opus"], env, scratch);
+    expect(created.stderr).toBe("");
+    expect(created.stdout.split("\n")[1]).toBe(
+      `It belongs to no Project, so only global Roles, limits, and Hooks apply, and it runs in ${scratch} for life.`,
+    );
+
+    const list = await runCli(["list"], env, scratch);
+    expect(list.stdout.split("\n")[1]).toMatch(/^scratch\s+~\s+claude\s/);
+
+    // An unquoted ~/scratch reaches regent as $HOME/scratch.
+    const shown = await runCli(
+      ["show", NodePath.join(home, "scratch")],
+      env,
+      NodePath.join(root, "demo"),
+    );
+    expect(shown.stderr).toBe("");
+    expect(shown.stdout).toContain("Thread ~/scratch\n");
+    expect(shown.stdout).toContain("  Project          none\n");
+    expect(shown.stdout).toContain(`  cwd              ${scratch}\n`);
+
+    const empty = await runCli(["list", "--project", home], env, NodePath.join(root, "demo"));
+    expect(empty.stdout).toMatch(/^NAME\s+PROJECT/);
+  });
+});
+
 describe("regent tui", () => {
   it("shows the Project of the cwd, --project's, or with --all or outside any Project, every one", async () => {
     const root = newStateDir();
@@ -363,7 +413,7 @@ describe("regent --json failures", () => {
       error: {
         tag: "CallFailed",
         code: "rejected",
-        message: 'No live Thread named "leda" in any Project.',
+        message: 'No live Thread named "leda" anywhere.',
       },
     });
     expect(unknownThread.stderr).toBe("");
