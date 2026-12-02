@@ -466,8 +466,8 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const turn = yield* readModel.turn(input.turnId);
     if (turn === undefined || turn.status === "open") return {};
     const read = yield* readDeliveries(threadId, source, input.read);
-    // The Reply covers the delivery that started the turn, as the turn found it: a prompt read
-    // since is not one it served.
+    // Read before the turn's reads are staged, so the Reply covers only the delivery that
+    // started it.
     const reply =
       turn.status === "completed" && input.outcome === "completed"
         ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
