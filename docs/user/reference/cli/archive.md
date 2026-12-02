@@ -2,7 +2,7 @@
 
 # regent archive
 
-Archive a Thread. It is never deleted: `regent show <id>` still reads it, and its name is free.
+Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.
 
 ```sh
 regent archive [flags] <thread>
@@ -18,6 +18,7 @@ regent archive [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
+| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged. Off by default. |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
