@@ -33,6 +33,7 @@ import {
   ThreadStop,
 } from "../requests/operations.ts";
 import {
+  type DelegateResult,
   type DelegateTargetInput,
   delegatePayload,
   isAmbiguousNameReason,
@@ -107,7 +108,10 @@ export class NoSuchQuestion extends Schema.TaggedError<NoSuchQuestion>()("NoSuch
   }
 }
 
-/** The reference matches no live Thread; `error` is the Daemon's rejection, saying why. */
+/**
+ * The reference resolves to no live Thread: no such name or id, or a Project that is unknown or
+ * that `where` does not give. `error` is the Daemon's rejection, saying which.
+ */
 export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()("ThreadNotFound", {
   reference: Schema.String,
   error: ProtocolError,
@@ -241,6 +245,10 @@ export interface Verbs<E, R> {
   >;
 }
 
+/** The Delegate's Children, in target order: one for a single target. */
+const delegatedChildren = (result: DelegateResult) =>
+  "children" in result ? result.children : [result];
+
 const withCommandId = (commandId: string | undefined) =>
   commandId === undefined ? {} : { commandId };
 
@@ -276,7 +284,6 @@ export const make = <E = never, R = never>(
     if (speaker.kind !== "agent") {
       return Effect.fail(new WrongSpeaker({ verb: "have a home Project", speaker: speaker.kind }));
     }
-    if (homeProject !== undefined) return Effect.succeed(homeProject);
     return Effect.flatMap(daemon, (client) => homeOf(client, speaker.threadId));
   });
 
@@ -293,7 +300,7 @@ export const make = <E = never, R = never>(
     return yield* client.query(ThreadResolve, { ...where, ref: target.ref }).pipe(
       Effect.catchTags({
         CallFailed: (failed): Effect.Effect<never, CallFailed | ResolveError> => {
-          // Every rejection of a resolve is a reference that names no single live Thread.
+          // Every rejection of a resolve is a reference that resolves to no single live Thread.
           if (failed.error.code !== "rejected") return Effect.fail(failed);
           const fields = { reference: target.ref, error: failed.error };
           return Effect.fail(
@@ -370,8 +377,13 @@ export const make = <E = never, R = never>(
       delegatePayload({ ...defaults, where, targets, wake, ...from }),
       { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
     );
-    // An isolated Workspace is made after the Delegate commits: wait for it.
-    const delegated = yield* finishDelegate(client.subscribe, started).pipe(
+    // An isolated Workspace is made after the Delegate commits: wait for it, on a connection
+    // reopened if another call lost this one meanwhile, as an Adapter's calls share theirs.
+    const creating = delegatedChildren(started).some(
+      (child) => child.workspace.state === "creating",
+    );
+    const waiting = creating ? yield* daemon : client;
+    const delegated = yield* finishDelegate(waiting.subscribe, started).pipe(
       Effect.catchTags({
         CallFailed: (error) => Effect.fail(new DelegateUnfinished({ error })),
         ConnectionLost: (error) => Effect.fail(new DelegateUnfinished({ error })),

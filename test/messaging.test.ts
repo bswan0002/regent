@@ -6,6 +6,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
+import * as AgentLink from "../src/adapters/AgentLink.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
@@ -164,6 +165,30 @@ describe("agent-to-agent messaging", () => {
         "- b: pi, headless, idle, 0 waiting in its Inbox; role general",
       ]);
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent_send before the Adapter knows its session", () => {
+  it.effect("says so before it checks the Message, without reaching the Daemon", () =>
+    Effect.gen(function* () {
+      const link = AgentLink.make({
+        socketPath: "/nonexistent/regent.sock",
+        threadId: "t-1",
+        token: "token",
+        harness: "pi",
+        session: () => undefined,
+      });
+      for (const args of [
+        { to: "b", body: "" },
+        { to: "b", body: "hi", mode: "shout" },
+        { to: "human", body: "hi" },
+      ]) {
+        expect(yield* link.send(args)).toEqual({
+          isError: true,
+          text: "The Adapter does not know its Harness session yet.",
+        });
+      }
+    }),
   );
 });
 

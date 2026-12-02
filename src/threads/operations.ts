@@ -560,10 +560,10 @@ const AMBIGUOUS_NAME = "names a Thread in more than one Project";
  * `ThreadResolve`'s rejection of a bare name that is live in several Projects. The verbs module
  * tells this rejection from the others by its text, as the error frame has no code for it.
  */
-export const ambiguousNameReason = (ref: string, qualified: ReadonlyArray<string>) =>
+export const ambiguousNameReason = (ref: string, qualified: ReadonlyArray<string>): string =>
   `"${ref}" ${AMBIGUOUS_NAME}: ${qualified.join(", ")}. Use project/name.`;
 
-export const isAmbiguousNameReason = (ref: string, reason: string) =>
+export const isAmbiguousNameReason = (ref: string, reason: string): boolean =>
   reason.startsWith(`"${ref}" ${AMBIGUOUS_NAME}: `);
 
 export const ThreadShow = queryOperation(THREAD_SHOW, { input: RefInput, result: ThreadDetail });

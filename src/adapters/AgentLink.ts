@@ -587,6 +587,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const send = Effect.fn("AgentLink.send")(function* (args: Readonly<Record<string, unknown>>) {
     const input = parseSendInput(args);
     if (input === undefined) return failed("regent_send needs `to` and `body` as strings.");
+    // An Adapter that does not know its session says so before it checks the Message.
+    if (options.session() === undefined) {
+      return failed("The Adapter does not know its Harness session yet.");
+    }
     if (input.body.length === 0) return failed("The Message is empty.");
     const mode = input.mode;
     if (mode !== undefined && !isDeliveryMode(mode)) {
