@@ -63,19 +63,25 @@ export const AttachResult = Schema.Struct({
 });
 export type AttachResult = typeof AttachResult.Type;
 
+/** Who asks for an Attach and from where: `thread.attach` and its dry run take the same. */
+const AttachAsk = {
+  /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
+  origin: Schema.optionalKey(Schema.String),
+  /** Whether the Layout takes focus. Defaults to true for Ben's Attach, false otherwise. */
+  focus: Schema.optionalKey(Schema.Boolean),
+  /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
+  from: Schema.optionalKey(AgentCredentials),
+};
+export type AttachAsk = Schema.Struct<typeof AttachAsk>["Type"];
+
 export const ThreadAttach = commandOperation(THREAD_ATTACH, {
   payload: Schema.Struct({
-    /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
-    origin: Schema.optionalKey(Schema.String),
-    /** Whether the Layout takes focus. Defaults to true for Ben's Attach, false otherwise. */
-    focus: Schema.optionalKey(Schema.Boolean),
+    ...AttachAsk,
     /**
      * `regent attach --here`: the caller runs the TUI itself, so no Layout opens. It claims the
      * Thread's pending Attach, or starts its own.
      */
     here: Schema.optionalKey(Schema.Boolean),
-    /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
-    from: Schema.optionalKey(AgentCredentials),
   }),
   result: AttachResult,
 });
@@ -101,12 +107,7 @@ export type ChosenLayout = typeof ChosenLayout.Type;
  * now, and the Layout that would get it. It reads only, so it takes no Lease and records nothing.
  */
 export const AttachDryRun = queryOperation(ATTACH_DRY_RUN, {
-  input: Schema.Struct({
-    threadId: Schema.String,
-    origin: Schema.optionalKey(Schema.String),
-    focus: Schema.optionalKey(Schema.Boolean),
-    from: Schema.optionalKey(AgentCredentials),
-  }),
+  input: Schema.Struct({ threadId: Schema.String, ...AttachAsk }),
   result: Schema.Struct({
     thread: Schema.String,
     layout: ChosenLayout,

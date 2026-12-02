@@ -4,11 +4,13 @@
  * the source of truth for "the exact request". The real CLI then fills the Origin.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
 import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
-import { connect, rejected } from "./harness.ts";
+import { connect, rejected, type TestClient } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
 
 describe("an Attach's dry run", () => {
@@ -101,6 +103,33 @@ describe("an Attach's dry run", () => {
       expect(dryRun!.request).toMatchObject({ requestedBy: "hook:opener", focus: false });
     }).pipe(Effect.scoped),
   );
+  it.effect("refuses a Hook whose run has ended, as its Attach would be", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, hooks, socketPath } = yield* setupAttach({
+        config: '[hooks.post-create]\nopener = ["opener"]',
+      });
+      const { thread } = yield* idleThread;
+      const scope = yield* Effect.scope;
+      const ended = yield* Deferred.make<void>();
+      const left = yield* Deferred.make<TestClient>();
+      hooks.play((run) =>
+        run.payload.thread?.name !== "trigger"
+          ? Effect.succeed({ ok: true })
+          : connect(socketPath, { hook: { credential: run.credential } }).pipe(
+              Scope.provide(scope),
+              Effect.flatMap((client) => Deferred.succeed(left, client)),
+              Effect.as({ ok: true } as const),
+              Effect.orDie,
+              Effect.ensuring(Deferred.succeed(ended, undefined)),
+            ),
+      );
+      yield* regent.create("trigger");
+      const client = yield* Deferred.await(left);
+      yield* Deferred.await(ended);
+      const refused = yield* rejected(client.query(AttachDryRun, { threadId: thread.id }));
+      expect(refused.error.message).toMatch(/Hook credential is unknown or its run has ended/);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("the Layout a dry run names", () => {
@@ -115,6 +144,9 @@ describe("the Layout a dry run names", () => {
           const thread = yield* regent.create(undefined, undefined, role);
           yield* regent.send(thread.id, "First task.");
           yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
+          yield* fake.latest.startTurn;
+          yield* fake.latest.endTurn("completed", "Done.");
+          yield* fake.latest.handled;
           return thread;
         });
       const floater = yield* born("floater");
@@ -147,6 +179,18 @@ describe("a dry run of a Thread an Attach would not open", () => {
         (yield* regent.query("attach.dry-run", { threadId: thread.id, focus: false })).instead,
       ).toEqual({ outcome: "attached", block: "block:test" });
       expect(layout.opens).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a Thread the Attach would refuse, with the Attach's reason", () =>
+    Effect.gen(function* () {
+      const { regent } = yield* setupAttach();
+      // pi cannot make a session for regent, so its Thread needs a first Message first.
+      const unborn = yield* regent.create();
+      const attach = yield* rejected(regent.attach(unborn.id));
+      const dryRun = yield* rejected(regent.query("attach.dry-run", { threadId: unborn.id }));
+      expect(attach.error.message).toMatch(/has no Harness session yet/);
+      expect(dryRun.error.message).toBe(attach.error.message);
     }).pipe(Effect.scoped),
   );
 

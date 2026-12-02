@@ -170,7 +170,7 @@ export interface QueryHandler {
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   readonly run: (
     input: unknown,
-    caller: DispatchOptions,
+    options: DispatchOptions,
   ) => Effect.Effect<unknown, CommandRejected | SqlError>;
 }
 
@@ -288,18 +288,18 @@ export function query<Op extends QueryOperation>(
   operation: Op,
   run: (
     input: Op["input"]["Type"],
-    caller: DispatchOptions,
+    options: DispatchOptions,
   ) => Effect.Effect<ResultOf<Op>, CommandRejected | SqlError>,
 ): QueryHandler;
 export function query<A>(
   input: Schema.Codec<A, any, never, never>,
-  run: (input: A, caller: DispatchOptions) => Effect.Effect<unknown, CommandRejected | SqlError>,
+  run: (input: A, options: DispatchOptions) => Effect.Effect<unknown, CommandRejected | SqlError>,
 ): QueryHandler;
 export function query(
   declared: AnyCodec | QueryOperation,
   run: (
     input: unknown,
-    caller: DispatchOptions,
+    options: DispatchOptions,
   ) => Effect.Effect<unknown, CommandRejected | SqlError>,
 ): QueryHandler {
   const operation = isOperation(declared) ? declared : undefined;

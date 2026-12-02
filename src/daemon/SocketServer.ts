@@ -128,12 +128,10 @@ export const listen: (
           return handlers.engine.dispatch(call.command, { hook });
         }
         case "query": {
-          // A Hook whose run ended still reads; only `attach.dry-run` asks who is asking.
-          const hook =
-            hookCredential === undefined
-              ? undefined
-              : handlers.hookRuns.authenticate(hookCredential);
-          return handlers.engine.query(call.name, call.input, hook === undefined ? {} : { hook });
+          if (hookCredential === undefined) return handlers.engine.query(call.name, call.input);
+          const hook = handlers.hookRuns.authenticate(hookCredential);
+          if (hook === undefined) return Effect.fail(new CommandRejected({ reason: HOOK_ENDED }));
+          return handlers.engine.query(call.name, call.input, { hook });
         }
         case "claude-hook":
           return handlers.engine.dispatch(hookCommand(call));

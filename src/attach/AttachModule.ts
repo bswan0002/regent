@@ -58,7 +58,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { AdapterHub } from "../adapters/AdapterHub.ts";
-import { type AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
@@ -96,6 +96,7 @@ import {
   AttachWrapperReady,
   THREAD_ATTACH,
   ThreadAttach,
+  type AttachAsk,
   type AttachResult,
   type ChosenLayout,
   type RequestedBy,
@@ -194,7 +195,6 @@ const attachedLease = (
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-/** Who asked for an Attach, from where, and whether its Layout takes focus. */
 interface Asked {
   readonly requestedBy: RequestedBy;
   readonly origin: string | null;
@@ -363,13 +363,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     );
   }, Effect.scoped);
 
-  /** Who asks for an Attach, and so whether it takes focus by default. */
+  /**
+   * Who asks for an Attach, and so whether it takes focus by default. An agent proves itself
+   * with its credentials.
+   */
   const askedBy = Effect.fn("AttachModule.askedBy")(function* (
-    payload: {
-      readonly origin?: string;
-      readonly focus?: boolean;
-      readonly from?: AgentCredentials;
-    },
+    payload: AttachAsk,
     hook: HookPrincipal | undefined,
   ) {
     if (payload.from !== undefined) yield* authenticateAgent(sql, payload.from);
@@ -380,6 +379,45 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       origin: payload.origin ?? null,
       focus: payload.focus ?? requestedBy === "ben",
     } satisfies Asked;
+  });
+
+  const attachTarget = Effect.fn("AttachModule.attachTarget")(function* (threadId: string) {
+    const thread = yield* threadById(threadId);
+    if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+    if (thread.archived_at !== null) {
+      return yield* reject(`Thread ${describe(thread)} is archived and cannot be Attached.`);
+    }
+    return thread;
+  });
+
+  const undeclared = (thread: Decisions.ThreadRow) =>
+    `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`;
+
+  /**
+   * Whether a Thread not yet Attached can be. A Thread with no session can when its Harness makes
+   * one (it is born in the TUI). A shared Attach (Codex) joins any session the process makes.
+   */
+  const attachable = Effect.fn("AttachModule.attachable")(function* (
+    thread: Decisions.ThreadRow,
+    project: Config.Project | undefined,
+  ) {
+    const attach = attachOf(thread.harness);
+    if (attach === undefined) {
+      return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
+    }
+    if (project === undefined) return yield* reject(undeclared(thread));
+    if (attach.style !== "shared" && thread.session_ref === null && !attach.createsSession) {
+      return yield* reject(
+        `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
+      );
+    }
+    const lease = yield* readModel.lease(thread.thread_id);
+    if (lease !== undefined && lease.holder_kind !== "headless") {
+      return yield* reject(
+        `${describe(thread)}'s Lease is held by a ${lease.holder_kind} process (pid ${lease.pid}), so it cannot be Attached now.`,
+      );
+    }
+    return { attach, project, lease };
   });
 
   /** The Layout an Attach runs: a Role's wins over the Project's (#44, story 91). */
@@ -525,11 +563,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             );
           }
           const focus = asked.focus;
-          const thread = yield* threadById(threadId);
-          if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (thread.archived_at !== null) {
-            return yield* reject(`Thread ${describe(thread)} is archived and cannot be Attached.`);
-          }
+          const thread = yield* attachTarget(threadId);
           const project = projectOf(thread);
           const rexSession = project?.rexSession ?? thread.project;
           const current = yield* anyAttachment(threadId);
@@ -561,27 +595,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               },
             } satisfies Decision<AttachResult>;
           }
-          const attach = attachOf(thread.harness);
-          if (attach === undefined) {
-            return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
-          }
-          if (project === undefined) {
-            return yield* reject(
-              `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`,
-            );
-          }
+          const { attach, lease } = yield* attachable(thread, project);
           const requested = { ...asked, here: payload.here === true };
           // `--here` waits on this Attach (`attach.claimable`), so it needs its id.
           const forHere = (attachId: string) => (payload.here === true ? { attachId } : {});
           // Codex (ADR-0012): the TUI joins the Headless process, which keeps the Lease and its
           // turn. The process starts if none runs, and makes the session if there is none yet.
           if (attach.style === "shared") {
-            const held = yield* readModel.lease(threadId);
-            if (held !== undefined && held.holder_kind !== "headless") {
-              return yield* reject(
-                `${describe(thread)}'s Lease is held by a ${held.holder_kind} process (pid ${held.pid}), so it cannot be Attached now.`,
-              );
-            }
             const attachId = SecureRandom.uuidV4Unsafe();
             return {
               events: [
@@ -608,24 +628,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           // A Thread with no session yet is born in the TUI, under an id regent picks, when the
           // Harness can (#10, `regent new --attach`).
-          let born: NewEvent | undefined;
-          if (thread.session_ref === null) {
-            if (!attach.createsSession) {
-              return yield* reject(
-                `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
-              );
-            }
-            born = {
-              type: Decisions.SESSION_CHANGED,
-              payload: { sessionRef: SecureRandom.uuidV4Unsafe(), previous: null },
-            };
-          }
-          const lease = yield* readModel.lease(threadId);
-          if (lease !== undefined && lease.holder_kind !== "headless") {
-            return yield* reject(
-              `${describe(thread)}'s Lease is held by a ${lease.holder_kind} process (pid ${lease.pid}), so it cannot be Attached now.`,
-            );
-          }
+          const born: NewEvent | undefined =
+            thread.session_ref === null
+              ? {
+                  type: Decisions.SESSION_CHANGED,
+                  payload: { sessionRef: SecureRandom.uuidV4Unsafe(), previous: null },
+                }
+              : undefined;
           const open = yield* readModel.openTurn(threadId);
           const midTurn = open !== undefined && lease !== undefined;
           const attachId = SecureRandom.uuidV4Unsafe();
@@ -995,26 +1004,18 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       }),
     },
     queries: {
-      // Refuses what `thread.attach` refuses of any Thread in this state; a Lease another TUI
-      // holds is left to the Attach itself.
+      // Refuses what `thread.attach` refuses, and an Attached Thread whose Project is gone, for
+      // which there is no request to show.
       [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }, { hook }) =>
         Effect.gen(function* () {
           const asked = yield* askedBy(payload, hook);
-          const thread = yield* threadById(threadId);
-          if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (thread.archived_at !== null) {
-            return yield* reject(`Thread ${describe(thread)} is archived and cannot be Attached.`);
-          }
-          if (attachOf(thread.harness) === undefined) {
-            return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
-          }
-          const project = projectOf(thread);
-          if (project === undefined) {
-            return yield* reject(
-              `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`,
-            );
-          }
+          const thread = yield* attachTarget(threadId);
           const current = yield* anyAttachment(threadId);
+          const project =
+            current === undefined
+              ? (yield* attachable(thread, projectOf(thread))).project
+              : projectOf(thread);
+          if (project === undefined) return yield* reject(undeclared(thread));
           const again = current === undefined ? undefined : againOutcome(current, asked.focus);
           return {
             thread: describe(thread),
