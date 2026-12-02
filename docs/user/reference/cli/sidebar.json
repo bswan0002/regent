@@ -80,6 +80,10 @@
     "link": "/reference/cli/deny"
   },
   {
+    "text": "hooks",
+    "link": "/reference/cli/hooks"
+  },
+  {
     "text": "tui",
     "link": "/reference/cli/tui"
   },

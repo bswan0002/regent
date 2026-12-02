@@ -1,6 +1,7 @@
 /**
- * Lifecycle Hooks (ADR-0015): commands from Ben's `config.toml` that run after something happens
- * to a Thread, with a JSON account of it on stdin.
+ * Lifecycle Hooks (ADR-0015): commands from Ben's config that run after something happens to a
+ * Thread, with a JSON account of it on stdin. Which Hooks run, from `config.toml`, the Thread's
+ * Project file, and its Role, is `hookConfig.ts`'s.
  *
  * - When. A reaction to the event (`Module.reactions`) enqueues one effect per Hook in the
  *   transaction that commits the event, reading the config then. The effect runs it after commit,
@@ -11,7 +12,9 @@
  *   at the event's causation depth plus one. Past {@link MAX_HOOK_DEPTH}, no Hook runs and one
  *   Attention item names the chain.
  * - Failure. A non-zero exit or a timeout raises one Attention item per Hook and Thread, resolved
- *   when that Hook next succeeds for that Thread.
+ *   when that Hook next succeeds for that Thread. `regent show` lists a Thread's recent runs.
+ * - Inspection. `regent hooks` lists every Hook with its file; `regent hooks test` builds the
+ *   input a Hook would read now and runs nothing (Worktrunk's `wt hook show` and `--dry-run`).
  *
  * Prior art: t3code has no user lifecycle hooks. Worktrunk's `post-` hooks run in the background
  * after their event, from user config; regent reads the same `argv | script | named table`
@@ -47,12 +50,16 @@ import {
   type NewEffect,
   type StoredEvent,
 } from "../engine/Module.ts";
+import { CommandRejected, query } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
 import { REQUEST_ENDED } from "../requests/requests.ts";
 import { THREAD_ARCHIVED, THREAD_CREATED } from "../threads/ThreadsModule.ts";
+import { type ConfiguredHook, allHooks, threadHooks } from "./hookConfig.ts";
+import { HOOK_FINISHED } from "./hookHistory.ts";
 import { HOOK_CREDENTIAL_VARIABLE, HookRuns } from "./HookRuns.ts";
 import type { HookRunner } from "./HookRunner.ts";
+import { HOOK_LIST, HOOK_TEST, HookList, HookTest } from "./operations.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -62,7 +69,6 @@ const POST_TIMEOUT_MS = 60_000;
 
 const HOOK_RUN_EFFECT = "hook.run";
 const HOOK_CHAIN_EFFECT = "hook.chain";
-const HOOK_FINISHED = "hook.finished";
 const HOOK_CHAIN_STOPPED = "hook.chain-stopped";
 
 const Principal = Schema.Struct({
@@ -77,6 +83,8 @@ const HookRunPayload = Schema.Struct({
   name: Schema.String,
   argv: Schema.Array(Schema.String),
   source: Schema.String,
+  /** Its dotted key in `source`; absent in a run enqueued before Hook layers. */
+  key: Schema.optionalKey(Schema.String),
   threadId: Schema.NullOr(Schema.String),
   /** The event's causation depth: 0 when Ben, an agent, or regent caused it. */
   depth: Schema.Number,
@@ -101,6 +109,7 @@ const HookFinished = commandOperation(HOOK_FINISHED, {
     event: Config.HookEvent,
     name: Schema.String,
     source: Schema.String,
+    key: Schema.optionalKey(Schema.String),
     threadId: Schema.NullOr(Schema.String),
     label: Schema.String,
     ok: Schema.Boolean,
@@ -114,8 +123,17 @@ const HookChainStopped = commandOperation(HOOK_CHAIN_STOPPED, {
   result: NoResult,
 });
 
-const failedCause = (event: string, name: string, threadId: string | null) =>
-  `hook-failed:${event}:${name}:${threadId ?? "regent"}`;
+/** One per Hook and Thread: two layers may each define an unnamed Hook for one event. */
+const failedCause = (
+  hook: {
+    readonly event: string;
+    readonly name: string;
+    readonly source: string;
+    readonly key?: string;
+  },
+  threadId: string | null,
+) =>
+  `hook-failed:${hook.event}:${hook.name}:${hook.source}#${hook.key ?? ""}:${threadId ?? "regent"}`;
 
 /** A Thread's Hook queue, apart from its own effects. */
 const queueOf = (threadId: string | null) => (threadId === null ? "hooks" : `hooks:${threadId}`);
@@ -133,6 +151,15 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   const socketPath = yield* DaemonSocketPath;
   const hookRuns = yield* HookRuns;
 
+  /** The Project and Role a Thread's Hooks come from, or null for an event about no Thread. */
+  const scopeOf = Effect.fn("HooksModule.scopeOf")(function* (threadId: string | null) {
+    if (threadId === null) return null;
+    const rows = yield* sql<{ readonly project: string; readonly role: string | null }>`
+      SELECT project, role FROM threads WHERE thread_id = ${threadId}
+    `;
+    return rows[0] ?? null;
+  });
+
   const labelOf = (threadId: string | null) =>
     threadLabel(sql, threadId).pipe(Effect.map((label) => label ?? threadId ?? "regent"));
 
@@ -145,15 +172,22 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     data: Pick<HookRunPayload, "requestId" | "attention"> = {},
     maxDepth = Infinity,
   ) {
-    const settings = Config.load(options.configDir).settings;
-    if ("problem" in settings) {
+    const config = Config.load(options.configDir);
+    if ("problem" in config.settings) {
       yield* Effect.logWarning("No Hooks ran: config.toml is invalid", {
         event,
-        problem: Config.formatProblem(settings),
+        problem: Config.formatProblem(config.settings),
       });
       return [];
     }
-    const hooks = settings.hooks.filter((hook) => hook.event === event);
+    const set = threadHooks(config, yield* scopeOf(threadId));
+    for (const problem of set.problems) {
+      yield* Effect.logWarning("A Hook entry is disabled", {
+        event,
+        problem: Config.formatProblem(problem),
+      });
+    }
+    const hooks = set.hooks.filter((hook) => hook.event === event);
     if (hooks.length === 0) return [];
     const label = yield* labelOf(threadId);
     const id = `${cause.commandId}:${stored.sequence}`;
@@ -177,6 +211,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         name: hook.name,
         argv: hook.argv,
         source: hook.source,
+        key: hook.key,
         threadId,
         depth,
         chain: cause.hook?.chain ?? [],
@@ -199,7 +234,9 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   };
 
   /** The JSON a Hook reads on stdin, built when it runs: the Thread as `regent show` gives it now. */
-  const payloadOf = Effect.fn("HooksModule.payloadOf")(function* (run: HookRunPayload) {
+  const payloadOf = Effect.fn("HooksModule.payloadOf")(function* (
+    run: Pick<HookRunPayload, "event" | "name" | "threadId" | "depth" | "requestId" | "attention">,
+  ) {
     const thread = run.threadId === null ? null : yield* show(run.threadId);
     const parentId = (thread as { readonly parent?: string | null } | null)?.parent ?? null;
     const parent = parentId === null ? null : yield* show(parentId);
@@ -221,6 +258,48 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       },
       cwd: cwdOf(thread),
     };
+  });
+
+  /** A query of another module's; its only failure a client sees is a rejection. */
+  const ask = (name: string, input: unknown) =>
+    engine
+      .query(name, input)
+      .pipe(Effect.catchTags({ UnknownQuery: Effect.die, InvalidPayload: Effect.die }));
+
+  /** The data `event` would carry for the Thread now: its latest such Request or Attention item. */
+  const testData = Effect.fn("HooksModule.testData")(function* (
+    event: Config.HookEvent,
+    threadId: string,
+    label: string,
+  ) {
+    if (event === "post-request-end") {
+      const rows = yield* sql<{ readonly request_id: string }>`
+        SELECT request_id FROM requests WHERE responder = ${threadId} AND state != 'open'
+        ORDER BY ended_at DESC, rowid DESC LIMIT 1
+      `;
+      const requestId = rows[0]?.request_id;
+      if (requestId === undefined) {
+        return yield* new CommandRejected({
+          reason: `${label} has served no Request that has ended, so post-request-end has nothing to show. Test it once one has.`,
+        });
+      }
+      return { requestId };
+    }
+    if (event === "post-attention") {
+      const rows = yield* sql<AttentionRow>`
+        SELECT * FROM attention_items WHERE thread_id = ${threadId}
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
+      `;
+      const row = rows[0];
+      if (row === undefined) {
+        return yield* new CommandRejected({
+          reason: `${label} has had no Attention item, so post-attention has nothing to show. Test it once it has one.`,
+        });
+      }
+      // As the item was when it opened, which is when post-attention runs.
+      return { attention: toItemView({ ...row, resolved_at: null, resolution: null }, label) };
+    }
+    return {};
   });
 
   const runHook = Effect.fn("HooksModule.runHook")(function* (run: HookRunPayload) {
@@ -260,6 +339,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         event: run.event,
         name: run.name,
         source: run.source,
+        ...(run.key === undefined ? {} : { key: run.key }),
         threadId: run.threadId,
         label: run.label,
         ok: outcome.ok,
@@ -312,6 +392,42 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         );
       }),
     },
+    queries: {
+      [HOOK_LIST]: query(HookList, (input) =>
+        Effect.gen(function* () {
+          const scope = (yield* ask("role.list", input)) as { readonly project: string | null };
+          const config = Config.load(options.configDir);
+          return { project: scope.project, ...allHooks(config, scope.project ?? undefined) };
+        }),
+      ),
+      [HOOK_TEST]: query(HookTest, (input) =>
+        Effect.gen(function* () {
+          const { event, ...where } = input;
+          const thread = (yield* ask("thread.resolve", where)) as {
+            readonly id: string;
+            readonly project: string;
+            readonly name: string;
+            readonly role: string | null;
+          };
+          const label = `${thread.project}/${thread.name}`;
+          const data = yield* testData(event, thread.id, label);
+          const set = threadHooks(Config.load(options.configDir), thread);
+          const hooks: Array<ConfiguredHook & { readonly cwd: string; readonly input: unknown }> =
+            [];
+          for (const hook of set.hooks.filter((each) => each.event === event)) {
+            const built = yield* payloadOf({
+              event,
+              name: hook.name,
+              threadId: thread.id,
+              depth: 0,
+              ...data,
+            }).pipe(Effect.catchTags({ UnknownQuery: Effect.die, InvalidPayload: Effect.die }));
+            hooks.push({ ...hook, cwd: built.cwd, input: built.payload });
+          }
+          return { event, threadId: thread.id, hooks, problems: set.problems };
+        }),
+      ),
+    },
     effects: {
       // Replay-safe: a Hook runs at least once, so the verbs it calls are safe to repeat.
       [HOOK_RUN_EFFECT]: effect(HookRunPayload, {
@@ -334,7 +450,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       [HOOK_FINISHED]: command(HookFinished, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
           const finished = { type: HOOK_FINISHED, payload };
-          const cause = failedCause(payload.event, payload.name, payload.threadId);
+          const cause = failedCause(payload, payload.threadId);
           if (payload.ok) {
             const resolved = yield* resolveAttention(
               sql,
@@ -348,7 +464,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             threadId: payload.threadId,
             causeKey: cause,
             summary: `Hook "${payload.name}" (${payload.event}) failed for ${payload.label}: ${payload.detail ?? "no reason given"}`,
-            hint: `Fix the Hook in ${payload.source}. This clears when it next succeeds for ${payload.label}, or when the Daemon restarts.`,
+            hint: `Fix the Hook in ${payload.source}${payload.key === undefined ? "" : ` at ${payload.key}`}. This clears when it next succeeds for ${payload.label}, or when the Daemon restarts.`,
           });
           return { events: [finished, ...raised.events] };
         }),

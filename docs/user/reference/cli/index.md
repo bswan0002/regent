@@ -14,7 +14,7 @@ Run `regent <command> --help` for the same text in your terminal.
 
 - [`regent new`](./new): Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
 - [`regent list`](./list): List Threads with their Project, Harness, Mode, turn state, Inbox count, and Wake budget left. Inside a Project's directory, lists that Project's.
-- [`regent show`](./show): Show a Thread's record, Harness session, Lease holder, recent turns, and recent Messages.
+- [`regent show`](./show): Show a Thread's record, Harness session, Lease holder, recent turns, recent Messages, and recent Hook runs.
 - [`regent rename`](./rename): Rename a Thread. The old name stops resolving at once; no redirect is kept.
 - [`regent archive`](./archive): Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free.
 - [`regent stop`](./stop): Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.
@@ -33,6 +33,8 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent inbox`](./inbox): Read the Messages Threads sent you, oldest first, and mark them read.
 - [`regent approve`](./approve): Approve a pending Approval: the Thread's tool call runs. Only you can run it, not an agent.
 - [`regent deny`](./deny): Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
+- [`regent hooks`](./hooks): List the Hooks each event runs, global first, then the Project's, then each Role's, with the file and key that define each. A Role's Hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.
+  - [`regent hooks test`](./hooks#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last Attention item.
 - [`regent tui`](./tui): Show a live tree of every Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. Read-only. Enter opens Peek in a Rex split beside it.
 - [`regent doctor`](./doctor): Check regent's setup: Node, Claude Code, pi, Codex, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.
 - [`regent daemon`](./daemon): Inspect or stop the regent Daemon.

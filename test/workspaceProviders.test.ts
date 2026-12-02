@@ -31,6 +31,7 @@ const projectAt = (repo: string, workspace: Config.WorkspaceKeys = {}): Config.P
   defaults: { harness: undefined, model: undefined, permissionMode: undefined },
   defaultRole: undefined,
   limits: {},
+  hooks: undefined,
   roleTables: {},
   workspace,
 });

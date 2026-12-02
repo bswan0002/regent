@@ -67,6 +67,7 @@ import {
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
+import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
   GENERAL_ROLE,
   listRoles,
@@ -327,6 +328,7 @@ const toView = (
 
 const RECENT_TURNS = 5;
 const RECENT_MESSAGES = 10;
+const RECENT_HOOK_RUNS = 10;
 
 /**
  * The `threads_live_name` index refused a name. SQLite names a unique index's columns, not
@@ -439,6 +441,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `;
     const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
     const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
+    const hookRuns = yield* recentHookRuns(sql, row.thread_id, RECENT_HOOK_RUNS);
     // Stored by id, shown by name (#1, story 21).
     const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
       (sender) => sender !== "ben",
@@ -503,6 +506,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         deliveredAt: iso(message.delivered_at),
         failure: message.failure,
       })),
+      recentHookRuns: hookRuns,
     } satisfies ThreadDetail;
   });
 

@@ -20,6 +20,7 @@ import { cliConnectOptions } from "./shellIdentity.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { findCustomSubcommand, runCustomSubcommand } from "./customSubcommand.ts";
+import { hooksCommand } from "./hooks.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
 
@@ -104,6 +105,7 @@ const cli = Command.make("regent").pipe(
     ...threadCommands,
     ...attentionCommands,
     ...approvalCommands,
+    hooksCommand,
     tuiCommand,
     doctorCommand,
     daemonCommand,
