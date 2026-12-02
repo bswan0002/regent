@@ -21,6 +21,7 @@ import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { Versions } from "../src/protocol.ts";
 import type { ThreadStop } from "../src/requests/operations.ts";
 import type { ThreadDelegate } from "../src/threads/operations.ts";
 import { single } from "./delegateFixture.ts";
@@ -154,6 +155,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly config?: string;
   /** Runs Hooks for real (`world.ts`). The fake runner by default. */
   readonly hookRunner?: HookRunner;
+  /** Plays an older or newer Daemon (`WorldOptions`). */
+  readonly versions?: Versions;
 }
 
 /**
@@ -163,7 +166,12 @@ export interface AttachSetupOptions extends FakeDriverOptions {
  */
 export const tuiCommand = (name: string) => expect.stringMatching(new RegExp(`^(/.+/)?${name}$`));
 
-export const setupAttach = ({ config, hookRunner, ...options }: AttachSetupOptions = {}) =>
+export const setupAttach = ({
+  config,
+  hookRunner,
+  versions,
+  ...options
+}: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
@@ -178,6 +186,7 @@ export const setupAttach = ({ config, hookRunner, ...options }: AttachSetupOptio
       },
       ...(config === undefined ? {} : { config }),
       ...(hookRunner === undefined ? {} : { hookRunner }),
+      ...(versions === undefined ? {} : { versions }),
       ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
       ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
