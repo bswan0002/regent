@@ -14,6 +14,7 @@ import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, rejected } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
+import { single } from "./delegateFixture.ts";
 
 /**
  * An Attach fixture with one Thread whose `post-create` Hook ("hand") stays running for the
@@ -38,10 +39,10 @@ const withHook = (options: AttachSetupOptions = {}) =>
 describe("regent detach", () => {
   it.effect("of a Headless Thread succeeds and changes nothing", () =>
     Effect.gen(function* () {
-      const { regent, idleThread } = yield* setupAttach();
+      const { regent, verbs, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const before = yield* regent.show(thread.id);
-      expect(yield* regent.detach(thread.id)).toEqual({
+      expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toEqual({
         outcome: "headless",
         thread: `alpha/${thread.name}`,
       });
@@ -53,32 +54,40 @@ describe("regent detach", () => {
 
   it.effect("closes an Attached Thread's TUI, and its exit Detaches the Thread", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
-      expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });
+      expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "closing",
+      });
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("ben");
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       // Asked again, as a replayed Hook would: still closing, and still told to close.
-      expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });
+      expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "closing",
+      });
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
 
       yield* wrapper.exited(0);
       const detail = yield* eventually(regent.show(thread.id), (d) => d.mode === "headless");
       expect(detail.lease).toBeNull();
-      expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "headless" });
+      expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "headless",
+      });
     }).pipe(Effect.scoped),
   );
 
   it.effect("of a Thread mid-turn closes its TUI, and the turn continues Headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { fake, regent, verbs, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.benTypes;
       yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
 
-      expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });
+      expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "closing",
+      });
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       // The wrapper hung up the TUI, which went down mid-turn, and reported its exit.
       yield* wrapper.exited(129);
@@ -90,11 +99,13 @@ describe("regent detach", () => {
 
   it.effect("of an Attach still opening closes its TUI as soon as it starts", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread, wrapperFor } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
-      expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });
+      expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "closing",
+      });
       // The Layout runs its command late: the TUI starts and is told to close at once.
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
@@ -109,15 +120,19 @@ describe("regent detach", () => {
     "of an Attach still stopping a turn opens no TUI, and continues the turn Headless",
     () =>
       Effect.gen(function* () {
-        const { fake, layout, regent } = yield* setupAttach({ holdInterrupts: true });
-        const thread = yield* regent.create();
-        yield* regent.send(thread.id, "Long task.");
+        const { fake, layout, regent, verbs } = yield* setupAttach({ holdInterrupts: true });
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
         yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
         const process = fake.latest;
         yield* process.startTurn;
         yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
-        expect(yield* regent.attach(thread.id)).toMatchObject({ midTurn: true });
-        expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });
+        expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+          midTurn: true,
+        });
+        expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+          outcome: "closing",
+        });
 
         yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
         yield* waitFor(() => process.interrupts === 1);
@@ -179,9 +194,16 @@ describe("an agent's regent detach", () => {
   /** A Parent with one Child, each idle Headless, and the agent credentials of each. */
   const family = Effect.gen(function* () {
     const fixture = yield* setupAttach();
-    const { fake, regent, idleThread } = fixture;
+    const { fake, verbs, idleThread } = fixture;
     const { thread: parent, process: parentProcess } = yield* idleThread;
-    const delegated = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+    const delegated = single(
+      (yield* verbs.ben.delegate({
+        where: { project: "alpha" },
+        task: "Review it.",
+        role: "general",
+        parent: { ref: parent.id },
+      })).delegated,
+    );
     yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === delegated.thread.id));
     const childProcess = fake.processes.find((p) => p.spec.threadId === delegated.thread.id)!;
     yield* childProcess.startTurn;

@@ -26,7 +26,6 @@ import { makePiHarness } from "../src/pi/harness.ts";
 import { newPiSessionFile } from "../src/pi/sessionFile.ts";
 import type { HeadlessDriver } from "../src/headless/Driver.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
-import type { DeliveryMode } from "../src/headless/operations.ts";
 import type {
   CommandOperation,
   InputOf,
@@ -277,12 +276,11 @@ export const makeWorld = (options: WorldOptions = {}) =>
       input: InputOf<StreamOf<N>>,
     ) => client.subscribe(streamOf(named), input);
 
+    /**
+     * Queries, and the Daemon commands no verb runs, such as archive. Verbs run through `verbs`
+     * (#249).
+     */
     const regent = {
-      /** A Message from Ben, through the send verb. */
-      send: (threadId: string, body: string, deliveryMode?: DeliveryMode) =>
-        verbs.ben
-          .send({ to: { ref: threadId }, body, mode: deliveryMode })
-          .pipe(Effect.map(({ sent }) => sent)),
       archive: (threadId: string, payload: PayloadOf<typeof ThreadArchive> = {}) =>
         dispatch("thread.archive", payload, threadId),
       show: (threadId: string) => query("thread.show", { ref: threadId }),
@@ -335,7 +333,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
      */
     const wake = (fake: FakeDriver, threadId: string, body = "Start.") =>
       Effect.gen(function* () {
-        yield* regent.send(threadId, body);
+        yield* verbs.ben.send({ to: { ref: threadId }, body });
         const live = () =>
           fake.processes.findLast(
             (p) => p.spec.threadId === threadId && !p.exited && p.prompts.length > 0,

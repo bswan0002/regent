@@ -96,11 +96,7 @@ export interface ClaimOptions {
 }
 
 /** Asks for the Attach `--here`: it claims the Thread's pending Attach, or starts its own. */
-export const askHere = (
-  daemon: DaemonClient.DaemonClient,
-  threadId: string,
-  origin: string | undefined,
-) =>
+const askHere = (daemon: DaemonClient.DaemonClient, threadId: string, origin: string | undefined) =>
   daemon.dispatch(
     ThreadAttach,
     { here: true, ...(origin === undefined ? {} : { origin }) },

@@ -17,6 +17,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
+import {
+  AttachDryRun,
+  type AttachResult,
+  type DetachRequestResult,
+  ThreadAttach,
+  ThreadDetach,
+} from "../attach/operations.ts";
 import { BenReceive, type BenReceiveResult } from "../attention/operations.ts";
 import {
   type DeliveryMode,
@@ -27,20 +34,26 @@ import {
 import { ProtocolError } from "../protocol.ts";
 import {
   type AnswerResult,
+  type BatchView,
   QuestionAnswer,
   RequestGet,
+  RequestList,
+  type RequestView,
   type StopResult,
   ThreadStop,
 } from "../requests/operations.ts";
 import {
+  type CreateResult,
   type DelegateResult,
   type DelegateTargetInput,
   delegatePayload,
   isAmbiguousNameReason,
+  ThreadCreate,
   ThreadDelegate,
   ThreadResolve,
   type ThreadView,
 } from "../threads/operations.ts";
+import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
   finishDelegate,
   type FinishedDelegate,
@@ -199,6 +212,57 @@ export interface StopInput {
   readonly commandId?: string | undefined;
 }
 
+/** How an Attach is asked for. */
+export interface AttachAsk {
+  /** The Rex block the Attach is asked from (GLOSSARY: Origin), which the Layout may use. */
+  readonly origin?: string | undefined;
+  /** Whether the Layout takes focus. Omitted: the Daemon's default for this speaker. */
+  readonly focus?: boolean | undefined;
+  /**
+   * The caller runs the TUI in its own terminal, so no Layout opens; it then claims the Attach
+   * (`attach/wrapper.ts`). The Daemon refuses it from anyone but Ben.
+   */
+  readonly here?: boolean | undefined;
+}
+
+export interface CreateInput {
+  /** Where the Thread is created: a Project, or the one whose directory holds `cwd`. */
+  readonly where?: Where | undefined;
+  readonly name?: string | undefined;
+  /** The Role to start from; the fields below override it. */
+  readonly role?: string | undefined;
+  readonly harness?: string | undefined;
+  readonly model?: string | undefined;
+  /** An agent's own Permission mode caps it. */
+  readonly permissionMode?: PermissionMode | undefined;
+  /** A first Message, from the speaker, which the Thread runs its first turn on. */
+  readonly message?: string | undefined;
+  /** Opens the new Thread's TUI: a Thread whose TUI can create its session is born there. */
+  readonly attach?: AttachAsk | undefined;
+}
+
+export interface Created {
+  readonly thread: CreateResult;
+  /** How the first Message was delivered, when there was one. */
+  readonly sent?: SendResult;
+  readonly attached?: AttachResult;
+}
+
+export interface AttachInput extends AttachAsk {
+  readonly thread: ThreadReference;
+}
+
+export interface DetachInput {
+  readonly thread: ThreadReference;
+  /** A Hook's Detach of a TUI that is Ben's. The Daemon refuses it from an agent. */
+  readonly force?: boolean | undefined;
+}
+
+export interface ListRequestsInput {
+  /** Requests that ended, too. */
+  readonly all?: boolean | undefined;
+}
+
 /** A reference the Daemon finds no Request for, or may not show this speaker, is its rejection. */
 export type AnswerError = WrongSpeaker | SessionUnknown | NoSuchQuestion | CallError;
 export type SendError = SessionUnknown | ResolveError | CallError;
@@ -210,6 +274,10 @@ export type DelegateError =
   | DelegateUnfinished
   | CallError;
 export type StopError = SessionUnknown | ResolveError | CallError;
+/** An Attach that fails is the Daemon's rejection, even after the Thread is created. */
+export type CreateError = SessionUnknown | CallError;
+export type AttachError = SessionUnknown | ResolveError | CallError;
+export type RequestsError = SessionUnknown | CallError;
 
 export interface Verbs<E, R> {
   /**
@@ -243,11 +311,54 @@ export interface Verbs<E, R> {
     StopError | E,
     R
   >;
+  /**
+   * Creates a Thread, then sends its first Message and opens its TUI in the order its Harness
+   * needs (`regent new`).
+   */
+  readonly create: (input: CreateInput) => Effect.Effect<Created, CreateError | E, R>;
+  /** Opens a Thread's TUI, or focuses or reports the one already open. */
+  readonly attach: (
+    input: AttachInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly attached: AttachResult },
+    AttachError | E,
+    R
+  >;
+  /** What an Attach would ask its Layout now, without Attaching. */
+  readonly attachDryRun: (
+    input: Omit<AttachInput, "here">,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly dryRun: typeof AttachDryRun.result.Type },
+    AttachError | E,
+    R
+  >;
+  /** Closes a Thread's TUI, which Detaches it back to Headless. */
+  readonly detach: (
+    input: DetachInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly detached: DetachRequestResult },
+    AttachError | E,
+    R
+  >;
+  /** One Request or Batch, by id. An agent sees only those it sent or serves. */
+  readonly showRequest: (
+    requestId: string,
+  ) => Effect.Effect<RequestView | BatchView, RequestsError | E, R>;
+  /** Open Requests across the fleet, or an agent's own outgoing ones. */
+  readonly listRequests: (
+    input?: ListRequestsInput,
+  ) => Effect.Effect<{ readonly requests: ReadonlyArray<RequestView> }, RequestsError | E, R>;
 }
 
 /** The Delegate's Children, in target order: one for a single target. */
 const delegatedChildren = (result: DelegateResult) =>
   "children" in result ? result.children : [result];
+
+/** `fields` without its undefined values, for a payload whose keys are optional. */
+const defined = <T extends object>(fields: T) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
 
 const withCommandId = (commandId: string | undefined) =>
   commandId === undefined ? {} : { commandId };
@@ -313,6 +424,14 @@ export const make = <E = never, R = never>(
     );
   });
 
+  /** The speaker's `from`, its connection, and the Thread `target` names. */
+  const addressed = Effect.fn("Verbs.addressed")(function* (target: ThreadReference) {
+    const from = yield* sender;
+    const client = yield* daemon;
+    const thread = yield* resolve(client, target, target.where === undefined);
+    return { from, client, thread };
+  });
+
   const answer = Effect.fn("Verbs.answer")(function* (input: AnswerInput) {
     // A Hook never answers (ADR-0015).
     if (speaker.kind === "hook") {
@@ -333,9 +452,7 @@ export const make = <E = never, R = never>(
   });
 
   const send = Effect.fn("Verbs.send")(function* (input: SendInput) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, input.to, input.to.where === undefined);
+    const { from, client, thread } = yield* addressed(input.to);
     const sent = yield* client.dispatch(
       MessageSend,
       messagePayload({ body: input.body, mode: input.mode, ...from }),
@@ -394,9 +511,7 @@ export const make = <E = never, R = never>(
   });
 
   const stop = Effect.fn("Verbs.stop")(function* (input: StopInput) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, input.thread, input.thread.where === undefined);
+    const { from, client, thread } = yield* addressed(input.thread);
     const stopped = yield* client.dispatch(
       ThreadStop,
       { ...(input.reason === undefined ? {} : { reason: input.reason }), ...from },
@@ -405,5 +520,106 @@ export const make = <E = never, R = never>(
     return { thread, stopped };
   });
 
-  return { home, answer, send, messageHuman, delegate, stop };
+  /** An Attach's payload: only what was asked, so the Daemon applies its own defaults. */
+  const attachAsk = (ask: AttachAsk) =>
+    defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
+
+  const create = Effect.fn("Verbs.create")(function* (input: CreateInput) {
+    const { where, message, attach, ...settings } = input;
+    const from = yield* sender;
+    const client = yield* daemon;
+    const thread = yield* client.dispatch(ThreadCreate, {
+      ...where,
+      ...defined(settings),
+      ...from,
+    });
+    const send =
+      message === undefined
+        ? undefined
+        : client.dispatch(MessageSend, messagePayload({ body: message, ...from }), {
+            threadId: thread.id,
+          });
+    let sent: SendResult | undefined;
+    let attached: AttachResult | undefined;
+    if (attach !== undefined) {
+      const attachThread = client.dispatch(
+        ThreadAttach,
+        { ...attachAsk(attach), ...from },
+        { threadId: thread.id },
+      );
+      // Attach first, so that a Claude or pi Thread is born in its TUI and gets the Message
+      // there. A Harness whose TUI cannot create a session needs the Message to start one
+      // Headless first, and is then Attached.
+      const first = yield* Effect.result(attachThread);
+      if (first._tag === "Success") attached = first.success;
+      else if (send === undefined) return yield* first.failure;
+      else {
+        sent = yield* send;
+        attached = yield* attachThread;
+      }
+    }
+    if (sent === undefined && send !== undefined) sent = yield* send;
+    return { thread, ...defined({ sent, attached }) } satisfies Created;
+  });
+
+  const attach = Effect.fn("Verbs.attach")(function* (input: AttachInput) {
+    const { thread: target, ...ask } = input;
+    const { from, client, thread } = yield* addressed(target);
+    const attached = yield* client.dispatch(
+      ThreadAttach,
+      { ...attachAsk(ask), ...from },
+      { threadId: thread.id },
+    );
+    return { thread, attached };
+  });
+
+  const attachDryRun = Effect.fn("Verbs.attachDryRun")(function* (
+    input: Omit<AttachInput, "here">,
+  ) {
+    const { thread: target, ...ask } = input;
+    const { from, client, thread } = yield* addressed(target);
+    const dryRun = yield* client.query(AttachDryRun, {
+      threadId: thread.id,
+      ...attachAsk(ask),
+      ...from,
+    });
+    return { thread, dryRun };
+  });
+
+  const detach = Effect.fn("Verbs.detach")(function* (input: DetachInput) {
+    const { from, client, thread } = yield* addressed(input.thread);
+    const detached = yield* client.dispatch(
+      ThreadDetach,
+      { ...(input.force === true ? { force: true } : {}), ...from },
+      { threadId: thread.id },
+    );
+    return { thread, detached };
+  });
+
+  const showRequest = Effect.fn("Verbs.showRequest")(function* (requestId: string) {
+    const from = yield* sender;
+    const client = yield* daemon;
+    return yield* client.query(RequestGet, { requestId, ...from });
+  });
+
+  const listRequests = Effect.fn("Verbs.listRequests")(function* (input: ListRequestsInput = {}) {
+    const from = yield* sender;
+    const client = yield* daemon;
+    return yield* client.query(RequestList, { ...defined({ all: input.all }), ...from });
+  });
+
+  return {
+    home,
+    answer,
+    send,
+    messageHuman,
+    delegate,
+    stop,
+    create,
+    attach,
+    attachDryRun,
+    detach,
+    showRequest,
+    listRequests,
+  };
 };

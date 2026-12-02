@@ -63,9 +63,9 @@ const textOf = (result: unknown) =>
 describe("the Claude channel server", () => {
   it.effect("serves every regent tool, always loaded, to a session regent launched", () =>
     Effect.gen(function* () {
-      const { fake, regent, wake, socketPath } = yield* setupMessaging;
-      const a = yield* regent.create("a");
-      const b = yield* regent.create("b");
+      const { fake, regent, verbs, wake, socketPath } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const { client } = yield* startServer(sessionEnv(socketPath, processA));
 
@@ -192,9 +192,9 @@ const startFromPlugin = (pluginRoot: string, env: Record<string, string>) => {
 describe("the Claude plugin from Claude Code's cache copy", () => {
   it.effect("starts the channel server from REGENT_ROOT in a session regent launched", () =>
     Effect.gen(function* () {
-      const { regent, wake, socketPath } = yield* setupMessaging;
-      const a = yield* regent.create("a");
-      yield* regent.create("b");
+      const { verbs, wake, socketPath } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" });
       const processA = yield* wake(a.id);
       const plugin = yield* cachedPlugin;
       const { client } = yield* startFromPlugin(plugin, {
@@ -247,8 +247,8 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
 
   it.effect("runs the hooks from the copy", () =>
     Effect.gen(function* () {
-      const { regent, wake, socketPath } = yield* setupMessaging;
-      const a = yield* regent.create("a");
+      const { regent, verbs, wake, socketPath } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const processA = yield* wake(a.id);
       const plugin = yield* cachedPlugin;
       const hooks = JSON.parse(

@@ -13,7 +13,7 @@ import { ThreadArchive } from "../src/threads/operations.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { startChannel } from "./claudeSession.ts";
-import { setupDelegate } from "./delegateFixture.ts";
+import { setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -68,14 +68,14 @@ describe("the pre-start Hook", () => {
   it.effect("holds a Delegate's first delivery until it exits, then the Child starts", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
-      const { regent, hooks } = fixture;
+      const { regent, verbs, hooks } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play((run) =>
         run.payload["parent"] === null
           ? Effect.succeed(OK)
           : Deferred.await(gate).pipe(Effect.as(OK)),
       );
-      const lead = yield* regent.create("lead");
+      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
       const process = yield* fixture.wake(fixture.pi, lead.id);
       const link = yield* fixture.linkOf(process);
       yield* link.delegate({ task: "Say done." });
@@ -106,15 +106,16 @@ describe("the pre-start Hook", () => {
   it.effect("runs before the first Message a Thread created without one later gets", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
-      const { regent, hooks } = fixture;
+      const { verbs, hooks } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
-      const thread = yield* regent.create("later");
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "later" }))
+        .thread;
       expect((yield* hooks.next).payload).toMatchObject({
         event: "pre-start",
         thread: { id: thread.id },
       });
-      yield* regent.send(thread.id, "First task.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* settle;
       expect(fixture.pi.processes).toEqual([]);
 
@@ -123,7 +124,7 @@ describe("the pre-start Hook", () => {
       yield* waitFor(() => process.prompts.length === 1);
       expect(process.prompts[0]).toContain("First task.");
       // Once only: later Messages run no pre-start.
-      yield* regent.send(thread.id, "Second.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." });
       yield* settle;
       expect(preStarts(hooks.runs)).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -136,12 +137,13 @@ describe("the pre-start Hook", () => {
         const fixture = yield* setupDelegate({
           config: '[hooks.pre-start]\nprepare = ["prepare"]',
         });
-        const { regent, hooks } = fixture;
+        const { regent, verbs, hooks } = fixture;
         hooks.play(() =>
           Effect.succeed({ ok: false, detail: "killed after 30 s" } satisfies HookOutcome),
         );
-        const thread = yield* regent.create("starter");
-        yield* regent.send(thread.id, "First task.");
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "starter" }))
+          .thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
         const process = yield* fixture.processOf(fixture.pi, thread.id);
         yield* waitFor(() => process.prompts.length === 1);
         const items = yield* eventually(regent.attention(), (all) =>
@@ -168,7 +170,10 @@ describe("the pre-start Hook", () => {
             .pipe(Effect.andThen(Deferred.succeed(finished, undefined))),
         ),
       );
-      const thread = yield* fixture.regent.create("brief");
+      const thread = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "brief",
+      })).thread;
       yield* Deferred.await(finished);
       expect((yield* fixture.regent.show(thread.id)).archivedAt).not.toBeNull();
       yield* settle;
@@ -185,10 +190,16 @@ describe("the pre-start Hook", () => {
         git: true,
         config: '[hooks]\npre-start = ["prepare"]',
       });
-      const { regent, hooks } = fixture;
+      const { regent, verbs, hooks } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
-      const started = yield* regent.delegate({ task: "Fix it.", isolation: "isolated" });
+      const started = single(
+        (yield* verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Fix it.",
+          isolation: "isolated",
+        })).delegated,
+      );
       const settled = yield* regent.settled(started.thread.id);
       const run = yield* hooks.next;
       expect(run.payload).toMatchObject({
@@ -215,7 +226,7 @@ describe("birth through the pre-start Hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nopen = ["open-it"]',
         });
-        const { regent, layout, hooks, fake, socketPath } = fixture;
+        const { regent, verbs, layout, hooks, fake, socketPath } = fixture;
         const attached = yield* Deferred.make<void>();
         const exit = yield* Deferred.make<void>();
         hooks.play((run) =>
@@ -225,8 +236,8 @@ describe("birth through the pre-start Hook", () => {
             Effect.as(OK),
           ),
         );
-        const thread = yield* regent.create();
-        yield* regent.send(thread.id, "First task.");
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
         // Its own Attach does not cut the Hook off: the TUI opens once it exits.
         yield* Deferred.await(attached);
         yield* settle;
@@ -259,12 +270,12 @@ describe("birth through the pre-start Hook", () => {
 
   it.effect("with no Attach, a Claude Thread is born Headless", () =>
     Effect.gen(function* () {
-      const { regent, layout, hooks, fake } = yield* setupAttach({
+      const { verbs, layout, hooks, fake } = yield* setupAttach({
         harness: "claude",
         config: '[hooks]\npre-start = ["look"]',
       });
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "First task.");
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
       expect(fake.latest.spec.threadId).toBe(thread.id);
       expect(fake.latest.prompts[0]).toContain("First task.");
@@ -281,18 +292,26 @@ describe("birth through the pre-start Hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nfollow = ["follow-parent"]',
         });
-        const { regent, layout, hooks, fake, socketPath } = fixture;
+        const { regent, verbs, layout, hooks, fake, socketPath } = fixture;
         hooks.play(openWithParent(socketPath));
 
         // Ben opens the Parent; its own pre-start finds no Parent and does nothing.
-        const parent = yield* regent.create("lead");
-        yield* regent.attach(parent.id);
+        const parent = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+          .thread;
+        yield* verbs.ben.attach({ thread: { ref: parent.id } });
         yield* waitFor(() => layout.opens.length === 1);
         const parentWrapper = fixture.wrapperFor(layout.opens[0]!.request);
         yield* parentWrapper.ready("block:lead");
         yield* parentWrapper.started;
 
-        const child = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+        const child = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Review it.",
+            role: "general",
+            parent: { ref: parent.id },
+          })).delegated,
+        );
         yield* waitFor(() => layout.opens.length === 2);
         expect(layout.opens[1]!.request).toMatchObject({
           thread: { id: child.thread.id },
@@ -313,7 +332,14 @@ describe("birth through the pre-start Hook", () => {
         // With the Parent Headless, the next Child is born Headless.
         yield* parentWrapper.exited(0);
         yield* eventually(regent.show(parent.id), (detail) => detail.attach === null);
-        const headless = yield* regent.delegate({ task: "Check it.", role: "general" }, parent.id);
+        const headless = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Check it.",
+            role: "general",
+            parent: { ref: parent.id },
+          })).delegated,
+        );
         yield* waitFor(() =>
           fake.processes.some((process) => process.spec.threadId === headless.thread.id),
         );

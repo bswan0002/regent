@@ -17,7 +17,7 @@ import type { PeekEvent } from "../src/headless/operations.ts";
 const setupClaude = (options: Parameters<typeof setupAttach>[0] = {}) =>
   Effect.gen(function* () {
     const fixture = yield* setupAttach({ harness: "claude", ...options });
-    const { fake, regent, layout, wrapperFor } = fixture;
+    const { fake, regent, verbs, layout, wrapperFor } = fixture;
     const transcripts = yield* tempStateDir;
 
     /** The Headless process's Claude session, seen through its hooks. */
@@ -26,8 +26,8 @@ const setupClaude = (options: Parameters<typeof setupAttach>[0] = {}) =>
 
     /** A Thread whose Headless process ran one turn and is idle. */
     const idleThread = Effect.gen(function* () {
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "First task.");
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
       const process = fake.latest;
       const session = headlessSession(process);
@@ -59,7 +59,7 @@ const setupClaude = (options: Parameters<typeof setupAttach>[0] = {}) =>
     const attachRunning = (threadId: string) =>
       Effect.gen(function* () {
         const before = layout.opens.length;
-        yield* regent.attach(threadId);
+        yield* verbs.ben.attach({ thread: { ref: threadId } });
         yield* waitFor(() => layout.opens.length > before);
         const { wrapper, tui } = yield* runWrapper;
         const sessionId = (yield* regent.show(threadId)).session.current as string;
@@ -82,7 +82,7 @@ const channelPrompt = (push: { readonly content: string; readonly meta: Record<s
 describe("Attach for Claude", () => {
   it.effect("opens claude --resume on the Thread's session, and the channel wakes the TUI", () =>
     Effect.gen(function* () {
-      const { fake, regent, layout, idleThread, attachRunning } = yield* setupClaude();
+      const { fake, regent, verbs, layout, idleThread, attachRunning } = yield* setupClaude();
       const { thread, process } = yield* idleThread;
 
       const { tui, channel, session } = yield* attachRunning(thread.id);
@@ -102,7 +102,9 @@ describe("Attach for Claude", () => {
       });
       expect(process.exited).toBe(true);
 
-      expect(yield* regent.send(thread.id, "Hello, TUI.")).toMatchObject({ outcome: "woke" });
+      expect(
+        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello, TUI." })).sent,
+      ).toMatchObject({ outcome: "woke" });
       yield* waitFor(() => channel.pushes.length === 1);
       const push = channel.pushes[0]!;
       expect(push.content).toContain("Hello, TUI.");
@@ -123,9 +125,10 @@ describe("Attach for Claude", () => {
     "interrupts a mid-turn Thread at its next tool boundary, and the channel continues it",
     () =>
       Effect.gen(function* () {
-        const { fake, layout, regent, headlessSession, attachRunning } = yield* setupClaude();
-        const thread = yield* regent.create();
-        yield* regent.send(thread.id, "Long task.");
+        const { fake, layout, regent, verbs, headlessSession, attachRunning } =
+          yield* setupClaude();
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
         yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
         const process = fake.latest;
         yield* process.startTurn;
@@ -167,9 +170,9 @@ describe("Attach for Claude", () => {
 
   it.effect("with an Approval pending, supersedes it and interrupts the call at once", () =>
     Effect.gen(function* () {
-      const { fake, regent, headlessSession, attachRunning } = yield* setupClaude();
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Write the file.");
+      const { fake, regent, verbs, headlessSession, attachRunning } = yield* setupClaude();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Write the file." });
       yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
       const process = fake.latest;
       yield* process.startTurn;
@@ -213,9 +216,11 @@ describe("Attach for Claude", () => {
   it.effect("births a Thread with no session yet in the TUI, with no Headless process", () =>
     Effect.gen(function* () {
       // `regent new --attach`: the Thread has had no Message.
-      const { fake, regent, layout, transcripts, runWrapper } = yield* setupClaude();
-      const thread = yield* regent.create();
-      expect(yield* regent.attach(thread.id)).toMatchObject({ outcome: "attaching" });
+      const { fake, regent, verbs, layout, transcripts, runWrapper } = yield* setupClaude();
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+        outcome: "attaching",
+      });
       yield* waitFor(() => layout.opens.length === 1);
       const { wrapper, tui } = yield* runWrapper;
       const sessionId = (yield* regent.show(thread.id)).session.current as string;
@@ -226,7 +231,9 @@ describe("Attach for Claude", () => {
       const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
       const channel = yield* startChannel(env);
       yield* eventually(regent.show(thread.id), (detail) => detail.attach?.adapter === true);
-      expect(yield* regent.send(thread.id, "First task.")).toMatchObject({ outcome: "woke" });
+      expect(
+        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." })).sent,
+      ).toMatchObject({ outcome: "woke" });
       yield* waitFor(() => channel.pushes.length === 1);
       const session = claudeSession({ env, sessionId, dir: transcripts });
       yield* session.fire("SessionStart", { source: "startup" });
@@ -239,7 +246,7 @@ describe("Attach for Claude", () => {
       // Detached, it resumes that session Headless.
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
-      yield* regent.send(thread.id, "Next.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next." });
       yield* waitFor(() => fake.processes.length === 1);
       expect(fake.latest.spec).toMatchObject({ sessionRef: sessionId, mustResume: true });
     }).pipe(Effect.scoped),
@@ -247,14 +254,16 @@ describe("Attach for Claude", () => {
 
   it.effect("queues steer and interrupt Messages, and says why", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning } = yield* setupClaude();
+      const { regent, verbs, idleThread, attachRunning } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       yield* session.prompt("p2", "Work on it.");
       yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
 
       for (const mode of ["steer", "interrupt"] as const) {
-        expect(yield* regent.send(thread.id, `By ${mode}.`, mode)).toMatchObject({
+        expect(
+          (yield* verbs.ben.send({ to: { ref: thread.id }, body: `By ${mode}.`, mode: mode })).sent,
+        ).toMatchObject({
           outcome: "queued",
           fallback: `regent cannot ${mode} an Attached claude TUI`,
         });
@@ -272,7 +281,7 @@ describe("Attach for Claude", () => {
 describe("the Adapter of an Attached Claude TUI", () => {
   it.effect("is the newest authenticated connection for the Lease holder, and only that", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning } = yield* setupClaude();
+      const { verbs, idleThread, attachRunning } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const first = yield* attachRunning(thread.id);
       // The channel server restarts (Claude Code reconnects it): the new one takes over.
@@ -287,7 +296,7 @@ describe("the Adapter of an Attached Claude TUI", () => {
       });
       yield* settle;
 
-      yield* regent.send(thread.id, "Who gets this?");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Who gets this?" });
       yield* waitFor(() => second.pushes.length === 1);
       yield* settle;
       expect(first.channel.pushes).toHaveLength(0);
@@ -300,7 +309,7 @@ describe("the Adapter of an Attached Claude TUI", () => {
 describe("/clear in an Attached Claude TUI", () => {
   it.effect("moves the Thread to the new session, and the channel and tools keep working", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning } = yield* setupClaude();
+      const { fake, regent, verbs, idleThread, attachRunning } = yield* setupClaude();
       const { thread, process } = yield* idleThread;
       const { channel, session, wrapper } = yield* attachRunning(thread.id);
       const cleared = "44444444-4444-4444-8444-444444444444";
@@ -317,7 +326,7 @@ describe("/clear in an Attached Claude TUI", () => {
         channel.client.callTool({ name: "regent_threads", arguments: {} }),
       );
       expect(listed.isError).toBeUndefined();
-      yield* regent.send(thread.id, "After the clear.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the clear." });
       yield* waitFor(() => channel.pushes.length === 1);
       yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
       yield* eventually(regent.messages(thread.id), (messages) =>
@@ -328,7 +337,7 @@ describe("/clear in an Attached Claude TUI", () => {
       // Detached, the Thread resumes the new session Headless.
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
-      yield* regent.send(thread.id, "Headless again.");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Headless again." });
       yield* waitFor(() => fake.processes.length === 2);
       expect(fake.latest.spec.sessionRef).toBe(cleared);
     }).pipe(Effect.scoped),
@@ -336,7 +345,7 @@ describe("/clear in an Attached Claude TUI", () => {
 
   it.effect("creates a cleared session that never ran a turn when Attached again", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning, layout, runWrapper } = yield* setupClaude();
+      const { regent, verbs, idleThread, attachRunning, layout, runWrapper } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { session, wrapper } = yield* attachRunning(thread.id);
       const cleared = "55555555-5555-4555-8555-555555555555";
@@ -346,7 +355,7 @@ describe("/clear in an Attached Claude TUI", () => {
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
 
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 2);
       const { tui } = yield* runWrapper;
       expect(tui.args.slice(0, 2)).toEqual(["--session-id", cleared]);
@@ -359,9 +368,9 @@ describe("turns in an Attached Claude TUI", () => {
    * An idle Attached Thread whose mid-turn Attach's Continuation spent a Wake, so a reset shows.
    */
   const attachedAfterContinuation = Effect.gen(function* () {
-    const { fake, regent, headlessSession, attachRunning } = yield* setupClaude();
-    const thread = yield* regent.create();
-    yield* regent.send(thread.id, "Long task.");
+    const { fake, regent, verbs, headlessSession, attachRunning } = yield* setupClaude();
+    const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+    yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
     yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
     const process = fake.latest;
     yield* process.startTurn;
@@ -535,10 +544,12 @@ describe("Detach for Claude", () => {
     "releases the held Inbox when Ben's queued turn fails, with no UserPromptSubmit (#58)",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, thread, session, wrapper, attachRunning } = yield* attachedMidTurn;
+        const { fake, regent, verbs, thread, session, wrapper, attachRunning } =
+          yield* attachedMidTurn;
         // A peer Thread, running Headless, whose channel server sends as it.
-        const peer = yield* regent.create("peer");
-        yield* regent.send(peer.id, "Stand by.");
+        const peer = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "peer" }))
+          .thread;
+        yield* verbs.ben.send({ to: { ref: peer.id }, body: "Stand by." });
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === peer.id));
         const peerProcess = fake.processes.find((p) => p.spec.threadId === peer.id)!;
         const peerChannel = yield* startChannel({

@@ -8,13 +8,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import type { FakeProcess } from "./fakeDriver.ts";
-import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
 /** A pi Parent with a live process and Adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     return { thread, process, link };
@@ -78,7 +79,7 @@ const twoRepliesTogether = (fixture: DelegateFixture, bodyA: string, bodyB: stri
     const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
     yield* parent.process.endTurn("completed", "Delegated.");
     yield* parent.process.handled;
-    yield* fixture.regent.send(parent.thread.id, "Also check the tests.");
+    yield* fixture.verbs.ben.send({ to: { ref: parent.thread.id }, body: "Also check the tests." });
     yield* waitFor(() => parent.process.prompts.length === 2);
 
     yield* piTurn(a!.process, bodyA);
@@ -107,7 +108,11 @@ describe("steer or queue", () => {
       yield* parent.process.handled;
       const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
       // Ben steers the running turn; its steer holds the Parent's effects.
-      yield* fixture.regent.send(parent.thread.id, "Keep going.", "steer");
+      yield* fixture.verbs.ben.send({
+        to: { ref: parent.thread.id },
+        body: "Keep going.",
+        mode: "steer",
+      });
       yield* waitFor(() => parent.process.steers.length === 1);
 
       yield* piTurn(a!.process, "Result A.");
@@ -168,7 +173,10 @@ describe("the Wake budget", () => {
       yield* parent.process.endTurn("completed", "Delegated.");
       yield* parent.process.handled;
       // Another Thread spends the Parent's one Wake, then sends a Message the budget holds.
-      const other = yield* fixture.regent.create("other");
+      const other = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "other",
+      })).thread;
       const otherProcess = yield* fixture.wake(fixture.pi, other.id);
       const otherLink = yield* fixture.linkOf(otherProcess);
       yield* otherLink.send({ to: "lead", body: "First." });
@@ -255,12 +263,20 @@ describe("request-stalled", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: "request_attention_after_seconds = 600\n" });
-        const stalled = yield* fixture.regent.delegate({ task: "Stall here." });
+        const stalled = single(
+          (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Stall here." }))
+            .delegated,
+        );
         const stalledProcess = yield* fixture.processOf(fixture.pi, stalled.thread.id);
         yield* waitFor(() => stalledProcess.prompts.length === 1);
         // Cut off: no Reply, and the responder is idle with nothing holding it.
         yield* piTurn(stalledProcess, "Half.", "interrupted");
-        const busy = yield* fixture.regent.delegate({ task: "Keep working." });
+        const busy = single(
+          (yield* fixture.verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Keep working.",
+          })).delegated,
+        );
         const busyProcess = yield* fixture.processOf(fixture.pi, busy.thread.id);
         yield* waitFor(() => busyProcess.prompts.length === 1);
         yield* busyProcess.startTurn;
@@ -276,7 +292,7 @@ describe("request-stalled", () => {
         expect(items[0]!.summary).toContain("Stall here.");
 
         // The fake clock ran past the idle timeout, so Ben's Message may start a new process.
-        yield* fixture.regent.send(stalled.thread.id, "Go on.");
+        yield* fixture.verbs.ben.send({ to: { ref: stalled.thread.id }, body: "Go on." });
         yield* waitFor(() => fixture.pi.prompts.includes("Go on."));
         const resumed = yield* fixture.processOf(fixture.pi, stalled.thread.id);
         yield* resumed.startTurn;
@@ -292,12 +308,18 @@ describe("request-stalled", () => {
     Effect.gen(function* () {
       // The default threshold, 30 minutes.
       const fixture = yield* setupDelegate();
-      const older = yield* fixture.regent.delegate({ task: "Older." });
+      const older = single(
+        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Older." }))
+          .delegated,
+      );
       const olderProcess = yield* fixture.processOf(fixture.pi, older.thread.id);
       yield* waitFor(() => olderProcess.prompts.length === 1);
       yield* piTurn(olderProcess, "Half.", "interrupted");
       yield* TestClock.adjust("25 minutes");
-      const newer = yield* fixture.regent.delegate({ task: "Newer." });
+      const newer = single(
+        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Newer." }))
+          .delegated,
+      );
       const newerProcess = yield* fixture.processOf(fixture.pi, newer.thread.id);
       yield* waitFor(() => newerProcess.prompts.length === 1);
       yield* piTurn(newerProcess, "Half.", "interrupted");
@@ -311,7 +333,13 @@ describe("request-stalled", () => {
   it.effect("does not open while the responder waits on its own Delegate", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "request_attention_after_seconds = 600\n" });
-      const holding = yield* fixture.regent.delegate({ task: "Delegate onward.", name: "mid" });
+      const holding = single(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Delegate onward.",
+          name: "mid",
+        })).delegated,
+      );
       const midProcess = yield* fixture.processOf(fixture.pi, holding.thread.id);
       yield* waitFor(() => midProcess.prompts.length === 1);
       const midLink = yield* fixture.linkOf(midProcess);
@@ -333,7 +361,10 @@ describe("request-stalled", () => {
   it.effect("resolves when the Request ends", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "request_attention_after_seconds = 600\n" });
-      const stalled = yield* fixture.regent.delegate({ task: "Stall here." });
+      const stalled = single(
+        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Stall here." }))
+          .delegated,
+      );
       const process = yield* fixture.processOf(fixture.pi, stalled.thread.id);
       yield* waitFor(() => process.prompts.length === 1);
       yield* piTurn(process, "Half.", "interrupted");

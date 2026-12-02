@@ -65,8 +65,8 @@ describe("regent daemon restart", () => {
     () =>
       Effect.gen(function* () {
         const { first, log, plans, restart, next } = yield* restartable();
-        const thread = yield* first.regent.create();
-        yield* first.regent.send(thread.id, "Long job.");
+        const thread = (yield* first.verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Long job." });
         yield* waitFor(() => first.fake.prompts.length === 1);
         yield* first.fake.latest.startTurn;
         yield* eventually(first.regent.show(thread.id), (detail) => detail.turnState === "working");
@@ -109,7 +109,7 @@ describe("regent daemon restart", () => {
     Effect.gen(function* () {
       const { first, log, plans, restart } = yield* restartable({ harness: "codex" });
       const { thread } = yield* first.idleThread;
-      yield* first.regent.attach(thread.id);
+      yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => first.layout.opens.length === 1);
       const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
       yield* wrapper.ready();
@@ -146,7 +146,9 @@ describe("regent daemon restart", () => {
       );
       expect(refused.message).toContain("has schema version 9999");
       expect(log).toEqual([]);
-      expect(yield* first.regent.create()).toMatchObject({ project: "alpha" });
+      expect((yield* first.verbs.ben.create({ where: { project: "alpha" } })).thread).toMatchObject(
+        { project: "alpha" },
+      );
     }).pipe(Effect.scoped),
   );
 });

@@ -69,8 +69,11 @@ describe("a Hook process", () => {
         config: `[hooks.post-create]\nnudge = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
         hookRunner: processHookRunner,
       });
-      const target = yield* fixture.regent.create("target");
-      yield* fixture.regent.create("trigger");
+      const target = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "target",
+      })).thread;
+      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
       yield* waitFor(() => NodeFS.existsSync(out), { timeoutMs: 25_000 });
       const results = JSON.parse(NodeFS.readFileSync(out, "utf8")) as ScriptResults;
 

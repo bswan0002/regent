@@ -77,7 +77,7 @@ describe("the quiet notice to a named Parent", () => {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
-      yield* fixture.regent.send(lead.thread.id, "Keep going.");
+      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
       yield* waitFor(() => lead.process.prompts.length === 2);
       yield* lead.process.startTurn;
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
@@ -88,7 +88,7 @@ describe("the quiet notice to a named Parent", () => {
       expect(lead.process.prompts).toHaveLength(2);
 
       // Ben's next Message starts a turn, and the notice comes with it.
-      yield* fixture.regent.send(lead.thread.id, "What's new?");
+      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "What's new?" });
       yield* waitFor(() => lead.process.prompts.length === 3);
       expect(lead.process.prompts[2]).toContain(NOTICE(requestIdOf(reply.text)));
       expect(lead.process.prompts[2]).toContain("What's new?");
@@ -113,7 +113,7 @@ describe("the quiet notice to a named Parent", () => {
         expect(lead.process.steers).toHaveLength(0);
         expect(lead.process.prompts).toHaveLength(1);
 
-        yield* fixture.regent.send(lead.thread.id, "What's new?");
+        yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "What's new?" });
         yield* waitFor(() => lead.process.prompts.length === 2);
         expect(lead.process.prompts[1]).toContain(NOTICE(requestIdOf(reply.text)));
       }).pipe(Effect.scoped),
@@ -136,7 +136,7 @@ describe("the quiet notice to a named Parent", () => {
       const [first, second] = [...reply.text.matchAll(/request_id: (\S+)/g)].map((m) => m[1]!);
       yield* settle;
       expect(lead.process.prompts).toHaveLength(1);
-      yield* fixture.regent.send(lead.thread.id, "Status?");
+      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Status?" });
       yield* waitFor(() => lead.process.prompts.length === 2);
       expect(lead.process.prompts[1]).toContain(
         `[regent: Thread "impl" in Project "alpha" created 2 Children under you, in Batch ${batchId}. You are their Parent, so their Replies come to you, once all 2 have ended, not to "alpha/impl". Nothing is needed from you until then. Their tasks follow.]`,

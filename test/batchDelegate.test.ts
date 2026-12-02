@@ -4,13 +4,20 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import {
+  startedBatch,
+  type DelegateFixture,
+  piTurn,
+  setupDelegate,
+  single,
+} from "./delegateFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
 
 /** A pi Parent with a live process and Adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     return { thread, process, link };
@@ -156,7 +163,11 @@ describe("a Delegate with several targets", () => {
   it.effect("refuses the whole call when one target fails a check, naming the target", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ roles: ROLES });
-      const lead = yield* fixture.regent.create("lead", { permissionMode: "acceptEdits" });
+      const lead = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "lead",
+        permissionMode: "acceptEdits",
+      })).thread;
       const process = yield* fixture.wake(fixture.pi, lead.id);
       const link = yield* fixture.linkOf(process);
       const refusals = [
@@ -187,12 +198,13 @@ describe("a Delegate with several targets", () => {
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
       expect(yield* fixture.regent.requests()).toEqual([]);
       // The human's own Batch may override any Role field.
-      const ben = yield* fixture.regent.delegateBatch(
-        {
+      const ben = startedBatch(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
           task: "Go.",
           targets: [{}, { role: "reviewer", overrides: { model: "claude-haiku-5-5" } }],
-        },
-        lead.id,
+          parent: { ref: lead.id },
+        })).delegated,
       );
       expect(ben.children.map((child) => child.thread.name)).toEqual(["general-1", "reviewer-1"]);
     }).pipe(Effect.scoped),
@@ -229,9 +241,13 @@ describe("a Delegate with several targets", () => {
         "general-1",
       ]);
       // Ben's own Batch under the same Parent is not limited.
-      const ben = yield* fixture.regent.delegateBatch(
-        { task: "More.", targets: [{}, {}] },
-        parent.thread.id,
+      const ben = startedBatch(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "More.",
+          targets: [{}, {}],
+          parent: { ref: parent.thread.id },
+        })).delegated,
       );
       expect(ben.children.map((child) => child.thread.name)).toEqual(["general-2", "general-3"]);
     }).pipe(Effect.scoped),
@@ -264,7 +280,14 @@ describe("a Delegate with several targets", () => {
       expect(field(listed.text, "next")).toBe(
         "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
       );
-      const ben = yield* fixture.regent.delegate({ task: "Two.", wake: "all" }, parent.thread.id);
+      const ben = single(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Two.",
+          wake: "all",
+          parent: { ref: parent.thread.id },
+        })).delegated,
+      );
       expect(ben).not.toHaveProperty("batchId");
       expect(ben.thread.name).toBe("general-1");
     }).pipe(Effect.scoped),
@@ -340,7 +363,11 @@ describe("the each Wake policy", () => {
       });
       const a = yield* childProcess(fixture, "a");
       const b = yield* childProcess(fixture, "b");
-      yield* fixture.regent.send(parent.thread.id, "Keep going.", "steer");
+      yield* fixture.verbs.ben.send({
+        to: { ref: parent.thread.id },
+        body: "Keep going.",
+        mode: "steer",
+      });
       yield* waitFor(() => parent.process.steers.length === 1);
 
       yield* piTurn(a, "Result A.");
@@ -362,10 +389,13 @@ describe("the each Wake policy", () => {
   it.effect("the human's Batch gives one message-to-ben item per ending", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const result = yield* fixture.regent.delegateBatch({
-        targets: [{ task: "Task A." }, { task: "Task B." }],
-        wake: "each",
-      });
+      const result = startedBatch(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
+          targets: [{ task: "Task A." }, { task: "Task B." }],
+          wake: "each",
+        })).delegated,
+      );
       expect(result).toMatchObject({ status: "started", wake: "each" });
       expect(result.batchId).toMatch(/^batch-/);
       const [a, b] = result.children;

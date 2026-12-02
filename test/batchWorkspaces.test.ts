@@ -9,8 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { finishDelegate } from "../src/workspaces/awaitWorkspace.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { batch, type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -51,7 +50,8 @@ const FAILED_B = "Could not create the Workspace for alpha/b:";
 /** A pi Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -185,9 +185,10 @@ describe("the human's Batch with an isolated Workspace that cannot be made", () 
   it.effect("reports each target, and the all Batch's one item names the failure", () =>
     Effect.gen(function* () {
       const fixture = yield* failingB;
-      const started = yield* fixture.regent.delegateBatch({ targets: TARGETS });
-      const result = yield* finishDelegate(fixture.subscribe, started);
-      if (!("children" in result)) throw new Error("Expected a Batch.");
+      const result = batch(
+        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, targets: TARGETS }))
+          .delegated,
+      );
       expect(
         result.children.map((child) => ("failed" in child ? "failed" : child.thread.name)),
       ).toEqual(["a", "failed", "c"]);
@@ -210,8 +211,11 @@ describe("the human's Batch with an isolated Workspace that cannot be made", () 
   it.effect("under each, the failure raises no item", () =>
     Effect.gen(function* () {
       const fixture = yield* failingB;
-      const started = yield* fixture.regent.delegateBatch({ targets: TARGETS, wake: "each" });
-      yield* finishDelegate(fixture.subscribe, started);
+      yield* fixture.verbs.ben.delegate({
+        where: { project: "alpha" },
+        targets: TARGETS,
+        wake: "each",
+      });
       const [a] = yield* workingChildren(fixture);
       yield* piTurn(a, "Done A.");
       const inbox = yield* eventually(fixture.regent.inbox(), (list) => list.length === 1);

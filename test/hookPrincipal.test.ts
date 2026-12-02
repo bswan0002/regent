@@ -65,7 +65,7 @@ describe("a Hook's Delegate limits", () => {
           replies.push(yield* delegate("deeper", firstId));
         }),
       );
-      yield* fixture.regent.create("lead");
+      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" });
       yield* waitFor(() => replies.length === 5);
       expect(replies.map(reasonOf)).toEqual([
         undefined,
@@ -108,7 +108,7 @@ describe("the ending of a Request a Hook opened for Ben", () => {
           }
         }),
       );
-      yield* fixture.regent.create("trigger");
+      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
       const replies = yield* eventually(fixture.regent.list(), (threads) =>
         threads.some((thread) => thread.name === "stopped"),
       ).pipe(Effect.andThen(fixture.regent.show("replies")));
@@ -152,7 +152,7 @@ describe("the ending of a Request a Hook opened for Ben", () => {
           : Effect.void
         ).pipe(Effect.scoped, Effect.as(OK), Effect.orDie),
       );
-      yield* fixture.regent.create("stopper");
+      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "stopper" });
       const cancelled = yield* eventually(
         fixture.regent.attention(),
         (items) => tellsBen(items).length === 2,
@@ -197,7 +197,7 @@ describe("a Hook's Creator and Permission cap", () => {
               : undefined,
         replies,
       );
-      yield* fixture.regent.create("start");
+      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "start" });
       yield* waitFor(() => replies.length === 2);
       expect(replies.map(reasonOf)).toEqual([undefined, undefined]);
       // narrow's own mode is plan, but its post-create Hook follows the chain back to Ben.
@@ -233,7 +233,11 @@ describe("a Hook's Creator and Permission cap", () => {
           }
         }),
       );
-      const agent = yield* fixture.regent.create("agent", { permissionMode: "manual" });
+      const agent = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "agent",
+        permissionMode: "manual",
+      })).thread;
       const process = yield* fixture.wake(fixture.pi, agent.id);
       const link = yield* fixture.linkOf(process);
       yield* link.send({ to: "human", body: "Look." });

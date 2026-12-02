@@ -2,13 +2,13 @@
  * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `detach`, `set`, `send`,
  * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
- * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
- * client-generated command id. The CLI sends its cwd, and the Daemon picks the Project from
- * it, so the CLI never reads config. `--json` prints the Daemon's result, as t3code's thread
- * CLI does (`apps/server/src/cli/thread.ts:905-908,1020-1068`, commit 73c1866).
+ * A command that speaks for this shell runs through the verbs module (`../client/Verbs.ts`) and
+ * words its outcome; the rest map to one engine command or query. `--json` prints the Daemon's
+ * result, as t3code's thread CLI does (`apps/server/src/cli/thread.ts:905-908,1020-1068`, commit
+ * 73c1866).
  *
- * Deviation: t3code's thread CLI calls one tool per command. `rename` and `archive` here first
- * resolve the Thread with a query, because an engine command is addressed by Thread id.
+ * Deviation: t3code's thread CLI calls one tool per command. A command here first resolves the
+ * Thread with a query, because an engine command is addressed by Thread id.
  */
 import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
@@ -32,8 +32,6 @@ import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import {
   DeliveryMode,
-  MessageSend,
-  messagePayload,
   type PeekEvent,
   type SendResult,
   ThreadPeek,
@@ -45,7 +43,6 @@ import {
   type ArchiveResult,
   RoleList,
   ThreadArchive,
-  ThreadCreate,
   ThreadList,
   ThreadRename,
   ThreadResolve,
@@ -59,11 +56,9 @@ import {
   type AttachResult,
   type ChosenLayout,
   type DetachRequestResult,
-  ThreadAttach,
-  ThreadDetach,
   whereTuiOpens,
 } from "../attach/operations.ts";
-import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
+import { claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { modelLabel, NO_PROJECT, PermissionMode, scopePhrase } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
@@ -73,12 +68,7 @@ import {
   WorkspaceKept,
 } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
-import {
-  type BatchView,
-  RequestGet,
-  RequestList,
-  type RequestView,
-} from "../requests/operations.ts";
+import { type BatchView, type RequestView } from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import {
   AgentShellRefused,
@@ -160,17 +150,6 @@ const checkDryRun = (
   dryRun: boolean,
 ): Effect.Effect<void, DryRunWithHere | AgentShellRefused> =>
   here && dryRun ? Effect.fail(new DryRunWithHere()) : refuseHereInAgentShell(here);
-
-/** Ben's or an agent's Attach, from the Origin, taking focus when `--focus` says. */
-const attachPayload = (
-  origin: string | undefined,
-  identity: Effect.Success<typeof sender>,
-  focus: Option.Option<boolean> = Option.none(),
-) => ({
-  ...(origin === undefined ? {} : { origin }),
-  ...(identity.kind === "agent" ? { from: identity.from } : {}),
-  ...Option.match(focus, { onNone: () => ({}), onSome: (value) => ({ focus: value }) }),
-});
 
 /** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
 const refuseHereInAgentShell = (here: boolean) =>
@@ -271,6 +250,20 @@ const verbsFor = (identity: Effect.Success<typeof sender>) =>
 const unresolved = (error: ThreadNotFound | AmbiguousThread) =>
   new CallFailed({ error: error.error });
 
+/**
+ * A verb as a command runs it: on its own connection, closed when it returns, and with a
+ * reference that named no single Thread failing as `unresolved`.
+ */
+const asCommand = <A, E extends { readonly _tag: string }, R>(verb: Effect.Effect<A, E, R>) =>
+  verb.pipe(
+    Effect.scoped,
+    Effect.catchIf(
+      (error): error is Extract<E, ThreadNotFound | AmbiguousThread> =>
+        error._tag === "ThreadNotFound" || error._tag === "AmbiguousThread",
+      (error) => Effect.fail(unresolved(error)),
+    ),
+  );
+
 /** A Delegate's Parent that did not resolve, as the failure that stopped it. */
 const parentUnresolved = (failure: ParentUnresolved) =>
   failure.error._tag === "ThreadNotFound" || failure.error._tag === "AmbiguousThread"
@@ -288,21 +281,6 @@ export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestio
     : new CallFailed({
         error: { code: "rejected", message: `No Question ${error.reference}.` },
       });
-
-/** Sends as ben from Ben's shell, and as the Thread from an agent's (`shellIdentity.ts`). */
-const sendMessage = Effect.fn("cli/threads.sendMessage")(function* (
-  daemon: DaemonClient,
-  identity: Effect.Success<typeof sender>,
-  thread: ThreadView,
-  body: string,
-  mode?: DeliveryMode,
-) {
-  return yield* daemon.dispatch(
-    MessageSend,
-    messagePayload({ body, mode, from: identity.kind === "agent" ? identity.from : undefined }),
-    { threadId: thread.id },
-  );
-});
 
 const describeSend = (thread: ThreadView, sent: SendResult) => {
   const name = qualified(thread);
@@ -373,65 +351,43 @@ const newCommand = Command.make("new", {
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(sender)), (identity) =>
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const optional = (key: string, value: Option.Option<string>) =>
-            Option.match(value, { onNone: () => ({}), onSome: (inner) => ({ [key]: inner }) });
-          const thread = yield* daemon.dispatch(ThreadCreate, {
-            ...scopeOf(flags.project),
-            ...optional("name", flags.name),
-            ...optional("harness", flags.harness),
-            ...optional("model", flags.model),
-            ...optional("permissionMode", flags.permissionMode),
-            ...optional("role", flags.role),
-            ...(identity.kind === "agent" ? { from: identity.from } : {}),
+      Effect.gen(function* () {
+        // Its connection closes before `--here` runs the TUI on one of its own.
+        const { thread, sent, attached } = yield* Effect.scoped(
+          verbsFor(identity).create({
+            where: scopeOf(flags.project),
+            name: Option.getOrUndefined(flags.name),
+            harness: Option.getOrUndefined(flags.harness),
+            model: Option.getOrUndefined(flags.model),
+            permissionMode: Option.getOrUndefined(flags.permissionMode),
+            role: Option.getOrUndefined(flags.role),
+            message: Option.getOrUndefined(flags.message),
+            attach: flags.attach
+              ? { origin: originOf(flags.rexBlock), ...(flags.here ? { here: true } : {}) }
+              : undefined,
+          }),
+        );
+        if (flags.json) {
+          yield* printJson({
+            ...thread,
+            ...(sent === undefined ? {} : { sent }),
+            ...(attached === undefined ? {} : { attach: attached }),
           });
-          const send = Option.isSome(flags.message)
-            ? sendMessage(daemon, identity, thread, flags.message.value)
-            : undefined;
-          const origin = originOf(flags.rexBlock);
-          const attach = flags.here
-            ? askHere(daemon, thread.id, origin)
-            : daemon.dispatch(ThreadAttach, attachPayload(origin, identity), {
-                threadId: thread.id,
-              });
-          let sent: SendResult | undefined;
-          let attached: AttachResult | undefined;
-          if (flags.attach) {
-            // Attach first, so that a Claude or pi Thread is born in the TUI and gets the
-            // message there. A Harness whose TUI cannot create a session needs the message to
-            // start one Headless first, and is then Attached.
-            const first = yield* Effect.result(attach);
-            if (first._tag === "Success") attached = first.success;
-            else if (send === undefined) return yield* first.failure;
-            else {
-              sent = yield* send;
-              attached = yield* attach;
-            }
-          }
-          if (sent === undefined && send !== undefined) sent = yield* send;
-          if (flags.json) {
-            yield* printJson({
-              ...thread,
-              ...(sent === undefined ? {} : { sent }),
-              ...(attached === undefined ? {} : { attach: attached }),
-            });
-            if (attached !== undefined && flags.here) {
-              yield* runHere(daemon, thread.id, attached, true);
-            }
-            return;
-          }
-          yield* Console.log(
-            `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
-          );
-          for (const line of noProjectLine(thread)) yield* Console.log(line);
-          if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
           if (attached !== undefined && flags.here) {
-            return yield* runHere(daemon, thread.id, attached, false);
+            yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, true));
           }
-          if (attached !== undefined) yield* Console.log(describeAttach(attached));
-        }),
-      ),
+          return;
+        }
+        yield* Console.log(
+          `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+        );
+        for (const line of noProjectLine(thread)) yield* Console.log(line);
+        if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
+        if (attached !== undefined && flags.here) {
+          return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));
+        }
+        if (attached !== undefined) yield* Console.log(describeAttach(attached));
+      }),
     ),
   ),
 );
@@ -701,11 +657,7 @@ const stopCommand = Command.make("stop", {
           reason: Option.getOrUndefined(flags.reason),
         })
         .pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
-            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
-          }),
+          asCommand,
           Effect.flatMap(({ stopped: result }) =>
             Effect.gen(function* () {
               if (flags.json) return yield* printJson(result);
@@ -844,30 +796,25 @@ const attachCommand = Command.make("attach", {
     checkDryRun(flags.here, flags.dryRun).pipe(
       Effect.andThen(sender),
       Effect.flatMap((identity) =>
-        withDaemon((daemon) =>
-          Effect.gen(function* () {
-            const target = yield* resolveThread(daemon, flags.thread, flags.project);
-            const origin = originOf(flags.rexBlock);
-            if (flags.dryRun) {
-              const dryRun = yield* daemon.query(AttachDryRun, {
-                threadId: target.id,
-                ...attachPayload(origin, identity, flags.focus),
-              });
-              return yield* flags.json ? printJson(dryRun) : Console.log(describeDryRun(dryRun));
-            }
-            if (flags.here) {
-              const asked = yield* askHere(daemon, target.id, origin);
-              return yield* runHere(daemon, target.id, asked, flags.json);
-            }
-            const result = yield* daemon.dispatch(
-              ThreadAttach,
-              attachPayload(origin, identity, flags.focus),
-              { threadId: target.id },
+        Effect.gen(function* () {
+          const verbs = verbsFor(identity);
+          const thread = { ref: flags.thread, where: scopeOf(flags.project) };
+          const origin = originOf(flags.rexBlock);
+          const focus = Option.getOrUndefined(flags.focus);
+          if (flags.dryRun) {
+            const { dryRun } = yield* asCommand(verbs.attachDryRun({ thread, origin, focus }));
+            return yield* flags.json ? printJson(dryRun) : Console.log(describeDryRun(dryRun));
+          }
+          if (flags.here) {
+            const { thread: target, attached } = yield* asCommand(
+              verbs.attach({ thread, origin, here: true }),
             );
-            if (flags.json) return yield* printJson(result);
-            yield* Console.log(describeAttach(result));
-          }),
-        ),
+            return yield* withDaemon((daemon) => runHere(daemon, target.id, attached, flags.json));
+          }
+          const { attached } = yield* asCommand(verbs.attach({ thread, origin, focus }));
+          if (flags.json) return yield* printJson(attached);
+          yield* Console.log(describeAttach(attached));
+        }),
       ),
     ),
   ),
@@ -906,26 +853,25 @@ const detachCommand = Command.make("detach", {
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(sender, (identity) =>
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const result = yield* daemon.dispatch(
-            ThreadDetach,
-            {
-              ...(flags.force ? { force: true } : {}),
-              ...(identity.kind === "agent" ? { from: identity.from } : {}),
-            },
-            { threadId: target.id },
-          );
-          if (result.outcome === "kept") {
-            yield* Effect.sync(() => {
-              process.exitCode = DETACH_KEPT_EXIT_CODE;
-            });
-          }
-          if (flags.json) return yield* printJson(result);
-          yield* Console.log(describeDetach(result));
-        }),
-      ),
+      verbsFor(identity)
+        .detach({
+          thread: { ref: flags.thread, where: scopeOf(flags.project) },
+          force: flags.force,
+        })
+        .pipe(
+          asCommand,
+          Effect.flatMap(({ detached: result }) =>
+            Effect.gen(function* () {
+              if (result.outcome === "kept") {
+                yield* Effect.sync(() => {
+                  process.exitCode = DETACH_KEPT_EXIT_CODE;
+                });
+              }
+              if (flags.json) return yield* printJson(result);
+              yield* Console.log(describeDetach(result));
+            }),
+          ),
+        ),
     ),
   ),
 );
@@ -954,11 +900,7 @@ const sendCommand = Command.make("send", {
           mode: Option.getOrUndefined(flags.mode),
         })
         .pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            ThreadNotFound: (error) => Effect.fail(unresolved(error)),
-            AmbiguousThread: (error) => Effect.fail(unresolved(error)),
-          }),
+          asCommand,
           Effect.flatMap(({ thread, sent }) =>
             flags.json
               ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
@@ -1426,25 +1368,23 @@ const requestsCommand = Command.make("requests", {
   Command.withHandler((flags) =>
     // From an agent's shell, only that agent's own outgoing Requests.
     Effect.flatMap(sender, (identity) =>
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const from = identity.kind === "agent" ? { from: identity.from } : {};
-          const party = partyNamer(process.env);
-          if (Option.isSome(flags.id)) {
-            const view = yield* daemon.query(RequestGet, { requestId: flags.id.value, ...from });
-            if (flags.json) return yield* printJson(view);
-            return yield* Console.log(
-              formatRequests("requests" in view ? view : { requests: [view] }, party),
-            );
-          }
-          const shown = yield* daemon.query(RequestList, { all: flags.all, ...from });
-          if (flags.json) return yield* printJson(shown);
-          if (shown.requests.length === 0) {
-            return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
-          }
-          yield* Console.log(formatRequests(shown, party));
-        }),
-      ),
+      Effect.gen(function* () {
+        const verbs = verbsFor(identity);
+        const party = partyNamer(process.env);
+        if (Option.isSome(flags.id)) {
+          const view = yield* verbs.showRequest(flags.id.value);
+          if (flags.json) return yield* printJson(view);
+          return yield* Console.log(
+            formatRequests("requests" in view ? view : { requests: [view] }, party),
+          );
+        }
+        const shown = yield* verbs.listRequests({ all: flags.all });
+        if (flags.json) return yield* printJson(shown);
+        if (shown.requests.length === 0) {
+          return yield* Console.log(flags.all ? "No Requests." : "No open Requests.");
+        }
+        yield* Console.log(formatRequests(shown, party));
+      }).pipe(Effect.scoped),
     ),
   ),
 );

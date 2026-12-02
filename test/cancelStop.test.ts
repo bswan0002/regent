@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { setupAttach } from "./attachFixture.ts";
-import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -35,7 +35,8 @@ const piTurn = (
 /** A Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.regent.create(name);
+    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -140,7 +141,10 @@ describe("stop", () => {
       expect(mid.process.prompts).toHaveLength(1);
 
       // Its Inbox waits for Ben; his Message Wakes it, and the note comes first.
-      const sent = yield* fixture.regent.send(mid.thread.id, "What were you doing?");
+      const sent = (yield* fixture.verbs.ben.send({
+        to: { ref: mid.thread.id },
+        body: "What were you doing?",
+      })).sent;
       expect(sent).toMatchObject({ outcome: "woke" });
       yield* waitFor(() => mid.process.prompts.length === 2);
       expect(mid.process.prompts[1]).toBe(
@@ -148,7 +152,7 @@ describe("stop", () => {
       );
       // Only once.
       yield* piTurn(mid.process, "I was planning.");
-      yield* fixture.regent.send(mid.thread.id, "Thanks.");
+      yield* fixture.verbs.ben.send({ to: { ref: mid.thread.id }, body: "Thanks." });
       yield* waitFor(() => mid.process.prompts.length === 3);
       expect(mid.process.prompts[2]).toBe("Thanks.");
     }).pipe(Effect.scoped),
@@ -260,7 +264,10 @@ describe("regent_cancel", () => {
         `status: already replied\nrequest_id: ${child.requestId}\nReply:\n42.`,
       );
       expect(child.process.interrupts).toBe(0);
-      const sent = yield* fixture.regent.send(child.thread.id, "One more thing.");
+      const sent = (yield* fixture.verbs.ben.send({
+        to: { ref: child.thread.id },
+        body: "One more thing.",
+      })).sent;
       expect(sent).toMatchObject({ outcome: "woke" });
     }).pipe(Effect.scoped),
   );
@@ -322,9 +329,16 @@ describe("archive", () => {
 
   it.effect("refuses, archiving nothing, when a Thread below is Attached", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { fake, regent, verbs, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
-      const result = yield* regent.delegate({ task: "Investigate.", name: "kid" }, lead.id);
+      const result = single(
+        (yield* verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Investigate.",
+          name: "kid",
+          parent: { ref: lead.id },
+        })).delegated,
+      );
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === result.thread.id));
       const kid = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
       yield* waitFor(() => kid.prompts.length === 1);
@@ -346,7 +360,7 @@ describe("a dead responder fails its Request", () => {
       const lead = yield* agent(fixture, "lead");
       const child = yield* childOf(fixture, lead, "worker");
       yield* piTurn(child.process, "Found the bug in parser.ts.", "interrupted");
-      yield* fixture.regent.send(child.thread.id, "Keep going.");
+      yield* fixture.verbs.ben.send({ to: { ref: child.thread.id }, body: "Keep going." });
       yield* waitFor(() => child.process.prompts.length === 2);
       yield* child.process.startTurn;
       yield* child.process.handled;
@@ -384,7 +398,7 @@ describe("a dead responder fails its Request", () => {
       yield* eventually(fixture.regent.show(child.thread.id), (detail) => detail.lease === null);
       fixture.pi.loseSession(child.process.sessionRef, yield* Clock.currentTimeMillis);
 
-      yield* fixture.regent.send(child.thread.id, "Carry on.");
+      yield* fixture.verbs.ben.send({ to: { ref: child.thread.id }, body: "Carry on." });
       yield* waitFor(() => lead.process.prompts.length === 2);
       expect(lead.process.prompts[1]).toContain("failed");
       expect(lead.process.prompts[1]).toContain("is on hold until its session is replaced");
@@ -400,12 +414,19 @@ describe("a stop across a Daemon crash", () => {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
       const first = yield* setupAttach({ dirs }).pipe(Scope.provide(scope));
-      const lead = yield* first.regent.create("lead");
-      const result = yield* first.regent.delegate({ task: "Survive." }, lead.id);
+      const lead = (yield* first.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
+      const result = single(
+        (yield* first.verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Survive.",
+          parent: { ref: lead.id },
+        })).delegated,
+      );
       yield* waitFor(() => first.fake.processes.some((p) => p.spec.threadId === result.thread.id));
       const kid = first.fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
       yield* waitFor(() => kid.prompts.length === 1);
-      yield* first.regent.stop(result.thread.id, "Halt");
+      yield* first.verbs.ben.stop({ thread: { ref: result.thread.id }, reason: "Halt" });
       // The crash may fall before or after the notice was queued: either way it goes once.
       const image = yield* crashImage(dirs.stateDir);
       yield* Scope.close(scope, Exit.void);
