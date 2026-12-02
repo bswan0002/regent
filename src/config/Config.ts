@@ -153,7 +153,7 @@ const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
   rex_session: Schema.optionalKey(NonEmptyString),
-  /** The Layout command that opens Attached TUIs. Absent: a new tab in the Rex session. */
+  /** The Layout command that opens Attached TUIs. Absent: the default Layout, a new Rex tab. */
   layout: Schema.optionalKey(LayoutValue),
   defaults: Schema.optionalKey(
     Schema.Struct({

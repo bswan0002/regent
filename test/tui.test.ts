@@ -1,6 +1,7 @@
 /**
- * `regent tui` (#54), rendered with Ink's test renderer against a real in-process Daemon's
- * `fleet` stream, with keys typed into it and Peek splits recorded by the fake Rex executor.
+ * `regent tui` (#54, #161), rendered with Ink's test renderer against a real in-process Daemon's
+ * `fleet` stream, with keys typed into it, Attaches dispatched over the socket, and Layout opens,
+ * focuses, and Peek splits recorded by the fake Rex executor.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Leaves an untracked file in a real worktree.
@@ -9,34 +10,67 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
+import { type AttachResult, ThreadAttach } from "../src/attach/operations.ts";
+import type { CallError } from "../src/client/DaemonClient.ts";
+import type { PayloadOf } from "../src/engine/Operation.ts";
 import { App } from "../src/tui/App.ts";
+import { attachFromTui } from "../src/tui/attach.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
 import { peekInRex } from "../src/tui/peek.ts";
-import { makeFakeLayout } from "./fakeLayout.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
+import { setupAttach } from "./attachFixture.ts";
+import type { FakeLayout } from "./fakeLayout.ts";
+import { piTurn, setupDelegate } from "./delegateFixture.ts";
+import { eventually, waitFor } from "./probe.ts";
+import { makeWorld } from "./world.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
 const OPENED_AT_CLOCK = Date.parse("2026-01-01T00:00:00Z");
+const PI_PROJECT = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n`;
 
 /** The frame without the ANSI styling Ink may add. */
 const plain = (frame: string | undefined) => (frame ?? "").replace(/\u001B\[[0-9;]*m/g, "");
 
-/** `regent tui` on the fixture's Daemon, unmounted when the scope closes. */
-const renderTui = (fixture: DelegateFixture) =>
+/** What the TUI needs of a test world: its socket, and the fake Rex executor. */
+interface TuiWorld {
+  readonly subscribe: Parameters<typeof connectionFeed>[0];
+  readonly dispatch: (
+    operation: typeof ThreadAttach,
+    payload: PayloadOf<typeof ThreadAttach>,
+    threadId: string,
+  ) => Effect.Effect<AttachResult, CallError>;
+  readonly layout: FakeLayout;
+}
+
+interface TuiOptions {
+  /** The TUI's own Project (`--project`, or the cwd's); null outside any. */
+  readonly home?: string | null;
+  /** `--all`. */
+  readonly all?: boolean;
+  /** The terminal's width. */
+  readonly columns?: number;
+}
+
+/** `regent tui` on the world's Daemon, in Rex block `block:tui`, unmounted when the scope closes. */
+const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
   Effect.gen(function* () {
-    const rex = makeFakeLayout();
+    const rex = world.layout;
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
           createElement(App, {
-            feed: connectionFeed(fixture.subscribe),
+            feed: connectionFeed(world.subscribe),
+            attach: attachFromTui({
+              dispatch: (threadId, payload) => world.dispatch(ThreadAttach, payload, threadId),
+              origin: "block:tui",
+            }),
             peek: peekInRex({
               rex: rex.layout,
               anchor: "block:tui",
               regent: ["node", "regent.ts"],
-              cwd: fixture.alpha,
+              cwd: "/work",
             }),
+            home: options.home === undefined ? "alpha" : options.home,
+            all: options.all ?? false,
             now: () => OPENED_AT_CLOCK,
             refreshMs: 0,
           }),
@@ -44,20 +78,27 @@ const renderTui = (fixture: DelegateFixture) =>
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
+    const resize = (columns: number) =>
+      Effect.sync(() => {
+        Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
+        app.stdout.emit("resize");
+      });
+    if (options.columns !== undefined) yield* resize(options.columns);
     const frame = () => plain(app.lastFrame());
+    const lines = () => frame().split("\n");
+    /** The frame's words, as wrapped lines read on. */
+    const text = () => lines().join(" ");
     /** The frame's line for a Thread, by name. */
     const row = (name: string) =>
-      frame()
-        .split("\n")
-        .find(
-          (line) =>
-            line
-              .slice(2)
-              .replace(/^[\s▾▸]+/, "")
-              .split(/\s+/)[0] === name,
-        );
+      lines().find(
+        (line) =>
+          line
+            .slice(2)
+            .replace(/^[\s▾▸]+/, "")
+            .split(/\s+/)[0] === name,
+      );
     const press = (key: string) => Effect.sync(() => app.stdin.write(key));
-    return { app, rex, frame, row, press };
+    return { app, rex, frame, lines, text, row, press, resize };
   });
 
 describe("regent tui", () => {
@@ -68,7 +109,7 @@ describe("regent tui", () => {
       const lead = yield* regent.create("lead");
       const leadProcess = yield* fixture.wake(pi, lead.id);
       const link = yield* fixture.linkOf(leadProcess);
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture, { home: null });
       yield* waitFor(() => tui.row("lead") !== undefined);
       expect(tui.frame()).toContain("regent fleet · all Projects");
       expect(tui.frame()).toContain("alpha (1)");
@@ -105,7 +146,7 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("moves, collapses, toggles archived, filters by Project, and opens Peek on Enter", () =>
+  it.effect("moves, collapses, toggles archived, and opens Peek on v", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent } = fixture;
@@ -114,15 +155,15 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture);
       yield* waitFor(() => tui.row("scout") !== undefined);
 
-      // Down selects the Child; Enter opens Peek on it beside the TUI.
+      // Down selects the Child; `v` opens Peek on it beside the TUI.
       yield* tui.press(KEYS.down);
       yield* waitFor(() => tui.row("scout")?.startsWith("›") === true);
-      yield* tui.press(KEYS.enter);
+      yield* tui.press("v");
       yield* waitFor(() => tui.rex.splits.length === 1);
       expect(tui.rex.splits[0]).toEqual({
         anchor: "block:tui",
         argv: ["node", "regent.ts", "peek", started.thread.id],
-        cwd: fixture.alpha,
+        cwd: "/work",
         label: "peek scout",
       });
       yield* waitFor(() => tui.frame().includes("Peek on scout opened beside."));
@@ -142,12 +183,6 @@ describe("regent tui", () => {
       yield* tui.press("a");
       yield* waitFor(() => tui.row("scout")?.includes("archived") === true);
       expect(tui.frame()).toContain("archived shown");
-
-      // `p` steps through the Projects, then back to all of them.
-      yield* tui.press("p");
-      yield* waitFor(() => tui.frame().includes("regent fleet · Project alpha"));
-      yield* tui.press("p");
-      yield* waitFor(() => tui.frame().includes("regent fleet · all Projects"));
     }).pipe(Effect.scoped),
   );
 
@@ -191,6 +226,160 @@ describe("regent tui", () => {
       yield* waitFor(
         () => tui.frame().includes("Attention: 1 open") && /\s!1$/.test(tui.row("general-1") ?? ""),
       );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows its own Project, and p switches between it and every Project", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT, beta: PI_PROJECT } });
+      const create = (project: string, name: string) =>
+        world.dispatch("thread.create", { project, name, born: "headless" });
+      yield* create("alpha", "ours");
+      yield* create("beta", "theirs");
+      const tui = yield* renderTui(world, { home: "alpha" });
+      yield* waitFor(() => tui.row("ours") !== undefined);
+      expect(tui.frame()).toContain("regent fleet · Project alpha");
+      expect(tui.row("theirs")).toBeUndefined();
+
+      yield* tui.press("p");
+      yield* waitFor(() => tui.row("theirs") !== undefined);
+      expect(tui.frame()).toContain("regent fleet · all Projects");
+      expect(tui.row("ours")).toBeDefined();
+      yield* tui.press("p");
+      yield* waitFor(() => tui.row("theirs") === undefined);
+      expect(tui.frame()).toContain("regent fleet · Project alpha");
+
+      // `--all` starts with every Project; outside any Project, `p` has nowhere to go.
+      const all = yield* renderTui(world, { home: "alpha", all: true });
+      yield* waitFor(() => all.row("theirs") !== undefined && all.row("ours") !== undefined);
+      const outside = yield* renderTui(world, { home: null });
+      yield* waitFor(() => outside.row("theirs") !== undefined);
+      yield* outside.press("p");
+      yield* waitFor(() => outside.text().includes("not in a Project's directory"));
+      expect(outside.row("ours")).toBeDefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fits a narrow pane with a line per Thread, and follows live resizes", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { regent, pi } = fixture;
+      const lead = yield* regent.create("lead");
+      yield* regent.delegate({ task: "Look around.", name: "scout" }, lead.id);
+      const started = yield* regent.delegate({ task: "Say hi.", name: "greeter" });
+      const process = yield* fixture.processOf(pi, started.thread.id);
+      yield* waitFor(() => process.prompts.length === 1);
+      yield* piTurn(process, "hi");
+      const tui = yield* renderTui(fixture, { columns: 40 });
+      yield* waitFor(
+        () => tui.row("greeter")?.endsWith("!1") === true && tui.frame().includes("Attention: 1"),
+      );
+      // A one-line header, the tree with a state glyph per Thread, and an Attention footer.
+      expect(tui.lines()[0]).toBe("regent · alpha");
+      expect(tui.row("lead")).toMatch(/^› ▾ lead [●◐◌■○]$/);
+      expect(tui.row("scout")).toMatch(/^ {4}  scout [●◐◌■○]$/);
+      expect(tui.row("greeter")).toMatch(/^ {4}greeter [●◐◌■○] !1$/);
+      expect(tui.frame()).not.toContain("HARNESS");
+      expect(tui.frame()).not.toContain("quit");
+      expect(
+        tui
+          .lines()
+          .filter((line) => line.trim() !== "")
+          .at(-1),
+      ).toBe("Attention: 1 open");
+      expect(Math.max(...tui.lines().map((line) => line.length))).toBeLessThanOrEqual(40);
+
+      // Widening the pane brings the full table back; narrowing it again goes back.
+      yield* tui.resize(100);
+      yield* waitFor(() => tui.frame().includes("HARNESS"));
+      expect(tui.lines()[0]).toBe("regent fleet · Project alpha");
+      expect(tui.row("lead")).toMatch(/^› ▾ lead\s+general\s+pi\s+headless\s/);
+      yield* tui.resize(50);
+      yield* waitFor(() => !tui.frame().includes("HARNESS"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Attaches the selected Thread on Enter from its own block, and focuses it once open",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const { layout, idleThread, regent } = fixture;
+        const { thread } = yield* idleThread;
+        const tui = yield* renderTui(fixture, { columns: 40 });
+        yield* waitFor(() => tui.row(thread.name) !== undefined);
+
+        yield* tui.press(KEYS.enter);
+        yield* waitFor(() => layout.opens.length === 1);
+        const { request } = layout.opens[0]!;
+        expect(request).toMatchObject({
+          thread: { id: thread.id },
+          origin: { block: "block:tui" },
+          requestedBy: "ben",
+          focus: true,
+        });
+        yield* waitFor(() =>
+          tui.text().includes(`Opening ${thread.name} in Rex session alpha-rex`),
+        );
+
+        // The Layout runs its command.
+        const wrapper = fixture.wrapperFor(request);
+        yield* wrapper.ready("block:opened");
+        yield* wrapper.started;
+
+        // Enter on a Thread already open focuses its block instead of opening another.
+        yield* tui.press(KEYS.enter);
+        yield* waitFor(() => layout.focuses.includes("block:opened"));
+        yield* waitFor(() => tui.text().includes(`Focused ${thread.name}`));
+        expect(layout.opens).toHaveLength(1);
+        expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("says why an Attach failed: a Layout's error, or the Daemon's refusal", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, regent } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture);
+      yield* waitFor(() => tui.row(thread.name) !== undefined);
+
+      layout.failWith = "float.sh exited with code 1: no block named block:gone";
+      yield* tui.press(KEYS.enter);
+      yield* waitFor(() => tui.text().includes("no block named block:gone"));
+      expect(tui.text()).toContain(`${thread.name}'s TUI did not open`);
+
+      // A second failure reports its own error, not the first one's.
+      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+      layout.failWith = "float.sh exited with code 2: rex is not running";
+      yield* tui.press(KEYS.enter);
+      yield* waitFor(() => tui.text().includes("rex is not running"));
+
+      // An archived Thread cannot be Attached; the Daemon's reason reaches the status line.
+      yield* regent.archive(thread.id);
+      yield* tui.press("a");
+      yield* waitFor(() => tui.row(thread.name)?.includes("archived") === true);
+      yield* tui.press(KEYS.enter);
+      yield* waitFor(() => tui.text().includes(`Couldn't open ${thread.name}: `));
+      expect(layout.opens).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("offers no key that stops, archives, sends, approves, or answers", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, regent } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture);
+      yield* waitFor(() => tui.row(thread.name) !== undefined);
+      expect(tui.frame()).toContain("⏎ open  v peek");
+      for (const key of ["s", "x", "d", "y", "n", "m", "r", "\u007F", "\t"]) yield* tui.press(key);
+      yield* tui.press("a");
+      yield* waitFor(() => tui.frame().includes("archived shown"));
+      const after = yield* regent.show(thread.id);
+      expect(after).toMatchObject({ archivedAt: null, mode: "headless" });
+      expect(layout.opens).toHaveLength(0);
+      expect(layout.splits).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 });

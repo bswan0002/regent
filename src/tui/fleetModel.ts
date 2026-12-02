@@ -60,15 +60,17 @@ export const applyFleetEvent = (state: FleetState, event: FleetEvent<FleetThread
   }
 };
 
+export interface ThreadRow {
+  readonly kind: "thread";
+  readonly thread: FleetThread;
+  readonly depth: number;
+  readonly children: number;
+  readonly collapsed: boolean;
+}
+
 export type Row =
   | { readonly kind: "project"; readonly project: string; readonly threads: number }
-  | {
-      readonly kind: "thread";
-      readonly thread: FleetThread;
-      readonly depth: number;
-      readonly children: number;
-      readonly collapsed: boolean;
-    };
+  | ThreadRow;
 
 export interface TreeView {
   /** Thread ids whose subtrees are hidden. */
@@ -78,9 +80,30 @@ export interface TreeView {
 }
 
 /** The Projects the fleet has Threads in, in order. */
-export const projectsOf = (state: FleetState): ReadonlyArray<string> => [
+const projectsOf = (state: FleetState): ReadonlyArray<string> => [
   ...new Set(state.threads.map((thread) => thread.project)),
 ];
+
+/**
+ * The fleet as one Project, or with null every Project, shows it. An Attention item that concerns
+ * no Thread belongs to no Project.
+ */
+export const fleetIn = (state: FleetState, project: string | null): FleetState =>
+  project === null
+    ? state
+    : {
+        loaded: state.loaded,
+        threads: state.threads.filter((thread) => thread.project === project),
+        attention: state.attention.filter(
+          (item) => item.thread?.startsWith(`${project}/`) === true,
+        ),
+      };
+
+/** The ids of a Thread's open `attach-failed` items: its Layout's failures. */
+export const attachFailures = (state: FleetState, threadId: string): ReadonlyArray<string> =>
+  state.attention
+    .filter((item) => item.kind === "attach-failed" && item.threadId === threadId)
+    .map((item) => item.id);
 
 /** The rows shown: a heading per Project, then its Threads depth first. */
 export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> => {
