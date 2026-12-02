@@ -255,24 +255,6 @@ export type DelegateResult = typeof DelegateResult.Type;
 export type SingleDelegateResult = typeof SingleDelegateResult.Type;
 export type BatchDelegateResult = typeof BatchDelegateResult.Type;
 
-/**
- * A target of a Batch whose isolated Workspace could not be made, and why (#149). Its Request
- * ended as failed, and no live Thread is left for it.
- */
-export interface FailedTarget {
-  readonly failed: string;
-}
-
-/**
- * A Delegate result once the client half has waited for every isolated Workspace: in a Batch,
- * each target is its Child or how it failed.
- */
-export type FinishedDelegate =
-  | SingleDelegateResult
-  | (Omit<BatchDelegateResult, "children"> & {
-      readonly children: ReadonlyArray<DelegatedChild | FailedTarget>;
-    });
-
 /** The result's Children, in target order: one for a single-target Delegate. */
 export const delegatedChildren = (result: DelegateResult): ReadonlyArray<DelegatedChild> =>
   "children" in result ? result.children : [result];

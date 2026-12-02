@@ -67,6 +67,12 @@ const childProcess = (fixture: DelegateFixture, name: string) =>
     return process;
   });
 
+/** The processes of a and c, the two Children whose Workspaces were made. */
+const workingChildren = (fixture: DelegateFixture) =>
+  Effect.forEach(["a", "c"], (name) => childProcess(fixture, name)).pipe(
+    Effect.map((processes) => processes as [FakeProcess, FakeProcess]),
+  );
+
 const TARGETS = ["a", "b", "c"].map((name) => ({
   task: `Task ${name}.`,
   name,
@@ -115,10 +121,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       const reply = yield* lead.link.delegate({ targets: TARGETS });
       expect(fields(reply.text, "wake")).toEqual(["all"]);
       const batchId = fields(reply.text, "batch_id")[0]!;
-      const [a, c] = (yield* Effect.forEach(["a", "c"], (name) => childProcess(fixture, name))) as [
-        FakeProcess,
-        FakeProcess,
-      ];
+      const [a, c] = yield* workingChildren(fixture);
       const before = lead.process.prompts.length;
 
       yield* piTurn(a, "Result A.");
@@ -147,10 +150,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       const lead = yield* agent(fixture, "lead");
       const reply = yield* lead.link.delegate({ targets: TARGETS, wake: "each" });
       expect(reply.isError, reply.text).toBe(false);
-      const [a] = (yield* Effect.forEach(["a", "c"], (name) => childProcess(fixture, name))) as [
-        FakeProcess,
-        FakeProcess,
-      ];
+      const [a] = yield* workingChildren(fixture);
       const before = lead.process.prompts.length;
       yield* settle;
       expect(lead.process.prompts).toHaveLength(before);
@@ -169,7 +169,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       const args = { targets: TARGETS, client_request_id: "fan-out-1" };
       const first = yield* lead.link.delegate(args);
       expect(first.isError, first.text).toBe(false);
-      yield* Effect.forEach(["a", "c"], (name) => childProcess(fixture, name));
+      yield* workingChildren(fixture);
       const threads = (yield* fixture.regent.list()).map((thread) => thread.id).sort();
       const requests = yield* fixture.regent.requests(true);
 
@@ -194,10 +194,7 @@ describe("the human's Batch with an isolated Workspace that cannot be made", () 
       const failed = result.children[1]!;
       expect("failed" in failed && failed.failed).toContain(FAILED_B);
 
-      const [a, c] = (yield* Effect.forEach(["a", "c"], (name) => childProcess(fixture, name))) as [
-        FakeProcess,
-        FakeProcess,
-      ];
+      const [a, c] = yield* workingChildren(fixture);
       yield* piTurn(a, "Done A.");
       yield* piTurn(c, "Done C.");
       const inbox = yield* eventually(fixture.regent.inbox(), (list) => list.length === 1);
@@ -215,10 +212,7 @@ describe("the human's Batch with an isolated Workspace that cannot be made", () 
       const fixture = yield* failingB;
       const started = yield* fixture.regent.delegateBatch({ targets: TARGETS, wake: "each" });
       yield* finishDelegate(fixture.subscribe, started);
-      const [a] = (yield* Effect.forEach(["a", "c"], (name) => childProcess(fixture, name))) as [
-        FakeProcess,
-        FakeProcess,
-      ];
+      const [a] = yield* workingChildren(fixture);
       yield* piTurn(a, "Done A.");
       const inbox = yield* eventually(fixture.regent.inbox(), (list) => list.length === 1);
       expect(inbox[0]!.body).toContain("Done A.");

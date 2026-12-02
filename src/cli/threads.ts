@@ -33,7 +33,6 @@ import {
 import {
   type DelegatedChild,
   delegatePayload,
-  type FinishedDelegate,
   parseDelegateArgs,
   RoleList,
   ThreadArchive,
@@ -51,7 +50,12 @@ import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
-import { finishDelegate, settledWorkspace, WorkspaceKept } from "../workspaces/awaitWorkspace.ts";
+import {
+  finishDelegate,
+  type FinishedDelegate,
+  settledWorkspace,
+  WorkspaceKept,
+} from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import {
   type BatchView,
@@ -988,10 +992,7 @@ const delegateCommand = Command.make("delegate", {
   ),
 );
 
-/**
- * `regent delegate`'s text: each target's Child and Workspace, or why it failed (#149), then
- * where the Replies go: to Ben's Inbox, or to the Parent he named.
- */
+/** `regent delegate`'s text. A Batch's failed target says why (#149). */
 export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): string => {
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
@@ -1000,13 +1001,13 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
       `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
     ];
   };
-  const where = to === "ben" ? "your Inbox (`regent inbox`)" : "its Parent";
+  const goes =
+    to === "ben"
+      ? { one: "comes to", many: "come to", where: "your Inbox (`regent inbox`)" }
+      : { one: "goes to", many: "go to", where: "its Parent" };
   const lists = "`regent requests` lists open Requests.";
   if (!("children" in result)) {
-    return [
-      ...describe(result),
-      `Its Reply ${to === "ben" ? "comes to" : "goes to"} ${where}. ${lists}`,
-    ].join("\n");
+    return [...describe(result), `Its Reply ${goes.one} ${goes.where}. ${lists}`].join("\n");
   }
   return [
     `Batch ${result.batchId} (wake ${result.wake}):`,
@@ -1014,8 +1015,8 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
       "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
     ),
     result.wake === "all"
-      ? `The Replies ${to === "ben" ? "come to" : "go to"} ${where} together, once every Request has ended. ${lists}`
-      : `Each Reply ${to === "ben" ? "comes to" : "goes to"} ${where} as it comes. ${lists}`,
+      ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
+      : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,
   ].join("\n");
 };
 
