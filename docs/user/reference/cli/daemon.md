@@ -11,8 +11,8 @@ regent daemon <subcommand> [flags]
 ## Subcommands
 
 - [`regent daemon status`](#regent-daemon-status): Start the Daemon if it is not running, then show its pid, version, and Thread count.
-- [`regent daemon stop`](#regent-daemon-stop): Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Refused in an agent's or a Hook's shell.
-- [`regent daemon restart`](#regent-daemon-restart): Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Refused in an agent's or a Hook's shell.
+- [`regent daemon stop`](#regent-daemon-stop): Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Only you can run it, not an agent or a Hook.
+- [`regent daemon restart`](#regent-daemon-restart): Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Only you can run it, not an agent or a Hook.
 
 ## regent daemon status
 
@@ -30,7 +30,7 @@ regent daemon status [flags]
 
 ## regent daemon stop
 
-Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Refused in an agent's or a Hook's shell.
+Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Only you can run it, not an agent or a Hook.
 
 ```sh
 regent daemon stop [flags]
@@ -44,7 +44,7 @@ regent daemon stop [flags]
 
 ## regent daemon restart
 
-Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Refused in an agent's or a Hook's shell.
+Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Only you can run it, not an agent or a Hook.
 
 ```sh
 regent daemon restart [flags]

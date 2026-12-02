@@ -88,7 +88,7 @@ export const benOnly = (env: ShellEnv, what: string): string | undefined => {
 };
 
 /** Fails with `AgentShellRefused` for `reason`, such as `benOnly`'s, and succeeds without one. */
-export const refuseUnless = (reason: string | undefined) =>
+export const refuseUnless = (reason: string | undefined): Effect.Effect<void, AgentShellRefused> =>
   reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
 
 /** How this shell's CLI connects: as itself, with a Hook's credential when it has one. */
