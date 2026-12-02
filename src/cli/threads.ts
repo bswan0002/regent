@@ -197,12 +197,15 @@ export const scopeOf = (project: Option.Option<string>) => ({
   ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
 });
 
+/** This shell's connection to the Daemon, starting it if none runs. */
+const daemonClient = Effect.suspend(() =>
+  connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
+);
+
 export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
   use: (daemon: DaemonClient) => Effect.Effect<A, E>,
 ) {
-  return yield* use(
-    yield* connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
-  );
+  return yield* use(yield* daemonClient);
 }, Effect.scoped);
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
@@ -231,7 +234,7 @@ const sender = Effect.suspend(() => {
 const verbsFor = (identity: Effect.Success<typeof sender>) =>
   Verbs.make(
     identity.kind === "agent" ? { kind: "agent", credentials: () => identity.from } : identity,
-    connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
+    daemonClient,
   );
 
 /**
@@ -1431,11 +1434,10 @@ const answerCommand = Command.make("answer", {
         .answer({ questionId: flags.question, answer: flags.answer })
         .pipe(
           Effect.scoped,
-          Effect.mapError((error) =>
-            error._tag === "WrongSpeaker" || error._tag === "NoSuchQuestion"
-              ? answerRefusal(process.env, error)
-              : error,
-          ),
+          Effect.catchTags({
+            WrongSpeaker: (error) => Effect.fail(answerRefusal(process.env, error)),
+            NoSuchQuestion: (error) => Effect.fail(answerRefusal(process.env, error)),
+          }),
           Effect.flatMap((result) =>
             flags.json
               ? printJson(result)

@@ -544,24 +544,29 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { state: "unreachable" as const, reason: error.message };
   });
 
-  /** Runs a call on the Daemon; a lost connection is dropped, to reopen next time. */
-  const call = Effect.fn("AgentLink.call")(function* <A>(
-    use: (daemon: DaemonClient.DaemonClient) => Effect.Effect<A, DaemonClient.CallError>,
-  ) {
-    const link = yield* connection;
-    if (link.state !== "connected") {
-      return { ok: false as const, text: unavailable(link) };
-    }
-    const result = yield* use(link.daemon).pipe(Effect.result);
-    if (result._tag === "Success") return { ok: true as const, value: result.success };
-    if (result.failure._tag === "ConnectionLost") yield* drop;
-    return { ok: false as const, text: result.failure.message };
-  });
-
   const unavailable = (link: Exclude<HandshakeState, { readonly state: "connected" }>) =>
     link.state === "inert"
       ? `regent's Adapter is inert in this session, so regent tools do not work here: ${link.reason}`
       : `regent's Daemon cannot be reached (${link.reason}). Try again shortly; the human can check it with \`regent daemon status\`.`;
+
+  /** The live connection's client, for a verb: a link that cannot connect says why. */
+  const connected = connection.pipe(
+    Effect.flatMap((link) =>
+      link.state === "connected"
+        ? Effect.succeed(link.daemon)
+        : Effect.fail(new LinkUnavailable({ reason: unavailable(link) })),
+    ),
+  );
+
+  /** Runs a call on the Daemon; a lost connection is dropped, to reopen next time. */
+  const call = Effect.fn("AgentLink.call")(function* <A>(
+    use: (daemon: DaemonClient.DaemonClient) => Effect.Effect<A, DaemonClient.CallError>,
+  ) {
+    const result = yield* connected.pipe(Effect.flatMap(use), Effect.result);
+    if (result._tag === "Success") return { ok: true as const, value: result.success };
+    if (result.failure._tag === "ConnectionLost") yield* drop;
+    return { ok: false as const, text: result.failure.message };
+  });
 
   const credentials = () => {
     const session = options.session();
@@ -822,14 +827,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
-  /** The live connection's client, for a verb: a link that cannot connect says why. */
-  const connected = connection.pipe(
-    Effect.flatMap((link) =>
-      link.state === "connected"
-        ? Effect.succeed(link.daemon)
-        : Effect.fail(new LinkUnavailable({ reason: unavailable(link) })),
-    ),
-  );
   const verbs = Verbs.make({ kind: "agent", credentials }, connected);
 
   const answer = Effect.fn("AgentLink.answer")(function* (args: Readonly<Record<string, unknown>>) {
