@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import { BenReceive } from "../attention/operations.ts";
 import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
+import * as Verbs from "../client/Verbs.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
 import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
 import {
@@ -50,7 +51,6 @@ import {
   ThreadResolve,
 } from "../threads/operations.ts";
 import {
-  QuestionAnswer,
   QuestionAsk,
   RequestCancel,
   RequestContext,
@@ -468,6 +468,15 @@ const LISTEN_BACKOFF_MAX_MS = 30_000;
 
 const isDeliveryMode = Schema.is(DeliveryMode);
 
+/** The link has no connection to call a verb over: it is inert, or the Daemon is unreachable. */
+class LinkUnavailable extends Schema.TaggedError<LinkUnavailable>()("LinkUnavailable", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 const ok = (text: string): ToolReply => ({ text, isError: false });
 const failed = (text: string): ToolReply => ({ text, isError: true });
 
@@ -536,24 +545,29 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { state: "unreachable" as const, reason: error.message };
   });
 
-  /** Runs a call on the Daemon; a lost connection is dropped, to reopen next time. */
-  const call = Effect.fn("AgentLink.call")(function* <A>(
-    use: (daemon: DaemonClient.DaemonClient) => Effect.Effect<A, DaemonClient.CallError>,
-  ) {
-    const link = yield* connection;
-    if (link.state !== "connected") {
-      return { ok: false as const, text: unavailable(link) };
-    }
-    const result = yield* use(link.daemon).pipe(Effect.result);
-    if (result._tag === "Success") return { ok: true as const, value: result.success };
-    if (result.failure._tag === "ConnectionLost") yield* drop;
-    return { ok: false as const, text: result.failure.message };
-  });
-
   const unavailable = (link: Exclude<HandshakeState, { readonly state: "connected" }>) =>
     link.state === "inert"
       ? `regent's Adapter is inert in this session, so regent tools do not work here: ${link.reason}`
       : `regent's Daemon cannot be reached (${link.reason}). Try again shortly; the human can check it with \`regent daemon status\`.`;
+
+  /** The live connection's client, for a verb: a link that cannot connect says why. */
+  const connected = connection.pipe(
+    Effect.flatMap((link) =>
+      link.state === "connected"
+        ? Effect.succeed(link.daemon)
+        : Effect.fail(new LinkUnavailable({ reason: unavailable(link) })),
+    ),
+  );
+
+  /** Runs a call on the Daemon; a lost connection is dropped, to reopen next time. */
+  const call = Effect.fn("AgentLink.call")(function* <A>(
+    use: (daemon: DaemonClient.DaemonClient) => Effect.Effect<A, DaemonClient.CallError>,
+  ) {
+    const result = yield* connected.pipe(Effect.flatMap(use), Effect.result);
+    if (result._tag === "Success") return { ok: true as const, value: result.success };
+    if (result.failure._tag === "ConnectionLost") yield* drop;
+    return { ok: false as const, text: result.failure.message };
+  });
 
   const credentials = () => {
     const session = options.session();
@@ -814,31 +828,39 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
+  const verbs = Verbs.make({ kind: "agent", credentials }, connected);
+
   const answer = Effect.fn("AgentLink.answer")(function* (args: Readonly<Record<string, unknown>>) {
     const questionId = args["question_id"];
     const text = args["answer"];
     if (typeof questionId !== "string" || typeof text !== "string" || text.trim() === "") {
       return failed("regent_answer needs `question_id` and `answer` as strings.");
     }
-    const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
-    const got = yield* call((daemon) => daemon.query(RequestGet, { requestId: questionId, from }));
-    if (!got.ok) return failed(got.text);
-    const question = got.value;
-    if ("requests" in question || question.kind !== "question" || question.requesterId === null) {
-      return failed(`${questionId} is not a Question.`);
+    const answered = yield* verbs
+      .answer({
+        questionId,
+        answer: text,
+        commandId: `agent:${options.threadId}:answer:${questionId}`,
+      })
+      .pipe(Effect.result);
+    if (answered._tag === "Success") {
+      const result = answered.success;
+      return ok(
+        `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+      );
     }
-    const requesterId = question.requesterId;
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(
-        QuestionAnswer,
-        { questionId, answer: text, from },
-        { commandId: `agent:${options.threadId}:answer:${questionId}`, threadId: requesterId },
-      ),
-    );
-    if (!sent.ok) return failed(sent.text);
-    const result = sent.value;
-    return ok(`Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`);
+    const error = answered.failure;
+    switch (error._tag) {
+      case "SessionUnknown":
+        return failed("The Adapter does not know its Harness session yet.");
+      case "NoSuchQuestion":
+        return failed(`${questionId} is not a Question.`);
+      case "ConnectionLost":
+        yield* drop;
+        return failed(error.message);
+      default:
+        return failed(error.message);
+    }
   });
 
   const contextReminder = Effect.fn("AgentLink.contextReminder")(function* (
