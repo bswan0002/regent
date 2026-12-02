@@ -21,6 +21,7 @@ import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { Versions } from "../src/protocol.ts";
+import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
@@ -369,5 +370,38 @@ export const setupAttach = ({
       configDir: world.configDir,
       alpha,
       dirs: { root: world.root, stateDir: world.stateDir },
+    };
+  });
+
+/** A Parent with one Child, each idle Headless, and the agent credentials of each. */
+export const setupFamily = (options: AttachSetupOptions = {}) =>
+  Effect.gen(function* () {
+    const fixture = yield* setupAttach(options);
+    const { fake, verbs, idleThread } = fixture;
+    const { thread: parent, process: parentProcess } = yield* idleThread;
+    const delegated = single(
+      (yield* verbs.ben.delegate({
+        where: { project: "alpha" },
+        task: "Review it.",
+        role: "general",
+        parent: { ref: parent.id },
+      })).delegated,
+    );
+    yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === delegated.thread.id));
+    const childProcess = fake.processes.find((p) => p.spec.threadId === delegated.thread.id)!;
+    yield* childProcess.startTurn;
+    yield* childProcess.endTurn("completed", "Reviewed.");
+    yield* childProcess.handled;
+    const agentOf = (process: typeof parentProcess) => ({
+      threadId: process.spec.threadId,
+      token: process.spec.env["REGENT_TOKEN"]!,
+      session: process.sessionRef,
+    });
+    return {
+      ...fixture,
+      parent,
+      child: delegated.thread,
+      asParent: agentOf(parentProcess),
+      asChild: agentOf(childProcess),
     };
   });

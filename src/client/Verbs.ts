@@ -43,13 +43,16 @@ import {
   ThreadStop,
 } from "../requests/operations.ts";
 import {
+  type ArchiveResult,
   type CreateResult,
   type DelegateResult,
   type DelegateTargetInput,
   delegatePayload,
   isAmbiguousNameReason,
   ThreadCreate,
+  ThreadArchive,
   ThreadDelegate,
+  ThreadRename,
   ThreadResolve,
   type ThreadView,
 } from "../threads/operations.ts";
@@ -212,6 +215,17 @@ export interface StopInput {
   readonly commandId?: string | undefined;
 }
 
+export interface RenameInput {
+  readonly thread: ThreadReference;
+  readonly name: string;
+}
+
+export interface ArchiveInput {
+  readonly thread: ThreadReference;
+  /** Archive only when the Thread and its subtree are idle; otherwise change nothing. */
+  readonly ifIdle?: boolean | undefined;
+}
+
 /** How an Attach is asked for. */
 export interface AttachAsk {
   /** The Rex block the Attach is asked from (GLOSSARY: Origin), which the Layout may use. */
@@ -274,6 +288,8 @@ export type DelegateError =
   | DelegateUnfinished
   | CallError;
 export type StopError = SessionUnknown | ResolveError | CallError;
+export type RenameError = SessionUnknown | ResolveError | CallError;
+export type ArchiveError = SessionUnknown | ResolveError | CallError;
 /** An Attach that fails is the Daemon's rejection, even after the Thread is created. */
 export type CreateError = SessionUnknown | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
@@ -309,6 +325,22 @@ export interface Verbs<E, R> {
   ) => Effect.Effect<
     { readonly thread: ThreadView; readonly stopped: StopResult },
     StopError | E,
+    R
+  >;
+  /** Renames a Thread. An agent may rename only its descendants. */
+  readonly rename: (
+    input: RenameInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly renamed: typeof ThreadRename.result.Type },
+    RenameError | E,
+    R
+  >;
+  /** Archives a Thread and every Thread below it. An agent may archive only its descendants. */
+  readonly archive: (
+    input: ArchiveInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly archived: ArchiveResult },
+    ArchiveError | E,
     R
   >;
   /**
@@ -520,6 +552,26 @@ export const make = <E = never, R = never>(
     return { thread, stopped };
   });
 
+  const rename = Effect.fn("Verbs.rename")(function* (input: RenameInput) {
+    const { from, client, thread } = yield* addressed(input.thread);
+    const renamed = yield* client.dispatch(
+      ThreadRename,
+      { name: input.name, ...from },
+      { threadId: thread.id },
+    );
+    return { thread, renamed };
+  });
+
+  const archive = Effect.fn("Verbs.archive")(function* (input: ArchiveInput) {
+    const { from, client, thread } = yield* addressed(input.thread);
+    const archived = yield* client.dispatch(
+      ThreadArchive,
+      { ...(input.ifIdle === true ? { ifIdle: true } : {}), ...from },
+      { threadId: thread.id },
+    );
+    return { thread, archived };
+  });
+
   /** An Attach's payload: only what was asked, so the Daemon applies its own defaults. */
   const attachAsk = (ask: AttachAsk) =>
     defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
@@ -615,6 +667,8 @@ export const make = <E = never, R = never>(
     messageHuman,
     delegate,
     stop,
+    rename,
+    archive,
     create,
     attach,
     attachDryRun,

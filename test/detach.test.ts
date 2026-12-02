@@ -10,11 +10,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { ThreadAttach, ThreadDetach } from "../src/attach/operations.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
-import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
+import { type AttachSetupOptions, setupAttach, setupFamily } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, rejected } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
-import { single } from "./delegateFixture.ts";
 
 /**
  * An Attach fixture with one Thread whose `post-create` Hook ("hand") stays running for the
@@ -191,41 +190,9 @@ describe("a Hook's or an agent's regent detach", () => {
 });
 
 describe("an agent's regent detach", () => {
-  /** A Parent with one Child, each idle Headless, and the agent credentials of each. */
-  const family = Effect.gen(function* () {
-    const fixture = yield* setupAttach();
-    const { fake, verbs, idleThread } = fixture;
-    const { thread: parent, process: parentProcess } = yield* idleThread;
-    const delegated = single(
-      (yield* verbs.ben.delegate({
-        where: { project: "alpha" },
-        task: "Review it.",
-        role: "general",
-        parent: { ref: parent.id },
-      })).delegated,
-    );
-    yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === delegated.thread.id));
-    const childProcess = fake.processes.find((p) => p.spec.threadId === delegated.thread.id)!;
-    yield* childProcess.startTurn;
-    yield* childProcess.endTurn("completed", "Reviewed.");
-    yield* childProcess.handled;
-    const agentOf = (process: typeof parentProcess) => ({
-      threadId: process.spec.threadId,
-      token: process.spec.env["REGENT_TOKEN"]!,
-      session: process.sessionRef,
-    });
-    return {
-      ...fixture,
-      parent,
-      child: delegated.thread,
-      asParent: agentOf(parentProcess),
-      asChild: agentOf(childProcess),
-    };
-  });
-
   it.effect("reaches its descendants, and is refused for its Parent, a stranger, and itself", () =>
     Effect.gen(function* () {
-      const { dispatch, idleThread, parent, child, asParent, asChild } = yield* family;
+      const { dispatch, idleThread, parent, child, asParent, asChild } = yield* setupFamily();
       expect(yield* dispatch("thread.detach", { from: asParent }, child.id)).toMatchObject({
         outcome: "headless",
       });
@@ -250,7 +217,7 @@ describe("an agent's regent detach", () => {
 
   it.effect("keeps its descendant's TUI that Ben opened, and cannot force it", () =>
     Effect.gen(function* () {
-      const { dispatch, regent, attachRunning, child, asParent } = yield* family;
+      const { dispatch, regent, attachRunning, child, asParent } = yield* setupFamily();
       yield* attachRunning(child.id);
       expect(yield* dispatch("thread.detach", { from: asParent }, child.id)).toMatchObject({
         outcome: "kept",
