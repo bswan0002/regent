@@ -6,8 +6,10 @@
  *
  * A Layout is a command (ADR-0013): a Role's or Project's `layout`, an argv or a script path. It
  * gets the Layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
- * Without one, the default Layout opens a new Rex tab named after the Thread in the Project's
- * Rex session, creating the session if it does not exist.
+ * Without one, the default Layout opens a new Rex tab named after the Thread, right after the
+ * Origin's tab when the Origin is in the Project's Rex session (#159), otherwise at the end of the
+ * Project's session, creating the session if it does not exist. The new tab takes focus only
+ * when the request says to.
  *
  * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
  * Origin is the `panelRef` a subagent opens beside. Deviation from #1: the request carries no
@@ -70,6 +72,8 @@ export interface LayoutExecutor {
 
 const COMMAND_TIMEOUT_MS = 30_000;
 const OUTPUT_TAIL_CHARS = 2_000;
+/** `rex block inspect --json` prints its block's API, about 100 KB. */
+const STDOUT_MAX_CHARS = 1_000_000;
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeSessions = Schema.decodeUnknownEffect(
@@ -79,6 +83,20 @@ const decodeSessions = Schema.decodeUnknownEffect(
     }),
   ),
 );
+const decodeBlockPlace = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      session_id: Schema.String,
+      block: Schema.Struct({ window_id: Schema.String }),
+    }),
+  ),
+);
+const decodeWindow = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ window_id: Schema.String })),
+);
+
+const unexpectedJson = (command: string) => (error: { readonly message: string }) =>
+  new LayoutFailed({ detail: `${command} printed unexpected JSON: ${error.message}` });
 
 /** Runs a command to its exit, with optional stdin, and returns its stdout. */
 const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
@@ -90,7 +108,7 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
       timeout: COMMAND_TIMEOUT_MS,
     });
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
-      stdout = (stdout + text).slice(-OUTPUT_TAIL_CHARS);
+      if (stdout.length < STDOUT_MAX_CHARS) stdout += text;
     });
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
       stderr = (stderr + text).slice(-OUTPUT_TAIL_CHARS);
@@ -123,6 +141,23 @@ export interface RexLayoutOptions {
 /** The production executor: the `rex` CLI, or the Thread's Layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
+  /**
+   * The window of the Origin's tab, when the Origin is in the session `sessionId`. An Origin that
+   * is gone, or that Rex cannot place, gives none: the tab goes at the end.
+   */
+  const originWindow = (block: string, sessionId: string) =>
+    run(rex, ["block", "inspect", "-s", block, block, "--json"]).pipe(
+      Effect.flatMap((json) =>
+        decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
+      ),
+      Effect.map((place) => (place.session_id === sessionId ? place.block.window_id : undefined)),
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(`The default Layout could not place the Origin's tab: ${error.detail}`),
+          undefined,
+        ),
+      ),
+    );
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout !== undefined) {
@@ -132,37 +167,61 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       }
       const listed = yield* run(rex, ["ls", "--json"]);
       const sessions = yield* decodeSessions(listed).pipe(
-        Effect.mapError(
-          (error) =>
-            new LayoutFailed({ detail: `rex ls printed unexpected JSON: ${error.message}` }),
-        ),
+        Effect.mapError(unexpectedJson("rex ls")),
       );
-      const exists = sessions.sessions.some(
+      const session = sessions.sessions.find(
         (session) => session.label === request.project.rexSession,
       );
       const label = request.thread.name;
-      yield* exists
-        ? run(rex, [
+      if (session === undefined) {
+        yield* run(rex, [
+          "new",
+          request.project.rexSession,
+          "--window",
+          label,
+          "-c",
+          request.cwd,
+          "--",
+          ...request.command,
+        ]);
+        return;
+      }
+      const after =
+        request.origin === null
+          ? undefined
+          : yield* originWindow(request.origin.block, session.session_id);
+      const created = yield* run(rex, [
+        "window",
+        "new",
+        "-s",
+        session.session_id,
+        label,
+        "-c",
+        request.cwd,
+        `--focus=${request.focus}`,
+        "--json",
+        "--",
+        ...request.command,
+      ]);
+      if (after === undefined) return;
+      // The tab is open and running the command: a tab left at the end beats a failed Attach.
+      yield* decodeWindow(created).pipe(
+        Effect.mapError(unexpectedJson("rex window new")),
+        Effect.flatMap((window) =>
+          run(rex, [
             "window",
-            "new",
+            "move",
             "-s",
-            request.project.rexSession,
-            label,
-            "-c",
-            request.cwd,
-            "--",
-            ...request.command,
-          ])
-        : run(rex, [
-            "new",
-            request.project.rexSession,
-            "--window",
-            label,
-            "-c",
-            request.cwd,
-            "--",
-            ...request.command,
-          ]);
+            session.session_id,
+            window.window_id,
+            "--after",
+            after,
+          ]),
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning(`The default Layout left its tab at the end: ${error.detail}`),
+        ),
+      );
     }),
     // Scoped by the block itself: rex otherwise looks in the caller's own session.
     focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),

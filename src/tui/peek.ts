@@ -1,5 +1,5 @@
 /**
- * Enter in `regent tui`: `regent peek <thread>` in a Rex split beside the TUI (#44, story 121),
+ * `v` in `regent tui`: `regent peek <thread>` in a Rex split beside the TUI (#44, story 121),
  * through the Rex executor port (`Layout.ts`).
  */
 import * as Effect from "effect/Effect";
