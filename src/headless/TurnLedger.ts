@@ -60,6 +60,12 @@ export interface TurnSource {
    * Reply waits for it (Headless Claude's SDK result after its hooks, amendment 7 of #1).
    */
   readonly endCheckedLater: boolean;
+  /**
+   * The source adds the quiet Messages waiting to the prompt that starts a turn itself (Claude's
+   * `UserPromptSubmit` hook, `inbox.joinTurn` with `context`). Otherwise the ledger steers them
+   * into the turn as it starts (#227).
+   */
+  readonly addsToPrompt: boolean;
 }
 
 export type TurnOutcome = "completed" | "interrupted" | "failed";
@@ -326,6 +332,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   const turnStarted = Effect.fn("TurnLedger.turnStarted")(function* (
+    commandId: string,
     threadId: string,
     source: TurnSource,
     input: Extract<TurnInput, { readonly type: "turn-started" }>,
@@ -360,7 +367,20 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
             ? yield* wakeSpendForContinuation(input.turnId, deliveryId)
             : [],
       },
+      yield* joinQuiet(commandId, threadId, source),
     );
+  });
+
+  /** The quiet Messages waiting join a turn that starts (#227), when the source has no way of its own. */
+  const joinQuiet = Effect.fn("TurnLedger.joinQuiet")(function* (
+    commandId: string,
+    threadId: string,
+    source: TurnSource,
+  ) {
+    const thread = yield* threadById(threadId);
+    if (source.addsToPrompt || thread === undefined) return {};
+    const joined = yield* inbox.joinTurn(commandId, thread, "steer");
+    return { events: joined.events, effects: joined.effects };
   });
 
   const turnEnded = Effect.fn("TurnLedger.turnEnded")(function* (
@@ -557,7 +577,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     function* (commandId, threadId, now, source, input) {
       switch (input.type) {
         case "turn-started":
-          return yield* turnStarted(threadId, source, input);
+          return yield* turnStarted(commandId, threadId, source, input);
         case "turn-ended":
           return yield* turnEnded(commandId, threadId, now, source, input);
         case "turn-checked":

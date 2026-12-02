@@ -30,7 +30,9 @@ To Delegate is to create a new Thread with only its task, and send it that task 
 
 ## A Child can answer to another Thread
 
-A Delegate can name any live Thread, in any Project, as the Child's Parent. The Child is created in the Parent's Project, from its Roles, and its Reply goes to the Parent, not to the Thread that delegated. The Parent's limits on Children apply. The Child's Permission mode is no broader than the delegating agent's or its Role's default.
+A Delegate can name any live Thread, in any Project, as the Child's Parent. The Child is created in the Parent's Project, from its Roles, under the Parent's limits on Children. Its Reply goes to the Parent, not to the Thread that delegated. The Child's Permission mode is no broader than the delegating agent's or its Role's default.
+
+The Parent gets a note naming the Child, who delegated it, and its task. The note never Wakes the Parent: it comes with the Parent's next turn.
 
 ## Several tasks make a Batch
 
@@ -38,8 +40,6 @@ One Delegate can hand out several tasks. Each gets its own Child, and their Requ
 
 - `all`, the default, delivers them together once every Child has ended. The Parent Wakes once, or you get one Inbox Message.
 - `each` delivers each Reply as it comes.
-
-Every Request in a Batch ends, so an `all` Batch never waits forever.
 
 ## A Child can ask a Question
 

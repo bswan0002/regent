@@ -57,6 +57,7 @@ const CLAUDE_HOOKS: TurnSource = {
   settlesApprovals: false,
   confirmsBenAtEnd: true,
   endCheckedLater: false,
+  addsToPrompt: true,
 };
 /** A Headless process's hooks: its SDK result follows each Stop and decides the Reply. */
 const CLAUDE_HEADLESS_HOOKS: TurnSource = { ...CLAUDE_HOOKS, endCheckedLater: true };
@@ -226,7 +227,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           delivered: deliveryId !== undefined,
           attached,
         });
-        return yield* record({
+        const started = yield* record({
           type: "turn-started",
           turnId: `${threadId}:${promptId}`,
           ...(deliveryId === undefined ? {} : { deliveryId }),
@@ -235,6 +236,23 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           promptId,
           ...withTypedBy(payload),
         });
+        // The quiet Messages waiting join this turn as context the hook adds (#227).
+        const joined = yield* inbox.joinTurn(commandId, thread, "context");
+        return {
+          ...combine(started, joined),
+          ...(joined.text === undefined
+            ? {}
+            : {
+                result: {
+                  hookOutput: {
+                    hookSpecificOutput: {
+                      hookEventName: "UserPromptSubmit",
+                      additionalContext: joined.text,
+                    },
+                  },
+                },
+              }),
+        };
       }
       case "Stop":
       case "StopFailure": {

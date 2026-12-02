@@ -252,6 +252,7 @@ const DRIVER_EVENTS: TurnSource = {
   settlesApprovals: true,
   confirmsBenAtEnd: false,
   endCheckedLater: false,
+  addsToPrompt: false,
 };
 
 export interface FailedMessage {

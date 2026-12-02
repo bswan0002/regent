@@ -280,7 +280,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
   );
 
   it(
-    "delegates under another Project's Thread, whose Reply Wakes that Parent",
+    "delegates under another Project's Thread, whose Reply Wakes that Parent with the notice",
     async () => {
       live.project("from", CLAUDE);
       live.project("to", CLAUDE);
@@ -313,6 +313,15 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         expect.objectContaining({
           senderThreadId: child.id,
           body: expect.stringContaining("hello from the child"),
+          status: "delivered",
+        }),
+      );
+      // The quiet notice never Woke the Parent: it came with the Reply's turn (#227).
+      expect(woken.recentTurns).toHaveLength(1);
+      expect(woken.recentMessages).toContainEqual(
+        expect.objectContaining({
+          senderThreadId: impl.id,
+          body: expect.stringContaining(`created your Child "${child.name}"`),
           status: "delivered",
         }),
       );

@@ -23,6 +23,7 @@ const ATTACHED_PI: TurnSource = {
   settlesApprovals: true,
   confirmsBenAtEnd: false,
   endCheckedLater: false,
+  addsToPrompt: false,
 };
 
 const decideAdapterEvent: (
