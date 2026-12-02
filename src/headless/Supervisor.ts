@@ -57,6 +57,8 @@ import * as ReadModel from "./readModel.ts";
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
+/** The model the Harness runs, which a Thread with none records (#245). */
+export const HEADLESS_MODEL_REPORTED = "headless.model-reported";
 /** The Harness compacted its context: regent's context goes back with the next prompt. */
 export const HEADLESS_CONTEXT_COMPACTED = "headless.context-compacted";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
@@ -155,7 +157,7 @@ interface Live {
 
 interface ThreadRow {
   readonly harness: HarnessName;
-  readonly model: string;
+  readonly model: string | null;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly session_ref: string | null;
@@ -443,6 +445,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           ...(event.byBen === true ? { byBen: true } : {}),
         });
       }
+      case "model-reported":
+        return yield* report(
+          `${generation}:model:${event.model}`,
+          HEADLESS_MODEL_REPORTED,
+          threadId,
+          { model: event.model },
+        );
       case "session-changed":
         return yield* report(
           `${generation}:session:${++entry.sessionChanges}`,
@@ -552,7 +561,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         threadId,
         label: `${thread.project}/${thread.name}`,
         cwd: thread.cwd,
-        model: thread.model,
+        model: thread.model ?? undefined,
         permissionMode: thread.permission_mode,
         sessionRef: thread.session_ref ?? undefined,
         mustResume,

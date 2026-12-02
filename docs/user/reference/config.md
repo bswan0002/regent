@@ -101,7 +101,7 @@ The `[defaults]` table sets what a new Thread uses when its Role and its creator
 | Key               | Default  | What it sets                                                               |
 | ----------------- | -------- | -------------------------------------------------------------------------- |
 | `harness`         | `claude` | `claude`, `pi`, or `codex`                                                 |
-| `model`           | none     | The model. With no model anywhere, regent refuses to create the Thread     |
+| `model`           | none     | The model. With no model anywhere, the Harness runs its own default        |
 | `permission_mode` | `auto`   | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions` |
 
 The `[workspace]` table sets how isolated Workspaces are made:
@@ -139,7 +139,7 @@ The file name is the Role's name. [Write a Role](../guides/write-a-role.md) buil
 | ----------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `description`     | none                                                                 | One line on what the Role is for                                                                                |
 | `harness`         | the creating Thread's, then the Project's                            | `claude`, `pi`, or `codex`                                                                                      |
-| `model`           | the creating Thread's if the Harness is the same, then the Project's | The model                                                                                                       |
+| `model`           | the creating Thread's if the Harness is the same, else the Project's | The model                                                                                                       |
 | `permission_mode` | the creating Thread's, then the Project's                            | What the Thread may do without asking                                                                           |
 | `isolation`       | `shared`                                                             | `shared` or `isolated` Workspace for a Child                                                                    |
 | `layout`          | the Project's                                                        | The [Layout](#layouts) that opens the Thread's TUI. An agent's override must be a script path                   |
@@ -196,7 +196,7 @@ A repository can carry its own Workspace defaults in a `.regent.toml` at the Pro
 
 When two places set the same thing, the first one in each list wins.
 
-- **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it (unless in another Project or under another Parent), the Project's `[defaults]`, regent's default.
+- **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it (unless in another Project or under another Parent), the Project's `[defaults]`, regent's default. A model nothing names is the Harness's own default: regent records the model it first runs, and the Thread keeps it.
 - **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
 - **Delegation limits**: the Project file, `config.toml`, regent's default.
 - **Workspace settings**: the Project file, the repository's `.regent.toml`, regent's default.

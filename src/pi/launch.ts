@@ -20,11 +20,13 @@ export const PI_ADAPTER_EXTENSION = NodePath.resolve(
  * - A Role's `[launch] args` (#64) follow regent's own flags and precede the Adapter's `-e`.
  *   They are checked when the Role is validated (`PI_ROLE_LAUNCH`), not here.
  * - `--model` is passed on every launch, as #1 asks of Claude, so a resumed session never
- *   runs on whatever model pi last used.
+ *   runs on whatever model pi last used. Only a Thread whose first launch has not reported
+ *   pi's default yet has none (#245).
  */
 export const buildPiRpcLaunch = (input: {
   readonly sessionPath: string | undefined;
-  readonly model: string;
+  /** Undefined: pi's own default (#245). */
+  readonly model: string | undefined;
   /** The Role's `[launch] args`. */
   readonly launchArgs: ReadonlyArray<string>;
   /** The Adapter extension, loaded with `-e`. */
@@ -33,8 +35,7 @@ export const buildPiRpcLaunch = (input: {
   "--mode",
   "rpc",
   ...(input.sessionPath === undefined ? [] : ["--session", input.sessionPath]),
-  "--model",
-  input.model,
+  ...(input.model === undefined ? [] : ["--model", input.model]),
   ...input.launchArgs,
   ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];
@@ -45,7 +46,7 @@ export const buildPiRpcLaunch = (input: {
  */
 export const buildPiAttachLaunch = (input: {
   readonly sessionPath: string;
-  readonly model: string;
+  readonly model: string | undefined;
   /** The Role's `[launch] args`. */
   readonly launchArgs: ReadonlyArray<string>;
   /** regent's Adapter. Absent: none. */
@@ -53,8 +54,7 @@ export const buildPiAttachLaunch = (input: {
 }): ReadonlyArray<string> => [
   "--session",
   input.sessionPath,
-  "--model",
-  input.model,
+  ...(input.model === undefined ? [] : ["--model", input.model]),
   ...input.launchArgs,
   ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];

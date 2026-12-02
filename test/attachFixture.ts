@@ -146,6 +146,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly tui?: HarnessAttach["command"];
   /** Appended to the Project file. */
   readonly projectToml?: string;
+  /** The Project names no model, so its Threads run on the Harness's own default (#245). */
+  readonly noModel?: boolean;
   /** Top-level keys of the Project file, such as its `layout`. */
   readonly projectKeys?: string;
   /** A smaller engine stream buffer (`WorldOptions`). */
@@ -163,14 +165,14 @@ export interface AttachSetupOptions extends FakeDriverOptions {
  */
 export const tuiCommand = (name: string) => expect.stringMatching(new RegExp(`^(/.+/)?${name}$`));
 
-export const setupAttach = ({ config, hookRunner, ...options }: AttachSetupOptions = {}) =>
+export const setupAttach = ({ config, hookRunner, noModel, ...options }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
     const world = yield* makeWorld({
       ...(options.dirs === undefined ? {} : options.dirs),
       projects: {
-        alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\nmodel = "${model}"\n${options.projectToml ?? ""}`,
+        alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${options.projectToml ?? ""}`,
       },
       [harness]: {
         ...(harness === "codex" ? { sharesProcess: true } : {}),

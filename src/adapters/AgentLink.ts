@@ -65,6 +65,7 @@ import {
 import { delegateGuidance } from "../requests/guidance.ts";
 import { finishDelegate } from "../workspaces/awaitWorkspace.ts";
 import { ageOf } from "../fleet/age.ts";
+import { modelLabel } from "../threads/vocabulary.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -683,7 +684,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return [
         `thread: ${thread.project === scope.value ? thread.name : `${thread.project}/${thread.name}`}`,
         `request_id: ${child.requestId}`,
-        `role: ${thread.role ?? "none"} (${thread.harness}, model ${thread.model}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
+        `role: ${thread.role ?? "none"} (${thread.harness}, model ${modelLabel(thread)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
         `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,
         ...(child.workspace.note === undefined ? [] : [`workspace_note: ${child.workspace.note}`]),
       ].map((line, index) => (index === 0 ? line : `${indent}${line}`));

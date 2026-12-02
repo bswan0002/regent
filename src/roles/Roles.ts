@@ -9,7 +9,8 @@
  *
  * A field a Role leaves out falls back, at creation, to the Creator's (a Thread's Harness, model,
  * and Permission mode, unless it creates in another Project or under another Parent), then the
- * Project's `[defaults]`, then regent's own. `[launch]` is a single field: a Project table that
+ * Project's `[defaults]`, then regent's own. A model nothing names is the Harness's own default
+ * (#245): the Thread records the one its Harness reports running. `[launch]` is a single field: a Project table that
  * sets it replaces the global one whole. Its shape is the Harness's (`HarnessDefinition.roleLaunch`,
  * ADR-0010).
  *
@@ -102,7 +103,8 @@ export interface RoleList {
 export interface ResolvedRole {
   readonly name: string;
   readonly harness: HarnessName;
-  readonly model: string;
+  /** Undefined: nothing names one, so the Harness runs its own default (#245). */
+  readonly model: string | undefined;
   readonly permissionMode: PermissionMode;
   /** Set when the Role's (or a default) mode was broader than the Creator's and stepped down. */
   readonly steppedDownFrom?: PermissionMode;
@@ -124,7 +126,8 @@ export type RoleCreator =
   | "ben"
   | {
       readonly harness: HarnessName;
-      readonly model: string;
+      /** Null until its Harness reports the default it ran (#245). */
+      readonly model: string | null;
       readonly permissionMode: PermissionMode;
     }
   | { readonly hook: string; readonly permissionMode: PermissionMode }
@@ -406,8 +409,8 @@ const roleRefusal = (problem: RoleProblem) =>
 
 /**
  * The Role `name` resolved for a new Thread created by `creator` with `overrides`, or why it
- * cannot be: an unknown or disabled Role, an override the Role does not allow an agent, a mode
- * broader than the Creator's, or a missing model. Ben's overrides (`overridesBy: "ben"`) are not
+ * cannot be: an unknown or disabled Role, an override the Role does not allow an agent, or a
+ * mode broader than the Creator's. Ben's overrides (`overridesBy: "ben"`) are not
  * subject to the Role's `overridable` list, and Ben is uncapped.
  */
 export const resolveRole = (
@@ -466,18 +469,13 @@ export const resolveRole = (
           : `Role "${name}" does not fit the ${harness} Harness. ${Config.formatProblem(harnessChecked)}`,
     };
   }
+  // A same-Harness Creator's model, even none: its Child then runs the Harness default too.
   const model =
     overrides.model ??
     value<string>("model") ??
     (fromCreator !== undefined && fromCreator.harness === harness
-      ? fromCreator.model
-      : undefined) ??
-    project?.defaults.model;
-  if (model === undefined || model.length === 0) {
-    return {
-      refused: `No model for the new Thread. Pass --model, set model in Role "${name}"${project === undefined ? "" : `, or set defaults.model in ${project.file}`}.`,
-    };
-  }
+      ? (fromCreator.model ?? undefined)
+      : project?.defaults.model);
 
   const inherited =
     value<PermissionMode>("permission_mode") ??

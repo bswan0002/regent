@@ -176,9 +176,15 @@ export interface LiveFixture {
   /** A trusted temp folder under `~/Dev`, and a Project on it. */
   readonly project: (
     name: string,
-    defaults: { readonly harness: "claude" | "pi" | "codex"; readonly model: string },
+    /** No model: the Harness runs its own default (#245). */
+    defaults: { readonly harness: "claude" | "pi" | "codex"; readonly model?: string },
     parent?: string,
   ) => string;
+  /**
+   * Stops the Daemon, so the next command starts one with `env` added to its own, which every
+   * Headless process it launches inherits.
+   */
+  readonly restartDaemonWith: (env: Readonly<Record<string, string>>) => Promise<void>;
   /** Adds TOML to a Project's file. */
   readonly appendProject: (name: string, toml: string) => void;
   /** The config directory, for files `config.toml` names. */
@@ -223,7 +229,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the Daemon, which refuses them while it is busy (#193).
-  const env = {
+  const env: Record<string, string> = {
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
@@ -304,13 +310,18 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const root = mkdir(parent, `regent-live-${label}-`);
       NodeFS.writeFileSync(
         NodePath.join(configDir, "projects", `${name}.toml`),
-        `root = "${root}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "${defaults.harness}"\nmodel = "${defaults.model}"\n`,
+        `root = "${root}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
       );
       if (!rexStarted) {
         rex("new", rexSession, "--cwd", root);
         rexStarted = true;
       }
       return root;
+    },
+    restartDaemonWith: async (added) => {
+      // None may run yet.
+      await runCli(["daemon", "stop"], env);
+      Object.assign(env, added);
     },
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),

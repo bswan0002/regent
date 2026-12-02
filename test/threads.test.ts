@@ -197,18 +197,12 @@ describe("regent new", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("needs a model from the command or the Project defaults", () =>
+  it.effect("with no model named anywhere, leaves it to the Harness (#245)", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       fixture.writeProject("bare", `root = "${fixture.outside}"\n`);
-      const failed = yield* regent.create({ cwd: fixture.outside });
-      expect(failed).toMatchObject({
-        error: {
-          message: expect.stringContaining(
-            `set defaults.model in ${NodePath.join(fixture.configDir, "projects", "bare.toml")}`,
-          ),
-        },
-      });
+      const created = yield* regent.create({ cwd: fixture.outside });
+      expect(created).toMatchObject({ project: "bare", model: null });
     }).pipe(Effect.scoped),
   );
 

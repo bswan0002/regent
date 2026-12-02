@@ -62,7 +62,8 @@ export interface HarnessDoctor {
 /** What the native TUI needs to continue a Thread's Harness session (#1, story 45). */
 export interface AttachSpec {
   readonly cwd: string;
-  readonly model: string;
+  /** Undefined: the Thread has no model yet, so the TUI runs the Harness's default (#245). */
+  readonly model: string | undefined;
   readonly permissionMode: PermissionMode;
   readonly sessionRef: string;
   /**

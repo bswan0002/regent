@@ -24,7 +24,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 /**
  * A build that tests pin with `REGENT_BUILD`: a live suite pins its CLIs and Daemon to one build,
  * so a commit to the checkout mid-run does not make its later CLIs newer than its Daemon (#193).
