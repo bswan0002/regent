@@ -8,20 +8,20 @@ import { command, type ModuleFactory } from "./Module.ts";
 import { commandOperation, NoResult } from "./Operation.ts";
 import { EFFECT_FAILED_COMMAND } from "./Worker.ts";
 
-const EffectFailedPayload = Schema.Struct({
-  effectId: Schema.String,
-  effectType: Schema.String,
-  error: Schema.String,
-  attempts: Schema.Number,
+/** The record of a failed effect's report, under the command's name. No module projects it. */
+const EffectFailed = eventDefinition(EFFECT_FAILED_COMMAND, {
+  payload: Schema.Struct({
+    effectId: Schema.String,
+    effectType: Schema.String,
+    error: Schema.String,
+    attempts: Schema.Number,
+  }),
 });
 
-const EffectFailedCommand = commandOperation(EFFECT_FAILED_COMMAND, {
-  payload: EffectFailedPayload,
+const EffectFailedCommand = commandOperation(EffectFailed.name, {
+  payload: EffectFailed.payload,
   result: NoResult,
 });
-
-/** The command's record, under the command's name. No module projects it. */
-const EffectFailed = eventDefinition(EFFECT_FAILED_COMMAND, { payload: EffectFailedPayload });
 
 export const coreModule: ModuleFactory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

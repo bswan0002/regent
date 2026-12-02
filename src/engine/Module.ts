@@ -225,8 +225,8 @@ export type Reaction = (
 ) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>;
 
 /**
- * A projector or reaction registered against an event's definition. Probe modules declare their
- * own definitions. The engine checks it sits under the definition's name.
+ * A projector or reaction registered against an event's definition. The engine checks it sits
+ * under the definition's name.
  */
 export interface Defined<Handler> {
   readonly event: EventDefinition;

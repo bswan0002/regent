@@ -62,6 +62,7 @@ import {
   WORKSPACE_CLEANUP_EFFECT,
   WORKSPACE_CREATE_EFFECT,
   WORKSPACE_CREATED,
+  WORKSPACE_EVENTS,
   WORKSPACE_FIND,
   WORKSPACE_REMOVE,
   WORKSPACE_SETTLED,
@@ -121,15 +122,6 @@ interface Row {
   readonly workspace_checkouts: string | null;
   readonly workspace_reason: string | null;
 }
-
-/** Every event that changes a Workspace's state: the settled stream reads again after each. */
-const WORKSPACE_EVENTS = [
-  WorkspaceReady,
-  WorkspaceFailed,
-  WorkspaceRemoving,
-  WorkspaceRemoved,
-  WorkspaceKept,
-];
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
