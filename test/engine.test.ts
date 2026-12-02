@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqlite from "node:sqlite";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -9,7 +10,7 @@ import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { attentionModule } from "../src/attention/AttentionModule.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { makeProbe, ProbeHistory, settle, waitFor } from "./probe.ts";
+import { makeProbe, ProbeCountTwice, ProbeHistory, settle, waitFor } from "./probe.ts";
 import { AttentionList } from "../src/attention/operations.ts";
 
 const bootWithProbe = Effect.gen(function* () {
@@ -310,6 +311,25 @@ describe("engine retries and cancellation", () => {
 });
 
 describe("engine storage", () => {
+  // `regent show` read a crashed process's Lease beside the Attach its exit had ended (#193).
+  it.effect(
+    "answers a query from one snapshot, even when a command commits between its reads",
+    () =>
+      Effect.gen(function* () {
+        const { probe, client } = yield* bootWithProbe;
+        const read = yield* Effect.forkChild(client.query(ProbeCountTwice, { threadId: "t-1" }));
+        yield* Deferred.await(probe.between.read);
+        yield* client.send({
+          commandId: "c-1",
+          type: "probe.start",
+          threadId: "t-1",
+          payload: { key: "a" },
+        });
+        yield* Deferred.succeed(probe.between.resume, undefined);
+        expect(yield* Fiber.join(read)).toEqual({ first: 0, second: 0 });
+      }).pipe(Effect.scoped),
+  );
+
   it.live("keeps answering the socket while a write waits on another process's database lock", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;

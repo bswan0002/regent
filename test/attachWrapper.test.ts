@@ -11,6 +11,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
@@ -147,6 +148,52 @@ describe("the attached-run wrapper", () => {
       );
       expect(detail.session.current).toBe(sessionRef);
       expect(fixture.layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("closes its TUI when regent detach asks, and the exit Detaches the Thread", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const hupFile = NodePath.join(dir, "hup");
+      const startedFile = NodePath.join(dir, "started");
+      const fixture = yield* setupAttach({
+        tui: () => ({
+          command: process.execPath,
+          args: [
+            "-e",
+            [
+              `const fs = require("node:fs");`,
+              `process.on("SIGHUP", () => { fs.writeFileSync(${JSON.stringify(hupFile)}, "hup"); process.exit(129); });`,
+              `fs.writeFileSync(${JSON.stringify(startedFile)}, "up");`,
+              `setInterval(() => {}, 1000);`,
+            ].join(" "),
+          ],
+        }),
+      });
+      const { layout, regent, idleThread } = fixture;
+      const { thread } = yield* idleThread;
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => layout.opens.length === 1);
+      const { request } = layout.opens[0]!;
+      const wrapper = yield* run(request.command, request.cwd, {
+        ...process.env,
+        REGENT_THREAD: "",
+        REGENT_TOKEN: "",
+      }).pipe(Effect.forkScoped);
+      yield* eventually(regent.show(thread.id), (detail) => detail.attach?.status === "running");
+      yield* waitFor(() => NodeFS.existsSync(startedFile));
+
+      const env = { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
+      const detached = yield* Effect.promise(() => runCli(["detach", thread.id, "--json"], env));
+      expect(detached.stderr).toBe("");
+      expect(JSON.parse(detached.stdout)).toMatchObject({ outcome: "closing" });
+      expect(yield* Fiber.join(wrapper)).toBe(129);
+      expect(NodeFS.readFileSync(hupFile, "utf8")).toBe("hup");
+      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+
+      const again = yield* Effect.promise(() => runCli(["detach", thread.id], env));
+      expect(again.code).toBe(0);
+      expect(again.stdout).toMatch(/is not Attached; nothing to close/);
     }).pipe(Effect.scoped),
   );
 

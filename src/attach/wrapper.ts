@@ -11,6 +11,10 @@
  * reported even when the Rex block is closed: the wrapper ignores the SIGHUP that closing it
  * sends, outlives the TUI, and only then exits.
  *
+ * While the TUI runs, the wrapper listens on `attach.instructions`, again after a Daemon
+ * restart, for `regent detach`'s close (#177): it hangs up the TUI, as closing the Rex block
+ * would, and its exit report runs the usual Detach.
+ *
  * The exit report is retried, starting the Daemon if it is gone, so a TUI that outlives a Daemon
  * restart still Detaches. t3code has no counterpart (ADR-0003); its provider processes are the
  * server's own children.
@@ -24,10 +28,11 @@ import * as NodeChildProcess from "node:child_process";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type * as DaemonClient from "../client/DaemonClient.ts";
+import * as DaemonClient from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import { ownPaneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
@@ -37,6 +42,7 @@ import type { StatePaths } from "../paths.ts";
 import {
   AttachClaimable,
   AttachExited,
+  AttachInstructions,
   type AttachResult,
   AttachStarted,
   AttachWrapperReady,
@@ -46,6 +52,12 @@ import {
 
 /** Tries to report the TUI's exit this many times, a second apart and more. */
 const EXIT_REPORT_ATTEMPTS = 10;
+
+/** How long a TUI told to close has after the hangup before it is killed. */
+const CLOSE_GRACE = Duration.seconds(10);
+
+/** How long the wrapper waits to listen again for instructions when the Daemon is gone. */
+const LISTEN_RETRY = Duration.seconds(1);
 
 export class WrapperFailed extends Schema.TaggedError<WrapperFailed>()("WrapperFailed", {
   detail: Schema.String,
@@ -152,29 +164,81 @@ export const claimHere = (
     Effect.flatMap((attach) => claimAsked(daemon, threadId, attach, options.block)),
   );
 
+interface RunningTui {
+  readonly pid: number;
+  readonly exited: Promise<TuiExit>;
+  /** Hangs the TUI up, as closing its Rex block would, and kills it if it outlasts the grace. */
+  readonly close: Effect.Effect<void>;
+}
+
 /** Runs the TUI with an inherited terminal and resolves on its exit. */
 const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
-  Effect.callback<{ readonly pid: number; readonly exited: Promise<TuiExit> }, WrapperFailed>(
-    (resume) => {
-      // Closing the Rex block hangs up the terminal. The TUI exits on it; the wrapper must
-      // outlive the TUI to report its exit. The TUI reads Ctrl+C from the terminal itself.
-      process.on("SIGHUP", () => {});
-      process.on("SIGINT", () => {});
-      const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
-        cwd: launch.cwd,
-        env,
-        stdio: "inherit",
+  Effect.callback<RunningTui, WrapperFailed>((resume) => {
+    // Closing the Rex block hangs up the terminal. The TUI exits on it; the wrapper must
+    // outlive the TUI to report its exit. The TUI reads Ctrl+C from the terminal itself.
+    process.on("SIGHUP", () => {});
+    process.on("SIGINT", () => {});
+    const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+      cwd: launch.cwd,
+      env,
+      stdio: "inherit",
+    });
+    const exited = new Promise<TuiExit>((done) =>
+      child.once("exit", (code, signal) => done({ code, signal })),
+    );
+    child.once("error", (error) =>
+      resume(Effect.fail(new WrapperFailed({ detail: `${launch.command}: ${error.message}` }))),
+    );
+    // Only this child, never its process group: the group may hold the shell that ran us.
+    const signal = (name: NodeJS.Signals) =>
+      Effect.sync(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill(name);
       });
-      const exited = new Promise<TuiExit>((done) =>
-        child.once("exit", (code, signal) => done({ code, signal })),
-      );
-      child.once("error", (error) =>
-        resume(Effect.fail(new WrapperFailed({ detail: `${launch.command}: ${error.message}` }))),
-      );
-      child.once("spawn", () => resume(Effect.succeed({ pid: child.pid!, exited })));
-      // The TUI is the terminal's: signals other than SIGTERM reach it through the tty.
-      process.on("SIGTERM", () => child.kill("SIGTERM"));
-    },
+    const close = signal("SIGHUP").pipe(
+      Effect.andThen(Effect.sleep(CLOSE_GRACE)),
+      Effect.andThen(signal("SIGKILL")),
+    );
+    child.once("spawn", () => resume(Effect.succeed({ pid: child.pid!, exited, close })));
+    // The TUI is the terminal's: signals other than SIGTERM reach it through the tty.
+    process.on("SIGTERM", () => child.kill("SIGTERM"));
+  });
+
+/** The listen for instructions ended without one: the Daemon went away or ended the stream. */
+class NotListening extends Schema.TaggedError<NotListening>()("NotListening", {}) {}
+
+/**
+ * Listens for the Daemon's instructions to this wrapper until it is told to close its TUI, which
+ * it does, or that the Attach is over. A Daemon that is gone, or restarts, is listened to again
+ * once it is back; this never starts one.
+ */
+const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const daemon = yield* DaemonClient.connect(paths.socket, { client: "wrapper" });
+      const first = yield* daemon
+        .subscribe(AttachInstructions, {
+          threadId: claimed.threadId,
+          attachId: claimed.attachId,
+          token: claimed.token,
+        })
+        .pipe(Stream.runHead);
+      if (first._tag === "None") return yield* new NotListening();
+      return first.value.instruction;
+    }),
+  ).pipe(
+    Effect.retry({
+      while: (error) =>
+        error._tag === "NotListening" ||
+        error._tag === "DaemonUnreachable" ||
+        error._tag === "ConnectionLost",
+      schedule: Schedule.spaced(LISTEN_RETRY),
+    }),
+    Effect.flatMap((instruction) => (instruction === "close" ? tui.close : Effect.void)),
+    Effect.catch((error) =>
+      Effect.logWarning("regent: the wrapper stopped listening for regent detach", {
+        error: error.message,
+      }),
+    ),
   );
 
 /** Runs the claimed Attach's TUI to its exit, reporting its start and its exit. */
@@ -238,7 +302,10 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
       Effect.logWarning("regent: the TUI's start was not recorded", { error: error.message }),
     ),
   );
+  const listening = yield* Scope.make();
+  yield* listenForClose(paths, claimed, child).pipe(Effect.forkIn(listening));
   const exit = yield* Effect.promise(() => child.exited);
+  yield* Scope.close(listening, Exit.void);
 
   // Retried, starting the Daemon if it is gone: the Thread must not stay Attached.
   let attempt = 0;
