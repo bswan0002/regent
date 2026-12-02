@@ -110,7 +110,7 @@ import type { HookPrincipal, NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
-import { liveDescendants } from "./tree.ts";
+import { liveDescendants, refuseUnlessDescendant } from "./tree.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import {
   type CreateResult,
@@ -1393,6 +1393,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          // Ben and a Hook send no credentials, and may rename any Thread.
+          if (payload.from !== undefined) {
+            yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "rename");
+          }
           if (row.archived_at !== null) {
             return yield* reject(
               `Thread ${row.project}/${row.name} (${row.thread_id}) is archived and cannot be renamed.`,
@@ -1489,6 +1493,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
             const row = yield* threadById(threadId);
             if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            if (payload.from !== undefined) {
+              yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "archive");
+            }
             const empty = { archived: [], failedMessages: [], busy: [] };
             if (row.archived_at !== null) {
               // A Hook runs at least once, so its replay finds the work done (ADR-0015).

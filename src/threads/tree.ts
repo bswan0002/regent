@@ -1,6 +1,7 @@
 /**
  * The Parent tree (#44, "Thread record and Parents"): a Thread's live descendants, for the stop
- * and archive cascades (#50), and its ancestors, for who may stop it. Parents are fixed at
+ * and archive cascades (#50), and its ancestors, for who may stop, Attach, Detach, rename, or
+ * archive it. Parents are fixed at
  * creation in step 4, so the tree has no cycles.
  *
  * Prior art, t3code at commit 73c1866: `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`)
@@ -9,6 +10,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { CommandRejected } from "../engine/Module.ts";
 
 export interface TreeThread {
   readonly thread_id: string;
@@ -68,4 +70,20 @@ export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
     SELECT thread_id FROM above ORDER BY depth
   `;
   return rows.map((row) => row.thread_id);
+});
+
+type Named = Pick<TreeThread, "thread_id" | "project" | "name">;
+
+/** Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants. */
+export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(function* (
+  sql: SqlClient.SqlClient,
+  agent: Named,
+  target: Named,
+  verb: "Attach" | "Detach" | "rename" | "archive",
+) {
+  if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
+  const asker = `${agent.project}/${agent.name}`;
+  return yield* new CommandRejected({
+    reason: `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own Children and their descendants.`,
+  });
 });

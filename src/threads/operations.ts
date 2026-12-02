@@ -452,7 +452,11 @@ export const delegatePayload = (
   }) as DelegatePayload;
 
 export const ThreadRename = commandOperation(THREAD_RENAME, {
-  payload: Schema.Struct({ name: Schema.String }),
+  payload: Schema.Struct({
+    name: Schema.String,
+    /** An agent's credentials, when an agent asks: it may rename only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
   result: Schema.Struct({ ...threadViewFields, previousName: Schema.String }),
 });
 
@@ -524,6 +528,8 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
   payload: Schema.Struct({
     /** `regent archive --if-idle` (#174). */
     ifIdle: Schema.optionalKey(Schema.Boolean),
+    /** An agent's credentials, when an agent asks: it may archive only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
   }),
   result: ArchiveResult,
 });

@@ -125,7 +125,7 @@ import { scrubbedEnv } from "../env.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import { PINNED_BUILD } from "../protocol.ts";
-import { ancestorsOf } from "../threads/tree.ts";
+import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { AttachAdapter, AttachEnded, detach } from "./detach.ts";
 import {
@@ -441,12 +441,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     agent: AgentThread,
     target: Decisions.ThreadRow,
   ) {
+    yield* refuseUnlessDescendant(sql, agent, target, "Attach");
     const asker = `${agent.project}/${agent.name}`;
-    if (!(yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) {
-      return yield* reject(
-        `Thread ${describe(target)} is not a descendant of ${asker}, so ${asker} cannot Attach it: an agent may Attach only its own Children and their descendants.`,
-      );
-    }
     const own = yield* anyAttachment(agent.thread_id);
     if (own?.status !== "running") {
       const state = own === undefined ? "is Headless" : "is not Attached yet";
@@ -818,15 +814,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           // Only the Parent chain may act on a Thread, as for Attach (#160) and stop.
-          if (
-            agent !== undefined &&
-            !(yield* ancestorsOf(sql, thread.thread_id)).includes(agent.thread_id)
-          ) {
-            const asker = `${agent.project}/${agent.name}`;
-            return yield* reject(
-              `Thread ${describe(thread)} is not a descendant of ${asker}, so ${asker} cannot Detach it: an agent may Detach only its own Children and their descendants.`,
-            );
-          }
+          if (agent !== undefined) yield* refuseUnlessDescendant(sql, agent, thread, "Detach");
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
             ({
               outcome,
