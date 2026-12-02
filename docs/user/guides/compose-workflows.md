@@ -90,7 +90,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/bin/regent-delegate-to{sh}
 
-Only a Claude Code agent can run `regent` from its shell, so the Role runs on Claude Code. An orchestrator the script creates gets the agent's Harness, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
+Only a Claude Code agent can run `regent` from its shell, so the Role runs on Claude Code. An orchestrator the script creates gets its Project's defaults, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
 
 The Child's Reply Wakes the orchestrator, which also gets a notice of who created the Child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
 

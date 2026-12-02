@@ -113,7 +113,7 @@ A **Thread** with a **Parent**. Usually created by its Parent through **Delegate
 _Avoid_: Subagent, worker
 
 **Creator**:
-Who created a **Thread**: Ben, another Thread, or a **Hook** (`hook:<name>`). A Thread caps the new Thread's **Permission mode**, at the narrower of its own and the **Role**'s default when it Delegates under another **Parent**. A Hook passes on the cap of the event that ran it. Otherwise the Creator is only a record.
+Who created a **Thread**: Ben, another Thread, or a **Hook** (`hook:<name>`). A Thread caps the new Thread's **Permission mode**, at the narrower of its own and the **Role**'s default when it creates the Thread under another **Parent** or in another **Project**. A Hook passes on the cap of the event that ran it. Otherwise the Creator is only a record.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send Ben Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls him "the human", and stored ids say `ben`.

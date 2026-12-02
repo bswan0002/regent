@@ -66,7 +66,7 @@ regent roles
 ```text
 Roles in Project demo:
 
-general (default): The Creator's Harness, model, and Permission mode, in the Creator's Workspace. The default Role.
+general (default): The Creator's Harness, model, and Permission mode in its own Project, else the Project's, in a shared Workspace. The default Role.
   …
 
 reviewer: Reviews a change and reports problems. Edits nothing.

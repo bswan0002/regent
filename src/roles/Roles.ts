@@ -8,9 +8,10 @@
  * The built-in `general` Role is the bottom layer of `general` unless a global file defines it.
  *
  * A field a Role leaves out falls back, at creation, to the Creator's (a Thread's Harness, model,
- * and Permission mode), then the Project's `[defaults]`, then regent's own. `[launch]` is a
- * single field: a Project table that sets it replaces the global one whole. Its shape is the
- * Harness's (`HarnessDefinition.roleLaunch`, ADR-0010).
+ * and Permission mode, unless it creates in another Project or under another Parent), then the
+ * Project's `[defaults]`, then regent's own. `[launch]` is a single field: a Project table that
+ * sets it replaces the global one whole. Its shape is the Harness's (`HarnessDefinition.roleLaunch`,
+ * ADR-0010).
  *
  * As in `../config/Config.ts`: unknown keys are errors, and a bad layer disables only its Role,
  * with the file, key, and problem. The check that needs the Harness (`[launch]`) runs when
@@ -116,8 +117,8 @@ export interface ResolvedRole {
 /**
  * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; a
  * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187);
- * or a Thread delegating under another Parent (#226), with Ben's defaults and capped by the
- * narrower of its mode and the Role's default.
+ * or a Thread creating elsewhere, under another Parent (#226) or in another Project (#233), with
+ * Ben's defaults and capped by the narrower of its mode and the Role's default.
  */
 export type RoleCreator =
   | "ben"
@@ -127,7 +128,7 @@ export type RoleCreator =
       readonly permissionMode: PermissionMode;
     }
   | { readonly hook: string; readonly permissionMode: PermissionMode }
-  | { readonly underParent: true; readonly permissionMode: PermissionMode };
+  | { readonly elsewhere: true; readonly permissionMode: PermissionMode };
 
 /** Per-Thread choices over the Role's fields: Ben's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
@@ -155,7 +156,7 @@ export interface RoleContext {
 
 const GENERAL: RoleFile = {
   description:
-    "The Creator's Harness, model, and Permission mode, in the Creator's Workspace. The default Role.",
+    "The Creator's Harness, model, and Permission mode in its own Project, else the Project's, in a shared Workspace. The default Role.",
   isolation: "shared",
   // Everything; the Permission cap still refuses a broader mode.
   overridable: [...OVERRIDABLE_FIELDS],
@@ -483,7 +484,7 @@ export const resolveRole = (
     fromCreator?.permissionMode ??
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
-  // Under another Parent the Role's default caps too: the caller may not widen it (#226).
+  // Elsewhere the Role's default caps too: the caller may not widen it (#226, #233).
   const cap: { readonly mode: PermissionMode | "ben"; readonly is?: string } =
     creator === "ben"
       ? { mode: "ben" }
@@ -492,7 +493,7 @@ export const resolveRole = (
             mode: creator.permissionMode,
             is: `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
           }
-        : "underParent" in creator
+        : "elsewhere" in creator
           ? {
               mode: narrowerMode(inherited, creator.permissionMode),
               is: `the narrower of your mode (${creator.permissionMode}) and Role "${name}"'s default (${inherited})`,
