@@ -127,7 +127,6 @@ import {
   type ThreadView,
 } from "./operations.ts";
 import {
-  Born,
   didYouMean,
   isThreadId,
   nameProblem,
@@ -212,8 +211,6 @@ const CreatedEvent = Schema.Struct({
   model: Schema.String,
   permissionMode: PermissionMode,
   cwd: Schema.String,
-  // Absent on Threads created before ticket #5, which were never born in a TUI.
-  born: Schema.optionalKey(Born),
   // Absent on Threads created before Roles (#47).
   role: Schema.optionalKey(Schema.String),
   // A script path before Layouts as commands (#157), an argv since.
@@ -742,7 +739,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     });
     if ("refused" in resolved) return yield* reject(resolved.refused);
     const { role } = resolved;
-    const { harness, model, permissionMode, born } = role;
+    const { harness, model, permissionMode } = role;
     const live = yield* liveInProject(project.name);
     const taken = new Set(live.map((row) => row.name));
     let name = input.name;
@@ -768,7 +765,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       permissionMode,
       // A Child works in its Parent's Workspace (a shared Workspace, #44, story 108).
       cwd: parent?.cwd ?? project.root,
-      born,
       role: role.name,
       ...(role.layout === undefined ? {} : { layout: role.layout }),
       ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
@@ -1022,7 +1018,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               harness: payload.harness,
               model: payload.model,
               permissionMode: payload.permissionMode,
-              born: payload.born,
             },
             overridesBy: caller === undefined ? "ben" : "agent",
             parent: undefined,
@@ -1372,13 +1367,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         const created = yield* decodeCreatedEvent(event.payload).pipe(Effect.orDie);
         yield* sql`
               INSERT INTO threads (
-                thread_id, project, name, harness, model, permission_mode, cwd, created_at, born,
+                thread_id, project, name, harness, model, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
                 workspace_branch, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
-                ${created.born ?? "headless"}, ${created.role ?? null}, ${layoutJson(created.layout)},
+                ${created.role ?? null}, ${layoutJson(created.layout)},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator ?? null},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},

@@ -13,7 +13,6 @@ An Attention item is something only you can unblock, or something you should kno
 - a Thread sent you a Message
 - a delivery or another background step failed after regent retried it
 - regent's Adapter inside a Harness doesn't match the running Daemon
-- a Claude Code Thread couldn't start in its hidden TUI, so it started Headless
 - regent answered a dialog that a Headless Harness opened for a person, such as a question to you or a proposed plan
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing, so regent stopped restarting it

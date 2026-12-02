@@ -69,7 +69,7 @@ const setup = (
     const { dispatch, query: query_, notifier } = world;
     const alpha = world.dir("alpha");
     const regent = {
-      create: () => dispatch("thread.create", { cwd: alpha, born: "headless" }),
+      create: () => dispatch("thread.create", { cwd: alpha }),
       send: (threadId: string, body: string) => world.regent.send(threadId, body),
       show: world.regent.show,
       attention: world.regent.attention,

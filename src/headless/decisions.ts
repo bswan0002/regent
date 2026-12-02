@@ -9,7 +9,6 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { RequestedBy } from "../attach/operations.ts";
-import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
 
@@ -92,7 +91,6 @@ export interface ThreadRow {
   readonly name: string;
   readonly harness: HarnessName;
   readonly session_ref: string | null;
-  readonly born: Born;
   readonly archived_at: number | null;
   readonly session_ending: string | null;
   readonly session_ending_generation: string | null;
@@ -157,7 +155,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, session_ref, born, archived_at, session_ending,
+        SELECT thread_id, project, name, harness, session_ref, archived_at, session_ending,
           session_ending_generation, session_held, session_released, session_seed, session_left_at,
           role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}

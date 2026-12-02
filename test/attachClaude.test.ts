@@ -210,11 +210,11 @@ describe("Attach for Claude", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("births a Thread with no session yet in the TUI, with no hidden TUI", () =>
+  it.effect("births a Thread with no session yet in the TUI, with no Headless process", () =>
     Effect.gen(function* () {
-      // `regent new --attach`: the Thread is born `tui` and has had no Message.
+      // `regent new --attach`: the Thread has had no Message.
       const { fake, regent, layout, transcripts, runWrapper } = yield* setupClaude();
-      const thread = yield* regent.create(undefined, "tui");
+      const thread = yield* regent.create();
       expect(yield* regent.attach(thread.id)).toMatchObject({ outcome: "attaching" });
       yield* waitFor(() => layout.opens.length === 1);
       const { wrapper, tui } = yield* runWrapper;
@@ -450,7 +450,7 @@ describe("turns in an Attached Claude TUI", () => {
       const { fake, regent } = fixture;
       const { thread, process } = yield* fixture.idleThread;
       const link = yield* fixture.linkOf(process, { harness: "claude" });
-      yield* link.delegate({ task: "Work.", name: "kid", overrides: { born: "headless" } });
+      yield* link.delegate({ task: "Work.", name: "kid" });
       const kid = yield* regent.show("kid");
       const kidProcess = yield* fixture.processOf(fake, kid.id);
       yield* waitFor(() => kidProcess.prompts.length === 1);

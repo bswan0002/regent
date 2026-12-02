@@ -12,16 +12,16 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { batchAwaits } from "../requests/requests.ts";
 
-/** A turn started. Birth watches for it (#11). */
+/** A turn started. */
 export const TURN_STARTED_EVENT = "turn.started";
-/** A turn ended, whatever its outcome. Birth waits for it (#11). */
+/** A turn ended, whatever its outcome. */
 export const TURN_ENDED_EVENT = "turn.ended";
 /**
  * A turn the source read as Ben's was not his, by the source's later account (a scheduled
  * wakeup or Monitor event in an Attached Claude TUI, #10): it becomes the Harness's.
  */
 export const TURN_ORIGIN_CORRECTED = "turn.origin-corrected";
-/** The Lease holder's Claude session started: its `SessionStart` hook. Birth waits for it (#11). */
+/** The Lease holder's Claude session started: its `SessionStart` hook. */
 export const SESSION_STARTED_EVENT = "claude.session-started";
 
 /** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
@@ -66,7 +66,7 @@ export interface TurnRow {
 
 export interface LeaseRow {
   readonly thread_id: string;
-  readonly holder_kind: "headless" | "birth" | "attached";
+  readonly holder_kind: "headless" | "attached";
   readonly generation: string;
   readonly pid: number;
   readonly process_start: string;

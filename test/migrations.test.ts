@@ -1,0 +1,85 @@
+/**
+ * Migrations that change rows a live database may hold, run against a database migrated to the
+ * migration before them.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures create a real database file in a temporary directory.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+import { migrations } from "../src/daemon/migrations.ts";
+import * as NodeSqliteClient from "../src/sqlite/NodeSqliteClient.ts";
+
+const migrate = Migrator.make({});
+const TABLE = "test_migrations";
+
+/** The migrations up to and including `last`, by number. */
+const upTo = (last: number) =>
+  Object.fromEntries(
+    Object.entries(migrations).filter(([name]) => Number(name.split("_")[0]) <= last),
+  );
+
+const withClient = <A, E>(use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-migrate-"))),
+      (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+    );
+    const context = yield* Layer.build(
+      NodeSqliteClient.layer({ filename: NodePath.join(dir, "test.sqlite") }),
+    );
+    return yield* use(Context.get(context, SqlClient.SqlClient));
+  }).pipe(Effect.scoped);
+
+describe("22_retire_born", () => {
+  it.live("turns birth Leases Headless, unbirths a birth cut before its turn, and drops born", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(21));
+        for (const id of ["cut", "turned", "plain"]) {
+          yield* sql`
+            INSERT INTO threads (
+              thread_id, project, name, harness, model, permission_mode, cwd, created_at, born,
+              session_ref, session_left_at
+            ) VALUES (${id}, 'p', ${id}, 'claude', 'm', 'auto', '/w', 0, 'tui', ${`s-${id}`}, 5)
+          `;
+        }
+        for (const id of ["cut", "turned"]) {
+          yield* sql`
+            INSERT INTO leases (thread_id, holder_kind, generation, pid, process_start, acquired_at)
+            VALUES (${id}, 'birth', ${`g-${id}`}, 1, 'start', 0)
+          `;
+        }
+        yield* sql`
+          INSERT INTO turns (turn_id, thread_id, origin, status, started_at)
+          VALUES ('t1', 'turned', 'regent', 'open', 0)
+        `;
+
+        yield* run(migrations);
+
+        expect(yield* sql`SELECT thread_id, holder_kind FROM leases ORDER BY thread_id`).toEqual([
+          { thread_id: "cut", holder_kind: "headless" },
+          { thread_id: "turned", holder_kind: "headless" },
+        ]);
+        expect(
+          yield* sql`SELECT thread_id, session_ref, session_left_at FROM threads ORDER BY thread_id`,
+        ).toEqual([
+          { thread_id: "cut", session_ref: null, session_left_at: null },
+          { thread_id: "plain", session_ref: "s-plain", session_left_at: 5 },
+          { thread_id: "turned", session_ref: "s-turned", session_left_at: 5 },
+        ]);
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(threads)`;
+        expect(columns.map((column) => column.name)).not.toContain("born");
+      }),
+    ),
+  );
+});

@@ -1,6 +1,6 @@
 /**
- * The environment of a process regent launches for a Thread: a Headless process, a birth's
- * hidden TUI, or an attached TUI. The Adapter plugin's hooks and channel are inert without it.
+ * The environment of a process regent launches for a Thread: a Headless process or an attached
+ * TUI. The Adapter plugin's hooks and channel are inert without it.
  *
  * t3code's counterpart is the Claude query env (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1789-1799`,
  * commit 73c1866): the scrubbed host env (`src/env.ts`) plus the thread id

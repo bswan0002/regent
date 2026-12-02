@@ -8,7 +8,6 @@ import { attachedPiTurns } from "../adapters/pi/attachedTurns.ts";
 import { makeAttachModule } from "../attach/AttachModule.ts";
 import { type LayoutExecutor, makeRexLayout } from "../attach/Layout.ts";
 import { attentionModule } from "../attention/AttentionModule.ts";
-import { type HiddenTui, makeRexHiddenTui } from "../birth/HiddenTui.ts";
 import { claudeTurns } from "../claude/turns.ts";
 import type { ModuleFactory } from "../engine/Module.ts";
 import { type HarnessRegistry, loadHarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -27,7 +26,6 @@ export interface DaemonPorts {
   /** The Harnesses and the Drivers that run them. */
   readonly harnesses: HarnessRegistry;
   readonly layout: LayoutExecutor;
-  readonly hiddenTui: HiddenTui;
   /** Runs Hook commands (ADR-0015). */
   readonly hooks: HookRunner;
   /** The Workspace command timeout and extra command environment. */
@@ -62,7 +60,6 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     headless: makeHeadlessModule({
       configDir,
       harnesses,
-      hiddenTui: ports.hiddenTui,
       adapters,
       turnTranslators: [claudeTurns, attachedPiTurns],
     }),
@@ -90,6 +87,5 @@ export const productionPorts = async (configDir: string): Promise<DaemonPorts> =
   configDir,
   harnesses: await loadHarnessRegistry(),
   layout: makeRexLayout(),
-  hiddenTui: makeRexHiddenTui(),
   hooks: processHookRunner,
 });

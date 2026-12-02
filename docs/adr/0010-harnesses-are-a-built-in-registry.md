@@ -6,6 +6,10 @@ Each Harness is one entry in a static, built-in list. The entry bundles everythi
 
 The Driver had kept seven optional members: the birth and Attach commands, the Attach style, the Turn ledger source, and the transcript readers. They now sit on the entry (`birthCommand`, `attach`, `turnLedger`, `transcript`), so a Harness has one fact sheet. The Driver is only `start`, and a test fake replaces the process and nothing else. Each entry is built by a per-Harness factory whose options say where the Harness is on the machine (how `claude` is found on PATH, where transcripts are), so the test world builds the test machine's entries with real fact code. This matches t3code's split between a driver's static `metadata` and its `create`.
 
+## Amendment: no `born` modes or birth command (ticket #208)
+
+Every Thread is born Headless now (ADR-0007's #208 amendment), so the entry has no `born` modes and no `birthCommand`.
+
 ## Considered Options
 
 - **Keep the closed literal**, as the step-3 vocabulary deliberately did: rejected. Every new Harness would touch a SQL `CHECK` (a table-rebuild migration), the Adapter types, creation defaults, and each new step-4 branch.

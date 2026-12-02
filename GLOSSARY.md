@@ -84,11 +84,7 @@ The **Daemon**'s record of which turns each **Thread** has started and finished.
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
 
 **Born**:
-How a **Thread**'s **Harness session** is created: in a **hidden TUI** that runs the first turn (`tui`, Claude's default), or **Headless** (`headless`, always for pi and Codex). A Thread with no session yet is unborn; its first **Message** births it.
-
-**Hidden TUI**:
-A **Harness**'s own TUI running in a detached Rex session that Ben never sees, used for a **Thread**'s birth. It holds the **Lease** while it runs, and is always killed afterwards.
-_Avoid_: Background TUI
+How a **Thread**'s **Harness session** is created. A Thread with no session yet is unborn. Its first **Message** births it **Headless**, unless the Thread is **Attached** first (`regent new --attach`, or a `pre-start` **Hook** that Attaches), which births it in that TUI.
 
 **Lease**:
 The exclusive claim one process holds on a **Harness session**, so that no two processes ever write to it at once.
@@ -99,7 +95,7 @@ The regent component loaded inside an **Attached** harness that delivers message
 _Avoid_: Plugin, bridge, relay
 
 **Driver**:
-The per-**Harness** part of regent that starts a **Headless** process of that harness and talks to it. What regent knows about a harness without running it, such as how it is launched **Attached** or born in a hidden TUI, is on its registry entry, not its Driver.
+The per-**Harness** part of regent that starts a **Headless** process of that harness and talks to it. What regent knows about a harness without running it, such as how it is launched **Attached**, is on its registry entry, not its Driver.
 _Avoid_: Adapter (the Adapter lives inside the harness; the Driver lives in the Daemon), provider
 
 ## Orchestration
@@ -168,7 +164,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **Thread** born **Headless** because its **hidden TUI** could not run, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
 _Avoid_: Notification, alert
 
 **Hook**:

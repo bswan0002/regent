@@ -12,7 +12,7 @@ Run `regent <command> --help` for the same text in your terminal.
 
 ## Commands
 
-- [`regent new`](./new): Create a Thread in a Project. With a message, the Thread runs its first turn on it: a Claude Thread born tui runs it in a hidden TUI, then continues Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
+- [`regent new`](./new): Create a Thread in a Project. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
 - [`regent list`](./list): List Threads with their Project, Harness, Mode, turn state, Inbox count, and Wake budget left. Inside a Project's directory, lists that Project's.
 - [`regent show`](./show): Show a Thread's record, Harness session, Lease holder, recent turns, recent Messages, and recent Hook runs.
 - [`regent rename`](./rename): Rename a Thread. The old name stops resolving at once; no redirect is kept.

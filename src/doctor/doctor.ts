@@ -86,8 +86,7 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
     return {
       id: "rex",
       status: "fail",
-      summary:
-        "Rex (`rex`) is not on PATH. Claude Threads are born in a hidden Rex session, and Attach opens a Rex tab.",
+      summary: "Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.",
       fix: "Install Rex and put its `rex` command on PATH.",
     } satisfies Check;
   }
@@ -106,7 +105,7 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
     return {
       id: "rex",
       status: "warn",
-      summary: `Rex ${version} is installed, but its server is not reachable (${server._tag === "Missing" ? "rex is missing" : describeRunFailure("rex ls", server)}). Born-TUI Claude Threads fall back to Headless, and Attach fails, until it runs.`,
+      summary: `Rex ${version} is installed, but its server is not reachable (${server._tag === "Missing" ? "rex is missing" : describeRunFailure("rex ls", server)}). Attach fails until it runs.`,
       fix: "Open the Rex app, or run `rex ls` to start its server.",
     } satisfies Check;
   }

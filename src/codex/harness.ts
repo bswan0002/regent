@@ -17,9 +17,6 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
       import("./CodexDriver.ts").then((module) => module.makeCodexDriver({ command })),
     // The app-server's own events report every turn, Ben's from an attached TUI included.
     turnLedger: "driver",
-    // A thread born in app-server loses nothing a TUI would give it (Codex spike, Q5 #3).
-    born: { supported: ["headless"], default: "headless" },
-    birthCommand: undefined,
     // An attached TUI is a client of the app-server the Driver drives (ADR-0012).
     attach: {
       style: "shared",

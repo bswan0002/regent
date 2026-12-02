@@ -6,8 +6,8 @@
  *
  * - The `wt` preset round trip: an isolated Delegate makes its Workspace with `wt switch`, the
  *   Child replies from it, and archiving the clean, merged Workspace removes it with `wt remove`.
- * - A Claude Child born in a hidden TUI in a `git-worktree` Workspace (a sibling of the repo, so
- *   inside the trusted `~/Dev`) replies to a real Claude Parent, whose next turn reads the Reply.
+ * - A Claude Child in a `git-worktree` Workspace (a sibling of the repo, so inside the trusted
+ *   `~/Dev`) replies to a real Claude Parent, whose next turn reads the Reply.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Live tests make real git repos and read wt's paths.
 import * as NodeChildProcess from "node:child_process";
@@ -106,8 +106,6 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
         "wtpreset",
         "--isolation",
         "isolated",
-        "--born",
-        "headless",
         "--name",
         "impl",
         "Run `git branch --show-current` and reply with just its output.",
@@ -129,7 +127,7 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
   );
 
   it(
-    "a Claude Child born in a hidden TUI in a git-worktree Workspace replies to its Claude Parent",
+    "a Claude Child in a git-worktree Workspace replies to its Claude Parent",
     async () => {
       const root = gitProject(live, "worktree");
       roots.push(root);
@@ -139,8 +137,6 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
         "worktree",
         "--name",
         "lead",
-        "--born",
-        "headless",
         "Reply with just: ready",
       );
       await live.turnEnded("worktree/lead", undefined);
@@ -153,8 +149,6 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
         "lead",
         "--isolation",
         "isolated",
-        "--born",
-        "tui",
         "--name",
         "kid",
         "Run `pwd` with your Bash tool and reply with just its output.",
