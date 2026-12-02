@@ -1,11 +1,7 @@
 /**
- * Clicks in `regent tui` (#163). Ink has no mouse support, so this module turns on the terminal's
- * SGR mouse reporting (modes 1000 and 1006) while the app is mounted, and reads left presses from
- * stdin. Wheel, motion, releases, and other buttons are ignored, so they never act.
- *
- * Ink drops a mouse report before `useInput` sees it, as a control sequence that names no key, so
- * this module reads stdin itself: a `data` listener beside Ink's `readable` one gets each chunk
- * Ink reads, without taking it from Ink.
+ * Clicks in `regent tui` (#163): SGR mouse reporting (modes 1000 and 1006) while the app is
+ * mounted, and left presses read from stdin. Ink drops mouse reports before `useInput`, so this
+ * listens for `data` beside Ink's `readable` listener, which sees each chunk Ink reads.
  */
 import { useStdin, useStdout } from "ink";
 import { useEffect, useEffectEvent } from "react";
@@ -30,7 +26,7 @@ const MODIFIERS = 4 | 8 | 16;
  * Reads stdin chunks, in order, for left presses. A report split across chunks is kept until it
  * is whole.
  */
-export const mouseParser = () => {
+export const mouseParser = (): { readonly push: (chunk: string) => ReadonlyArray<Click> } => {
   let pending = "";
   return {
     push: (chunk: string): ReadonlyArray<Click> => {
@@ -56,7 +52,7 @@ export const mouseParser = () => {
  * reporting on. Unmounting turns it off: Ink unmounts on exit, on SIGTERM and SIGHUP, and on an
  * uncaught error, so no exit leaves the terminal reporting.
  */
-export const useClicks = (onClick: (click: Click) => void) => {
+export const useClicks = (onClick: (click: Click) => void): void => {
   const { stdin } = useStdin();
   const { stdout } = useStdout();
   const handle = useEffectEvent(onClick);

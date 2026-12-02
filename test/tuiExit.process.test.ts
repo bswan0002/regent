@@ -1,6 +1,6 @@
 /**
  * `regent tui` leaves the terminal as it found it (#163): mouse reporting off and the alternate
- * screen left, however its process ends. `tui.test.ts` covers quitting by key.
+ * screen left, however it ends.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the TUI in a process of its own and signals it.
 import * as NodeChildProcess from "node:child_process";
@@ -32,15 +32,20 @@ const startTui = Effect.acquireRelease(
     }),
 );
 
+type TuiRun = Effect.Success<typeof startTui>;
+
+/** Types keys into the TUI's terminal. */
+const type = (run: TuiRun, keys: string) => run.child.stdin.write(`${JSON.stringify(keys)}\n`);
+
 describe("regent tui's terminal", () => {
   it.effect.each([
-    ["SIGTERM", (run: { child: NodeChildProcess.ChildProcess }) => run.child.kill("SIGTERM")],
-    ["SIGHUP", (run: { child: NodeChildProcess.ChildProcess }) => run.child.kill("SIGHUP")],
-    [
-      "an uncaught error",
-      (run: { child: NodeChildProcess.ChildProcess }) => run.child.stdin!.write("crash\n"),
-    ],
-  ] as const)("is restored when the process ends on %s", ([, end]) =>
+    ["q", (run: TuiRun) => type(run, "q")],
+    ["Esc", (run: TuiRun) => type(run, "\u001B")],
+    ["Ctrl-C", (run: TuiRun) => type(run, "\u0003")],
+    ["SIGTERM", (run: TuiRun) => run.child.kill("SIGTERM")],
+    ["SIGHUP", (run: TuiRun) => run.child.kill("SIGHUP")],
+    ["an uncaught error", (run: TuiRun) => run.child.stdin.write("crash\n")],
+  ] as const)("is restored when the TUI ends on %s", ([, end]) =>
     Effect.gen(function* () {
       const run = yield* startTui;
       yield* waitFor(() => run.output.includes(MOUSE_ON) && run.output.includes("Connecting…"), {

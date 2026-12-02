@@ -8,7 +8,7 @@
  * (`feed`). Enter or a click Attaches a Thread (`attach`), a click on a Project collapses it, and
  * `v` opens Peek through the Rex executor port (`peek`). Attaching is the only change it makes
  * (spec #156, reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row
- * is a frame line; the list scrolls to keep the selection in the rows it gets.
+ * is a frame line.
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
@@ -92,14 +92,13 @@ const branchOf = (row: ThreadRow) =>
  * The first list row shown: the last one unless the selection has left the `height` rows shown
  * from it, and never so far down that rows go unused.
  */
-const scrollTo = (last: number, selected: number, height: number, count: number) => {
-  const top = Math.min(last, Math.max(0, count - height));
-  if (selected < top) return Math.max(0, selected);
-  if (selected >= top + height) return selected - height + 1;
-  return top;
+const firstShownFor = (last: number, selected: number, height: number, count: number) => {
+  const first = Math.min(last, Math.max(0, count - height));
+  if (selected < first) return Math.max(0, selected);
+  if (selected >= first + height) return selected - height + 1;
+  return first;
 };
 
-/** The set with `id` added, to collapse it, or removed. */
 const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
   const next = new Set(set);
   if (collapse) next.add(id);
@@ -238,8 +237,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   const toggle = (id: string, collapse: boolean) =>
     setCollapsed((set) => toggled(set, id, collapse));
 
-  // The list gets the rows the header and footer leave it, measured once laid out, and scrolls to
-  // keep the selection in them.
+  // Measured once laid out: the rows the header and footer leave the list.
   const list = useRef<DOMElement>(null);
   const [listHeight, setListHeight] = useState(screenRows);
   useEffect(() => {
@@ -247,12 +245,12 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     const { height } = measureElement(list.current);
     if (height !== listHeight) setListHeight(height);
   });
-  const [scroll, setScroll] = useState(0);
+  const [lastFirstShown, setFirstShown] = useState(0);
   const selectedRow = current === undefined ? 0 : rows.indexOf(current);
-  const top = scrollTo(scroll, selectedRow, listHeight, rows.length);
-  if (top !== scroll) setScroll(top);
-  // The lines above the list: the header, and the column headings in the wide table.
-  const listStart = narrow || rows.length === 0 ? 1 : 2;
+  const firstShown = firstShownFor(lastFirstShown, selectedRow, listHeight, rows.length);
+  if (firstShown !== lastFirstShown) setFirstShown(firstShown);
+  // The lines above the list, one screen row each; `screen` counts them as it renders.
+  let listStart = 0;
 
   const open = (thread: FleetThread) => {
     setOpening(null);
@@ -315,7 +313,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   useClicks(({ row: screenRow }) => {
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
-    const row = rows[top + line];
+    const row = rows[firstShown + line];
     if (row === undefined) return;
     if (row.kind === "project") {
       return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
@@ -343,18 +341,15 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       { key: `project:${row.project}`, bold: true, color: "blue", wrap: "truncate-end" },
       `${row.collapsed ? "▸" : "▾"} ${row.project} (${row.threads})`,
     );
-  const shownRows = rows.slice(top, top + listHeight);
+  const shownRows = rows.slice(firstShown, firstShown + listHeight);
 
-  /**
-   * The frame fills the screen, so a screen row is a frame line: the lines above the list, one
-   * row each, then the list in the rows left over, then the footer.
-   */
   const screen = (
     above: ReadonlyArray<ReturnType<typeof h>>,
     listed: ReadonlyArray<ReturnType<typeof h>>,
     footer: ReadonlyArray<ReturnType<typeof h> | null>,
-  ) =>
-    h(
+  ) => {
+    listStart = above.length;
+    return h(
       Box,
       { flexDirection: "column", width: columns, height: screenRows },
       h(Box, { flexDirection: "column", flexShrink: 0 }, ...above),
@@ -373,6 +368,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       ),
       h(Box, { flexDirection: "column", flexShrink: 0 }, h(Text, {}, " "), disconnected, ...footer),
     );
+  };
 
   if (narrow) {
     return screen(
@@ -407,15 +403,16 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   }
 
   const cells = new Map(threadRows.map((row) => [row.thread.id, cellsOf(row, clock)]));
+  const allCells = [...cells.values()];
   const widths = Object.fromEntries(
     COLUMNS.map((column) => [
       column,
-      Math.max(HEADINGS[column].length, ...[...cells.values()].map((cell) => cell[column].length)),
+      Math.max(HEADINGS[column].length, ...allCells.map((cell) => cell[column].length)),
     ]),
   ) as Record<(typeof COLUMNS)[number], number>;
   // The Workspace column shows only when some row has an isolated Workspace.
   const shown = COLUMNS.filter(
-    (column) => column !== "workspace" || [...cells.values()].some((cell) => cell.workspace !== ""),
+    (column) => column !== "workspace" || allCells.some((cell) => cell.workspace !== ""),
   );
   const line = (cell: Readonly<Record<keyof Cells, string>>) =>
     shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
