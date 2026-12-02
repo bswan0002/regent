@@ -1,16 +1,14 @@
 /**
- * Detach (ticket #9), as a helper the deciders that end an Attach call and commit in their own
- * transaction: the Attach module's own commands, and crash recovery (#13), which ends an Attach
- * whose TUI died or never started while the Daemon was down. This is t3code's shape for
- * cross-concern work: the owning decider calls per-concern helpers (`Orchestrator.ts:5904-6075`,
- * commit 73c1866).
- *
- * Reads read models and returns events and effects. Never writes.
+ * Detach (ticket #9), as a function that decides for the commands that end an Attach, and stages
+ * its events in their transaction: the Attach module's own commands, and crash recovery (#13),
+ * which ends an Attach whose TUI died or never started while the Daemon was down. This is
+ * t3code's shape for cross-concern work: the owning decider calls per-concern helpers
+ * (`Orchestrator.ts:5904-6075`, commit 73c1866).
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
-import { type Decision, HookPrincipal, type NewEvent } from "../engine/Module.ts";
+import { type Decision, HookPrincipal, type NewEvent, stage } from "../engine/Module.ts";
 import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
@@ -90,12 +88,13 @@ export const detach = Effect.fn("detach")(function* (
   const { inbox, continuations } = kit;
   const { readModel } = kit.decisions;
   const threadId = row.thread_id;
-  const events: Array<NewEvent> = [attachEnded(row, detail)];
+  // The Attach ends first, so the Inbox and Continuations read the Thread as Headless again,
+  // where t3code would fold the pending event over its projection in memory (`Engine.ts`).
+  yield* stage([attachEnded(row, detail)]);
   // The TUI was a second client of the Headless process (Codex, ADR-0012), which keeps the
   // Lease, its turn, and its deliveries: only what the TUI never answered goes back to regent.
   if (row.shared === 1) {
     return {
-      events,
       effects: [
         {
           id: `effect:tui-left:${commandId}`,
@@ -108,22 +107,21 @@ export const detach = Effect.fn("detach")(function* (
   }
   const lease = yield* readModel.lease(threadId);
   if (lease?.generation === row.attach_id) {
-    events.push(newEvent(Decisions.LeaseReleased, { generation: row.attach_id, detail }));
+    yield* stage([newEvent(Decisions.LeaseReleased, { generation: row.attach_id, detail })]);
   }
+  // The Continuations are planned before the requeue and the cut are staged: a Continuation
+  // this Detach puts back stops no other (#289), and a turn it cuts reads as still open.
   const requeued = yield* inbox.requeue({
     threadId,
     status: options.afterCrash === true ? "unfinished" : "sent",
   });
-  events.push(...requeued.events);
   const open = yield* readModel.openTurn(threadId);
   if (open !== undefined && options.benStopped === true) {
     // Ben's stop holds the Inbox (amendment 11 of #1), so nothing goes out.
+    const cut = yield* cutOpenTurn(readModel, threadId, "the human stopped it");
+    const held = yield* inbox.hold(threadId);
+    yield* stage([...requeued.events, ...cut, ...held]);
     return {
-      events: [
-        ...events,
-        ...(yield* cutOpenTurn(readModel, threadId, "the human stopped it")),
-        ...(yield* inbox.hold(threadId)),
-      ],
       result: { outcome: "held" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
@@ -134,7 +132,6 @@ export const detach = Effect.fn("detach")(function* (
           threadId,
           open.turn_id,
           "The TUI the human had open on this session closed while you were working, so regent resumed you Headless.",
-          { attach: "headless" },
         )
       : row.cut_turn_id !== null && row.continued === 0
         ? yield* continuations.continuation(
@@ -144,35 +141,35 @@ export const detach = Effect.fn("detach")(function* (
             row.status === "running"
               ? "regent stopped your turn to hand this session to the human's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
               : "regent stopped your turn to open this session in the human's TUI, but the TUI never started, so regent resumed you Headless.",
-            { attach: "headless" },
           )
         : undefined;
-  events.push(...(yield* cutOpenTurn(readModel, threadId, detail)));
+  // Ben left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
+  // past the crash-loop cap, a stop.
+  const serving =
+    continued === undefined
+      ? yield* continuations.servingContinuation(commandId, threadId, now)
+      : undefined;
+  const cut = yield* cutOpenTurn(readModel, threadId, detail);
+  yield* stage([...requeued.events, ...cut]);
   if (continued !== undefined) {
+    yield* stage(continued.events);
     return {
-      events: [...events, ...continued.events],
       effects: continued.effects,
       result: { outcome: "continued" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
-  // Ben left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
-  // past the crash-loop cap, a stop.
-  const serving = yield* continuations.servingContinuation(commandId, threadId, now);
   if (serving !== undefined) {
+    yield* stage(serving.events);
     return {
-      events: [...events, ...serving.events],
       effects: serving.effects,
       result: { outcome: (serving.continued ? "continued" : "held") satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
   const held = (yield* inbox.holdOf(threadId)) !== undefined;
-  const next = yield* inbox.deliver(commandId, threadId, {
-    finishing: "unchecked",
-    requeued,
-    attach: "headless",
-  });
+  // A delivery the TUI never took is still scheduled, and what waited does not wait for it.
+  const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+  yield* stage(next.events);
   return {
-    events: [...events, ...next.events],
     effects: next.effects,
     result: { outcome: (held ? "held" : "idle") satisfies DetachOutcome },
   } satisfies Decision<typeof DetachResult.Type>;

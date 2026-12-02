@@ -63,7 +63,7 @@ import * as Stream from "effect/Stream";
 import type { AdapterHub } from "../adapters/AdapterHub.ts";
 import { type AgentThread, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
-import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
+import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import {
   command,
@@ -371,34 +371,30 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   /**
    * Work that waits for the live Adapter of a running Attach: a Continuation for the turn the
-   * Attach cut off, or else the Messages waiting in the Inbox.
+   * Attach cut off, or else the Messages waiting in the Inbox. The caller has staged the running
+   * Attach and its Adapter.
    */
   const onceLive = Effect.fn("AttachModule.onceLive")(function* (
     commandId: string,
     row: Decisions.AttachmentRow,
+    intent: Inbox.DeliverIntent,
   ) {
-    if (row.cut_turn_id !== null && row.continued === 0) {
+    const continuing = row.cut_turn_id !== null && row.continued === 0;
+    if (continuing) {
       const continued = yield* continuations.continuation(
         commandId,
         row.thread_id,
         row.cut_turn_id,
         "The human attached to this session, so regent stopped your Headless turn at a tool boundary to hand it to their TUI.",
-        { attach: "live" },
       );
-      const marked = newEvent(AttachContinued, {});
       if (continued !== undefined) {
-        return { events: [...continued.events, marked], effects: continued.effects };
+        yield* stage([...continued.events, newEvent(AttachContinued, {})]);
+        return continued.effects;
       }
-      const next = yield* inbox.deliver(commandId, row.thread_id, {
-        finishing: "unchecked",
-        attach: "live",
-      });
-      return { events: [marked, ...next.events], effects: next.effects };
     }
-    return yield* inbox.deliver(commandId, row.thread_id, {
-      finishing: "unchecked",
-      attach: "live",
-    });
+    const next = yield* inbox.deliver(commandId, row.thread_id, intent);
+    yield* stage([...(continuing ? [newEvent(AttachContinued, {})] : []), ...next.events]);
+    return next.effects;
   });
 
   /** Waits until the wrapper reports the TUI running, or `within` passes. */
@@ -992,8 +988,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           );
           // A shared Attach has no Adapter of its own to wait for: the Headless process keeps
           // delivering.
-          if (row.shared === 1) return { events: [running, ...failureResolved] };
-          const events: Array<NewEvent> = [
+          if (row.shared === 1) {
+            yield* stage([running, ...failureResolved]);
+            return {};
+          }
+          yield* stage([
             attachedLease(row.attach_id, {
               pid: payload.pid,
               processStart: payload.processStart,
@@ -1001,11 +1000,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             }),
             running,
             ...failureResolved,
-          ];
-          // The Adapter can register before the start is recorded.
-          if (row.adapter === null) return { events };
-          const live = yield* onceLive(commandId, row);
-          return { events: [...events, ...live.events], effects: live.effects };
+          ]);
+          // The Adapter can register before the start is recorded. This is the Attach's first
+          // go-live, so nothing is under way.
+          if (row.adapter === null) return {};
+          return { effects: yield* onceLive(commandId, row, {}) };
         }),
       ),
       [ATTACH_EXITED]: command(AttachExited, ({ commandId, threadId, payload }, { now }) =>
@@ -1024,8 +1023,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
           if (payload.ifUnclaimed === true && (yield* isTaken(row))) return {};
-          const detached = yield* detach(kit, commandId, now, row, payload.reason);
-          if (payload.layoutFailed !== true) return detached;
+          if (payload.layoutFailed !== true) {
+            return yield* detach(kit, commandId, now, row, payload.reason);
+          }
           const thread = (yield* threadById(threadId))!;
           // Each failed Attach gets its own item, replacing an earlier one with its stale error.
           const replaced = yield* resolveAttention(
@@ -1040,7 +1040,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             summary: `${describe(thread)}'s TUI did not open: ${payload.reason}.`,
             hint: `Fix the Thread's Layout (its Role's or Project's \`layout\`), then run \`regent attach ${describe(thread)}\` again. \`regent attach ${describe(thread)} --here\` opens it in your terminal meanwhile.`,
           });
-          return { ...detached, ...combine(detached, { events: replaced }, raised) };
+          const detached = yield* detach(kit, commandId, now, row, payload.reason);
+          yield* stage([...replaced, ...raised.events]);
+          return detached;
         }),
       ),
       [ADAPTER_LIVE]: command(AdapterLive, ({ commandId, threadId, payload }) =>
@@ -1048,12 +1050,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
-          const events: Array<NewEvent> = [
-            newEvent(AttachAdapter, { connection: payload.connection }),
-          ];
-          if (row.status !== "running" || row.adapter !== null) return { events };
-          const live = yield* onceLive(commandId, row);
-          return { events: [...events, ...live.events], effects: live.effects };
+          yield* stage([newEvent(AttachAdapter, { connection: payload.connection })]);
+          if (row.status !== "running" || row.adapter !== null) return {};
+          // This Adapter may take over from one that left mid-turn (a pi session switch), whose
+          // steer can still be under way.
+          return { effects: yield* onceLive(commandId, row, { despiteUnderWay: true }) };
         }),
       ),
       [ADAPTER_GONE]: command(AdapterGone, ({ threadId, payload }) =>
