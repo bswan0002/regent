@@ -117,6 +117,12 @@ const AttentionKind = Schema.Literals([
    * Headless (#157). Resolved when an Attach of the Thread next starts its TUI.
    */
   "attach-failed",
+  /**
+   * A Thread outside any Project found its directory missing when a turn would start, so its
+   * Inbox is held (#242). regent never recreates the directory. Resolved when a delivery next
+   * reaches the Thread, or when it is archived.
+   */
+  "directory-missing",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 

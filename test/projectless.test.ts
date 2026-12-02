@@ -11,7 +11,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { rejected } from "./harness.ts";
 import { type DelegateFixture, gitIn, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
 
 const PI = { harness: "pi" as const, model: "openai-codex/scratch-model" };
 const HELPER_MODEL = "openai-codex/helper-model";
@@ -330,6 +330,105 @@ describe("archiving a Thread outside any Project", () => {
       expect(
         (yield* fixture.query("thread.list", { project: "~", archived: true })).threads,
       ).toMatchObject([{ name: "pi-1", archivedAt: expect.any(String) }]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a Thread outside any Project whose directory is missing", () => {
+  it.effect(
+    "raises an Attention item, holds its Inbox, and resumes when the directory is back",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, outside } = yield* setup();
+        const scratch = outside("scratch");
+        const { thread, process } = yield* agent(fixture, { cwd: scratch, ...PI });
+        NodeFS.rmSync(scratch, { recursive: true });
+
+        expect(yield* fixture.regent.send(thread.id, "Are you there?")).toMatchObject({
+          outcome: "woke",
+        });
+        const raised = yield* eventually(fixture.regent.attention(), (items) =>
+          items.some((item) => item.kind === "directory-missing"),
+        );
+        expect(raised.filter((item) => item.resolvedAt === null)).toEqual([
+          expect.objectContaining({
+            kind: "directory-missing",
+            threadId: thread.id,
+            thread: "~/pi-1",
+            summary: expect.stringContaining(scratch),
+          }),
+        ]);
+        // The process that ran in the old directory goes, so the next turn starts afresh.
+        yield* waitFor(() => process.exited);
+        expect(process.prompts).toHaveLength(1);
+
+        // An agent's Message waits too; Ben's tries again, and the directory is still gone.
+        const peer = yield* agent(fixture, { project: "alpha", name: "peer" });
+        const fromPeer = yield* peer.link.send({ to: "~/pi-1", body: "From a peer." });
+        expect(fromPeer.isError, fromPeer.text).toBe(false);
+        expect(yield* fixture.regent.send(thread.id, "Still there?")).toMatchObject({
+          outcome: "woke",
+        });
+        yield* settle;
+        expect(fixture.pi.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
+        expect(
+          (yield* fixture.regent.attention()).filter((item) => item.resolvedAt === null),
+        ).toHaveLength(1);
+
+        NodeFS.mkdirSync(scratch);
+        expect(yield* fixture.regent.send(thread.id, "Back now.")).toMatchObject({
+          outcome: "woke",
+        });
+        yield* waitFor(() => fixture.pi.latest.spec.threadId === thread.id);
+        const resumed = fixture.pi.latest;
+        yield* waitFor(() => resumed.prompts.length === 1);
+        expect(resumed.spec.cwd).toBe(scratch);
+        for (const body of ["Are you there?", "From a peer.", "Still there?", "Back now."]) {
+          expect(resumed.prompts[0]).toContain(body);
+        }
+        const items = yield* eventually(fixture.regent.attention(), (all) =>
+          all.every((item) => item.resolvedAt !== null),
+        );
+        expect(items.find((item) => item.kind === "directory-missing")).toMatchObject({
+          resolution: "A Message reached the Thread in its directory again.",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails the Request a Child's first Message carries, and drops that Message", () =>
+    Effect.gen(function* () {
+      const { fixture, outside } = yield* setup();
+      const scratch = outside("scratch");
+      const lead = yield* agent(fixture, { cwd: scratch, name: "lead", ...PI });
+      NodeFS.rmSync(scratch, { recursive: true });
+
+      // The lead's process still runs, and its Child shares the directory that is now gone.
+      // The lead's own Inbox is held too, so the failure waits there for it.
+      const reply = yield* lead.link.delegate({ task: "Look around." });
+      expect(reply.isError, reply.text).toBe(false);
+      const items = yield* eventually(
+        fixture.regent.attention(),
+        (all) => all.filter((item) => item.kind === "directory-missing").length === 2,
+      );
+      expect(items.filter((item) => item.kind === "directory-missing")).toEqual([
+        expect.objectContaining({ thread: "~/general-1" }),
+        expect.objectContaining({ thread: "~/lead" }),
+      ]);
+      expect(yield* fixture.regent.requests(true)).toEqual([
+        expect.objectContaining({
+          state: "failed",
+          outcome: expect.stringContaining(`directory ${scratch} is missing`),
+        }),
+      ]);
+
+      NodeFS.mkdirSync(scratch);
+      const child = yield* fixture.query("thread.show", { ref: "~/general-1" });
+      yield* fixture.regent.send(child.id, "Back now.");
+      yield* waitFor(() => fixture.pi.latest.spec.threadId === child.id);
+      const resumed = fixture.pi.latest;
+      yield* waitFor(() => resumed.prompts.length === 1);
+      expect(resumed.prompts[0]).toContain("Back now.");
+      expect(resumed.prompts[0]).not.toContain("Look around.");
     }).pipe(Effect.scoped),
   );
 });

@@ -4,7 +4,7 @@ When you come back to a busy fleet, two commands tell you what needs you. `regen
 
 ## Attention items are what needs you
 
-An Attention item is something only you can unblock, or something you should know. regent raises one instead of failing silently. You'll see one when:
+An Attention item is something only you can unblock, or should know. regent raises one instead of failing silently. You'll see one when:
 
 - a Thread waits for your Approval, or an Approval expired
 - a Question has gone unanswered
@@ -13,13 +13,14 @@ An Attention item is something only you can unblock, or something you should kno
 - a Thread sent you a Message
 - a delivery or another background step failed after regent retried it
 - regent's Adapter inside a Harness doesn't match the running Daemon
-- regent answered a dialog that a Headless Harness opened for a person, such as a question to you or a proposed plan
+- regent answered a dialog that a Headless Harness opened for a person, such as a question or a proposed plan
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing, so regent stopped restarting it
 - archiving a Thread kept its isolated Workspace, because removing it would lose work
+- a Thread's directory is missing
 - a Hook failed, or regent stopped a chain of Hooks
 
-Each item says how to resolve it. Most items resolve themselves when their cause clears. For example, you answer the Approval, or you message the Thread. You never dismiss an item by hand.
+Each item says how to resolve it. Most items resolve themselves when their cause clears: you answer the Approval, or you message the Thread. You never dismiss an item by hand.
 
 For a notification when an item opens, add a `post-attention` [Hook](../reference/config.md#hooks).
 

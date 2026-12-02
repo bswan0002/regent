@@ -670,6 +670,29 @@ const retireBorn = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads DROP COLUMN born`;
 });
 
+/**
+ * A missing directory (#242): a Thread outside any Project whose directory is gone holds its
+ * Inbox for a new reason, `directory-missing`. SQLite cannot change a CHECK, so `inbox_holds` is
+ * rebuilt.
+ */
+const directoryMissing = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE inbox_holds_next (
+      thread_id TEXT PRIMARY KEY,
+      held_at INTEGER NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'ben-stopped'
+        CHECK (reason IN ('ben-stopped', 'crash-loop', 'stopped', 'directory-missing'))
+    )
+  `;
+  yield* sql`
+    INSERT INTO inbox_holds_next (thread_id, held_at, reason)
+    SELECT thread_id, held_at, reason FROM inbox_holds
+  `;
+  yield* sql`DROP TABLE inbox_holds`;
+  yield* sql`ALTER TABLE inbox_holds_next RENAME TO inbox_holds`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -693,4 +716,5 @@ export const migrations = {
   "20_attach_origin": attachOrigin,
   "21_detach_requests": detachRequests,
   "22_retire_born": retireBorn,
+  "23_directory_missing": directoryMissing,
 };

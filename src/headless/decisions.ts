@@ -44,7 +44,7 @@ export const RESUME_TAKEN = "resume.taken";
  * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
  * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50).
  */
-export type InboxHoldReason = "ben-stopped" | "crash-loop" | "stopped";
+export type InboxHoldReason = "ben-stopped" | "crash-loop" | "stopped" | "directory-missing";
 
 /** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
 export type ResumeCause = "daemon-crash" | "process-exit" | "daemon-stop";
@@ -90,6 +90,8 @@ export interface ThreadRow {
   readonly project: string;
   readonly name: string;
   readonly harness: HarnessName;
+  /** Where the Thread runs: its Workspace, or the directory of one outside any Project. */
+  readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
   readonly session_ending: string | null;
@@ -155,7 +157,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, session_ref, archived_at, session_ending,
+        SELECT thread_id, project, name, harness, cwd, session_ref, archived_at, session_ending,
           session_ending_generation, session_held, session_released, session_seed, session_left_at,
           role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}

@@ -156,12 +156,18 @@ export interface Unfinished {
   readonly messages: ReadonlyArray<ReadModel.MessageRow>;
 }
 
-const holdFallback = (hold: InboxHoldReason) =>
-  hold === "crash-loop"
-    ? "the Thread kept losing its process, so regent stopped it, and Messages wait until the human next speaks to it"
-    : hold === "stopped"
-      ? "the Thread was stopped, so Messages wait until the human next speaks to it"
-      : "the human stopped the Thread's last turn, so Messages wait until the human next speaks to it";
+const holdFallback = (hold: InboxHoldReason) => {
+  switch (hold) {
+    case "crash-loop":
+      return "the Thread kept losing its process, so regent stopped it, and Messages wait until the human next speaks to it";
+    case "stopped":
+      return "the Thread was stopped, so Messages wait until the human next speaks to it";
+    case "directory-missing":
+      return "the Thread's directory is missing, so Messages wait until the human next speaks to it";
+    case "ben-stopped":
+      return "the human stopped the Thread's last turn, so Messages wait until the human next speaks to it";
+  }
+};
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);

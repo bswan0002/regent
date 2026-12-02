@@ -83,3 +83,31 @@ describe("22_retire_born", () => {
     ),
   );
 });
+
+describe("23_directory_missing", () => {
+  it.live("keeps every Inbox hold, and accepts the new reason", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(22));
+        yield* sql`
+          INSERT INTO inbox_holds (thread_id, held_at, reason)
+          VALUES ('a', 1, 'ben-stopped'), ('b', 2, 'crash-loop'), ('c', 3, 'stopped')
+        `;
+
+        yield* run(migrations);
+
+        yield* sql`INSERT INTO inbox_holds (thread_id, held_at, reason) VALUES ('d', 4, 'directory-missing')`;
+        expect(yield* sql`SELECT * FROM inbox_holds ORDER BY thread_id`).toEqual([
+          { thread_id: "a", held_at: 1, reason: "ben-stopped" },
+          { thread_id: "b", held_at: 2, reason: "crash-loop" },
+          { thread_id: "c", held_at: 3, reason: "stopped" },
+          { thread_id: "d", held_at: 4, reason: "directory-missing" },
+        ]);
+      }),
+    ),
+  );
+});

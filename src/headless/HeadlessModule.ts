@@ -142,7 +142,8 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { scrubbedEnv } from "../env.ts";
-import { PermissionMode } from "../threads/vocabulary.ts";
+import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
+import { realDirectory } from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { ATTACH_ADAPTER, attachEnded, detach } from "../attach/detach.ts";
@@ -242,6 +243,8 @@ const HEADLESS_STOP_EFFECT = "headless.stop";
 const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
 /** A delivery's start found the Thread's session lost (#14). */
 const SESSION_LOST = "session.lost";
+/** A delivery's start found the directory of a Thread outside any Project missing (#242). */
+const DIRECTORY_MISSING = "directory.missing";
 /**
  * Hands the Thread over for an Attach: interrupts a running turn at its next tool boundary,
  * then stops the process and waits for its exit, and reports `attach.handed-off` (#9).
@@ -286,6 +289,7 @@ const SessionLostPayload = Schema.Struct({
   /** Whether a process holding the Thread's Lease may still be running. */
   holderAlive: Schema.Boolean,
 });
+const DirectoryMissingPayload = Schema.Struct({ deliveryId: Schema.String, cwd: Schema.String });
 const DeliverySentPayload = Schema.Struct({
   deliveryId: Schema.String,
   disposition: Schema.Literals(["started", "queued", "handled"]),
@@ -340,6 +344,10 @@ const InterruptSettled = commandOperation(INTERRUPT_SETTLED, {
 });
 const SessionLost = commandOperation(SESSION_LOST, {
   payload: SessionLostPayload,
+  result: NoResult,
+});
+const DirectoryMissing = commandOperation(DIRECTORY_MISSING, {
+  payload: DirectoryMissingPayload,
   result: NoResult,
 });
 const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
@@ -762,6 +770,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         now,
         threadId,
         `${describe(thread)} lost its session (${lost.detail}), and regent cannot give it a new one by itself because ${why}, so it is on hold until its session is replaced.`,
+        requeued.messageIds,
       );
       return combine(
         {
@@ -1033,6 +1042,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 payload: { deliveryId: payload.deliveryId },
               };
         }
+        // Only a Workspace has a provider to make it again; a Thread outside any Project runs in
+        // a directory Ben made, which regent never recreates.
+        if (thread?.project === NO_PROJECT && realDirectory(thread.cwd) === undefined) {
+          return {
+            type: DIRECTORY_MISSING,
+            threadId,
+            payload: { deliveryId: payload.deliveryId, cwd: thread.cwd },
+          };
+        }
         const sent = yield* Effect.result(
           kind === "steer"
             ? supervisor.steer(threadId, payload.deliveryId, prompt)
@@ -1178,6 +1196,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               { threadId, kinds: ["headless-failure"] },
               "A later delivery reached the Thread.",
             )),
+            ...(yield* resolveAttention(
+              sql,
+              { threadId, kinds: ["directory-missing"] },
+              "A Message reached the Thread in its directory again.",
+            )),
           );
           if (payload.disposition !== "handled") return { events };
           if ((yield* readModel.openTurn(threadId)) !== undefined) return { events };
@@ -1317,6 +1340,50 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               lost: payload.lost,
               holderAlive: payload.holderAlive,
               requeued,
+            }),
+          );
+        }),
+      ),
+      // A delivery's start found the Thread's directory missing (#242). Its Messages go back to
+      // the Inbox, which holds them until Ben next speaks to the Thread; the process that ran in
+      // the old directory stops, so the next turn starts in whatever is there then.
+      [DIRECTORY_MISSING]: command(DirectoryMissing, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const requeued = yield* inbox.requeue([payload.deliveryId]);
+          if (requeued.deliveryIds.size === 0) return {};
+          const thread = yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) {
+            return { events: requeued.events };
+          }
+          const label = describe(thread);
+          // Nothing tells regent when the directory is back, so the requester should not wait for
+          // it (#44, story 35), as with a held session.
+          const failed = yield* Requests.failServedRequests(
+            sql,
+            commandId,
+            now,
+            threadId,
+            `${label}'s directory ${payload.cwd} is missing, so it is on hold until it is back.`,
+            requeued.messageIds,
+          );
+          return combine(
+            {
+              events: [
+                ...requeued.events,
+                ...(yield* inbox.hold(threadId, { reason: "directory-missing" })),
+              ],
+              effects: [
+                { id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} },
+              ],
+            },
+            failed,
+            yield* openAttention(sql, commandId, now, {
+              kind: "directory-missing",
+              threadId,
+              causeKey: `directory-missing:${threadId}`,
+              summary: `${label} is outside any Project, and its directory ${payload.cwd} is missing, so no turn can start. Its Messages wait in its Inbox.`,
+              hint: `Put the directory back (regent never recreates it), then send the Thread a Message (\`regent send ${label} "..."\`). If it is gone for good, archive the Thread with \`regent archive ${label}\`.`,
             }),
           );
         }),

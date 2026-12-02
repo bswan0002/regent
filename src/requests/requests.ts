@@ -14,7 +14,8 @@
  * - `questionUnanswered` opens a Question's `question-unanswered` Attention item (#51).
  * - `questionConcerns` finds the Request a Question is about, for its envelope.
  * - `failServedRequests` fails the Delegates a live Thread can no longer answer: it hit the
- *   crash-loop cap, or lost a session regent cannot re-seed by itself (on hold).
+ *   crash-loop cap, lost a session regent cannot re-seed by itself (on hold), or found its
+ *   directory missing (#242).
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
  * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
  *   requester's Thread through the same effect. Ben is not told of a Reply to a Request a Hook
@@ -414,14 +415,24 @@ export const openIncoming = (sql: SqlClient.SqlClient, threadId: string) =>
   `;
 
 /** The Messages of these Requests still waiting in their responder's Inbox, not yet handed over. */
-const waitingRequestMessages = (sql: SqlClient.SqlClient, requestIds: ReadonlyArray<string>) =>
+const waitingRequestMessages = (
+  sql: SqlClient.SqlClient,
+  requestIds: ReadonlyArray<string>,
+  requeued: ReadonlySet<string> = new Set(),
+) =>
   requestIds.length === 0
     ? Effect.succeed([] as ReadonlyArray<string>)
-    : sql<{ readonly message_id: string }>`
-        SELECT message_id FROM messages
-        WHERE request_part = 'request' AND status IN ('pending', 'held')
+    : sql<{ readonly message_id: string; readonly status: string }>`
+        SELECT message_id, status FROM messages
+        WHERE request_part = 'request' AND status IN ('pending', 'held', 'delivering')
           AND ${sql.in("request_id", requestIds)}
-      `.pipe(Effect.map((rows) => rows.map((row) => row.message_id)));
+      `.pipe(
+        Effect.map((rows) =>
+          rows
+            .filter((row) => row.status !== "delivering" || requeued.has(row.message_id))
+            .map((row) => row.message_id),
+        ),
+      );
 
 /**
  * Ends what an archived Thread leaves open (#44, stories 35 and 72):
@@ -501,10 +512,11 @@ const withLastMessage = Effect.fn("requests.withLastMessage")(function* (
 
 /**
  * Fails the open Delegate Requests a live Thread is the responder of, when it can no longer answer
- * them by itself: it hit the crash-loop cap, or lost a session regent cannot re-seed on its own
- * (on hold) (#44, story 35; #50). The failure carries the reason and its last assistant message.
+ * them by itself: it hit the crash-loop cap, lost a session regent cannot re-seed on its own
+ * (on hold), or found its directory missing (#44, story 35; #50). The failure carries the reason and its last assistant message.
  * Their Messages still waiting leave its Inbox, so Ben's next word does not hand it work that
- * already ended. Questions it was asked stay open: Ben can still answer them.
+ * already ended: `requeued` are the ones the caller's own command puts back in it. Questions it
+ * was asked stay open: Ben can still answer them.
  */
 export const failServedRequests = Effect.fn("requests.failServedRequests")(function* (
   sql: SqlClient.SqlClient,
@@ -512,6 +524,7 @@ export const failServedRequests = Effect.fn("requests.failServedRequests")(funct
   now: number,
   threadId: string,
   reason: string,
+  requeued?: ReadonlySet<string>,
 ) {
   const open = (yield* openIncoming(sql, threadId)).filter(
     (request) => request.kind === "delegate",
@@ -532,6 +545,7 @@ export const failServedRequests = Effect.fn("requests.failServedRequests")(funct
   const waiting = yield* waitingRequestMessages(
     sql,
     open.map((request) => request.request_id),
+    requeued,
   );
   if (waiting.length > 0) {
     planned.events.push({
