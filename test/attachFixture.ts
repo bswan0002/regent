@@ -363,6 +363,8 @@ export const setupAttach = ({
       setTranscriptTip: world.setTranscriptTip,
       layout,
       regent,
+      verbs: world.verbs,
+      client: world.client,
       notifier: world.notifier,
       idleThread,
       processOf: world.processOf,
