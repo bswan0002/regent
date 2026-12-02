@@ -21,6 +21,7 @@ Each error names the file, the key, and the problem. Every file is optional.
 | `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                               |
 | `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                              |
 | `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle      |
+| `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                       |
 
 The two delegation limits apply to agents' Delegates only. Your own Delegates aren't limited.
 
@@ -176,6 +177,12 @@ Without a Layout, the TUI opens in a new tab named after the Thread. If you aske
 regent runs the Layout with a JSON request on stdin. The request names the Thread, its Project and Rex session, the Rex block you asked from (`origin`), the Parent and its block when the Parent is Attached, who asked (`ben`, `agent`, or `hook:<name>`), and whether to take focus. Its `command` is the `regent attach <thread> --here` line to run: start it in the block you choose, as is, with no shell. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
+
+### Peek
+
+`v` in `regent tui` opens `regent peek <thread>` in a large floating layer over the TUI's own tab. Press Ctrl-C to close it.
+
+To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session, the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
 
 ## `.regent.toml`
 

@@ -1,8 +1,8 @@
 /**
  * The Layout executor port, regent's one port onto Rex: how an Attach opens the native TUI in
  * Rex, how a second Attach focuses it (#1, "Attach / Detach and the attached-run wrapper"), and
- * how `regent tui` opens Peek in a split beside itself (#54). Tests swap in a fake that records
- * the calls and plays `regent attach --here`.
+ * how `regent tui` opens Peek (#164). Tests swap in a fake that records the calls and plays
+ * `regent attach --here`.
  *
  * A Layout is a command (ADR-0013): a Role's or Project's `layout`, an argv or a script path. It
  * gets the Layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
@@ -45,14 +45,16 @@ export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFail
   }
 }
 
-/** A block to split beside another: `regent tui` opens Peek this way (#54). */
-export interface SplitRequest {
-  /** The Rex block to split, which keeps the focus. */
-  readonly anchor: string;
-  /** Run as is, with no shell. */
-  readonly argv: ReadonlyArray<string>;
-  readonly cwd: string;
-  readonly label: string;
+/**
+ * What `config.toml`'s `peek_layout` gets on stdin when `v` in `regent tui` opens Peek (#164): the
+ * Layout request's contract, for `regent peek`. Fields may be added.
+ */
+export interface PeekRequest extends Pick<
+  LayoutRequest,
+  "version" | "thread" | "project" | "cwd" | "origin"
+> {
+  /** `regent peek <id>`, with absolute paths, to run as is, with no shell. */
+  readonly command: ReadonlyArray<string>;
 }
 
 export interface LayoutExecutor {
@@ -66,11 +68,19 @@ export interface LayoutExecutor {
   ) => Effect.Effect<void, LayoutFailed>;
   /** Focuses the Rex block an Attached Thread's TUI runs in. */
   readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
-  /** Opens a block to the right of `anchor`, leaving the focus on `anchor`. */
-  readonly split: (request: SplitRequest) => Effect.Effect<void, LayoutFailed>;
+  /**
+   * Opens Peek: runs `peekLayout` to its exit, or, without one, starts `command` in a large
+   * floating layer over the Origin's window, which Rex closes when Peek exits.
+   */
+  readonly peek: (
+    request: PeekRequest,
+    peekLayout: LayoutCommand | undefined,
+  ) => Effect.Effect<void, LayoutFailed>;
 }
 
 const COMMAND_TIMEOUT_MS = 30_000;
+/** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
+const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
 /** `rex block inspect --json` prints its block's API, about 100 KB. */
 const STDOUT_MAX_CHARS = 1_000_000;
@@ -138,18 +148,30 @@ export interface RexLayoutOptions {
   readonly rex?: string;
 }
 
+/** Runs a user Layout command with `request` as one line of JSON on stdin. */
+const runCommand = (command: LayoutCommand, request: LayoutRequest | PeekRequest) =>
+  encodeJson(request).pipe(
+    Effect.orDie,
+    Effect.flatMap((json) => run(command[0]!, command.slice(1), `${json}\n`)),
+    Effect.asVoid,
+  );
+
 /** The production executor: the `rex` CLI, or the Thread's Layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
+  /** The session and window of a block. Scoped by the block itself, as `focus` is. */
+  const placeOf = (block: string) =>
+    run(rex, ["block", "inspect", "-s", block, block, "--json"]).pipe(
+      Effect.flatMap((json) =>
+        decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
+      ),
+    );
   /**
    * The window of the Origin's tab, when the Origin is in the session `sessionId`. An Origin that
    * is gone, or that Rex cannot place, gives none: the tab goes at the end.
    */
   const originWindow = (block: string, sessionId: string) =>
-    run(rex, ["block", "inspect", "-s", block, block, "--json"]).pipe(
-      Effect.flatMap((json) =>
-        decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
-      ),
+    placeOf(block).pipe(
       Effect.map((place) => (place.session_id === sessionId ? place.block.window_id : undefined)),
       Effect.catch((error) =>
         Effect.as(
@@ -160,11 +182,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     );
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
-      if (layout !== undefined) {
-        const json = yield* encodeJson(request).pipe(Effect.orDie);
-        yield* run(layout[0]!, layout.slice(1), `${json}\n`);
-        return;
-      }
+      if (layout !== undefined) return yield* runCommand(layout, request);
       const listed = yield* run(rex, ["ls", "--json"]);
       const sessions = yield* decodeSessions(listed).pipe(
         Effect.mapError(unexpectedJson("rex ls")),
@@ -225,22 +243,26 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     }),
     // Scoped by the block itself: rex otherwise looks in the caller's own session.
     focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),
-    split: (request) =>
-      run(rex, [
-        "split",
-        "-s",
-        request.anchor,
-        "-b",
-        request.anchor,
-        "--split",
-        "right",
-        "--focus=false",
-        "--label",
-        request.label,
-        "-c",
-        request.cwd,
-        "--",
-        ...request.argv,
-      ]).pipe(Effect.asVoid),
+    peek: Effect.fn("RexLayout.peek")(function* (request, peekLayout) {
+      if (peekLayout !== undefined) return yield* runCommand(peekLayout, request);
+      if (request.origin === null) {
+        return yield* new LayoutFailed({ detail: "Peek has no Rex block to float over." });
+      }
+      const { block } = request.origin;
+      const place = yield* placeOf(block);
+      const input = yield* encodeJson({
+        window_id: place.block.window_id,
+        bounds: PEEK_BOUNDS,
+        layout: {
+          block: {
+            flavor: "com.superlogical.terminal.shell",
+            label: `peek ${request.thread.name}`,
+            options: { command: request.command, cwd: request.cwd, shell: "none" },
+          },
+        },
+        focus: true,
+      }).pipe(Effect.orDie);
+      yield* run(rex, ["api", "call", "-s", block, "session.new_layer", "-"], input);
+    }),
   };
 };
