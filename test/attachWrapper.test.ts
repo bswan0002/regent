@@ -13,21 +13,35 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { setupAttach } from "./attachFixture.ts";
-import { runCli } from "./cliProcess.ts";
+import { isAlive, runCli } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
 
-/** Runs a command line to its exit, with no terminal. */
-const run = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
-  Effect.callback<number | null>((resume) => {
+/**
+ * Starts a command line with no terminal and returns it running, with its exit code. It is killed
+ * when the scope closes if it has not exited.
+ */
+const start = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
+  Effect.gen(function* () {
     const child = NodeChildProcess.spawn(argv[0]!, argv.slice(1), {
       cwd,
       env,
       stdio: ["ignore", "ignore", "inherit"],
     });
-    child.once("exit", (code) => resume(Effect.succeed(code)));
-    return Effect.sync(() => child.kill("SIGKILL"));
+    const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }),
+    );
+    return { child, exited: Effect.promise(() => exited) };
   });
+
+/** Runs a command line to its exit, with no terminal. */
+const run = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
+  Effect.scoped(Effect.flatMap(start(argv, cwd, env), (started) => started.exited));
+
+const inheritedNodeOptions = process.env.NODE_OPTIONS ?? "";
 
 describe("the attached-run wrapper", () => {
   it.effect("runs the TUI with regent's and the Role's launch env and Detaches on its exit", () =>
@@ -195,6 +209,72 @@ describe("the attached-run wrapper", () => {
       expect(again.code).toBe(0);
       expect(again.stdout).toMatch(/is not Attached; nothing to close/);
     }).pipe(Effect.scoped),
+  );
+
+  // #209: a SIGTERM to the wrapper goes on to the TUI, and the wrapper waits for the TUI's exit and
+  // reports it, whether it arrives as the spawn returns (the preload) or while the TUI runs. As the
+  // spawn returns, the TUI has no handler yet, so the SIGTERM kills it.
+  it.effect.each(["as the TUI's spawn returns", "while the TUI runs"] as const)(
+    "passes on a SIGTERM that reaches it %s, and outlives the TUI",
+    (when) =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const termFile = NodePath.join(dir, "term");
+        const pidFile = NodePath.join(dir, "tui-pid");
+        const fixture = yield* setupAttach({
+          tui: () => ({
+            command: process.execPath,
+            args: [
+              "-e",
+              [
+                `const fs = require("node:fs");`,
+                // It takes a while to exit, so a wrapper that does not wait for it exits first.
+                `process.on("SIGTERM", () => { fs.writeFileSync(${JSON.stringify(termFile)}, "term"); setTimeout(() => process.exit(7), 500); });`,
+                `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+                // It exits once the wrapper is gone, so a wrapper that leaves it running orphans
+                // nothing and holds no pipe of the test's.
+                `const parent = process.ppid;`,
+                `setInterval(() => { if (process.ppid !== parent) process.exit(1); }, 100);`,
+              ].join(" "),
+            ],
+          }),
+        });
+        const { layout, regent, idleThread } = fixture;
+        const { thread } = yield* idleThread;
+        yield* regent.attach(thread.id);
+        yield* waitFor(() => layout.opens.length === 1);
+        const { request } = layout.opens[0]!;
+        const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
+        const env = {
+          ...process.env,
+          REGENT_THREAD: "",
+          REGENT_TOKEN: "",
+          ...(when === "as the TUI's spawn returns"
+            ? { NODE_OPTIONS: `${inheritedNodeOptions} --import="${preload}"` }
+            : {}),
+        };
+        const wrapper = yield* start(request.command, request.cwd, env);
+        if (when === "while the TUI runs") {
+          yield* eventually(
+            regent.show(thread.id),
+            (detail) => detail.attach?.status === "running",
+          );
+          yield* waitFor(() => NodeFS.existsSync(pidFile));
+          wrapper.child.kill("SIGTERM");
+        }
+
+        // The TUI runs until a SIGTERM ends it, so the wrapper's exit shows the SIGTERM reached it.
+        // 130, as for any regent command a signal interrupts, but only after the TUI's exit.
+        expect(yield* wrapper.exited).toBe(130);
+        if (when === "while the TUI runs") {
+          expect(NodeFS.readFileSync(termFile, "utf8")).toBe("term");
+          expect(isAlive(Number(NodeFS.readFileSync(pidFile, "utf8")))).toBe(false);
+        }
+        // Only the wrapper's exit report Detaches, and it came before the wrapper's exit.
+        const detail = yield* regent.show(thread.id);
+        expect(detail.mode).toBe("headless");
+        expect(detail.lease).toBeNull();
+      }).pipe(Effect.scoped),
   );
 
   it("refuses --here in an agent's shell, before reaching the Daemon", async () => {
