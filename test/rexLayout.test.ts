@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
+import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 
 const request: LayoutRequest = {
@@ -47,72 +48,97 @@ const peekRequest: PeekRequest = {
   ],
 };
 
-/** A session in which `block:tui` is the second window's only block. */
-const SESSION_VIEW = JSON.stringify({
-  session_id: "session:alpha",
-  windows: [
-    { window_id: "window:main", layers: [{ blocks: [{ block_id: "block:orchestrator" }] }] },
-    {
-      window_id: "window:tui",
-      layers: [{ blocks: [{ block_id: "block:other" }] }, { blocks: [{ block_id: "block:tui" }] }],
-    },
-  ],
-});
-
-/**
- * A fake `rex` whose `ls --json` lists `sessions` and whose `session.view` shows `SESSION_VIEW`.
- * It logs every call's argv, and the input of every API call that reads it.
- */
-const fakeRex = (dir: string, sessions: ReadonlyArray<string>) => {
-  const log = NodePath.join(dir, "rex.log");
-  const inputs = NodePath.join(dir, "rex.input");
-  const listed = JSON.stringify({
-    sessions: sessions.map((label) => ({ session_id: `session:${label}`, label })),
-  });
-  const path = NodePath.join(dir, "rex");
-  NodeFS.writeFileSync(
-    path,
-    [
-      "#!/bin/sh",
-      `printf '%s\\n' "$*" >> '${log}'`,
-      `if [ "$1" = ls ]; then printf '%s' '${listed}'; fi`,
-      `if [ "$5" = session.view ]; then printf '%s' '${SESSION_VIEW}'; fi`,
-      `if [ "$6" = - ]; then cat >> '${inputs}'; printf '\\n' >> '${inputs}'; fi`,
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  return {
-    path,
-    calls: () => NodeFS.readFileSync(log, "utf8").trim().split("\n"),
-    inputs: () =>
-      NodeFS.readFileSync(inputs, "utf8")
-        .split("\n")
-        .filter((line) => line !== "")
-        .map((line) => JSON.parse(line) as unknown),
-  };
-};
+/** The `rex` call that opens the default Layout's tab in the Project's session. */
+const windowNew = (focus: boolean) =>
+  `window new -s session:alpha-rex worker -c /tmp/alpha --focus=${focus} --json -- ${request.command.join(" ")}`;
 
 describe("the Rex Layout", () => {
-  it.effect("opens a new tab named after the Thread in the Project's Rex session", () =>
+  it.effect("opens a new tab named after the Thread right after the Origin's tab", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, ["other", "alpha-rex"], {
+        "block:origin": { session: "alpha-rex", window: "window:orchestrator" },
+      });
+      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
+      expect(rex.calls()).toEqual([
+        "ls --json",
+        "block inspect -s block:origin block:origin --json",
+        windowNew(true),
+        "window move -s session:alpha-rex window:new --after window:orchestrator",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the focus alone unless the request asks for it", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, ["alpha-rex"], {
+        "block:origin": { session: "alpha-rex", window: "window:orchestrator" },
+      });
+      yield* makeRexLayout({ rex: rex.path }).open({ ...request, focus: false }, undefined);
+      expect(rex.calls()[2]).toBe(windowNew(false));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("appends the tab to the Project's session when the Origin is in another", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, ["other", "alpha-rex"], {
+        "block:origin": { session: "other", window: "window:elsewhere" },
+      });
+      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
+      expect(rex.calls()).toEqual([
+        "ls --json",
+        "block inspect -s block:origin block:origin --json",
+        windowNew(true),
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("appends the tab to the Project's session when there is no Origin", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, ["alpha-rex"]);
+      yield* makeRexLayout({ rex: rex.path }).open({ ...request, origin: null }, undefined);
+      expect(rex.calls()).toEqual(["ls --json", windowNew(true)]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("appends the tab to the Project's session when the Origin block is gone", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()).toEqual([
         "ls --json",
-        `window new -s alpha-rex worker -c /tmp/alpha -- ${request.command.join(" ")}`,
+        "block inspect -s block:origin block:origin --json",
+        windowNew(true),
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the tab at the end when it cannot be moved after the Origin's", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, ["alpha-rex"], {
+        "block:origin": { session: "alpha-rex", window: "window:closed" },
+      });
+      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
+      expect(rex.calls().at(-1)).toBe(
+        "window move -s session:alpha-rex window:new --after window:closed",
+      );
     }).pipe(Effect.scoped),
   );
 
   it.effect("opens Peek in a large floating layer over the window of the block it came from", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, []);
+      const rex = fakeRex(dir, ["alpha-rex"], {
+        "block:tui": { session: "alpha-rex", window: "window:tui" },
+      });
       yield* makeRexLayout({ rex: rex.path }).peek(peekRequest, undefined);
       expect(rex.calls()).toEqual([
-        "api call -s block:tui session.view",
+        "block inspect -s block:tui block:tui --json",
         "api call -s block:tui session.new_layer -",
       ]);
       expect(rex.inputs()).toEqual([
@@ -132,14 +158,15 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails Peek with why when Rex cannot find the block it came from", () =>
+  it.effect("fails Peek with Rex's error when the block it came from is gone", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, []);
+      const rex = fakeRex(dir, ["alpha-rex"]);
       const failed = yield* makeRexLayout({ rex: rex.path })
         .peek({ ...peekRequest, origin: { block: "block:gone" } }, undefined)
         .pipe(Effect.flip);
-      expect(failed.message).toBe("The Layout failed: Rex block block:gone is in no window.");
+      expect(failed.message).toMatch(/exited with code 3: block target "block:gone" not found/);
+      expect(rex.calls()).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
@@ -164,9 +191,10 @@ describe("the Rex Layout", () => {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["other"]);
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
-      expect(rex.calls()[1]).toBe(
+      expect(rex.calls()).toEqual([
+        "ls --json",
         `new alpha-rex --window worker -c /tmp/alpha -- ${request.command.join(" ")}`,
-      );
+      ]);
     }).pipe(Effect.scoped),
   );
 
