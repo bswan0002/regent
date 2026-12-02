@@ -106,6 +106,23 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });
 
+  // A live suite outlasts commits to its checkout: a later CLI would count as newer, and a busy
+  // Daemon refuses a newer CLI's every command (#193).
+  it("leaves a Daemon from an older checkout alone when REGENT_BUILD pins both to one build", async () => {
+    const env = { REGENT_STATE_DIR: stateDir(), REGENT_BUILD: "pinned" };
+    const oldCli = olderCheckout();
+    const old = JSON.parse(
+      (await runCli(["daemon", "status", "--json"], env, undefined, oldCli)).stdout,
+    ) as Status;
+    expect(old.build).toBe("pinned");
+
+    const newRun = await runCli(["daemon", "status", "--json"], env);
+    expect(newRun.stderr).toBe("");
+    expect(JSON.parse(newRun.stdout)).toMatchObject({ pid: old.pid, build: "pinned" });
+
+    await runCli(["daemon", "stop"], env);
+  });
+
   it("stops an older Daemon with `daemon stop`", async () => {
     const env = { REGENT_STATE_DIR: stateDir() };
     const oldCli = olderCheckout();
