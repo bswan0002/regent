@@ -30,8 +30,9 @@
  * (`../claude/turns.ts`). After a Daemon crash, the Headless module's recovery command
  * keeps an Attach whose TUI still runs and Detaches the rest (#13).
  *
- * A Claude Thread with no session yet (`regent new --attach`) is born in the TUI: Attach picks
- * its session id, and the TUI creates the session with `--session-id`.
+ * A Claude or pi Thread with no session yet (`regent new --attach`, or a `pre-start` Hook's
+ * Attach) is born in the TUI: Attach names its session (`HarnessAttach.newSessionRef`), and the
+ * TUI creates it: Claude with `--session-id`, pi with `--session` on a file not yet written.
  *
  * A Codex Attach is shared (#60, ADR-0012): the TUI is a second client of the Thread's running
  * app-server, so nothing above about the handoff applies. `thread.attach` records the Attach
@@ -77,6 +78,7 @@ import {
   query,
   stream,
 } from "../engine/Module.ts";
+import type { HarnessAttach } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Continuations from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
@@ -114,6 +116,7 @@ import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
+import { scrubbedEnv } from "../env.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import { PINNED_BUILD } from "../protocol.ts";
@@ -441,8 +444,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     `Project "${thread.project}" is not declared, or its file is invalid, so regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`;
 
   /**
-   * Whether a Thread not yet Attached can be. A Thread with no session can when its Harness makes
-   * one (it is born in the TUI). A shared Attach (Codex) joins any session the process makes.
+   * Whether a Thread not yet Attached can be. A Thread with no session can when its TUI creates
+   * one regent names (it is born in the TUI). A shared Attach (Codex) joins any session the
+   * process makes.
    */
   const attachable = Effect.fn("AttachModule.attachable")(function* (
     thread: Decisions.ThreadRow,
@@ -453,7 +457,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
     }
     if (project === undefined) return yield* reject(undeclared(thread));
-    if (attach.style !== "shared" && thread.session_ref === null && !attach.createsSession) {
+    if (attach.style !== "shared" && thread.session_ref === null && !attach.newSessionRef) {
       return yield* reject(
         `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
       );
@@ -465,6 +469,27 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       );
     }
     return { attach, project, lease };
+  });
+
+  /** The session a Thread born in its TUI starts: the Harness names it. */
+  const bornSession = Effect.fn("AttachModule.bornSession")(function* (
+    threadId: string,
+    newSessionRef: NonNullable<HarnessAttach["newSessionRef"]>,
+    at: number,
+  ) {
+    const settings = yield* launchSettings(threadId);
+    const role = roleLaunchSettings(settings.launch);
+    const sessionRef = newSessionRef({
+      id: SecureRandom.uuidV4Unsafe(),
+      at,
+      cwd: settings.cwd,
+      env: scrubbedEnv(process.env, role.env),
+      launchArgs: role.args,
+    });
+    return {
+      type: Decisions.SESSION_CHANGED,
+      payload: { sessionRef, previous: null },
+    } satisfies NewEvent;
   });
 
   /** The Layout an Attach runs: a Role's wins over the Project's (#44, story 91). */
@@ -695,14 +720,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               },
             } satisfies Decision<AttachResult>;
           }
-          // A Thread with no session yet is born in the TUI, under an id regent picks, when the
-          // Harness can (#10, `regent new --attach`).
+          // A Thread with no session yet is born in the TUI, under a ref regent picks, when the
+          // Harness can (#10, `regent new --attach`; #215).
           const born: NewEvent | undefined =
-            thread.session_ref === null
-              ? {
-                  type: Decisions.SESSION_CHANGED,
-                  payload: { sessionRef: SecureRandom.uuidV4Unsafe(), previous: null },
-                }
+            thread.session_ref === null && attach.newSessionRef !== undefined
+              ? yield* bornSession(thread.thread_id, attach.newSessionRef, now)
               : undefined;
           const open = yield* readModel.openTurn(threadId);
           const midTurn = open !== undefined && lease !== undefined;
@@ -875,7 +897,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // A session that never ran a turn (a Thread born by this Attach, or one `/clear` left
           // unused) holds no conversation to resume, so the TUI creates it.
           const newSession =
-            attach?.createsSession === true &&
+            attach?.newSessionRef !== undefined &&
             (yield* sql`
               SELECT 1 FROM turns
               WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}

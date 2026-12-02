@@ -9,7 +9,8 @@
  * - `dialog`: an extension asks a `confirm` dialog and the run waits for the answer.
  * - `wait-for-steer`: a bash tool call that ends only once a steer is queued; pi then reads
  *   the steer (a user `message_start`) and replies `echo: <steer>`.
- * - `hang`: a bash tool call that ends only when aborted. The abort ends it with its own
+ * - `hang`, or a prompt whose last line is `hang` (a Message in regent's envelope): a bash tool
+ *   call that ends only when aborted. The abort ends it with its own
  *   `tool_execution_end`, and `agent_settled` omits `aborted`, as pi 1.0 does.
  * A prompt with `streamingBehavior: "steer"` during a run is queued (`disposition: "queued"`)
  * until the run reads it or `clear_queue` returns it.
@@ -53,7 +54,7 @@ const run = async (message: string) => {
   emit({ type: "turn_start" });
   emit({ type: "message_start", message: { role: "user", content: message } });
   emit({ type: "message_end", message: { role: "user", content: message } });
-  if (message === "wait-for-steer" || message === "hang") {
+  if (message === "wait-for-steer" || message === "hang" || message.endsWith("\nhang")) {
     emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: {} });
     const aborted = await new Promise<boolean>((resolve) => {
       onAbort = () => resolve(true);

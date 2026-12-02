@@ -196,7 +196,7 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
           id: "daemon",
           status: "fail",
           summary: `The Daemon on ${socket} refused this CLI: ${error.message}`,
-          fix: "regent daemon stop",
+          fix: "regent daemon restart",
         } satisfies Check;
       case "ConnectionLost":
         return {
@@ -222,8 +222,8 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
     return {
       id: "daemon",
       status: "warn",
-      summary: `${running}, older than this CLI's ${describeBuild(BUILD_VERSION)}. The next regent command restarts it once it is idle.`,
-      fix: "regent daemon stop",
+      summary: `${running}, older than this CLI's ${describeBuild(BUILD_VERSION)}. The next regent command restarts it if it is idle; while it is busy, commands use it as is.`,
+      fix: "regent daemon restart",
     } satisfies Check;
   }
   if (order > 0) {

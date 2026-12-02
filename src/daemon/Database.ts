@@ -192,3 +192,56 @@ export const open: (
   );
   return sql;
 });
+
+/**
+ * Checks that this build can open the database at `databasePath` and migrate it, without
+ * changing it, so `regent daemon restart` refuses before it stops the running Daemon (#210).
+ * With migrations to apply, they run on a copy at `scratchPath`, which is removed after.
+ * After t3code's `servicePreflight.ts`, which runs the staged build against the database
+ * before an update stops the old server; regent's CLI is that build, so it checks in process.
+ */
+export const preflight: (
+  databasePath: string,
+  scratchPath: string,
+) => Effect.Effect<void, DatabaseTooNew | DatabaseDamaged | DatabaseOpenError> = Effect.fn(
+  "Database.preflight",
+)(function* (databasePath, scratchPath) {
+  const databaseHead = yield* Effect.try({
+    try: () => recordedHead(databasePath),
+    catch: openError(databasePath),
+  });
+  if (databaseHead > BUILD_MIGRATION_HEAD) {
+    return yield* new DatabaseTooNew({
+      databasePath,
+      databaseHead,
+      buildHead: BUILD_MIGRATION_HEAD,
+    });
+  }
+  if (databaseHead === BUILD_MIGRATION_HEAD) return;
+  const removeScratch = Effect.sync(() => {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      NodeFS.rmSync(`${scratchPath}${suffix}`, { force: true });
+    }
+  });
+  yield* Effect.try({
+    try: () => {
+      // A consistent copy, taken while the running Daemon keeps writing.
+      const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+      try {
+        db.prepare("VACUUM INTO ?").run(scratchPath);
+      } finally {
+        db.close();
+      }
+    },
+    catch: openError(databasePath),
+  }).pipe(
+    Effect.andThen(
+      Effect.scoped(open(scratchPath, () => {})).pipe(
+        Effect.mapError((error) =>
+          error._tag === "DatabaseTooNew" ? error : openError(databasePath)(error.cause),
+        ),
+      ),
+    ),
+    Effect.ensuring(removeScratch),
+  );
+});

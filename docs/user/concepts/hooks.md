@@ -11,7 +11,7 @@ Each Hook names the event it runs on:
 - **`post-parent-attach`** and **`post-parent-detach`** run for each of a Thread's Children when the Thread's TUI opens or closes.
 - **`post-request-end`** runs after a Request the Thread serves ends.
 - **`post-attention`** runs after an Attention item opens.
-- **`pre-start`** runs before a new Thread's first turn, and the turn waits for it. It can't stop the Thread. If it Attaches the Thread, the first turn runs in that TUI, where you can see it. A pi Thread can't be Attached until its first turn has run.
+- **`pre-start`** runs before a new Thread's first turn, and the turn waits for it. It can't stop the Thread. If it Attaches the Thread, the first turn runs in that TUI, where you can see it.
 
 A Hook reads JSON about the event on stdin: the Thread and its Parent as `regent show --json` gives them, and the event's details. It runs in the Thread's Workspace. [Config files](../reference/config.md#hooks) gives each event's JSON.
 

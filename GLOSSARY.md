@@ -64,7 +64,7 @@ The **Message** the **Daemon** sends a **Thread** whose turn was cut off (by **A
 _Avoid_: Proceed, resume message, nudge
 
 **Automatic Continuation**:
-A **Continuation** regent sends on its own after a crash, a lost **Headless** process, a planned restart, or a **Detach** that left a **Request** unfinished. Those after a lost process or such a Detach count against the **crash-loop cap**; those after `regent daemon stop` are free. The Detach one never spends the **Wake budget**.
+A **Continuation** regent sends on its own after a crash, a lost **Headless** process, a planned restart, or a **Detach** that left a **Request** unfinished. Those after a lost process or such a Detach count against the **crash-loop cap**; those after `regent daemon stop` or `regent daemon restart` are free. The Detach one never spends the **Wake budget**.
 
 **Context reminder**:
 What regent puts back into a **Thread**'s context after its **Harness** compacts or clears it, or when a lost session is re-seeded: the **Role**'s instructions, the Delegate guidance, the **Request** it serves, and its open outgoing Requests. Each Harness's registry entry says how it gets in.

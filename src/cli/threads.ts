@@ -333,9 +333,9 @@ const newCommand = Command.make("new", {
           let sent: SendResult | undefined;
           let attached: AttachResult | undefined;
           if (flags.attach) {
-            // Attach first, so that a Claude Thread is born in the TUI and gets the message
-            // there. A Harness whose TUI cannot create a session (pi) needs the message to start
-            // one Headless first, and is then Attached.
+            // Attach first, so that a Claude or pi Thread is born in the TUI and gets the
+            // message there. A Harness whose TUI cannot create a session needs the message to
+            // start one Headless first, and is then Attached.
             const first = yield* Effect.result(attach);
             if (first._tag === "Success") attached = first.success;
             else if (send === undefined) return yield* first.failure;
