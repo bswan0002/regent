@@ -25,9 +25,9 @@ regent delegate [flags] [<task...>]
 | `--parent` | `string` | A Thread to be the Child's Parent, in any Project (name, project/name, or id): the Child is created in its Project and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent. |
 | `--name` | `string` | The Child's name, with one target only. Defaults to the Role name plus a counter. |
 | `--isolation` | `shared \| isolated` | shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's. |
-| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's, else the Project's. |
-| `--model` | `string` | Model. Defaults to the Role's, else the Creator's, else the Project's. |
-| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Creator's, else the Project's. |
+| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
+| `--model` | `string` | Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
+| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

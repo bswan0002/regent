@@ -21,9 +21,9 @@ regent new [flags] [<message>]
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--name` | `string` | Thread name. Defaults to the Role name (with --role) or the Harness name, plus a counter. |
 | `--role` | `string` | The Role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields. |
-| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Project's, else claude. |
-| `--model` | `string` | Model. Defaults to the Role's, else the Project's defaults.model. |
-| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Project's, else auto. From an agent's shell, never broader than that agent's. |
+| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else claude. |
+| `--model` | `string` | Model. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's defaults.model. |
+| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else auto. From an agent's shell, never broader than that agent's, nor, in another Project, than the default. |
 | `--attach` |  | Open the new Thread's TUI through its Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default. |
 | `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default. |
 | `--rex-block` | `string` | The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |

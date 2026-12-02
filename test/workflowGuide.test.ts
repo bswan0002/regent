@@ -622,8 +622,13 @@ describe("work in another Project", () => {
         // No beta-main yet: the script creates it, then Delegates under it.
         const first = yield* delegateTo("Fix the bug.");
         const main = yield* fixture.query("thread.show", { project: "beta", ref: "beta-main" });
-        // regent new from an agent's shell takes the agent's Harness, not beta's pi.
-        expect(main).toMatchObject({ project: "beta", creator: impl.id, harness });
+        // regent new in another Project takes that Project's defaults: beta's pi.
+        expect(main).toMatchObject({
+          project: "beta",
+          creator: impl.id,
+          harness: "pi",
+          model: "openai-codex/gpt-6.2-beta",
+        });
         expect(first).toMatchObject({
           status: "started",
           thread: { project: "beta", parent: main.id, creator: impl.id },
@@ -638,7 +643,7 @@ describe("work in another Project", () => {
         const child = yield* fixture.processOf(fixture.pi, first.thread.id);
         yield* waitFor(() => child.prompts.length === 1);
         yield* piTurn(child, "Fixed.");
-        const mainProcess = yield* fixture.processOf(fixture[harness], main.id);
+        const mainProcess = yield* fixture.processOf(fixture.pi, main.id);
         yield* waitFor(() => mainProcess.prompts.length === 1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
         expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);

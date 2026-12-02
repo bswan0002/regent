@@ -110,4 +110,53 @@ describe.skipIf(!LIVE)("pi, live", () => {
     },
     SCENARIO_TIMEOUT,
   );
+
+  it(
+    "hands the quiet notice to a turn Ben types in the Attached TUI, without a turn of its own",
+    async () => {
+      const model = piDefaultModel();
+      live.project("noticeto", { harness: "pi", model });
+      live.project("noticefrom", { harness: "pi", model });
+      await live.regent("new", "--project", "noticeto", "--name", "lead", "Reply with just: ready");
+      await live.turnEnded("noticeto/lead", undefined);
+      expect(await live.regent("attach", "noticeto/lead")).toMatchObject({ outcome: "attaching" });
+      const block: string = (await live.attached("noticeto/lead")).attach.block;
+      const mark = await live.mark("noticeto/lead");
+
+      // The Child sleeps, so its Reply cannot Wake the Parent before Ben types.
+      const impl = await live.regent(
+        "new",
+        "--project",
+        "noticefrom",
+        "--name",
+        "impl",
+        'Call your regent_delegate tool exactly once, with parent "noticeto/lead" and task "Run the shell command `sleep 600` with your bash tool, then reply with just: done". Then reply with just: delegated',
+      );
+      await expect.poll(async () => (await live.show("noticeto/lead")).inboxCount, POLL).toBe(1);
+      expect(await live.mark("noticeto/lead")).toBe(mark);
+
+      // pi puts the notice into the turn Ben typed (#231).
+      typeInto(
+        block,
+        "If a regent message in this turn says a Thread created your Child, reply with just: noticed. Otherwise reply with just: nothing",
+      );
+      expect(await live.turnEnded("noticeto/lead", mark)).toMatchObject({
+        status: "completed",
+        origin: "ben",
+        finalText: "noticed",
+      });
+      const lead = await live.show("noticeto/lead");
+      expect(lead.inboxCount).toBe(0);
+      expect(lead.recentMessages).toContainEqual(
+        expect.objectContaining({
+          senderThreadId: impl.id,
+          body: expect.stringContaining("created your Child"),
+          status: "delivered",
+        }),
+      );
+      // The notice started no turn: only Ben's followed the mark.
+      expect(lead.recentTurns.findIndex((turn: { id: string }) => turn.id === mark)).toBe(1);
+    },
+    SCENARIO_TIMEOUT,
+  );
 });

@@ -110,10 +110,10 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       const why = JSON.stringify(await live.show(impl));
       expect(ended, why).toMatchObject({ status: "completed" });
 
-      // delegate-to created the orchestrator as the agent, on the agent's Harness, and the Child
-      // under it.
+      // delegate-to created the orchestrator as the agent, with its Project's defaults, and the
+      // Child under it.
       const main = await live.show(`${target}/${target}-main`);
-      expect(main, why).toMatchObject({ creator: created.id, harness });
+      expect(main, why).toMatchObject({ creator: created.id, harness: "pi" });
       const listed = await live.regent("list", "--project", target);
       expect(listed.threads, why).toContainEqual(
         expect.objectContaining({ parent: main.id, creator: created.id }),

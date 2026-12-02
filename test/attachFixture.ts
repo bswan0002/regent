@@ -40,6 +40,7 @@ const makeFakePi = (sessionFile: string) => {
     readonly content: string;
     readonly deliveryId: string;
     readonly deliverAs: string;
+    readonly triggerTurn: boolean;
   }> = [];
   let aborts = 0;
   let pending = false;
@@ -61,6 +62,7 @@ const makeFakePi = (sessionFile: string) => {
         content: message.content,
         deliveryId: String(message.details["deliveryId"]),
         deliverAs: options.deliverAs,
+        triggerTurn: options.triggerTurn,
       });
     },
   };

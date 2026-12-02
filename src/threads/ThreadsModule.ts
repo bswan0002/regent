@@ -789,11 +789,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     readonly reserved?: ReadonlySet<string>;
   }) {
     const { project, caller, parent, hook } = input;
+    // Under another Parent (#226) or in another Project (#233) the caller only caps: the
+    // defaults are the Project's.
+    const elsewhere =
+      caller !== undefined &&
+      ((parent !== undefined && parent.thread_id !== caller.thread_id) ||
+        caller.project !== project.name);
     const creator: RoleCreator =
       caller !== undefined
-        ? parent !== undefined && parent.thread_id !== caller.thread_id
-          ? // Under another Parent the caller only caps (#226): the defaults are the Project's.
-            { underParent: true, permissionMode: caller.permission_mode }
+        ? elsewhere
+          ? { elsewhere: true, permissionMode: caller.permission_mode }
           : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
         : hook?.cap !== undefined
           ? { hook: hook.name, permissionMode: hook.cap }

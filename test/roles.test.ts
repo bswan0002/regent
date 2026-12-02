@@ -64,6 +64,7 @@ const setup = Effect.gen(function* () {
     dispatch,
     query,
     agent,
+    world,
   };
 });
 
@@ -409,6 +410,52 @@ describe("the Permission cap from an agent's shell", () => {
       const child = yield* create({ from });
       expect(child).toMatchObject({ harness: "pi", model: "parent-model", permissionMode: "plan" });
     }),
+  );
+
+  it.effect("in another Project, takes that Project's defaults, capped by the agent's mode", () =>
+    Effect.gen(function* () {
+      const { create, agent, world } = yield* setup;
+      world.writeProject(
+        "beta",
+        `[defaults]\nharness = "claude"\nmodel = "beta-model"\npermission_mode = "bypassPermissions"\n`,
+      );
+      const { thread, from } = yield* agent({
+        name: "parent",
+        model: "parent-model",
+        permissionMode: "acceptEdits",
+      });
+      const created = yield* create({ project: "beta", from });
+      // beta's Harness and model, not the agent's; beta's mode, stepped down to the agent's.
+      expect(created).toMatchObject({
+        project: "beta",
+        name: "claude-1",
+        harness: "claude",
+        model: "beta-model",
+        permissionMode: "acceptEdits",
+        steppedDownFrom: "bypassPermissions",
+        creator: thread.id,
+      });
+    }),
+  );
+
+  it.effect(
+    "in another Project, refuses a mode broader than its default, though the agent's allows it",
+    () =>
+      Effect.gen(function* () {
+        const { create, agent, world } = yield* setup;
+        world.writeProject(
+          "beta",
+          `[defaults]\nharness = "pi"\nmodel = "beta-model"\npermission_mode = "manual"\n`,
+        );
+        const { from } = yield* agent({ name: "parent", permissionMode: "bypassPermissions" });
+        const refused = yield* rejected(create({ project: "beta", from, permissionMode: "auto" }));
+        expect(refused.error.message).toContain(
+          'Permission mode auto is broader than manual, the narrower of your mode (bypassPermissions) and Role "general"\'s default (manual), so it is refused.',
+        );
+        expect(yield* create({ project: "beta", from })).toMatchObject({
+          permissionMode: "manual",
+        });
+      }),
   );
 
   it.effect("refuses an agent's override the Role does not allow", () =>

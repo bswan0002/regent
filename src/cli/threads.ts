@@ -276,17 +276,19 @@ const newCommand = Command.make("new", {
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
     Flag.withDescription(
-      `Harness. Defaults to the Role's, else the Project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
+      `Harness. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
     ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model. Defaults to the Role's, else the Project's defaults.model."),
+    Flag.withDescription(
+      "Model. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's defaults.model.",
+    ),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
-      "Permission mode. Defaults to the Role's, else the Project's, else auto. From an agent's shell, never broader than that agent's.",
+      "Permission mode. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else auto. From an agent's shell, never broader than that agent's, nor, in another Project, than the default.",
     ),
     Flag.optional,
   ),
@@ -1045,9 +1047,10 @@ const budgetCommand = Command.make("budget", {
 
 /** How a field reads in `regent roles` when the Role leaves it out. */
 const UNSET: Readonly<Record<string, string>> = {
-  harness: "the Creator's, else the Project's",
-  model: "the Creator's, else the Project's",
-  permission_mode: "the Creator's, else the Project's",
+  harness: "the Creator's, unless in another Project or under another Parent; else the Project's",
+  model: "the Creator's, unless in another Project or under another Parent; else the Project's",
+  permission_mode:
+    "the Creator's, unless in another Project or under another Parent; else the Project's",
   isolation: "shared",
   layout: "the Project's",
 };
@@ -1187,17 +1190,19 @@ const delegateCommand = Command.make("delegate", {
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
     Flag.withDescription(
-      "Harness. Defaults to the Role's, else the Creator's, else the Project's.",
+      "Harness. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's.",
     ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model. Defaults to the Role's, else the Creator's, else the Project's."),
+    Flag.withDescription(
+      "Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's.",
+    ),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
-      "Permission mode. Defaults to the Role's, else the Creator's, else the Project's.",
+      "Permission mode. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's.",
     ),
     Flag.optional,
   ),
