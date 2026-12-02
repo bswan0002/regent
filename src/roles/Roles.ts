@@ -67,6 +67,8 @@ const RoleFile = Schema.Struct({
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
   /** Harness-specific: checked against the Harness's `roleLaunch` Schema. */
   launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  /** Read entry by entry, and event by event across layers, by `../hooks/hookConfig.ts`. */
+  hooks: Schema.optionalKey(Schema.Unknown),
 });
 type RoleFile = typeof RoleFile.Type;
 export type RoleField = keyof RoleFile;
@@ -183,7 +185,10 @@ const invalidName = (name: string) =>
 
 const rolesDir = (configDir: string) => NodePath.join(configDir, "roles");
 
-const globalNames = (configDir: string): Array<string> => {
+export const globalRoleFile = (configDir: string, name: string): string =>
+  NodePath.join(rolesDir(configDir), `${name}.toml`);
+
+export const globalRoleNames = (configDir: string): Array<string> => {
   try {
     return NodeFS.readdirSync(rolesDir(configDir))
       .filter((entry) => entry.endsWith(".toml"))
@@ -199,7 +204,7 @@ const layersOf = (
   name: string,
 ): ReadonlyArray<Layer> | RoleProblem | undefined => {
   const layers: Array<Layer> = [];
-  const file = NodePath.join(rolesDir(context.configDir), `${name}.toml`);
+  const file = globalRoleFile(context.configDir, name);
   if (NodeFS.existsSync(file)) {
     if (!NAME_PATTERN.test(name)) {
       return {
@@ -340,7 +345,7 @@ export const listRoles = (context: RoleContext): RoleList => {
   const project = context.project;
   const names = new Set([
     GENERAL_ROLE,
-    ...globalNames(context.configDir),
+    ...globalRoleNames(context.configDir),
     ...Object.keys(project?.roleTables ?? {}),
   ]);
   const defaultRole = defaultRoleName(project);
@@ -355,6 +360,8 @@ export const listRoles = (context: RoleContext): RoleList => {
     }
     const fields: Partial<Record<RoleField, FieldValue>> = {};
     for (const [field, entry] of Object.entries(loaded) as Array<[RoleField, MergedField]>) {
+      // `regent hooks` lists Hooks, merged event by event rather than as one field.
+      if (field === "hooks") continue;
       fields[field] = {
         value: entry.value,
         source: entry.source,

@@ -9,6 +9,7 @@ import { ApprovalView } from "../approvals/approvals.ts";
 import { RequestedBy } from "../attach/operations.ts";
 import { AttentionItemView } from "../attention/attention.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
+import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import { TurnState } from "../headless/operations.ts";
 import { Isolation } from "../roles/Roles.ts";
@@ -182,6 +183,8 @@ export const ThreadDetail = Schema.Struct({
   recentTurns: Schema.Array(TurnView),
   /** Newest first. */
   recentMessages: Schema.Array(MessageView),
+  /** Its Hooks' recent runs, newest first. */
+  recentHookRuns: Schema.Array(HookRunView),
 });
 export type ThreadDetail = typeof ThreadDetail.Type;
 

@@ -31,7 +31,7 @@ wake_budget = 10
 
 ### `[hooks]`
 
-A Hook is a command regent runs when something happens to a Thread. Each key is an event:
+A Hook is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
 
 | Event              | Runs                                                 | Extra field in the input |
 | ------------------ | ---------------------------------------------------- | ------------------------ |
@@ -73,6 +73,18 @@ What to expect:
   ```
 
 - `depth` counts the Hooks that led to this event. When Hooks keep causing each other past a depth of 8, regent runs no more of them and raises an Attention item that names the chain. `post-attention` still runs for that item, and for a failed Hook's.
+
+#### Where Hooks come from
+
+Hooks from three places all run, in this order:
+
+1. `config.toml`, for every Thread.
+2. A Project file's `[hooks]`, for that Project's Threads.
+3. A Role's `[hooks]`, in `roles/<name>.toml` or a Project's `[roles.<name>]`, for Threads started from that Role. A Project's `[roles.<name>.hooks]` replaces the global Role's entry for the same event and leaves its other events alone.
+
+A script path is relative to the config directory wherever the Hook is. A repository's `.regent.toml` can't define Hooks. A mistake in one entry turns off that entry, or one command in a named table, and the other Hooks keep running.
+
+`regent hooks` lists every Hook and where it comes from, `regent hooks test <event> <thread>` shows what an event would run without running it, and `regent show` lists a Thread's recent Hook runs.
 
 ## `projects/<name>.toml`
 
@@ -120,6 +132,8 @@ Setting `preset`, or `create` and `remove`, selects the `command` provider unles
 
 `remove` gets `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, and `REGENT_WORKSPACE_PATH`. `REGENT_WORKSPACE_FORCE` is `1` when you run `regent workspace rm --force`.
 
+A `[hooks]` table adds [Hooks](#hooks) for this Project's Threads.
+
 A `[roles.<name>]` table defines or overrides a Role for this Project. It takes the keys of a [Role file](#roles-name-toml).
 
 ## `roles/<name>.toml`
@@ -145,6 +159,8 @@ The `[launch]` table passes extra settings to the Harness:
 | `args` | none    | Extra command-line flags. regent refuses a flag it sets itself, and a positional argument |
 | `env`  | none    | Extra environment variables. Names that start with `REGENT_` are refused                  |
 
+A `[hooks]` table adds [Hooks](#hooks) for Threads started from this Role.
+
 The built-in `general` Role sets `isolation = "shared"` and lets an agent override every field. A global `general.toml` replaces it.
 
 ## Layouts
@@ -165,7 +181,7 @@ To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout
 
 ## `.regent.toml`
 
-A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create` or `remove`.
+A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create`, `remove`, or `[hooks]`, so a repository can't make regent run its code.
 
 ## Which value wins
 
@@ -175,6 +191,7 @@ When two places set the same thing, the first one in each list wins.
 - **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
 - **Delegation limits**: the Project file, `config.toml`, regent's default.
 - **Workspace settings**: the Project file, the repository's `.regent.toml`, regent's default.
+- **Hooks**: none wins; they all run (see [Where Hooks come from](#where-hooks-come-from)). Only a Role's entry for one event is replaced, by the Project's `[roles.<name>.hooks]`.
 
 An agent's Child never gets a broader Permission mode than the agent has, whatever the Role says. See [Messages, Requests, and delegation](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread).
 
