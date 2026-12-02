@@ -130,11 +130,12 @@ export interface CommandHandler {
    */
   readonly lockThreads?: (command: Command) => Effect.Effect<ReadonlyArray<string>, SqlError>;
   /**
-   * Reads read models, the clock, and config only. No side effects: those go in `effects`.
-   * Runs inside the command's write transaction, so it awaits nothing but SQL: every other
-   * command waits for it. One exception reads more: an isolated Delegate plans its Workspace with quick synchronous
-   * git reads (branch names, HEAD commits; `workspaces/providers.ts` `planWorkspace`), so the
-   * branch and base are fixed when the command commits and a re-run effect makes the same one.
+   * Reads read models, the clock, and config only. It runs inside the command's write
+   * transaction, holding up every Thread's commands, so it awaits nothing but SQL and never
+   * dispatches (that would deadlock on the writer). One exception reads more: an isolated
+   * Delegate plans its Workspace with quick synchronous git reads (`workspaces/providers.ts`
+   * `planWorkspace`), which block the event loop anyway, so its branch and base are fixed at
+   * commit. No side effects: those go in `effects`.
    */
   readonly decide: (
     command: Command,

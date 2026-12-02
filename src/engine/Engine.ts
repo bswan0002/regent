@@ -307,7 +307,8 @@ export const make: (
       sql.withTransaction(
         Effect.gen(function* () {
           const decision = yield* handler.decide(command, { now });
-          const resultJson = yield* encodeJson(decision.result ?? null).pipe(Effect.orDie);
+          const result = decision.result ?? null;
+          const resultJson = yield* encodeJson(result).pipe(Effect.orDie);
           const reserved = yield* sql`
               INSERT INTO command_receipts (
                 command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
@@ -380,7 +381,7 @@ export const make: (
                 });
           return {
             reserved: true as const,
-            result: decision.result ?? null,
+            result,
             cancelled,
             events: storedEvents,
             enqueued: (decision.effects ?? []).length + reacted.length,
