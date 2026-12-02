@@ -199,7 +199,9 @@ const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
       Effect.andThen(signal("SIGKILL")),
     );
     child.once("spawn", () => resume(Effect.succeed({ pid: child.pid!, exited, close })));
-    // The TUI is the terminal's: signals other than SIGTERM reach it through the tty.
+    // The TUI is the terminal's: signals other than SIGTERM reach it through the tty. runMain
+    // listens for SIGTERM throughout, so one that arrives before this line is handled after it;
+    // this runs, rather than runMain exiting first, because `runTui` is uninterruptible (#209).
     process.on("SIGTERM", () => child.kill("SIGTERM"));
   });
 
@@ -241,7 +243,14 @@ const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
     ),
   );
 
-/** Runs the claimed Attach's TUI to its exit, reporting its start and its exit. */
+/**
+ * Runs the claimed Attach's TUI to its exit, reporting its start and its exit.
+ *
+ * Uninterruptible: `NodeRuntime.runMain` interrupts the CLI on SIGTERM or SIGINT, which would end
+ * the wrapper before its TUI and leave the Thread Attached (#209). The wrapper passes SIGTERM on
+ * instead, and a pending interrupt ends the CLI only once the exit is reported. A TUI that
+ * ignores SIGTERM keeps the wrapper waiting; SIGKILL to the TUI ends both.
+ */
 export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed: Claimed) {
   let held:
     | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
@@ -303,7 +312,11 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
     ),
   );
   const listening = yield* Scope.make();
-  yield* listenForClose(paths, claimed, child).pipe(Effect.forkIn(listening));
+  yield* listenForClose(paths, claimed, child).pipe(
+    // It listens until the TUI exits, and closing `listening` must be able to end it.
+    Effect.interruptible,
+    Effect.forkIn(listening),
+  );
   const exit = yield* Effect.promise(() => child.exited);
   yield* Scope.close(listening, Exit.void);
 
@@ -327,4 +340,4 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
   }
   if (held !== undefined) yield* Scope.close(held.scope, Exit.void);
   return exit;
-});
+}, Effect.uninterruptible);

@@ -73,6 +73,8 @@ export const makeProbe = () => {
   const calls: Array<ProbeCall> = [];
   /** `probe.count-twice` has made its first read and waits for `resume`. */
   const between = { read: Deferred.makeUnsafe<void>(), resume: Deferred.makeUnsafe<void>() };
+  /** `probe.decide-twice` has made its first read and waits for `resume`. */
+  const deciding = { read: Deferred.makeUnsafe<void>(), resume: Deferred.makeUnsafe<void>() };
 
   const module: ModuleFactory = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -109,6 +111,12 @@ export const makeProbe = () => {
         };
       });
 
+    const countStarted = (threadId: string) =>
+      sql<{ readonly n: number }>`
+        SELECT count(*) AS n FROM events
+        WHERE thread_id = ${threadId} AND event_type = 'probe.started'
+      `.pipe(Effect.map((rows) => rows[0]!.n));
+
     return {
       name: "probe",
       commands: {
@@ -139,6 +147,21 @@ export const makeProbe = () => {
           Schema.Struct({ key: Schema.String, attempt: Schema.Number }),
           ({ payload }) => Effect.succeed({ events: [{ type: "probe.done", payload }] }),
         ),
+        /** Decides from another Thread's `probe.started` count, read twice (`deciding`). */
+        "probe.decide-twice": command(
+          Schema.Struct({ otherThreadId: Schema.String }),
+          ({ payload }) =>
+            Effect.gen(function* () {
+              const first = yield* countStarted(payload.otherThreadId);
+              yield* Deferred.succeed(deciding.read, undefined);
+              yield* Deferred.await(deciding.resume);
+              const second = yield* countStarted(payload.otherThreadId);
+              return {
+                events: [{ type: "probe.decided", payload: { first, second } }],
+                result: { first, second },
+              };
+            }),
+        ),
         "probe.cancel": command(Schema.Struct({}), () =>
           Effect.succeed({
             events: [{ type: "probe.cancelled", payload: {} }],
@@ -159,10 +182,7 @@ export const makeProbe = () => {
       queries: {
         "probe.count-twice": query(ProbeCountTwice, ({ threadId }) =>
           Effect.gen(function* () {
-            const count = sql<{ readonly n: number }>`
-              SELECT count(*) AS n FROM events
-              WHERE thread_id = ${threadId} AND event_type = 'probe.started'
-            `.pipe(Effect.map((rows) => rows[0]!.n));
+            const count = countStarted(threadId);
             const first = yield* count;
             yield* Deferred.succeed(between.read, undefined);
             yield* Deferred.await(between.resume);
@@ -182,7 +202,7 @@ export const makeProbe = () => {
     };
   });
 
-  return { module, calls, between };
+  return { module, calls, between, deciding };
 };
 
 const realPause = TestClock.withLive(Effect.sleep("5 millis"));

@@ -330,6 +330,39 @@ describe("engine storage", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "decides from one snapshot, even when another Thread's command commits between its reads",
+    () =>
+      Effect.gen(function* () {
+        const { probe, client } = yield* bootWithProbe;
+        const decide = yield* Effect.forkChild(
+          client.send({
+            commandId: "c-1",
+            type: "probe.decide-twice",
+            threadId: "t-1",
+            payload: { otherThreadId: "t-2" },
+          }),
+        );
+        yield* Deferred.await(probe.deciding.read);
+        // Another Thread's lock, so only the database orders it against the decision.
+        const other = yield* Effect.forkChild(
+          client.send({
+            commandId: "c-2",
+            type: "probe.start",
+            threadId: "t-2",
+            payload: { key: "a" },
+          }),
+        );
+        yield* settle;
+        yield* Deferred.succeed(probe.deciding.resume, undefined);
+        expect(yield* Fiber.join(decide)).toEqual({
+          result: { first: 0, second: 0 },
+          replayed: false,
+        });
+        expect(yield* Fiber.join(other)).toMatchObject({ replayed: false });
+      }).pipe(Effect.scoped),
+  );
+
   it.live("keeps answering the socket while a write waits on another process's database lock", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
