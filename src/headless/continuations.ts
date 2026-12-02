@@ -252,7 +252,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       commandId,
       threadId,
       `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. The human's turns in their TUI were not your Reply.]`,
-      { free: true, attach: "headless" },
+      { free: true },
     );
     return {
       events: [newEvent(ContinuationCounted, { cause: "detach" }), ...continued.events],

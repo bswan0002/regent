@@ -1414,6 +1414,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             afterCrash: true,
           });
           if (attached !== undefined && attached.status !== "handoff") {
+            yield* stage([...events, ...orphaned.events]);
             const detached = yield* detach(
               { decisions, inbox, continuations },
               commandId,
@@ -1424,7 +1425,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 : "the Daemon stopped before the TUI started",
               { afterCrash: true, benStopped: payload.benStopped === true },
             );
-            return combine({ events }, orphaned, detached);
+            return { effects: [...orphaned.effects, ...(detached.effects ?? [])] };
           }
           // An Attach that was still stopping the Headless process: it never began.
           if (attached !== undefined) {
