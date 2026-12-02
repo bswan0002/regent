@@ -2,7 +2,7 @@
 
 # regent attach
 
-Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
+Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it. Run from an agent's shell, it Attaches only that agent's own descendants, only while the agent is Attached itself, with the agent's own block as the Origin.
 
 ```sh
 regent attach [flags] <thread>
