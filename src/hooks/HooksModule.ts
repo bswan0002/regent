@@ -36,10 +36,10 @@ import {
   toItemView,
 } from "../attention/attention.ts";
 import { ATTACH_RUNNING } from "../attach/AttachModule.ts";
-import { ATTACH_ENDED, principalOf } from "../attach/detach.ts";
-import type { EndedAttach } from "../attach/operations.ts";
+import { ATTACH_ENDED, attachViewOf, principalOf } from "../attach/detach.ts";
+import { type EndedAttach, HookAttach } from "../attach/operations.ts";
 import * as Config from "../config/Config.ts";
-import type { AttachmentRow } from "../headless/decisions.ts";
+import * as Decisions from "../headless/decisions.ts";
 import {
   type Command,
   command,
@@ -84,7 +84,7 @@ const HookRunPayload = Schema.Struct({
   requestId: Schema.optionalKey(Schema.String),
   attention: Schema.optionalKey(Schema.Unknown),
   /** The Attach whose TUI opened or closed: the Thread's own, or its Parent's. */
-  attach: Schema.optionalKey(Schema.Unknown),
+  attach: Schema.optionalKey(HookAttach),
 });
 type HookRunPayload = typeof HookRunPayload.Type;
 
@@ -132,6 +132,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   const engine = yield* DaemonEngine;
   const socketPath = yield* DaemonSocketPath;
   const hookRuns = yield* HookRuns;
+  const decisions = Decisions.make(sql);
 
   const labelOf = (threadId: string | null) =>
     threadLabel(sql, threadId).pipe(Effect.map((label) => label ?? threadId ?? "regent"));
@@ -287,7 +288,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     threadId: string,
     stored: StoredEvent,
     cause: Command,
-    attach: Record<string, unknown>,
+    attach: HookAttach,
     hook: HookPrincipal | undefined,
   ) {
     const how = { data: { attach }, hook };
@@ -331,22 +332,14 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       }),
       [ATTACH_RUNNING]: Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
         if (event.threadId === undefined) return [];
-        const row = (yield* sql<AttachmentRow>`
-          SELECT * FROM attachments WHERE thread_id = ${event.threadId}
-        `)[0];
+        const row = yield* decisions.anyAttachment(event.threadId);
         if (row === undefined) return [];
-        const attach = {
-          id: row.attach_id,
-          requestedBy: row.requested_by,
-          origin: row.origin,
-          block: row.block,
-        };
         return yield* modeChanged(
           "attach",
           event.threadId,
           event,
           cause,
-          attach,
+          attachViewOf(row),
           principalOf(row.hook),
         );
       }),

@@ -14,7 +14,7 @@ import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
-import type { EndedAttach } from "./operations.ts";
+import type { EndedAttach, HookAttach } from "./operations.ts";
 
 // Attach's events that more than the Attach module emits. Their projectors are the Attach
 // module's.
@@ -30,6 +30,14 @@ const decodePrincipal = Schema.decodeUnknownSync(PrincipalJson);
 export const principalOf = (stored: string | null): HookPrincipal | undefined =>
   stored === null ? undefined : decodePrincipal(stored);
 
+/** The Attach as a Mode Hook is told of it. */
+export const attachViewOf = (row: Decisions.AttachmentRow): HookAttach => ({
+  id: row.attach_id,
+  requestedBy: row.requested_by,
+  origin: row.origin,
+  block: row.block,
+});
+
 /** The event that ends `row`'s Attach, saying which Attach it was and who closed it. */
 export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEvent => {
   const hook = principalOf(row.closing_hook);
@@ -38,10 +46,7 @@ export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEv
     payload: {
       detail,
       attach: {
-        id: row.attach_id,
-        requestedBy: row.requested_by,
-        origin: row.origin,
-        block: row.block,
+        ...attachViewOf(row),
         ran: row.status === "running",
         detachedBy: row.closing_by,
         ...(hook === undefined ? {} : { hook }),

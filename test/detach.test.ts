@@ -38,13 +38,22 @@ const withHook = (options: AttachSetupOptions = {}) =>
 describe("regent detach", () => {
   it.effect("of a Headless Thread succeeds and changes nothing", () =>
     Effect.gen(function* () {
-      const { regent, idleThread } = yield* setupAttach();
-      const { thread } = yield* idleThread;
+      const { regent, idleThread, dispatch } = yield* setupAttach();
+      const { thread, process } = yield* idleThread;
       const before = yield* regent.show(thread.id);
       expect(yield* regent.detach(thread.id)).toEqual({
         outcome: "headless",
         thread: `alpha/${thread.name}`,
       });
+      // Even an agent's --force, which would be refused on a TUI, is a no-op here.
+      const asAgent = {
+        threadId: thread.id,
+        token: process.spec.env["REGENT_TOKEN"]!,
+        session: process.sessionRef,
+      };
+      expect(
+        yield* dispatch("thread.detach", { from: asAgent, force: true }, thread.id),
+      ).toMatchObject({ outcome: "headless" });
       const after = yield* eventually(regent.show(thread.id), () => true);
       expect(after.mode).toBe("headless");
       expect(after.lease).toEqual(before.lease);
@@ -57,6 +66,7 @@ describe("regent detach", () => {
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
       expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("ben");
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       // Asked again, as a replayed Hook would: still closing, and still told to close.
       expect(yield* regent.detach(thread.id)).toMatchObject({ outcome: "closing" });

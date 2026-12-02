@@ -1035,7 +1035,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // later process serves no TUI.
       const sharedAttach = yield* decisions.anyAttachment(threadId);
       const shareEnded = sharedAttach?.shared === 1;
-      if (sharedAttach?.shared === 1) {
+      if (shareEnded) {
         events.push(
           attachEnded(
             sharedAttach,

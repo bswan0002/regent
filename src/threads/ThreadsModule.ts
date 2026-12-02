@@ -430,8 +430,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       readonly shared: number;
       readonly requested_by: RequestedBy;
       readonly origin: string | null;
+      readonly closing_by: RequestedBy | null;
     }>`
-      SELECT status, block, adapter, shared, requested_by, origin FROM attachments
+      SELECT status, block, adapter, shared, requested_by, origin, closing_by FROM attachments
       WHERE thread_id = ${row.thread_id}
     `)[0];
     const superseded = yield* sql<{ readonly session_ref: string }>`
@@ -482,6 +483,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               shared: attachment.shared === 1,
               requestedBy: attachment.requested_by,
               origin: attachment.origin,
+              ...(attachment.closing_by === null ? {} : { closingBy: attachment.closing_by }),
             },
       recentTurns: turns.map((turn) => ({
         id: turn.turn_id,

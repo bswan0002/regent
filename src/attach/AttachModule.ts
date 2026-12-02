@@ -493,23 +493,25 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   });
   yield* Effect.forkScoped(watchPids);
 
-  /** Who sends a command: an agent proves itself, a Hook comes with its principal, else Ben. */
+  /**
+   * Who sends a command: an agent proves itself (and is returned), a Hook comes with its
+   * principal, else Ben.
+   */
   const requesterOf = Effect.fn("AttachModule.requesterOf")(function* (
     from: AgentCredentials | undefined,
     hook: HookPrincipal | undefined,
   ) {
-    if (from !== undefined) {
-      yield* authenticateAgent(sql, from);
-      return "agent" as RequestedBy;
-    }
-    return hook === undefined ? ("ben" as RequestedBy) : hookSenderOf(hook.name);
+    const agent = from === undefined ? undefined : yield* authenticateAgent(sql, from);
+    const requestedBy: RequestedBy =
+      agent !== undefined ? "agent" : hook !== undefined ? hookSenderOf(hook.name) : "ben";
+    return { requestedBy, agent };
   });
 
   /**
    * Why a Hook's or an agent's Detach must leave the TUI open (ADR-0015): Ben asked for it, or
    * he has typed in it, so it is his.
    */
-  const bensTui = Effect.fn("AttachModule.bensTui")(function* (
+  const whyTuiIsBens = Effect.fn("AttachModule.whyTuiIsBens")(function* (
     row: Decisions.AttachmentRow,
     thread: Decisions.ThreadRow,
   ) {
@@ -528,10 +530,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
-          const agent =
-            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
-          const requestedBy: RequestedBy =
-            agent !== undefined ? "agent" : hook !== undefined ? hookSenderOf(hook.name) : "ben";
+          const { requestedBy, agent } = yield* requesterOf(payload.from, hook);
           if (payload.here === true && requestedBy !== "ben") {
             return yield* reject(
               "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
@@ -692,12 +691,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [THREAD_DETACH]: command(ThreadDetach, ({ threadId, payload, hook }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Detach needs a Thread.");
-          const requestedBy = yield* requesterOf(payload.from, hook);
-          if (payload.force === true && requestedBy === "agent") {
-            return yield* reject(
-              "An agent cannot force a Detach: only the human or a Hook can close a TUI that is the human's.",
-            );
-          }
+          const { requestedBy } = yield* requesterOf(payload.from, hook);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
@@ -710,15 +704,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // Safe to repeat (ADR-0015): a Headless Thread, or a TUI already closing, is left be.
           if (row === undefined) return { result: result("headless") };
           if (row.closing_by !== null) return { result: result("closing") };
+          if (payload.force === true && requestedBy === "agent") {
+            return yield* reject(
+              "An agent cannot force a Detach: only the human or a Hook can close a TUI that is the human's.",
+            );
+          }
           if (requestedBy !== "ben" && payload.force !== true) {
-            const reason = yield* bensTui(row, thread);
+            const reason = yield* whyTuiIsBens(row, thread);
             if (reason !== undefined) {
-              return {
-                result: result(
-                  "kept",
-                  `${reason}, so a${requestedBy === "agent" ? "n agent" : " Hook"} cannot close it${requestedBy === "agent" ? "" : " without --force"}.`,
-                ),
-              } satisfies Decision<DetachRequestResult>;
+              const refusal =
+                requestedBy === "agent"
+                  ? `${reason}, so an agent cannot close it.`
+                  : `${reason}, so a Hook cannot close it without --force.`;
+              return { result: result("kept", refusal) } satisfies Decision<DetachRequestResult>;
             }
           }
           const closing: NewEvent = {

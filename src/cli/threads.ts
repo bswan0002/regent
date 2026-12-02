@@ -466,6 +466,9 @@ const showCommand = Command.make("show", {
               : [
                   `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, ${thread.attach.shared ? "sharing the Headless process" : `Adapter ${thread.attach.adapter ? "connected" : "not connected"}`}`,
                   `    asked by       ${party(thread.attach.requestedBy)}${thread.attach.origin === null ? "" : `, from Rex ${thread.attach.origin}`}`,
+                  ...(thread.attach.closingBy === undefined
+                    ? []
+                    : [`    closing        asked by ${party(thread.attach.closingBy)}`]),
                 ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
             ...thread.recentTurns.map(

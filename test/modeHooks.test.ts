@@ -110,15 +110,19 @@ describe("the Mode Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Hook's Attach runs post-attach one causation step deeper", () =>
+  it.effect("a Hook's Attach and Detach run their Hooks one causation step deeper", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({
-        config: '[hooks.post-create]\nopen = ["open"]\n[hooks]\npost-attach = ["attached"]',
+        config: [
+          '[hooks.post-create]\nopen = ["open"]',
+          '[hooks.post-attach]\nclose = ["close"]',
+          '[hooks]\npost-detach = ["detached"]',
+        ].join("\n"),
       });
       // The Thread has a session to Attach only after its first turn.
       const gate = yield* Deferred.make<void>();
       fixture.hooks.play((run) =>
-        run.payload.event !== "post-create"
+        run.payload.event === "post-detach"
           ? Effect.succeed(OK)
           : Effect.scoped(
               Effect.gen(function* () {
@@ -126,7 +130,12 @@ describe("the Mode Hooks", () => {
                 const hook = yield* connect(fixture.socketPath, {
                   hook: { credential: run.credential },
                 });
-                yield* hook.dispatch(ThreadAttach, {}, { threadId: run.payload.thread!.id });
+                const threadId = run.payload.thread!.id;
+                if (run.payload.event === "post-create") {
+                  yield* hook.dispatch(ThreadAttach, {}, { threadId });
+                } else {
+                  yield* hook.dispatch(ThreadDetach, {}, { threadId });
+                }
                 return OK;
               }),
             ).pipe(Effect.orDie),
@@ -137,14 +146,23 @@ describe("the Mode Hooks", () => {
       const wrapper = fixture.wrapperFor(fixture.layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
-      const attached = yield* eventually(
+      // post-create's Hook Attached it (depth 1); post-attach's Hook closes it (depth 2).
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.exited(129);
+      const runs = yield* eventually(
         Effect.sync(() => fixture.hooks.runs),
-        (runs) => runs.some((run) => run.payload.event === "post-attach"),
+        (all) => all.some((run) => run.payload.event === "post-detach"),
       );
-      expect(attached.find((run) => run.payload.event === "post-attach")!.payload).toMatchObject({
+      const of = (event: string) => runs.find((run) => run.payload.event === event)!.payload;
+      expect(of("post-attach")).toMatchObject({
         thread: { id: thread.id },
         attach: { requestedBy: "hook:open" },
         depth: 1,
+      });
+      expect(of("post-detach")).toMatchObject({
+        thread: { id: thread.id },
+        attach: { requestedBy: "hook:open", detachedBy: "hook:close" },
+        depth: 2,
       });
     }).pipe(Effect.scoped),
   );

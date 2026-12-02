@@ -23,11 +23,23 @@ export const RequestedBy = Schema.Union([
 export type RequestedBy = typeof RequestedBy.Type;
 
 /** The Attach an `attach.ended` event ended, for the Hooks it runs (`../hooks/HooksModule.ts`). */
-export const EndedAttach = Schema.Struct({
+const attachViewFields = {
   id: Schema.String,
   requestedBy: RequestedBy,
   origin: Schema.NullOr(Schema.String),
   block: Schema.NullOr(Schema.String),
+};
+
+/** The Attach a Mode Hook is told of: the Thread's own, or its Parent's. */
+export const HookAttach = Schema.Struct({
+  ...attachViewFields,
+  /** After a Detach: who ran `regent detach`, or null when the TUI closed by itself. */
+  detachedBy: Schema.optionalKey(Schema.NullOr(RequestedBy)),
+});
+export type HookAttach = typeof HookAttach.Type;
+
+export const EndedAttach = Schema.Struct({
+  ...attachViewFields,
   /** Its TUI ran: an Attach that never got one changed no Mode a Hook follows. */
   ran: Schema.Boolean,
   /** Who asked `regent detach` to close it, or null when its TUI ended by itself. */
