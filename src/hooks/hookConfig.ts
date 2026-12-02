@@ -46,9 +46,8 @@ export const ConfiguredHook = Schema.Struct({
   /** Its key in a named table, or its event's name. Its commands act as `hook:<name>`. */
   name: Schema.String,
   argv: Schema.Array(Schema.String),
-  /** The file that defines it. */
+  /** The file and dotted key that define it. */
   source: Schema.String,
-  /** Its dotted key in that file. */
   key: Schema.String,
   layer: HookLayer,
   /** The Role whose Threads it runs for, for a Role Hook. */
@@ -89,6 +88,12 @@ const EVENTS: ReadonlyArray<string> = Config.HookEvent.literals;
 
 const isHookEvent = (event: string): event is Config.HookEvent => EVENTS.includes(event);
 
+/** A TOML table, as opposed to a value or an array. */
+const isTable = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+const hooksKey = (value: unknown) => (isTable(value) ? value["hooks"] : undefined);
+
 /** A `[hooks]` table's entries; `prefix` is where the table sits in its file. */
 const entriesOf = (
   file: string,
@@ -96,7 +101,7 @@ const entriesOf = (
   table: unknown,
 ): Pick<Layer, "entries" | "problems"> => {
   if (table === undefined) return { entries: [], problems: [] };
-  if (!Predicate.isObject(table) || Array.isArray(table)) {
+  if (!isTable(table)) {
     return {
       entries: [],
       problems: [
@@ -160,10 +165,9 @@ const hooksOf = (configDir: string, layer: Layer): HookSet => {
       });
       continue;
     }
-    const named: ReadonlyArray<readonly [string, string, unknown]> =
-      Predicate.isObject(entry.value) && !Array.isArray(entry.value)
-        ? Object.entries(entry.value).map(([name, value]) => [name, `${key}.${name}`, value])
-        : [[event, key, entry.value]];
+    const named: ReadonlyArray<readonly [string, string, unknown]> = isTable(entry.value)
+      ? Object.entries(entry.value).map(([name, value]) => [name, `${key}.${name}`, value])
+      : [[event, key, entry.value]];
     for (const [name, at, value] of named) {
       if (!NAME_PATTERN.test(name)) {
         problems.push({
@@ -190,13 +194,6 @@ const hooksOf = (configDir: string, layer: Layer): HookSet => {
   return { hooks, problems };
 };
 
-const globalLayer = (config: Config.LoadedConfig): Layer => {
-  const file = NodePath.join(config.configDir, "config.toml");
-  const settings = config.settings;
-  if ("problem" in settings) return { layer: "global", entries: [], problems: [settings] };
-  return { layer: "global", ...entriesOf(file, "", settings.hooks) };
-};
-
 const projectLayer = (project: Config.Project): Layer => {
   const read = entriesOf(project.file, "", project.hooks);
   const repo = repoHooksProblem(project.root);
@@ -219,33 +216,63 @@ const roleLayer = (
   if (NodeFS.existsSync(file)) {
     const parsed = Config.readToml(file);
     if (parsed.ok) {
-      const read = entriesOf(file, "", (parsed.value as { readonly hooks?: unknown }).hooks);
+      const read = entriesOf(file, "", hooksKey(parsed.value));
       problems.push(...read.problems);
       for (const entry of read.entries) byEvent.set(entry.event, entry);
     } else {
       problems.push(parsed.problem);
     }
   }
-  const table = project?.roleTables[role];
-  if (project !== undefined && Predicate.isObject(table)) {
-    const read = entriesOf(
-      project.file,
-      `roles.${role}.`,
-      (table as { readonly hooks?: unknown }).hooks,
-    );
+  if (project !== undefined) {
+    const read = entriesOf(project.file, `roles.${role}.`, hooksKey(project.roleTables[role]));
     problems.push(...read.problems);
     for (const entry of read.entries) byEvent.set(entry.event, entry);
   }
   return { layer: "role", role, entries: [...byEvent.values()], problems };
 };
 
-const resolve = (config: Config.LoadedConfig, layers: ReadonlyArray<Layer>): HookSet => {
+/**
+ * The layers for a Thread of `projectName` (or none) with the given Roles. While `config.toml` is
+ * invalid no Hook runs at all, and a disabled Project's Hooks do not run, so each is a problem.
+ */
+const resolve = (
+  config: Config.LoadedConfig,
+  projectName: string | undefined,
+  roles: (project: Config.Project | undefined) => ReadonlyArray<string>,
+): HookSet => {
+  const settings = config.settings;
+  if ("problem" in settings) {
+    return {
+      hooks: [],
+      problems: [{ ...settings, problem: `${settings.problem} No Hook runs until it is fixed.` }],
+    };
+  }
+  const project = config.projects.find((each) => each.name === projectName);
+  const disabled = config.projectProblems.find((each) => each.project === projectName);
+  const layers: Array<Layer> = [
+    {
+      layer: "global",
+      ...entriesOf(NodePath.join(config.configDir, "config.toml"), "", settings.hooks),
+    },
+    ...(project === undefined ? [] : [projectLayer(project)]),
+    ...roles(project).map((role) => roleLayer(config, project, role)),
+  ];
   const sets = layers.map((layer) => hooksOf(config.configDir, layer));
   const eventOrder = (hook: ConfiguredHook) => EVENTS.indexOf(hook.event);
   return {
     // Stable, so within an event the layers keep their order.
     hooks: sets.flatMap((set) => set.hooks).toSorted((a, b) => eventOrder(a) - eventOrder(b)),
-    problems: sets.flatMap((set) => set.problems),
+    problems: [
+      ...sets.flatMap((set) => set.problems),
+      ...(disabled === undefined
+        ? []
+        : [
+            {
+              ...disabled,
+              problem: `${disabled.problem} The Project is disabled, so its Hooks and its Roles' do not run.`,
+            },
+          ]),
+    ],
   };
 };
 
@@ -256,26 +283,12 @@ const resolve = (config: Config.LoadedConfig, layers: ReadonlyArray<Layer>): Hoo
 export const threadHooks = (
   config: Config.LoadedConfig,
   thread: { readonly project: string; readonly role: string | null } | null,
-): HookSet => {
-  const project =
-    thread === null ? undefined : config.projects.find((each) => each.name === thread.project);
-  return resolve(config, [
-    globalLayer(config),
-    ...(project === undefined ? [] : [projectLayer(project)]),
-    ...(thread?.role == null ? [] : [roleLayer(config, project, thread.role)]),
-  ]);
-};
+): HookSet => resolve(config, thread?.project, () => (thread?.role == null ? [] : [thread.role]));
 
 /** Every Hook a Project's Threads can run, each Role's included, or only global ones. */
-export const allHooks = (config: Config.LoadedConfig, projectName: string | undefined): HookSet => {
-  const project = config.projects.find((each) => each.name === projectName);
-  const roles = new Set([
-    ...globalRoleNames(config.configDir),
-    ...Object.keys(project?.roleTables ?? {}),
-  ]);
-  return resolve(config, [
-    globalLayer(config),
-    ...(project === undefined ? [] : [projectLayer(project)]),
-    ...[...roles].toSorted().map((role) => roleLayer(config, project, role)),
-  ]);
-};
+export const allHooks = (config: Config.LoadedConfig, projectName: string | undefined): HookSet =>
+  resolve(config, projectName, (project) =>
+    [
+      ...new Set([...globalRoleNames(config.configDir), ...Object.keys(project?.roleTables ?? {})]),
+    ].toSorted(),
+  );

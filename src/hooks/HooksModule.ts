@@ -55,11 +55,18 @@ import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
 import { REQUEST_ENDED } from "../requests/requests.ts";
 import { THREAD_ARCHIVED, THREAD_CREATED } from "../threads/ThreadsModule.ts";
-import { type ConfiguredHook, allHooks, threadHooks } from "./hookConfig.ts";
-import { HOOK_FINISHED } from "./hookHistory.ts";
+import { allHooks, threadHooks } from "./hookConfig.ts";
+import { HOOK_FINISHED, HookFinishedPayload } from "./hookHistory.ts";
 import { HOOK_CREDENTIAL_VARIABLE, HookRuns } from "./HookRuns.ts";
 import type { HookRunner } from "./HookRunner.ts";
-import { HOOK_LIST, HOOK_TEST, HookList, HookTest } from "./operations.ts";
+import { HOOK_LIST, HOOK_TEST, HookList, type HookPreview, HookTest } from "./operations.ts";
+import {
+  ROLE_LIST,
+  type RoleListResult,
+  THREAD_RESOLVE,
+  THREAD_SHOW,
+  type ThreadView,
+} from "../threads/operations.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -105,16 +112,7 @@ const HookChainPayload = Schema.Struct({
 });
 
 const HookFinished = commandOperation(HOOK_FINISHED, {
-  payload: Schema.Struct({
-    event: Config.HookEvent,
-    name: Schema.String,
-    source: Schema.String,
-    key: Schema.optionalKey(Schema.String),
-    threadId: Schema.NullOr(Schema.String),
-    label: Schema.String,
-    ok: Schema.Boolean,
-    detail: Schema.optionalKey(Schema.String),
-  }),
+  payload: HookFinishedPayload,
   result: NoResult,
 });
 
@@ -151,8 +149,14 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   const socketPath = yield* DaemonSocketPath;
   const hookRuns = yield* HookRuns;
 
+  /** A query of another module's; its only failure a client sees is a rejection. */
+  const ask = (name: string, input: unknown) =>
+    engine
+      .query(name, input)
+      .pipe(Effect.catchTags({ UnknownQuery: Effect.die, InvalidPayload: Effect.die }));
+
   /** The Project and Role a Thread's Hooks come from, or null for an event about no Thread. */
-  const scopeOf = Effect.fn("HooksModule.scopeOf")(function* (threadId: string | null) {
+  const hookScopeOf = Effect.fn("HooksModule.hookScopeOf")(function* (threadId: string | null) {
     if (threadId === null) return null;
     const rows = yield* sql<{ readonly project: string; readonly role: string | null }>`
       SELECT project, role FROM threads WHERE thread_id = ${threadId}
@@ -172,15 +176,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     data: Pick<HookRunPayload, "requestId" | "attention"> = {},
     maxDepth = Infinity,
   ) {
-    const config = Config.load(options.configDir);
-    if ("problem" in config.settings) {
-      yield* Effect.logWarning("No Hooks ran: config.toml is invalid", {
-        event,
-        problem: Config.formatProblem(config.settings),
-      });
-      return [];
-    }
-    const set = threadHooks(config, yield* scopeOf(threadId));
+    const set = threadHooks(Config.load(options.configDir), yield* hookScopeOf(threadId));
     for (const problem of set.problems) {
       yield* Effect.logWarning("A Hook entry is disabled", {
         event,
@@ -221,7 +217,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     }));
   });
 
-  const show = (threadId: string) => engine.query("thread.show", { ref: threadId });
+  const show = (threadId: string) => ask(THREAD_SHOW, { ref: threadId });
 
   /** The Thread's Workspace, or, once it is gone, its Project's root, or else the home directory. */
   const cwdOf = (thread: unknown) => {
@@ -243,7 +239,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const request =
       run.requestId === undefined
         ? {}
-        : { request: yield* engine.query("request.get", { requestId: run.requestId }) };
+        : { request: yield* ask("request.get", { requestId: run.requestId }) };
     const attention = run.attention === undefined ? {} : { attention: run.attention };
     return {
       payload: {
@@ -259,12 +255,6 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       cwd: cwdOf(thread),
     };
   });
-
-  /** A query of another module's; its only failure a client sees is a rejection. */
-  const ask = (name: string, input: unknown) =>
-    engine
-      .query(name, input)
-      .pipe(Effect.catchTags({ UnknownQuery: Effect.die, InvalidPayload: Effect.die }));
 
   /** The data `event` would carry for the Thread now: its latest such Request or Attention item. */
   const testData = Effect.fn("HooksModule.testData")(function* (
@@ -395,7 +385,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     queries: {
       [HOOK_LIST]: query(HookList, (input) =>
         Effect.gen(function* () {
-          const scope = (yield* ask("role.list", input)) as { readonly project: string | null };
+          // The Project as `regent roles` finds it from `--project` or the cwd.
+          const scope = (yield* ask(ROLE_LIST, input)) as RoleListResult;
           const config = Config.load(options.configDir);
           return { project: scope.project, ...allHooks(config, scope.project ?? undefined) };
         }),
@@ -403,17 +394,11 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       [HOOK_TEST]: query(HookTest, (input) =>
         Effect.gen(function* () {
           const { event, ...where } = input;
-          const thread = (yield* ask("thread.resolve", where)) as {
-            readonly id: string;
-            readonly project: string;
-            readonly name: string;
-            readonly role: string | null;
-          };
+          const thread = (yield* ask(THREAD_RESOLVE, where)) as ThreadView;
           const label = `${thread.project}/${thread.name}`;
           const data = yield* testData(event, thread.id, label);
           const set = threadHooks(Config.load(options.configDir), thread);
-          const hooks: Array<ConfiguredHook & { readonly cwd: string; readonly input: unknown }> =
-            [];
+          const hooks: Array<HookPreview> = [];
           for (const hook of set.hooks.filter((each) => each.event === event)) {
             const built = yield* payloadOf({
               event,
@@ -421,7 +406,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
               threadId: thread.id,
               depth: 0,
               ...data,
-            }).pipe(Effect.catchTags({ UnknownQuery: Effect.die, InvalidPayload: Effect.die }));
+            });
             hooks.push({ ...hook, cwd: built.cwd, input: built.payload });
           }
           return { event, threadId: thread.id, hooks, problems: set.problems };

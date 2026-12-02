@@ -185,11 +185,9 @@ const invalidName = (name: string) =>
 
 const rolesDir = (configDir: string) => NodePath.join(configDir, "roles");
 
-/** A global Role's file, which may not exist. */
 export const globalRoleFile = (configDir: string, name: string): string =>
   NodePath.join(rolesDir(configDir), `${name}.toml`);
 
-/** The names of the global Role files. */
 export const globalRoleNames = (configDir: string): Array<string> => {
   try {
     return NodeFS.readdirSync(rolesDir(configDir))

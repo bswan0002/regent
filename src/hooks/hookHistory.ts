@@ -23,17 +23,20 @@ export const HookRunView = Schema.Struct({
 });
 export type HookRunView = typeof HookRunView.Type;
 
-const decodeFinished = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      event: Config.HookEvent,
-      name: Schema.String,
-      source: Schema.String,
-      ok: Schema.Boolean,
-      detail: Schema.optionalKey(Schema.String),
-    }),
-  ),
-);
+/** The `hook.finished` command's payload, which its event records unchanged. */
+export const HookFinishedPayload = Schema.Struct({
+  event: Config.HookEvent,
+  name: Schema.String,
+  source: Schema.String,
+  /** Its dotted key in `source`; absent in a run enqueued before Hook layers. */
+  key: Schema.optionalKey(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  label: Schema.String,
+  ok: Schema.Boolean,
+  detail: Schema.optionalKey(Schema.String),
+});
+
+const decodeFinished = Schema.decodeUnknownEffect(Schema.fromJsonString(HookFinishedPayload));
 
 /** The Thread's last `limit` Hook runs, newest first. */
 export const recentHookRuns = Effect.fn("hookHistory.recentHookRuns")(function* (

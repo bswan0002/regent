@@ -20,7 +20,6 @@ export const HookList = queryOperation(HOOK_LIST, {
     /** The Project whose Hooks these are, or null for global Hooks only. */
     project: Schema.NullOr(Schema.String),
     hooks: Schema.Array(ConfiguredHook),
-    /** Entries a mistake disabled. */
     problems: Schema.Array(HookProblem),
   }),
 });
@@ -31,6 +30,8 @@ const HookPreview = Schema.Struct({
   cwd: Schema.String,
   input: Schema.Unknown,
 });
+
+export type HookPreview = typeof HookPreview.Type;
 
 /** `regent hooks test <event> <thread>`: what the event would run now, run without. */
 export const HookTest = queryOperation(HOOK_TEST, {

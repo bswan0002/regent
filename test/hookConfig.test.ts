@@ -146,6 +146,25 @@ const cases: ReadonlyArray<{
     problems: ["projects/alpha.toml: roles.reviewer.hooks.post-create"],
   },
   {
+    name: "while config.toml is invalid no Hook runs, from any layer",
+    files: {
+      config: 'wake_budget = "many"\n[hooks]\npost-create = ["g"]',
+      project: '[hooks]\npost-create = ["p"]',
+      roles: { reviewer: '[hooks]\npost-create = ["r"]' },
+    },
+    hooks: [],
+    problems: ["config.toml: wake_budget"],
+  },
+  {
+    name: "a disabled Project's Hooks and its Roles' do not run, and say so",
+    files: {
+      config: '[hooks]\npost-create = ["g"]',
+      project: 'unknown_key = 1\n[hooks]\npost-create = ["p"]',
+    },
+    hooks: ["post-create post-create: g"],
+    problems: ["projects/alpha.toml: unknown_key"],
+  },
+  {
     name: "a Role file that is not TOML disables its Hooks and no one else's",
     files: { config: '[hooks]\npost-create = ["g"]', roles: { reviewer: "hooks = [" } },
     hooks: ["post-create post-create: g"],

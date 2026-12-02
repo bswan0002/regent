@@ -9,7 +9,7 @@ regent reads TOML files from its config directory, `~/.config/regent`. It reads 
 | [`roles/<name>.toml`](#roles-name-toml)       | One global Role                   | That Role only                          |
 | [`.regent.toml`](#regent-toml)                | A repository's Workspace defaults | Isolated Delegates in that Project only |
 
-Each error names the file, the key, and the problem. Every file is optional. A mistake in one [Hook](#hooks) entry turns off only that entry.
+Each error names the file, the key, and the problem. Every file is optional.
 
 ## `config.toml`
 
@@ -71,11 +71,7 @@ Hooks from three places all run, in this order:
 
 A script path is relative to the config directory wherever the Hook is. A repository's `.regent.toml` can't define Hooks. A mistake in one entry turns off that entry, or one command in a named table, and the other Hooks keep running.
 
-To see what will run:
-
-- `regent hooks` lists every Hook by event, with the file and key it comes from, and every entry a mistake turned off.
-- `regent hooks test <event> <thread>` prints the commands the event would run for that Thread and the JSON each would read, and runs nothing.
-- `regent show <thread>` lists the Thread's recent Hook runs and whether each succeeded.
+`regent hooks` lists every Hook and where it comes from, `regent hooks test <event> <thread>` shows what an event would run without running it, and `regent show` lists a Thread's recent Hook runs.
 
 ## `projects/<name>.toml`
 
