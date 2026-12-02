@@ -148,6 +148,43 @@ describe("a Claude Thread after /clear", () => {
   );
 });
 
+describe("a Claude Thread with an open Batch", () => {
+  it.effect(
+    "gets the Batch, its Wake policy, and its open Requests back after compaction and /clear",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
+        const { process, hooks } = yield* claudeChild(fixture, "Review the diff.");
+        const link = yield* fixture.linkOf(process);
+        const sent = yield* link.delegate({
+          targets: [
+            { task: "Read the parser.\nAll of it.", name: "parser" },
+            { task: "Read the lexer.", name: "lexer" },
+          ],
+        });
+        expect(sent.isError).toBe(false);
+        const batchId = /batch_id: (\S+)/.exec(sent.text)![1]!;
+        const batch = yield* fixture.regent.batch(batchId);
+        const [parser, lexer] = batch.requests;
+        // One Request ends: it is no longer listed, and the Batch still waits on the other.
+        expect((yield* link.cancel({ request_id: parser!.id })).isError).toBe(false);
+        const listed = [
+          `- Batch ${batchId}, wake all: 1 of its 2 Requests is still open. Their Replies Wake you once, when all have ended.`,
+          `  - ${lexer!.id} (delegate) to Thread "lexer": Read the lexer.`,
+        ].join("\n");
+        const compacted = yield* hooks.sessionStart("compact");
+        expect(compacted).toContain(listed);
+        expect(compacted).not.toContain(parser!.id);
+
+        yield* hooks.stop("p1", "Waiting on the Batch.");
+        yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+        yield* process.handled;
+        yield* hooks.fire("SessionEnd", { reason: "clear" });
+        expect(yield* hooks.sessionStart("clear", "session-after-clear")).toContain(listed);
+      }).pipe(Effect.scoped),
+  );
+});
+
 describe("a pi Thread", () => {
   /** A pi Child of an idle pi Parent, Attached so its extension runs in a fake pi. */
   const attachedChild = Effect.gen(function* () {
@@ -176,6 +213,37 @@ describe("a pi Thread", () => {
       expect(sent.content).toContain("[regent: Your context was compacted.");
       expect(sent.content).toContain(`You are serving Request ${result.requestId}`);
       expect(sent.content).toContain("Use regent_delegate for subagents.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gets its open Batch back after compaction and in a new session", () =>
+    Effect.gen(function* () {
+      const { fixture, pi, wrapper, tui } = yield* attachedChild;
+      const sent = yield* pi.callTool("regent_delegate", {
+        targets: [
+          { task: "Check Linux.", name: "linux" },
+          { task: "Check macOS.", name: "macos" },
+        ],
+        wake: "each",
+      });
+      expect(sent.isError).toBe(false);
+      const batchId = /batch_id: (\S+)/.exec(sent.text)![1]!;
+      const batch = yield* fixture.regent.query("request.get", { requestId: batchId });
+      if (!("requests" in batch)) throw new Error("expected a Batch");
+      const [linux, macos] = batch.requests;
+      const listed = [
+        `- Batch ${batchId}, wake each: 2 of its 2 Requests are still open. Each Reply Wakes you.`,
+        `  - ${linux!.id} (delegate) to Thread "linux": Check Linux.`,
+        `  - ${macos!.id} (delegate) to Thread "macos": Check macOS.`,
+      ].join("\n");
+
+      yield* pi.emit("session_compact", { reason: "threshold", willRetry: false });
+      expect(pi.sent.at(-1)!.content).toContain(listed);
+
+      const previous = tui.args[1]!;
+      const next = fixture.loadExtension(wrapper.env, `${previous}.new`);
+      yield* next.emit("session_start", { reason: "new", previousSessionFile: previous });
+      expect(next.sent[0]!.content).toContain(listed);
     }).pipe(Effect.scoped),
   );
 
@@ -328,5 +396,15 @@ describe("Delegate guidance", () => {
     expect(AgentLink.agentInstructions("Agent")).toContain("Never start a background Agent");
     expect(delegate(pi)).toContain("Use regent_delegate for subagents.");
     expect(AgentLink.agentInstructions(undefined)).toContain("Use regent_delegate for subagents.");
+    const batchGuidance =
+      "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` Wakes you once with every Reply.";
+    for (const text of [
+      delegate(claude),
+      delegate(pi),
+      AgentLink.agentInstructions("Agent"),
+      AgentLink.agentInstructions(undefined),
+    ]) {
+      expect(text).toContain(batchGuidance);
+    }
   });
 });

@@ -33,7 +33,7 @@ The Project's Workspace provider decides how an isolated Workspace is made. Set 
 
 ## What you'll see
 
-An isolated Delegate returns once its Workspace exists, and the Child gets its task only then. If the Workspace can't be made, the Delegate fails and no Child is left behind.
+An isolated Delegate returns once its Workspace exists, and the Child gets its task only then. If the Workspace can't be made, the Delegate fails and no Child is left behind. In a Batch, only that task fails, and the other Children keep working.
 
 When you archive a Thread with an isolated Workspace, regent removes the Workspace only if nothing would be lost: no uncommitted files, and a branch that is merged or pushed. Otherwise it keeps the Workspace and raises an [Attention item](./attention-and-inbox.md) that names it.
 

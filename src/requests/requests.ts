@@ -109,6 +109,18 @@ export const batchById = (sql: SqlClient.SqlClient, batchId: string) =>
     Effect.map((rows) => rows[0]),
   );
 
+/** The Batches with these ids, in the order they were sent, each with how many Requests it holds. */
+export const batchesWithSize = (sql: SqlClient.SqlClient, batchIds: ReadonlyArray<string>) =>
+  batchIds.length === 0
+    ? Effect.succeed([])
+    : sql<BatchRow & { readonly size: number }>`
+        SELECT b.*, COUNT(*) AS size
+        FROM batches b JOIN requests r ON r.batch_id = b.batch_id
+        WHERE ${sql.in("b.batch_id", batchIds)}
+        GROUP BY b.batch_id
+        ORDER BY MIN(r.rowid)
+      `;
+
 /** Every Request in a Batch, in the order they were sent. */
 export const batchRequests = (sql: SqlClient.SqlClient, batchId: string) =>
   sql<RequestRow>`SELECT * FROM requests WHERE batch_id = ${batchId} ORDER BY rowid`;
