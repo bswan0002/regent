@@ -3,7 +3,7 @@
  * guide's `regent-delegate-to` script. Each agent runs the script and a `regent send` with its
  * bash tool. Both act as its Thread, proven by the session its Harness names in the shell
  * (`src/cli/shellIdentity.ts`): `PI_SESSION_FILE` for pi, `CODEX_THREAD_ID` for Codex.
- * Opt-in: `pnpm test:live` (see `liveFixture.ts`).
+ * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * The Codex Thread runs in `bypassPermissions`: a `workspace-write` sandbox keeps its shell off
  * the Daemon's socket, and regent leaves it closed. The pi Thread runs commands with pi's own

@@ -28,14 +28,15 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
+import { newEvent } from "../engine/Event.ts";
 import { CommandRejected, command, type Decision } from "../engine/Module.ts";
 import { commandOperation, type ResultOf } from "../engine/Operation.ts";
 import {
-  SESSION_ENDING,
-  SUBAGENT_ENDED,
-  SUBAGENT_STARTED,
+  SessionEnding,
+  SubagentEnded,
+  SubagentStarted,
   type ThreadRow,
-  TURN_CHECKED,
+  TurnChecked,
 } from "../headless/decisions.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { SESSION_STARTED_EVENT, type TurnRow } from "../headless/readModel.ts";
@@ -45,6 +46,7 @@ import { contextReminder, type HarnessReminderKind } from "../requests/reminder.
 import * as Requests from "../requests/requests.ts";
 import { combine } from "../attention/attention.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
+import { recordModel } from "../threads/modelRecorded.ts";
 import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
 
 /**
@@ -204,7 +206,11 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     switch (event) {
       case "SessionStart":
         return {
-          events: [{ type: SESSION_STARTED_EVENT, payload: { sessionId, source: source ?? null } }],
+          events: [
+            { type: SESSION_STARTED_EVENT, payload: { sessionId, source: source ?? null } },
+            // A TUI born with no model names the one it runs (#245).
+            ...recordModel(thread, hookString(input, "model")),
+          ],
           // `/compact` keeps the session, so its SessionStart lands here.
           ...(source === "compact" ? yield* sessionStartOutput(thread, "compact") : {}),
         };
@@ -292,10 +298,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         return clear
           ? combine(ended, {
               events: [
-                {
-                  type: SESSION_ENDING,
-                  payload: { sessionRef: sessionId, generation: lease.generation },
-                },
+                newEvent(SessionEnding, { sessionRef: sessionId, generation: lease.generation }),
               ],
             })
           : ended;
@@ -313,10 +316,10 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         if (known.length > 0) return {};
         return {
           events: [
-            {
-              type: SUBAGENT_STARTED,
-              payload: { agentId, agentType: hookString(input, "agent_type") ?? "" },
-            },
+            newEvent(SubagentStarted, {
+              agentId,
+              agentType: hookString(input, "agent_type") ?? "",
+            }),
           ],
         };
       }
@@ -329,7 +332,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             WHERE thread_id = ${threadId} AND agent_id = ${agentId} AND ended_at IS NULL
           `;
         if (started.length === 0) return {};
-        return { events: [{ type: SUBAGENT_ENDED, payload: { agentId } }] };
+        return { events: [newEvent(SubagentEnded, { agentId })] };
       }
     }
   });
@@ -349,7 +352,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
         ledger.record(commandId, threadId, now, CLAUDE_RESULT, turnInput);
       const checked = (turnId: string) => ({
-        events: [{ type: TURN_CHECKED, payload: { turnId } }],
+        events: [newEvent(TurnChecked, { turnId })],
       });
       const unchecked = yield* sql<TurnRow>`
         SELECT * FROM turns WHERE thread_id = ${threadId} AND result_checked = 0

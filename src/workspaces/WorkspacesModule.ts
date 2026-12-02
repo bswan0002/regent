@@ -31,9 +31,10 @@ import {
   query,
   stream,
 } from "../engine/Module.ts";
+import { newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
-import { THREAD_ARCHIVED } from "../threads/ThreadsModule.ts";
+import { ThreadArchived } from "../threads/ThreadsModule.ts";
 import {
   Checkout,
   createWorkspace,
@@ -283,7 +284,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               events: [
                 { type: WORKSPACE_FAILED, payload: { threadId, reason } },
                 ...failed.events,
-                ...(row.archived_at === null ? [{ type: THREAD_ARCHIVED, payload: {} }] : []),
+                ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
               ],
               effects: failed.effects,
             };

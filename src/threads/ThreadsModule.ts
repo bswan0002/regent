@@ -70,9 +70,11 @@ import {
   DaemonEngine,
   hookSenderOf,
   type ModuleFactory,
+  projector,
   query,
   stream,
 } from "../engine/Module.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import {
@@ -82,6 +84,7 @@ import {
 } from "../headless/HeadlessModule.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
+import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
@@ -108,10 +111,12 @@ import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants } from "./tree.ts";
+import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import {
   type CreateResult,
   type DelegatedChild,
   type DelegateWorkspace,
+  ambiguousNameReason,
   FLEET,
   Fleet as FleetStream,
   ROLE_LIST,
@@ -288,8 +293,8 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
 
 export const THREAD_CREATED = "thread.created";
 const THREAD_RENAMED = "thread.renamed";
-/** @public The Workspaces module archives a Child whose Workspace could not be made. */
-export const THREAD_ARCHIVED = "thread.archived";
+/** The Workspaces module also archives a Child whose Workspace could not be made. */
+export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 const THREAD_SETTINGS_CHANGED = "thread.settings-changed";
 
 const CreatedEvent = Schema.Struct({
@@ -297,7 +302,7 @@ const CreatedEvent = Schema.Struct({
   project: Schema.String,
   name: Schema.String,
   harness: Schema.String,
-  model: Schema.String,
+  model: Schema.optionalKey(Schema.String),
   permissionMode: PermissionMode,
   cwd: Schema.String,
   // Absent on Threads created before Roles (#47).
@@ -330,7 +335,7 @@ interface ThreadRow {
   readonly project: string;
   readonly name: string;
   readonly harness: HarnessName;
-  readonly model: string;
+  readonly model: string | null;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly role: string | null;
@@ -780,7 +785,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) {
       return yield* reject(
-        `"${ref}" names a Thread in more than one Project: ${matches.map((row) => `${row.project}/${row.name}`).join(", ")}. Use project/name.`,
+        ambiguousNameReason(
+          ref,
+          matches.map((row) => `${row.project}/${row.name}`),
+        ),
       );
     }
     return yield* reject(
@@ -889,7 +897,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       project: home.name,
       name,
       harness,
-      model,
+      ...(model === undefined ? {} : { model }),
       permissionMode,
       // A Child works in its Parent's Workspace (a shared Workspace, #44, story 108).
       cwd: parent?.cwd ?? home.directory,
@@ -911,7 +919,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       project: created.project,
       name: created.name,
       harness: created.harness,
-      model: created.model,
+      model: created.model ?? null,
       permission_mode: created.permissionMode,
       cwd: created.cwd,
       role: created.role,
@@ -990,7 +998,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const workspace = archiveCleanup(key, thread);
     return {
       events: [
-        { type: THREAD_ARCHIVED, payload: {} },
+        newEvent(ThreadArchived, {}),
         ...headless.events,
         ...resolved,
         ...ended.events,
@@ -1414,6 +1422,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
+      [HEADLESS_MODEL_REPORTED]: command(HeadlessModelReported, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          const row = threadId === undefined ? undefined : yield* threadById(threadId);
+          return { events: recordModel(row, payload.model) };
+        }),
+      ),
       [THREAD_SET]: command(ThreadSet, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
@@ -1431,10 +1445,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `Thread ${row.project}/${row.name} (${row.thread_id}) is archived, so its settings cannot change.`,
             );
           }
-          const model = payload.model ?? row.model;
+          const newModel =
+            payload.model === undefined || payload.model === row.model ? undefined : payload.model;
+          const model = newModel ?? row.model;
           const permissionMode = payload.permissionMode ?? row.permission_mode;
           const changed: Array<SetResult["changed"][number]> = [];
-          if (model !== row.model) changed.push({ setting: "model", from: row.model, to: model });
+          if (newModel !== undefined) {
+            changed.push({ setting: "model", from: row.model, to: newModel });
+          }
           if (permissionMode !== row.permission_mode) {
             changed.push({
               setting: "permissionMode",
@@ -1446,7 +1464,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // A Harness with no permission prompts only records a new mode, so it never restarts.
           const enforces = harnesses.get(row.harness)?.enforcesPermissionModes !== false;
           const live = {
-            ...(model === row.model ? {} : { model }),
+            ...(newModel === undefined ? {} : { model: newModel }),
             ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
           };
           return {
@@ -1574,7 +1592,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 workspace_branch, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
-                ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
+                ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
                 ${created.role ?? null}, ${layoutJson(created.layout)},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator ?? null},
@@ -1594,16 +1612,23 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             `.pipe(Effect.catchIf(isLiveNameConflict, () => nameTaken(row!.project, renamed.name)));
       }),
       [THREAD_SETTINGS_CHANGED]: (event) => {
-        const p = event.payload as { model: string; permissionMode: PermissionMode };
+        const p = event.payload as { model: string | null; permissionMode: PermissionMode };
         return sql`
             UPDATE threads SET model = ${p.model}, permission_mode = ${p.permissionMode}
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       },
-      [THREAD_ARCHIVED]: (event) =>
+      [ThreadModelRecorded.name]: projector(ThreadModelRecorded, (event) =>
+        sql`
+            UPDATE threads SET model = ${event.payload.model}
+            WHERE thread_id = ${event.threadId!} AND model IS NULL
+          `.pipe(Effect.asVoid),
+      ),
+      [ThreadArchived.name]: projector(ThreadArchived, (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
+      ),
     },
     queries: {
       [ROLE_LIST]: query(RoleListQuery, (input) =>

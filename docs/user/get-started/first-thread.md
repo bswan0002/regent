@@ -13,7 +13,7 @@ root = "~/code/demo"
 model = "sonnet"
 ```
 
-The file name is the Project's name. `root` is the directory, which must already exist, and `defaults.model` is the model new Threads use. [Config files](/reference/config) lists the other keys.
+The file name is the Project's name. `root` is the directory, which must already exist, and `defaults.model` is the model new Threads use. Leave it out to use your Harness's own default model. [Config files](/reference/config) lists the other keys.
 
 ## 2. Start a Thread
 

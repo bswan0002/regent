@@ -20,9 +20,10 @@ import type { SqlError } from "effect/sql/SqlError";
 import { expireApprovals } from "../approvals/approvals.ts";
 import { combine } from "../attention/attention.ts";
 import type { CommandHandler, Decision, NewEffect, NewEvent } from "../engine/Module.ts";
+import { newEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
-import { DELIVERY_SENT_EVENT, REGENT_SENDER, SESSION_CHANGED } from "./decisions.ts";
+import { DELIVERY_SENT_EVENT, REGENT_SENDER, SessionChanged } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
 import type { Inbox, Reset } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
@@ -508,7 +509,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.session_ref === sessionRef) return {};
     return {
-      events: [{ type: SESSION_CHANGED, payload: { sessionRef, previous: thread.session_ref } }],
+      events: [newEvent(SessionChanged, { sessionRef, previous: thread.session_ref })],
     };
   });
 

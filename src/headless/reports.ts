@@ -15,6 +15,8 @@ import {
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
+/** The model the Harness runs, which a Thread with none records (#245). */
+export const HEADLESS_MODEL_REPORTED = "headless.model-reported";
 /** The Harness compacted its context: regent's context goes back with the next prompt. */
 export const HEADLESS_CONTEXT_COMPACTED = "headless.context-compacted";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
@@ -86,6 +88,10 @@ export const HeadlessExited = commandOperation(HEADLESS_EXITED, {
 });
 export const HeadlessSessionChanged = commandOperation(HEADLESS_SESSION_CHANGED, {
   payload: Schema.Struct({ generation: Schema.String, sessionRef: Schema.String }),
+  result: NoResult,
+});
+export const HeadlessModelReported = commandOperation(HEADLESS_MODEL_REPORTED, {
+  payload: Schema.Struct({ model: Schema.String }),
   result: NoResult,
 });
 export const HeadlessContextCompacted = commandOperation(HEADLESS_CONTEXT_COMPACTED, {

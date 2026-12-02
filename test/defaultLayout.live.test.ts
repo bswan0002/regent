@@ -3,7 +3,7 @@
  * Origin's tab when the Origin is in the Project's Rex session, and at the end otherwise. Peek
  * (#164): a focused floating layer over the Origin's window, closed by Ctrl-C. Runs in scratch
  * Rex sessions it creates and kills by id. Needs a running Rex server:
- * `REGENT_LIVE=1 pnpm vp test run test/defaultLayout.live.test.ts`.
+ * `REGENT_LIVE=1 vp test run test/defaultLayout.live.test.ts`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI.
 import * as NodeChildProcess from "node:child_process";

@@ -76,16 +76,18 @@ import {
   hookSenderOf,
   type ModuleFactory,
   type NewEvent,
+  projector,
   query,
   stream,
 } from "../engine/Module.ts";
+import { isEvent, newEvent } from "../engine/Event.ts";
 import type { HarnessAttach } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Continuations from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
-import { DetachResult, encodePrincipal } from "./detach.ts";
+import { encodePrincipal } from "./detach.ts";
 import {
   ADAPTER_DELIVERIES,
   AdapterDeliveries,
@@ -101,6 +103,7 @@ import {
   AttachExited,
   AttachStarted,
   AttachWrapperReady,
+  DetachResult,
   THREAD_ATTACH,
   THREAD_DETACH,
   ThreadAttach,
@@ -124,7 +127,7 @@ import { REGENT_ROOT } from "../paths.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { ancestorsOf } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
-import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
+import { AttachAdapter, AttachEnded, detach } from "./detach.ts";
 import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
@@ -206,10 +209,8 @@ const attachedLease = (
     readonly processStart: string;
     readonly tokenHash: string | null;
   },
-): NewEvent => ({
-  type: Decisions.LEASE_ACQUIRED,
-  payload: { holderKind: "attached", generation: attachId, ...holder },
-});
+): NewEvent =>
+  newEvent(Decisions.LeaseAcquired, { holderKind: "attached", generation: attachId, ...holder });
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -287,7 +288,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const launchSettings = (threadId: string) =>
     sql<{
       readonly cwd: string;
-      readonly model: string;
+      readonly model: string | null;
       readonly permission_mode: PermissionMode;
       readonly launch: string | null;
     }>`SELECT cwd, model, permission_mode, launch FROM threads WHERE thread_id = ${threadId}`.pipe(
@@ -375,7 +376,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       Stream.filter(
         (event) =>
           event.threadId === threadId &&
-          (event.type === ATTACH_RUNNING || event.type === ATTACH_ENDED),
+          (event.type === ATTACH_RUNNING || isEvent(AttachEnded, event)),
       ),
       Stream.runHead,
       Effect.timeoutOption(within),
@@ -487,10 +488,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       env: scrubbedEnv(process.env, role.env),
       launchArgs: role.args,
     });
-    return {
-      type: Decisions.SESSION_CHANGED,
-      payload: { sessionRef, previous: null },
-    } satisfies NewEvent;
+    return newEvent(Decisions.SessionChanged, { sessionRef, previous: null });
   });
 
   /** The Layout an Attach runs: a Role's wins over the Project's (#44, story 91). */
@@ -910,7 +908,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const role = roleLaunchSettings(settings.launch);
           const launch = attach?.command({
             cwd: settings.cwd,
-            model: settings.model,
+            model: settings.model ?? undefined,
             permissionMode: settings.permission_mode,
             sessionRef: thread.session_ref!,
             ...(newSession ? { newSession } : {}),
@@ -1018,7 +1016,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
           const events: Array<NewEvent> = [
-            { type: ATTACH_ADAPTER, payload: { connection: payload.connection } },
+            newEvent(AttachAdapter, { connection: payload.connection }),
           ];
           if (row.status !== "running" || row.adapter !== null) return { events };
           const live = yield* onceLive(commandId, row);
@@ -1030,7 +1028,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row?.adapter !== payload.connection) return {};
-          return { events: [{ type: ATTACH_ADAPTER, payload: { connection: null } }] };
+          return { events: [newEvent(AttachAdapter, { connection: null })] };
         }),
       ),
     },
@@ -1108,18 +1106,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       },
-      [ATTACH_ADAPTER]: (event) => {
-        const p = event.payload as { connection: string | null };
-        return sql`
-          UPDATE attachments SET adapter = ${p.connection} WHERE thread_id = ${event.threadId!}
-        `.pipe(Effect.asVoid);
-      },
+      [AttachAdapter.name]: projector(AttachAdapter, (event) =>
+        sql`
+          UPDATE attachments SET adapter = ${event.payload.connection}
+          WHERE thread_id = ${event.threadId!}
+        `.pipe(Effect.asVoid),
+      ),
       [ATTACH_CONTINUED]: (event) =>
         sql`UPDATE attachments SET continued = 1 WHERE thread_id = ${event.threadId!}`.pipe(
           Effect.asVoid,
         ),
-      [ATTACH_ENDED]: (event) =>
+      [AttachEnded.name]: projector(AttachEnded, (event) =>
         sql`DELETE FROM attachments WHERE thread_id = ${event.threadId!}`.pipe(Effect.asVoid),
+      ),
     },
     effects: {
       // Replay-safe: it runs the Layout only while no wrapper has taken the Attach.
@@ -1236,11 +1235,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return committed.pipe(
             Stream.filter((event) => event.threadId === threadId),
             Stream.mapEffect((event): Effect.Effect<Claimable | undefined> =>
-              event.type === ATTACH_ENDED
-                ? Effect.succeed({
-                    state: "ended",
-                    detail: (event.payload as { detail: string }).detail,
-                  })
+              isEvent(AttachEnded, event)
+                ? Effect.succeed({ state: "ended", detail: event.payload.detail })
                 : attachmentById(threadId, attachId).pipe(
                     Effect.orDie,
                     Effect.map((row) => (claimable(row) ? ready : undefined)),
@@ -1270,10 +1266,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             Stream.filter(
               (event) =>
                 event.threadId === threadId &&
-                (event.type === ATTACH_CLOSING || event.type === ATTACH_ENDED),
+                (event.type === ATTACH_CLOSING || isEvent(AttachEnded, event)),
             ),
             Stream.mapEffect((event) =>
-              event.type === ATTACH_ENDED
+              isEvent(AttachEnded, event)
                 ? Effect.succeed<Instruction | undefined>({ instruction: "over" })
                 : attachmentById(threadId, attachId).pipe(Effect.orDie, Effect.map(next)),
             ),

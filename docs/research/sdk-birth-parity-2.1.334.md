@@ -142,7 +142,7 @@ python3 shape.py $SID
 
 ## Appendix: probe scripts
 
-Run from any folder. `sdk.mjs` imports the SDK from a regent checkout after `pnpm install`; adjust the import path.
+Run from any folder. `sdk.mjs` imports the SDK from a regent checkout after `vp i`; adjust the import path.
 
 <details><summary><code>sdk.mjs</code></summary>
 
