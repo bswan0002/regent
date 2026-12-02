@@ -61,7 +61,7 @@ const RoleFile = Schema.Struct({
   born: Schema.optionalKey(Born),
   isolation: Schema.optionalKey(Isolation),
   /** A Layout command, as a Project's `layout`: paths are absolute, `~/`, or relative to the Project root. */
-  layout: Schema.optionalKey(Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)])),
+  layout: Schema.optionalKey(Config.LayoutValue),
   /** Standing instructions, sent as a `<regent-role>` block ahead of the first Message. */
   instructions: Schema.optionalKey(Schema.String),
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
@@ -483,11 +483,10 @@ export const resolveRole = (
   const layoutValue = overrides.layout ?? value<string | ReadonlyArray<string>>("layout");
   let layout: ReadonlyArray<string> | undefined;
   if (layoutValue !== undefined) {
-    const program = typeof layoutValue === "string" ? layoutValue : layoutValue[0]!;
-    const expanded = Config.expandHome(program);
-    if (expanded.includes("/") && !NodePath.isAbsolute(expanded) && project === undefined) {
+    const path = Config.layoutPath(layoutValue);
+    if (path !== undefined && !NodePath.isAbsolute(path) && project === undefined) {
       return {
-        refused: `Role "${name}"'s layout ${program} is relative, and no Project holds it.`,
+        refused: `Role "${name}"'s layout ${path} is relative, and no Project holds it.`,
       };
     }
     const resolved = Config.resolveLayout(layoutValue, project?.root ?? "/");

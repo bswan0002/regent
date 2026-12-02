@@ -8,6 +8,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { RequestedBy } from "../attach/operations.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
@@ -137,11 +138,9 @@ export interface AttachmentRow {
   readonly token_hash: string | null;
   readonly pid: number | null;
   readonly process_start: string | null;
-  /** Who asked: `ben`, `agent`, or `hook:<name>`. */
-  readonly requested_by: string;
+  readonly requested_by: RequestedBy;
   /** The Rex block the Attach was asked from. */
   readonly origin: string | null;
-  /** 1: the Layout takes focus. */
   readonly focus: number;
   /** 1: `regent attach --here` runs the TUI, so no Layout opens. */
   readonly here: number;

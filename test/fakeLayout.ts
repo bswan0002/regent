@@ -20,6 +20,8 @@ export interface FakeLayout {
   onOpen: (() => void) | undefined;
   /** Set to make each open fail as a Layout that exits with an error does. */
   failWith: string | undefined;
+  /** Runs inside each open, before it fails or returns: a Layout starting its `command`. */
+  whileOpen: ((request: LayoutRequest) => Effect.Effect<void>) | undefined;
 }
 
 export const makeFakeLayout = (): FakeLayout => {
@@ -29,14 +31,20 @@ export const makeFakeLayout = (): FakeLayout => {
     splits: [],
     onOpen: undefined,
     failWith: undefined,
+    whileOpen: undefined,
     layout: {
       open: (request, layout) =>
         Effect.suspend(() => {
           fake.onOpen?.();
           fake.opens.push({ request, layout });
-          return fake.failWith === undefined
-            ? Effect.void
-            : Effect.fail(new LayoutFailed({ detail: fake.failWith }));
+          const failWith = fake.failWith;
+          return (fake.whileOpen?.(request) ?? Effect.void).pipe(
+            Effect.andThen(
+              failWith === undefined
+                ? Effect.void
+                : Effect.fail(new LayoutFailed({ detail: failWith })),
+            ),
+          );
         }),
       focus: (block) =>
         Effect.sync(() => {

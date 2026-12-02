@@ -113,6 +113,43 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("births a Thread in this terminal with new --attach --here, outside Rex", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const argvFile = NodePath.join(dir, "tui-argv.json");
+      const fixture = yield* setupAttach({
+        harness: "claude",
+        tui: (spec) => ({
+          command: process.execPath,
+          args: [
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(1))); process.exit(3);`,
+            spec.sessionRef,
+            spec.newSession === true ? "new" : "resume",
+          ],
+        }),
+      });
+      const env = {
+        REGENT_STATE_DIR: fixture.dirs.stateDir,
+        REGENT_CONFIG_DIR: fixture.configDir,
+        REX_BLOCK: "",
+      };
+      const run = yield* Effect.promise(() =>
+        runCli(["new", "--name", "here", "--attach", "--here"], env, fixture.alpha),
+      );
+      expect(run.code).toBe(3);
+      expect(run.stdout).toMatch(/Created Thread alpha\/here/);
+      const [sessionRef, how] = JSON.parse(NodeFS.readFileSync(argvFile, "utf8"));
+      expect(how).toBe("new");
+      const detail = yield* eventually(
+        fixture.regent.show("alpha/here"),
+        (detail) => detail.mode === "headless",
+      );
+      expect(detail.session.current).toBe(sessionRef);
+      expect(fixture.layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
   it("refuses --here in an agent's shell, before reaching the Daemon", async () => {
     const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"));
     const agentShell = {

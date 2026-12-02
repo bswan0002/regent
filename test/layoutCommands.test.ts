@@ -140,6 +140,28 @@ describe("a Layout that fails", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("leaves the TUI running when it fails after starting the command", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      let wrapper: ReturnType<typeof wrapperFor> | undefined;
+      layout.whileOpen = (request) => {
+        wrapper = wrapperFor(request);
+        return wrapper.ready().pipe(Effect.asVoid, Effect.orDie);
+      };
+      layout.failWith = "float.sh exited with code 1: rex window move failed";
+      yield* regent.attach(thread.id);
+      yield* waitFor(() => wrapper !== undefined && layout.opens.length === 1);
+      yield* eventually(regent.show(thread.id), (detail) => detail.attach?.block === "block:test");
+      yield* wrapper!.started;
+      yield* settle;
+      const detail = yield* regent.show(thread.id);
+      expect(detail.attach).toMatchObject({ status: "running" });
+      expect(detail.lease).toMatchObject({ holder: "attached" });
+      expect(yield* regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("fails the Attach after the open timeout when it never starts the command", () =>
     Effect.gen(function* () {
       const { layout, regent, idleThread } = yield* setupAttach();

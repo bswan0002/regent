@@ -335,6 +335,7 @@ export const setupAttach = ({ config, ...options }: AttachSetupOptions = {}) =>
       socketPath: world.socketPath,
       dispatch: world.dispatch,
       configDir: world.configDir,
+      alpha,
       dirs: { root: world.root, stateDir: world.stateDir },
     };
   });

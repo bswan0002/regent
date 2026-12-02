@@ -93,7 +93,7 @@ const hereFlag = Flag.Boolean("here").pipe(
 );
 
 /** The Rex block this terminal is, when it is one. */
-const ownBlock = () => process.env["REX_BLOCK"];
+const ownBlock = () => process.env["REX_BLOCK"] || undefined;
 
 /** The Attach's Origin: `--rex-block`, else this terminal's own Rex block. */
 const originOf = (rexBlock: Option.Option<string>) => Option.getOrUndefined(rexBlock) ?? ownBlock();
@@ -104,6 +104,12 @@ class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAt
     return "--here opens the new Thread's TUI in this terminal, so it needs --attach.";
   }
 }
+
+/** Ben's or an agent's Attach, from the Origin. */
+const attachPayload = (origin: string | undefined, identity: Effect.Success<typeof sender>) => ({
+  ...(origin === undefined ? {} : { origin }),
+  ...(identity.kind === "agent" ? { from: identity.from } : {}),
+});
 
 /** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
 const refuseHereInAgentShell = (here: boolean) =>
@@ -286,14 +292,9 @@ const newCommand = Command.make("new", {
           const origin = originOf(flags.rexBlock);
           const attach = flags.here
             ? askHere(daemon, thread.id, origin)
-            : daemon.dispatch(
-                ThreadAttach,
-                {
-                  ...(origin === undefined ? {} : { origin }),
-                  ...(identity.kind === "agent" ? { from: identity.from } : {}),
-                },
-                { threadId: thread.id },
-              );
+            : daemon.dispatch(ThreadAttach, attachPayload(origin, identity), {
+                threadId: thread.id,
+              });
           let sent: SendResult | undefined;
           let attached: AttachResult | undefined;
           if (flags.attach) {
@@ -666,14 +667,9 @@ const attachCommand = Command.make("attach", {
               const asked = yield* askHere(daemon, target.id, origin);
               return yield* runHere(daemon, target.id, asked, flags.json);
             }
-            const result = yield* daemon.dispatch(
-              ThreadAttach,
-              {
-                ...(origin === undefined ? {} : { origin }),
-                ...(identity.kind === "agent" ? { from: identity.from } : {}),
-              },
-              { threadId: target.id },
-            );
+            const result = yield* daemon.dispatch(ThreadAttach, attachPayload(origin, identity), {
+              threadId: target.id,
+            });
             if (flags.json) return yield* printJson(result);
             yield* Console.log(describeAttach(result));
           }),

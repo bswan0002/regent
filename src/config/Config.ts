@@ -134,12 +134,15 @@ export interface WorkspaceKeys {
   readonly base?: string;
 }
 
+/** A `layout` as written: a script path, or an argv. */
+export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
+
 const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
   rex_session: Schema.optionalKey(NonEmptyString),
   /** The Layout command that opens Attached TUIs. Absent: a new tab in the Rex session. */
-  layout: Schema.optionalKey(Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)])),
+  layout: Schema.optionalKey(LayoutValue),
   defaults: Schema.optionalKey(
     Schema.Struct({
       harness: Schema.optionalKey(BuiltInHarnessName),
@@ -252,8 +255,15 @@ export const decode = <A>(
   };
 };
 
-export const expandHome = (path: string) =>
+const expandHome = (path: string) =>
   path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
+
+/** The path a `layout` runs, `~` expanded, or undefined for a command PATH finds. */
+export const layoutPath = (value: string | ReadonlyArray<string>): string | undefined => {
+  if (typeof value === "string") return expandHome(value);
+  const program = value[0]!;
+  return program.includes("/") || program.startsWith("~") ? expandHome(program) : undefined;
+};
 
 /**
  * A `layout` value as the argv a Layout runs (ADR-0013). A string is a script path. In an argv,
@@ -264,11 +274,10 @@ export const resolveLayout = (
   value: string | ReadonlyArray<string>,
   root: string,
 ): { readonly argv: ReadonlyArray<string> } | { readonly problem: string } => {
-  const [program, ...args] = typeof value === "string" ? [value] : value;
-  if (typeof value !== "string" && !program!.includes("/") && !program!.startsWith("~")) {
-    return { argv: value };
-  }
-  const path = NodePath.resolve(root, expandHome(program!));
+  const program = layoutPath(value);
+  if (program === undefined) return { argv: value as ReadonlyArray<string> };
+  const args = typeof value === "string" ? [] : value.slice(1);
+  const path = NodePath.resolve(root, program);
   return NodeFS.existsSync(path)
     ? { argv: [path, ...args] }
     : { problem: `${path} does not exist` };

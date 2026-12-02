@@ -50,9 +50,13 @@ export interface LayoutRequest {
 /** A user Layout: an argv, a script path being a one-element argv. */
 export type LayoutCommand = ReadonlyArray<string>;
 
+const decodeStoredLayout = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+
 /** A Thread's stored Layout (`threads.layout`, a JSON argv), or undefined for none. */
 export const decodeLayout = (stored: string | null): LayoutCommand | undefined =>
-  stored === null ? undefined : (JSON.parse(stored) as LayoutCommand);
+  stored === null ? undefined : decodeStoredLayout(stored);
 
 /** @public Part of the `LayoutExecutor` port, so fakes can name it. */
 export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFailed", {
