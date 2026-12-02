@@ -462,6 +462,31 @@ describe("regent in an agent's shell", () => {
     }
     expect(daemonsFor(stateDir)).toEqual([]);
   });
+
+  it("never stops or restarts the Daemon (#188)", async () => {
+    const stateDir = newStateDir();
+    const { pid } = await statusOf({ REGENT_STATE_DIR: stateDir });
+    const agent = { REGENT_STATE_DIR: stateDir, REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" };
+    // A Claude shell names its session; a pi shell names none and cannot prove its Thread.
+    for (const session of ["s", ""]) {
+      for (const [verb, what] of [
+        ["stop", "stop the Daemon"],
+        ["restart", "restart the Daemon"],
+      ] as const) {
+        const refused = await runCli(["daemon", verb, "--json"], {
+          ...agent,
+          CLAUDE_CODE_SESSION_ID: session,
+        });
+        expect(refused.code).toBe(1);
+        expect(JSON.parse(refused.stdout).error).toMatchObject({
+          tag: "AgentShellRefused",
+          message: expect.stringContaining(`Only the human can ${what}, from their own shell.`),
+        });
+      }
+    }
+    expect(isAlive(pid)).toBe(true);
+    expect((await statusOf({ REGENT_STATE_DIR: stateDir })).pid).toBe(pid);
+  });
 });
 
 describe("regent attention and inbox", () => {
