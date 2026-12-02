@@ -19,6 +19,7 @@ import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
+import { findCustomSubcommand, runCustomSubcommand } from "./customSubcommand.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
 
@@ -96,7 +97,9 @@ const daemonCommand = Command.make("daemon").pipe(
 );
 
 const cli = Command.make("regent").pipe(
-  Command.withDescription("Orchestrate coding agents as durable Threads."),
+  Command.withDescription(
+    "Orchestrate coding agents as durable Threads. Any other `regent <name>` runs `regent-<name>` from your PATH with the remaining arguments, as git runs `git-<name>`. A built-in command always wins.",
+  ),
   Command.withSubcommands([
     ...threadCommands,
     ...attentionCommands,
@@ -143,10 +146,24 @@ const jsonPresenter = CliOutput.layerPresenter({
   }),
 });
 
-export const runCli = () =>
+const builtinNames = new Set(
+  cli.subcommands.flatMap((group) =>
+    group.commands.flatMap((command) =>
+      command.alias === undefined ? [command.name] : [command.name, command.alias],
+    ),
+  ),
+);
+
+const runBuiltin = () =>
   Command.run(cli, { version: BUILD_VERSION }).pipe(
     Effect.catch(reportFailure),
     Effect.catchDefect(reportDefect),
     Effect.provide(json ? Layer.merge(NodeServices.layer, jsonPresenter) : NodeServices.layer),
     NodeRuntime.runMain,
   );
+
+export const runCli = () => {
+  const custom = findCustomSubcommand(process.argv.slice(2), builtinNames, process.env);
+  if (custom === undefined) runBuiltin();
+  else runCustomSubcommand(custom);
+};
