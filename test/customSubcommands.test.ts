@@ -6,8 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
-import { runCli, spawnCli } from "./cliProcess.ts";
+import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
+import { isAlive, runCli, spawnCli } from "./cliProcess.ts";
 
 const dirs: Array<string> = [];
 const tempDir = () => {
@@ -34,6 +34,48 @@ const envWith = (scripts: Record<string, string>) => ({
   REGENT_STATE_DIR: tempDir(),
   NO_COLOR: "1",
 });
+
+/**
+ * Starts `regent wait`, whose command runs `script` and then loops. When the test ends, regent and
+ * that command are killed by their pids if they may still run, so a failure ends at the test's
+ * timeout and nothing holds the worker's pipes (#200). The loop also ends once regent is gone, for
+ * a command killed before it wrote its pid.
+ */
+const startRegentWait = (script: string, nodeOptions?: string) => {
+  const pidFile = NodePath.join(tempDir(), "pid");
+  const env = envWith({
+    "regent-wait": [
+      `echo $$ > '${pidFile}'`,
+      script,
+      "while kill -0 $PPID 2>/dev/null; do sleep 1 </dev/null >/dev/null 2>&1; done",
+    ].join("\n"),
+  });
+  const regent = spawnCli(
+    ["wait"],
+    nodeOptions === undefined
+      ? env
+      : { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${nodeOptions}` },
+  );
+  onTestFinished(() => {
+    // regent exits with a code only after its command has exited.
+    if (regent.exitCode !== null) return;
+    if (regent.signalCode === null) regent.kill("SIGKILL");
+    const command = NodeFS.existsSync(pidFile) ? Number(NodeFS.readFileSync(pidFile, "utf8")) : 0;
+    if (command > 0 && isAlive(command)) process.kill(command, "SIGKILL");
+  });
+  let stdout = "";
+  const ready = new Promise<void>((done) =>
+    regent.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      if (stdout.includes("ready\n")) done();
+    }),
+  );
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
+    regent.once("exit", (code, signal) => done({ code, signal })),
+  );
+  const closed = new Promise<void>((done) => regent.once("close", () => done()));
+  return { regent, ready, exited, closed, stdout: () => stdout };
+};
 
 describe("regent <name> with regent-<name> on PATH", () => {
   it("runs it with the remaining arguments verbatim and exits with its code", async () => {
@@ -69,23 +111,26 @@ describe("regent <name> with regent-<name> on PATH", () => {
   });
 
   it("passes a SIGTERM sent to regent on to it, and waits for it", async () => {
-    const env = envWith({
-      "regent-wait": `trap 'echo terminated; exit 5' TERM; echo ready; while :; do sleep 1; done`,
+    const run = startRegentWait(`trap 'echo terminated; exit 5' TERM; echo ready`);
+    await run.ready;
+
+    run.regent.kill("SIGTERM");
+
+    expect(await run.exited).toEqual({ code: 5, signal: null });
+    await run.closed;
+    expect(run.stdout()).toBe("ready\nterminated\n");
+  });
+
+  // #200: the preload sends it after the spawn returns and before the next line runs.
+  it("passes on a SIGTERM that reaches regent as the spawn returns", async () => {
+    const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
+    const run = startRegentWait(":", `--import="${preload}"`);
+
+    expect(await run.exited).toEqual({
+      code: 128 + NodeOS.constants.signals.SIGTERM,
+      signal: null,
     });
-    const child = spawnCli(["wait"], env);
-    let stdout = "";
-    const exited = new Promise<number | null>((done) => child.once("close", done));
-    await new Promise<void>((ready) =>
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-        stdout += chunk;
-        if (stdout.includes("ready\n")) ready();
-      }),
-    );
-
-    child.kill("SIGTERM");
-
-    expect(await exited).toBe(5);
-    expect(stdout).toBe("ready\nterminated\n");
+    await run.closed;
   });
 
   it("never shadows a built-in command", async () => {

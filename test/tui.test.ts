@@ -31,6 +31,20 @@ const PI_PROJECT = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-so
 /** The frame without the ANSI styling Ink may add. */
 const plain = (frame: string | undefined) => (frame ?? "").replace(/\u001B\[[0-9;]*m/g, "");
 
+const PROGRAM_STATUS = /^\u001B\]7501;([^\u001B]*)\u001B\\$/;
+
+/** A Program Status report written to stdout, as "blocked question regent: msg" or "clear". */
+const readProgramStatus = (written: string) => {
+  const pairs = new Map(
+    PROGRAM_STATUS.exec(written)![1]!
+      .split(":")
+      .map((pair) => pair.split("=", 2) as [string, string]),
+  );
+  if (pairs.get("state") === "clear") return "clear";
+  const msg = Buffer.from(pairs.get("msg") ?? "", "base64").toString("utf8");
+  return `${pairs.get("state")} ${pairs.get("kind")} ${pairs.get("app")}: ${msg}`;
+};
+
 /** What the TUI needs of a test world: its socket, and the fake Rex executor. */
 interface TuiWorld {
   readonly subscribe: Parameters<typeof connectionFeed>[0];
@@ -96,7 +110,16 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
         app.stdout.emit("resize");
       });
     yield* resize(options.columns ?? 100);
-    const frame = () => plain(app.lastFrame());
+    /** Every write to stdout, Ink's frames and the escapes written beside them. */
+    const written = () => app.stdout.frames as ReadonlyArray<string>;
+    /** A Program Status report or a mouse mode, written beside Ink's frames, not as one. */
+    const besideFrames = (write: string) =>
+      PROGRAM_STATUS.test(write) || write === MOUSE_ON || write === MOUSE_OFF;
+    const frame = () => plain(written().findLast((write) => !besideFrames(write)));
+    const statuses = () =>
+      written()
+        .filter((write) => PROGRAM_STATUS.test(write))
+        .map(readProgramStatus);
     const lines = () => frame().split("\n");
     /** The frame's words, as wrapped lines read on. */
     const text = () => lines().join(" ");
@@ -124,9 +147,21 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     /** A left press and release at a screen cell, as the terminal reports it in SGR. */
     const click = (screenRow: number, column = 3) =>
       press(`\u001B[<0;${column};${screenRow}M\u001B[<0;${column};${screenRow}m`);
-    /** What the TUI has written, frames and terminal modes alike. */
-    const written = () => app.stdout.frames.join("");
-    return { app, rex, frame, lines, text, row, press, resize, screenRow, rowOf, click, written };
+    return {
+      app,
+      rex,
+      written,
+      frame,
+      lines,
+      text,
+      row,
+      press,
+      resize,
+      statuses,
+      screenRow,
+      rowOf,
+      click,
+    };
   });
 
 describe("regent tui", () => {
@@ -264,6 +299,83 @@ describe("regent tui", () => {
         () => tui.frame().includes("Attention: 1 open") && /\s!1$/.test(tui.row("general-1") ?? ""),
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reports Rex Program Status blocked while Attention items are open in its scope, and clears it",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT, beta: PI_PROJECT } });
+        const create = (project: string, name: string) =>
+          world.dispatch("thread.create", { project, name });
+        const linkTo = (threadId: string) =>
+          Effect.flatMap(world.wake(world.pi, threadId), (process) => world.linkOf(process));
+        const ours = yield* linkTo((yield* create("alpha", "ours")).id);
+        const theirs = yield* linkTo((yield* create("beta", "theirs")).id);
+        const readInboxFrom = (from: string) =>
+          Effect.gen(function* () {
+            const { messages } = yield* world.query("ben.inbox", {});
+            const read = messages.filter((message) => message.from === from).slice(0, 1);
+            yield* world.dispatch("ben.inbox.read", { messageIds: read.map((m) => m.id) });
+          });
+
+        // An item in another Project is outside the TUI's scope, so it reports nothing.
+        yield* theirs.send({ to: "ben", body: "Not yours." });
+        yield* eventually(world.regent.attention(), (items) => items.length === 1);
+        const tui = yield* renderTui(world, { home: "alpha" });
+        yield* waitFor(() => tui.frame().includes("Attention: 0 open"));
+        expect(tui.statuses()).toEqual([]);
+
+        yield* ours.send({ to: "ben", body: "A question." });
+        yield* waitFor(() => tui.statuses().length === 1);
+        expect(tui.written()).toContain(
+          `\u001B]7501;state=blocked:kind=question:app=regent:msg=${Buffer.from("1 needs you").toString("base64")}\u001B\\`,
+        );
+        yield* ours.send({ to: "ben", body: "Another." });
+        yield* waitFor(() => tui.statuses().length === 2);
+        expect(tui.statuses()).toEqual([
+          "blocked question regent: 1 needs you",
+          "blocked question regent: 2 need you",
+        ]);
+
+        // Every Project's items count once every Project is shown; reloading the fleet to show
+        // archived Threads reports nothing new.
+        yield* tui.press("p");
+        yield* waitFor(() => tui.statuses().length === 3);
+        yield* tui.press("p");
+        yield* waitFor(() => tui.statuses().length === 4);
+        const beforeReload = tui.written().length;
+        yield* tui.press("a");
+        yield* waitFor(() =>
+          tui
+            .written()
+            .slice(beforeReload)
+            .some((write) => plain(write).includes("Connecting…")),
+        );
+        yield* waitFor(() => tui.frame().includes("Attention: 2 open"));
+        expect(tui.statuses().slice(2)).toEqual([
+          "blocked question regent: 3 need you",
+          "blocked question regent: 2 need you",
+        ]);
+
+        // Reading the Messages resolves their items; the last one clears the status.
+        yield* readInboxFrom("alpha/ours");
+        yield* waitFor(() => tui.statuses().length === 5);
+        yield* readInboxFrom("alpha/ours");
+        yield* waitFor(() => tui.statuses().length === 6);
+        expect(tui.statuses().slice(4)).toEqual(["blocked question regent: 1 needs you", "clear"]);
+
+        // Quitting clears an open status, as does an unmount, Ink's exit on a signal.
+        yield* ours.send({ to: "ben", body: "One more." });
+        yield* waitFor(() => tui.statuses().length === 7);
+        yield* tui.press("q");
+        yield* waitFor(() => tui.statuses().length === 8);
+        expect(tui.statuses().at(-1)).toBe("clear");
+        const other = yield* renderTui(world, { home: "alpha" });
+        yield* waitFor(() => other.statuses().length === 1);
+        other.app.unmount();
+        expect(other.statuses()).toEqual(["blocked question regent: 1 needs you", "clear"]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("shows its own Project, and p switches between it and every Project", () =>
