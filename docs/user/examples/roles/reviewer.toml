@@ -1,0 +1,22 @@
+description = "Reviews a pull request and replies with the problems it finds."
+harness = "codex"
+model = "<your reviewer model>"
+isolation = "shared"
+layout = "~/.config/regent/layouts/float-minimized.sh"
+instructions = """
+Review the pull request you are given. Read the diff and run the tests, but don't edit files.
+Reply with a list of problems, most severe first, each with its file and line.
+If you find nothing wrong, say so in one line.
+"""
+
+[hooks.pre-start]
+follow = "hooks/follow-parent.sh"
+
+[hooks.post-parent-attach]
+follow = "hooks/follow-parent.sh"
+
+[hooks.post-parent-detach]
+follow = "hooks/follow-parent.sh"
+
+[hooks.post-request-end]
+follow = "hooks/follow-parent.sh"

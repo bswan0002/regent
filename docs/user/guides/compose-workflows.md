@@ -1,0 +1,98 @@
+# Compose workflows
+
+Build three workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
+
+- an implementor whose pull requests a reviewer on another Harness reviews, in a minimized pane beside the implementor while you work with it
+- a Claude Code implementor that hands UI checks to several Headless Codex Threads at once
+- an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
+
+regent supplies the pieces and you own the result, so change any of it. The example files are in your regent clone, under `docs/user/examples`. They use `jq`.
+
+## 1. Install the examples
+
+From your regent clone, copy the Layouts and Hook scripts to regent's config directory:
+
+```sh
+mkdir -p ~/.config/regent/layouts ~/.config/regent/hooks ~/.config/regent/roles
+cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
+cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
+```
+
+The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run regent from. Each Role below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
+
+## 2. A reviewer that follows its implementor
+
+The implementor is any Claude Code Thread. A skill tells it to Delegate each review. Save this as `~/.claude/skills/request-review/SKILL.md`:
+
+<<< @/examples/skills/request-review/SKILL.md{md}
+
+The reviewer Role runs on Codex and opens with the minimized float Layout. Copy `docs/user/examples/roles/reviewer.toml` to `~/.config/regent/roles/`:
+
+<<< @/examples/roles/reviewer.toml
+
+Its four Hooks run one script, which makes the reviewer follow its Parent:
+
+<<< @/examples/hooks/follow-parent.sh{sh}
+
+- **`pre-start`** opens a new reviewer beside its Parent, if you're working with the Parent. Its first turn then runs in that pane.
+- **`post-parent-attach`** opens it when you open the Parent, if it still works on its Request.
+- **`post-parent-detach`** closes it when you close the Parent. It keeps working Headless.
+- **`post-request-end`** closes it once it has Replied.
+
+The script passes the Parent's block as the Origin, so the Layout places the reviewer in the Parent's tab. It accepts exit code 2 from `regent detach`, which means you opened or typed in that pane, so regent left it open. A pi reviewer stays Headless until you next open its Parent, because a pi Thread can't be Attached before its first turn.
+
+To see what a Hook would get without waiting for its event, run `regent hooks test pre-start <thread>`.
+
+## 3. Fan out UI checks to Codex
+
+Copy `docs/user/examples/roles/ui-check.toml` to `~/.config/regent/roles/`:
+
+<<< @/examples/roles/ui-check.toml
+
+A Codex Thread starts Headless, so the checks run without a pane each. Delegate several tasks at once, from the implementor or your own shell:
+
+```sh
+regent delegate --role ui-check "Check the new login form at http://localhost:3000/login." "Check the settings page at http://localhost:3000/settings."
+```
+
+Each task gets its own Child, and their Replies come back together. An agent does the same with the `regent_delegate` tool. To watch one, Peek at it from `regent tui`.
+
+## 4. The Advisor
+
+The Advisor is a Claude Code Thread that floats over your current tab. Copy `docs/user/examples/roles/advisor.toml` to `~/.config/regent/roles/`:
+
+<<< @/examples/roles/advisor.toml
+
+Its `post-detach` Hook archives it when you close it, unless it still has work:
+
+<<< @/examples/hooks/archive-when-closed.sh{sh}
+
+`regent advisor` starts one. regent runs any `regent-<name>` on your PATH as `regent <name>`, so copy `docs/user/examples/bin/regent-advisor` to a directory on your PATH:
+
+<<< @/examples/bin/regent-advisor{sh}
+
+Run `regent advisor` in a Rex tab to try it. To open it with a key, add a Rex action to `~/.config/rex/init.lua`, then fill in the two paths at the top:
+
+<<< @/examples/rex/advisor.lua{lua}
+
+Press Cmd-Shift-A in any tab. The Advisor joins the Project whose directory holds that pane's working directory.
+
+## Example Layouts
+
+A Layout gets the Layout request on stdin and starts its `command` in a Rex block, as [Config files](../reference/config.md#layouts) describes. Set one as a Role's or Project's `layout`, such as `layout = "~/.config/regent/layouts/split.sh"`. Each example places the TUI beside the Origin, the block the Attach was asked from, and fails with a reason when there is none.
+
+A floating pane over the Origin's tab:
+
+<<< @/examples/layouts/float.sh{sh}
+
+A minimized floating pane, which waits in the Origin's tab until you open it:
+
+<<< @/examples/layouts/float-minimized.sh{sh}
+
+A new tab right after the Origin's tab, in the Origin's Rex session:
+
+<<< @/examples/layouts/tab-after-origin.sh{sh}
+
+A split to the right of the Origin:
+
+<<< @/examples/layouts/split.sh{sh}
