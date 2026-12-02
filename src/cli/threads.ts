@@ -1169,7 +1169,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the Child's Parent: it gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox.",
+      "A Thread to be the Child's Parent, in any Project (name, project/name, or id): the Child is created in its Project and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent.",
     ),
     Flag.optional,
   ),
@@ -1204,7 +1204,7 @@ const delegateCommand = Command.make("delegate", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.",
+    "Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its Parent's own Delegate.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1229,16 +1229,16 @@ const delegateCommand = Command.make("delegate", {
       const identity = yield* sender;
       return yield* withDaemon((daemon) =>
         Effect.gen(function* () {
-          // An agent's shell delegates as that agent: its own Child, capped and limited.
-          const parentId =
-            identity.kind === "agent"
+          // An agent's shell delegates as that agent, capped: under itself, or under the
+          // Thread --parent names in any Project, within that Parent's limits (#226).
+          const parentId = Option.isSome(flags.parent)
+            ? (yield* daemon.query(ThreadResolve, {
+                ...scopeOf(flags.project),
+                ref: flags.parent.value,
+              })).id
+            : identity.kind === "agent"
               ? identity.from.threadId
-              : Option.isSome(flags.parent)
-                ? (yield* daemon.query(ThreadResolve, {
-                    ...scopeOf(flags.project),
-                    ref: flags.parent.value,
-                  })).id
-                : undefined;
+              : undefined;
           const started = yield* daemon.dispatch(
             ThreadDelegate,
             delegatePayload({

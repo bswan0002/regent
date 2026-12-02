@@ -29,6 +29,7 @@ import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry
 import {
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
+  isNoBroaderThan,
   NAME_PATTERN,
   PermissionMode,
 } from "../threads/vocabulary.ts";
@@ -113,8 +114,10 @@ export interface ResolvedRole {
 }
 
 /**
- * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; or a
- * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187).
+ * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; a
+ * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187);
+ * or a Thread delegating under another Parent (#226), with Ben's defaults and capped by the
+ * narrower of its mode and the Role's default.
  */
 export type RoleCreator =
   | "ben"
@@ -123,7 +126,8 @@ export type RoleCreator =
       readonly model: string;
       readonly permissionMode: PermissionMode;
     }
-  | { readonly hook: string; readonly permissionMode: PermissionMode };
+  | { readonly hook: string; readonly permissionMode: PermissionMode }
+  | { readonly underParent: true; readonly permissionMode: PermissionMode };
 
 /** Per-Thread choices over the Role's fields: Ben's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
@@ -439,7 +443,7 @@ export const resolveRole = (
     }
   }
 
-  const fromCreator = creator === "ben" || "hook" in creator ? undefined : creator;
+  const fromCreator = creator === "ben" || !("harness" in creator) ? undefined : creator;
   const harness =
     overrides.harness ??
     value<string>("harness") ??
@@ -479,15 +483,28 @@ export const resolveRole = (
     fromCreator?.permissionMode ??
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
-  const capped = capPermissionMode({
-    creator: creator === "ben" ? "ben" : creator.permissionMode,
-    inherited,
-    explicit: overrides.permissionMode,
-    capIs:
-      creator !== "ben" && "hook" in creator
-        ? `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`
-        : undefined,
-  });
+  const capped = capPermissionMode(
+    creator === "ben"
+      ? { creator, inherited, explicit: overrides.permissionMode }
+      : "hook" in creator
+        ? {
+            creator: creator.permissionMode,
+            inherited,
+            explicit: overrides.permissionMode,
+            capIs: `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
+          }
+        : "underParent" in creator
+          ? {
+              // Under another Parent the Role's default caps too: the caller may not widen it.
+              creator: isNoBroaderThan(inherited, creator.permissionMode)
+                ? inherited
+                : creator.permissionMode,
+              inherited,
+              explicit: overrides.permissionMode,
+              capIs: `the narrower of your mode (${creator.permissionMode}) and Role "${name}"'s default (${inherited})`,
+            }
+          : { creator: creator.permissionMode, inherited, explicit: overrides.permissionMode },
+  );
   if ("refused" in capped) return { refused: capped.refused };
 
   // An override is a script path only: an agent's override must not name a command line.

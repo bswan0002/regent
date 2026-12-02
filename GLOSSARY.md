@@ -101,19 +101,19 @@ _Avoid_: Adapter (the Adapter lives inside the harness; the Driver lives in the 
 ## Orchestration
 
 **Delegate**:
-To create a **Child** thread with only its task and send it a **Request**. Also the name of the agent tool that does so.
+To create a **Child** thread with only its task and send it a **Request** from its **Parent**. The Parent is the delegating Thread unless the Delegate names another, in any **Project**. Then the delegating Thread is only the **Creator** and gets no **Reply**. Also the name of the agent tool that does so.
 _Avoid_: Spawn, fork, subagent
 
 **Parent**:
-The one **Thread** that supervises another: stopping it stops its Children, and its Children appear under it. Parents form a tree, though **Requests** may run between any Threads.
+The one **Thread** that supervises another: stopping it stops its Children, and its Children appear under it. A **Delegate**'s Child has its Parent as its requester, so the Parent gets the **Reply**. Parents form a tree, though **Requests** may run between any Threads.
 _Avoid_: Owner, supervisor
 
 **Child**:
-A **Thread** with a **Parent**. Usually created by its Parent through **Delegate**, but a Child created for another **Project** takes a Thread there as its Parent.
+A **Thread** with a **Parent**. Usually created by its Parent through **Delegate**. A Delegate that names another Thread as the Parent creates the Child in the Parent's **Project**, which may differ from the delegating Thread's.
 _Avoid_: Subagent, worker
 
 **Creator**:
-Who created a **Thread**: Ben, another Thread, or a **Hook** (`hook:<name>`). A Thread caps the new Thread's **Permission mode**, and a Hook passes on the cap of the event that ran it. Otherwise the Creator is only a record.
+Who created a **Thread**: Ben, another Thread, or a **Hook** (`hook:<name>`). A Thread caps the new Thread's **Permission mode**, at the narrower of its own and the **Role**'s default when it Delegates under another **Parent**. A Hook passes on the cap of the event that ran it. Otherwise the Creator is only a record.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send Ben Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls him "the human", and stored ids say `ben`.

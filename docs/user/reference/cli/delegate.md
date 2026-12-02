@@ -2,7 +2,7 @@
 
 # regent delegate
 
-Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children.
+Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its Parent's own Delegate.
 
 ```sh
 regent delegate [flags] [<task...>]
@@ -22,7 +22,7 @@ regent delegate [flags] [<task...>]
 | `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
 | `--wake` | `each \| all` | How a Batch's Replies reach you or the Parent: all, together once every Child has ended, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general. |
-| `--parent` | `string` | A Thread to be the Child's Parent: it gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox. |
+| `--parent` | `string` | A Thread to be the Child's Parent, in any Project (name, project/name, or id): the Child is created in its Project and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent. |
 | `--name` | `string` | The Child's name, with one target only. Defaults to the Role name plus a counter. |
 | `--isolation` | `shared \| isolated` | shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured). Defaults to the Role's. |
 | `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's, else the Project's. |
