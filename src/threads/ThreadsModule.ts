@@ -84,6 +84,7 @@ import {
 } from "../headless/HeadlessModule.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
+import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
@@ -110,6 +111,7 @@ import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants } from "./tree.ts";
+import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import {
   type CreateResult,
   type DelegatedChild,
@@ -294,7 +296,7 @@ export const ThreadCreated = eventDefinition("thread.created", {
     project: Schema.String,
     name: Schema.String,
     harness: Schema.String,
-    model: Schema.String,
+    model: Schema.optionalKey(Schema.String),
     permissionMode: PermissionMode,
     cwd: Schema.String,
     // Absent on Threads created before Roles (#47).
@@ -319,7 +321,7 @@ const ThreadRenamed = eventDefinition("thread.renamed", {
 /** The Workspaces module also archives a Child whose Workspace could not be made. */
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
-  payload: Schema.Struct({ model: Schema.String, permissionMode: PermissionMode }),
+  payload: Schema.Struct({ model: Schema.NullOr(Schema.String), permissionMode: PermissionMode }),
 });
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
@@ -333,7 +335,7 @@ interface ThreadRow {
   readonly project: string;
   readonly name: string;
   readonly harness: HarnessName;
-  readonly model: string;
+  readonly model: string | null;
   readonly permission_mode: PermissionMode;
   readonly cwd: string;
   readonly role: string | null;
@@ -892,7 +894,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       project: home.name,
       name,
       harness,
-      model,
+      ...(model === undefined ? {} : { model }),
       permissionMode,
       // A Child works in its Parent's Workspace (a shared Workspace, #44, story 108).
       cwd: parent?.cwd ?? home.directory,
@@ -914,7 +916,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       project: created.project,
       name: created.name,
       harness: created.harness,
-      model: created.model,
+      model: created.model ?? null,
       permission_mode: created.permissionMode,
       cwd: created.cwd,
       role: created.role,
@@ -1414,6 +1416,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
+      [HEADLESS_MODEL_REPORTED]: command(HeadlessModelReported, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          const row = threadId === undefined ? undefined : yield* threadById(threadId);
+          return { events: recordModel(row, payload.model) };
+        }),
+      ),
       [THREAD_SET]: command(ThreadSet, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
@@ -1431,10 +1439,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `Thread ${row.project}/${row.name} (${row.thread_id}) is archived, so its settings cannot change.`,
             );
           }
-          const model = payload.model ?? row.model;
+          const newModel =
+            payload.model === undefined || payload.model === row.model ? undefined : payload.model;
+          const model = newModel ?? row.model;
           const permissionMode = payload.permissionMode ?? row.permission_mode;
           const changed: Array<SetResult["changed"][number]> = [];
-          if (model !== row.model) changed.push({ setting: "model", from: row.model, to: model });
+          if (newModel !== undefined) {
+            changed.push({ setting: "model", from: row.model, to: newModel });
+          }
           if (permissionMode !== row.permission_mode) {
             changed.push({
               setting: "permissionMode",
@@ -1446,7 +1458,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // A Harness with no permission prompts only records a new mode, so it never restarts.
           const enforces = harnesses.get(row.harness)?.enforcesPermissionModes !== false;
           const live = {
-            ...(model === row.model ? {} : { model }),
+            ...(newModel === undefined ? {} : { model: newModel }),
             ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
           };
           return {
@@ -1576,7 +1588,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 workspace_branch, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
-                ${created.model}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
+                ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
                 ${created.role ?? null}, ${layoutJson(created.layout)},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator ?? null},
@@ -1606,6 +1618,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       }),
+      [ThreadModelRecorded.name]: projector(ThreadModelRecorded, (event) =>
+        sql`
+            UPDATE threads SET model = ${event.payload.model}
+            WHERE thread_id = ${event.threadId!} AND model IS NULL
+          `.pipe(Effect.asVoid),
+      ),
       [ThreadArchived.name]: projector(ThreadArchived, (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}

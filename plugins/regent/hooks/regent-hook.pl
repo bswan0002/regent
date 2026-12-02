@@ -22,7 +22,7 @@ use JSON::PP;
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
 # Must equal PROTOCOL_VERSION in src/protocol.ts (a test checks it).
-my $PROTOCOL = 3;
+my $PROTOCOL = 4;
 # How long to wait for the Daemon's answer, in seconds. Tests raise it with REGENT_HOOK_TIMEOUT,
 # so a loaded machine slows them instead of letting the hook give up before the Daemon commits.
 my $REPLY_TIMEOUT = 1;

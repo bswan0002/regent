@@ -56,7 +56,8 @@ const threadViewFields = {
   name: Schema.String,
   project: Schema.String,
   harness: Schema.String,
-  model: Schema.String,
+  /** Null until the Harness reports the default it runs, when nothing named a model (#245). */
+  model: Schema.NullOr(Schema.String),
   permissionMode: PermissionMode,
   cwd: Schema.String,
   /** The Role it was created from, or null for a Thread from before Roles. */
@@ -465,7 +466,7 @@ export const SetResult = Schema.Struct({
   changed: Schema.Array(
     Schema.Struct({
       setting: Schema.Literals(["model", "permissionMode"]),
-      from: Schema.String,
+      from: Schema.NullOr(Schema.String),
       to: Schema.String,
     }),
   ),

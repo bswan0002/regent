@@ -72,6 +72,8 @@ export interface FakeProcess {
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
   readonly changeSession: (sessionRef: string) => Effect.Effect<void>;
+  /** Reports the model the Harness runs, as each Driver does once it learns it. */
+  readonly reportModel: (model: string) => Effect.Effect<void>;
   /** The Harness compacted its context, as the Codex Driver reports it. */
   readonly compact: Effect.Effect<void>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
@@ -238,6 +240,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             }),
           activity: (activity) => emit({ type: "activity", activity }),
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
+          reportModel: (model) => emit({ type: "model-reported", model }),
           compact: emit({ type: "context-compacted" }),
           dialog: (method, title, detail) =>
             emit({

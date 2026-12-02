@@ -2,7 +2,6 @@
  * Hook history reads `hook.finished` events through their definition, and skips a stored row it
  * cannot decode, so a Daemon upgraded from an older build still lists Hook runs (#253).
  */
-import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,7 +15,7 @@ import { tempStateDir } from "./harness.ts";
 
 const migrated = Effect.gen(function* () {
   const context = yield* Layer.build(
-    NodeSqliteClient.layer({ filename: NodePath.join(yield* tempStateDir, "test.sqlite") }),
+    NodeSqliteClient.layer({ filename: `${yield* tempStateDir}/test.sqlite` }),
   );
   const sql = Context.get(context, SqlClient.SqlClient);
   yield* Migrator.make({})({ loader: Migrator.fromRecord(migrations) }).pipe(
