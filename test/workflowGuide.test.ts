@@ -247,7 +247,7 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         install(fixture.configDir, ["reviewer"]);
 
         // Ben opens the implementor, which Delegates a review.
-        const lead = yield* regent.create("lead", "tui");
+        const lead = yield* regent.create("lead");
         yield* regent.attach(lead.id);
         yield* waitFor(() => layout.opens.length === 1);
         const leadTui = wrapperFor(layout.opens[0]!.request);
