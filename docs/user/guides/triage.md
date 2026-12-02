@@ -61,6 +61,7 @@ Run the command in each item's **To resolve** line. The common cases:
 | `request-stalled`   | See where the Thread stopped with `regent show <thread>`, then send it a Message with `regent send <thread> <text>` |
 | `approval-expired`  | Tell the Thread what to do next with `regent send <thread> <text>`                                                  |
 | `workspace-kept`    | Merge or push the branch, then run `regent workspace rm <thread>`                                                   |
+| `attach-failed`     | Fix the Thread's Layout, then run `regent attach <thread>` again, or `regent attach <thread> --here`                |
 
 ## 6. Attach where you need a conversation
 

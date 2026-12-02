@@ -45,8 +45,8 @@ describe("Attach", () => {
       yield* process.exit(0);
       yield* waitFor(() => layout.opens.length === 1);
       expect(exitedAtOpen).toBe(true);
-      const { request, script } = layout.opens[0]!;
-      expect(script).toBeUndefined();
+      const { request, layout: command } = layout.opens[0]!;
+      expect(command).toBeUndefined();
       expect(request).toMatchObject({
         thread: { id: thread.id },
         project: { name: "alpha", rexSession: "alpha-rex" },
@@ -563,15 +563,24 @@ describe("Detach", () => {
 
   it.effect("refuses a second wrapper for the same Attach", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { layout, regent, idleThread, wrapperFor, here, dispatch } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* regent.attach(thread.id);
       yield* waitFor(() => layout.opens.length === 1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
-      expect(yield* rejected(wrapper.ready("block:other"))).toMatchObject({
-        error: { code: "rejected" },
+      // A second `--here` finds the Attach taken.
+      expect(yield* here(thread.id).claim).toMatchObject({
+        _tag: "Elsewhere",
+        attach: { outcome: "pending" },
       });
+      // A wrapper report without the first wrapper's token is refused.
+      const forged = dispatch(
+        "attach.wrapper-ready",
+        { attachId: wrapper.attachId, token: "forged", pid: 1, processStart: "", block: "block:x" },
+        thread.id,
+      );
+      expect(yield* rejected(forged)).toMatchObject({ error: { code: "rejected" } });
     }).pipe(Effect.scoped),
   );
 

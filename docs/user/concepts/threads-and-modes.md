@@ -17,7 +17,7 @@ A Thread is in one Mode at a time:
 
 Moving between them has three verbs:
 
-- **Attach** opens the Thread's TUI in Rex, arranged by its Layout. A Role's Layout wins over the Project's.
+- **Attach** opens the Thread's TUI in Rex, placed by its Layout. A Role's Layout wins over the Project's. `regent attach --here` opens it in your current terminal instead.
 - **Detach** happens when you close that TUI. The Thread goes back to Headless and keeps working.
 - **Peek** is a read-only live view of a Thread's turns, Messages, and tool activity, usually a Headless one's.
 

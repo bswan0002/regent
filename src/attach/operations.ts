@@ -9,13 +9,21 @@ export const THREAD_ATTACH = "thread.attach";
 export const ATTACH_WRAPPER_READY = "attach.wrapper-ready";
 export const ATTACH_STARTED = "attach.started";
 export const ATTACH_EXITED = "attach.exited";
+export const ATTACH_CLAIMABLE = "attach.claimable";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
+
+/** Who asked for an Attach: Ben, an agent Attaching its own descendant, or a Hook by name. */
+export const RequestedBy = Schema.Union([
+  Schema.Literals(["ben", "agent"]),
+  Schema.TemplateLiteral(["hook:", Schema.String]),
+]);
+export type RequestedBy = typeof RequestedBy.Type;
 
 export const AttachResult = Schema.Struct({
   /**
    * `attaching`: the TUI opens once the Headless process has exited. `focused`: the Thread was
-   * already Attached, and its block was focused. `attached`: it was already Attached in a block
-   * regent does not know (its Layout's wrapper ran outside Rex), so nothing was focused.
+   * already Attached, and its block was focused. `attached`: it was already Attached, and
+   * nothing was focused: its block is unknown (its TUI runs outside Rex), or focus was not asked.
    * `pending`: an earlier Attach is still opening.
    */
   outcome: Schema.Literals(["attaching", "focused", "attached", "pending"]),
@@ -23,15 +31,47 @@ export const AttachResult = Schema.Struct({
   /** The Headless turn was running, so it stops at its next tool boundary first. */
   midTurn: Schema.Boolean,
   rexSession: Schema.String,
+  /** With `here`, while `attaching`: the Attach that `attach.claimable` waits on. */
+  attachId: Schema.optionalKey(Schema.String),
+  /** The Rex block the Thread's TUI already runs in, when it is Attached and regent knows it. */
+  block: Schema.optionalKey(Schema.String),
 });
 export type AttachResult = typeof AttachResult.Type;
 
 export const ThreadAttach = commandOperation(THREAD_ATTACH, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
+    origin: Schema.optionalKey(Schema.String),
+    /** Whether the Layout takes focus. Defaults to true for Ben's Attach, false otherwise. */
+    focus: Schema.optionalKey(Schema.Boolean),
+    /**
+     * `regent attach --here`: the caller runs the TUI itself, so no Layout opens. It claims the
+     * Thread's pending Attach, or starts its own.
+     */
+    here: Schema.optionalKey(Schema.Boolean),
+    /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
   result: AttachResult,
 });
 
-/** The attached-run wrapper proves itself with its launch file's Attach id and token. */
+/**
+ * What `regent attach --here` waits for before it reports `attach.wrapper-ready`: the Attach is
+ * ready for its TUI (the Headless process has exited, or a shared one serves it), or it ended
+ * first, and why.
+ */
+export const AttachClaimable = streamOperation(ATTACH_CLAIMABLE, {
+  input: Schema.Struct({ threadId: Schema.String, attachId: Schema.String }),
+  event: Schema.Union([
+    Schema.Struct({ state: Schema.Literal("claimable") }),
+    Schema.Struct({ state: Schema.Literal("ended"), detail: Schema.String }),
+  ]),
+});
+
+/**
+ * The attached-run wrapper (`regent attach --here`) proves itself with the Attach id and a token
+ * it made: its first report records the token's hash, and later reports must match it.
+ */
 const WrapperReport = { attachId: Schema.String, token: Schema.String };
 
 /** What the wrapper runs, from `attach.wrapper-ready`. */

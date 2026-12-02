@@ -6,6 +6,7 @@
 import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { ApprovalView } from "../approvals/approvals.ts";
+import { RequestedBy } from "../attach/operations.ts";
 import { AttentionItemView } from "../attention/attention.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
@@ -59,8 +60,8 @@ const threadViewFields = {
   cwd: Schema.String,
   /** The Role it was created from, or null for a Thread from before Roles. */
   role: Schema.NullOr(Schema.String),
-  /** Its Role's Layout script, which Attach opens it in, or null for the Project's Layout. */
-  layout: Schema.NullOr(Schema.String),
+  /** Its Role's Layout command, which Attach runs, or null for the Project's Layout. */
+  layout: Schema.NullOr(Schema.Array(Schema.String)),
   /** Its Parent's id, or null for a Thread with no Parent. */
   parent: Schema.NullOr(Schema.String),
   /** The Thread that created it, or `ben`; null for a Thread from before Delegate. */
@@ -171,6 +172,10 @@ export const ThreadDetail = Schema.Struct({
        * Lease and delivers Messages: it has no Adapter of its own.
        */
       shared: Schema.Boolean,
+      /** Who asked for it: `ben`, `agent`, or `hook:<name>`. */
+      requestedBy: RequestedBy,
+      /** The Rex block it was asked from, when the asker named one. */
+      origin: Schema.NullOr(Schema.String),
     }),
   ),
   /** Newest first. */

@@ -15,8 +15,20 @@ const request: LayoutRequest = {
   thread: { id: "t-1", name: "worker" },
   project: { name: "alpha", root: "/tmp/alpha", rexSession: "alpha-rex" },
   harness: "pi",
-  argv: ["/usr/bin/node", "/repo/src/attach/wrapperMain.ts", "/state/attach/a.json"],
   cwd: "/tmp/alpha",
+  origin: { block: "block:origin" },
+  parent: null,
+  requestedBy: "ben",
+  focus: true,
+  command: [
+    "/usr/bin/env",
+    "REGENT_STATE_DIR=/state",
+    "/usr/bin/node",
+    "/repo/bin/regent.ts",
+    "attach",
+    "t-1",
+    "--here",
+  ],
 };
 
 /** A fake `rex` whose `ls --json` lists `sessions`, and which logs every call's argv. */
@@ -42,7 +54,7 @@ describe("the Rex Layout", () => {
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()).toEqual([
         "ls --json",
-        `window new -s alpha-rex worker -c /tmp/alpha -- ${request.argv.join(" ")}`,
+        `window new -s alpha-rex worker -c /tmp/alpha -- ${request.command.join(" ")}`,
       ]);
     }).pipe(Effect.scoped),
   );
@@ -69,7 +81,7 @@ describe("the Rex Layout", () => {
       const rex = fakeRex(dir, ["other"]);
       yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
       expect(rex.calls()[1]).toBe(
-        `new alpha-rex --window worker -c /tmp/alpha -- ${request.argv.join(" ")}`,
+        `new alpha-rex --window worker -c /tmp/alpha -- ${request.command.join(" ")}`,
       );
     }).pipe(Effect.scoped),
   );
@@ -80,8 +92,24 @@ describe("the Rex Layout", () => {
       const got = NodePath.join(dir, "request.json");
       const script = NodePath.join(dir, "layout.sh");
       NodeFS.writeFileSync(script, `#!/bin/sh\ncat > '${got}'\n`, { mode: 0o755 });
-      yield* makeRexLayout({ rex: "/nonexistent/rex" }).open(request, script);
+      yield* makeRexLayout({ rex: "/nonexistent/rex" }).open(request, [script]);
       expect(JSON.parse(NodeFS.readFileSync(got, "utf8"))).toEqual(request);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs a Layout argv with its arguments and the request on stdin", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const got = NodePath.join(dir, "got.txt");
+      yield* makeRexLayout({ rex: "/nonexistent/rex" }).open(request, [
+        "/bin/sh",
+        "-c",
+        `printf '%s\\n' "$0" > '${got}'; cat >> '${got}'`,
+        "float",
+      ]);
+      const [arg, json] = NodeFS.readFileSync(got, "utf8").split("\n");
+      expect(arg).toBe("float");
+      expect(JSON.parse(json!)).toEqual(request);
     }).pipe(Effect.scoped),
   );
 
@@ -92,7 +120,7 @@ describe("the Rex Layout", () => {
       NodeFS.writeFileSync(script, "#!/bin/sh\necho 'no such pane' >&2\nexit 3\n", {
         mode: 0o755,
       });
-      const failed = yield* makeRexLayout().open(request, script).pipe(Effect.flip);
+      const failed = yield* makeRexLayout().open(request, [script]).pipe(Effect.flip);
       expect(failed.message).toMatch(/exited with code 3: no such pane/);
     }).pipe(Effect.scoped),
   );

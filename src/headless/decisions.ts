@@ -8,6 +8,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { RequestedBy } from "../attach/operations.ts";
 import type { Born } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
@@ -105,7 +106,7 @@ export interface ThreadRow {
   /** The Role the Thread was created from; null before Roles (#47). */
   readonly role: string | null;
   readonly role_instructions: string | null;
-  /** The Role's Layout script, which Attach opens instead of the Project's. */
+  /** The Role's Layout command, a JSON argv, which Attach runs instead of the Project's. */
   readonly layout: string | null;
 }
 
@@ -137,6 +138,12 @@ export interface AttachmentRow {
   readonly token_hash: string | null;
   readonly pid: number | null;
   readonly process_start: string | null;
+  readonly requested_by: RequestedBy;
+  /** The Rex block the Attach was asked from. */
+  readonly origin: string | null;
+  readonly focus: number;
+  /** 1: `regent attach --here` runs the TUI, so no Layout opens. */
+  readonly here: number;
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

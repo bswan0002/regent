@@ -2,7 +2,7 @@
 
 # regent attach
 
-Open the Thread's native TUI in Rex, in its Project's Layout. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
+Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it.
 
 ```sh
 regent attach [flags] <thread>
@@ -18,6 +18,8 @@ regent attach [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
+| `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default. |
+| `--rex-block` | `string` | The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
