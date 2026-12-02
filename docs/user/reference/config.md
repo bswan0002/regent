@@ -163,7 +163,7 @@ The built-in `general` Role sets `isolation = "shared"` and lets an agent overri
 
 A Layout is a command that places an Attached TUI in Rex. Write it as a script path (`layout = "layouts/float.sh"`) or an argv (`layout = ["rex-float", "--minimized"]`). A path is absolute, `~/`, or relative to the Project's root; a bare command is found on `PATH`.
 
-Without a Layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the Project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and regent creates the session if it is missing. The new tab takes focus only when the Attach asks for focus, as yours do and an agent's doesn't.
+Without a Layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the Project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and regent creates the session if it is missing. A Thread outside any Project has no session of its own, so its tab goes right after yours in whichever session you asked from, or with no tab to follow, in a session named `regent`. The new tab takes focus only when the Attach asks for focus, as yours do and an agent's doesn't.
 
 regent runs the Layout with the Layout request, one line of JSON, on stdin:
 
@@ -171,7 +171,7 @@ regent runs the Layout with the Layout request, one line of JSON, on stdin:
 | ------------- | ---------------------------------------------------------------------------------------------- |
 | `version`     | `1`                                                                                            |
 | `thread`      | The Thread's `id` and `name`                                                                   |
-| `project`     | The Project's `name`, `root`, and `rexSession`                                                 |
+| `project`     | The Project's `name`, `root`, and `rexSession`, or `null` for a Thread outside any Project     |
 | `harness`     | `claude`, `pi`, or `codex`                                                                     |
 | `cwd`         | The directory to start `command` in                                                            |
 | `origin`      | The Rex `block` the Attach was asked from, or `null`                                           |
@@ -188,7 +188,7 @@ To see the request without Attaching, run `regent attach <thread> --dry-run`. It
 
 `v` in `regent tui` opens `regent peek <thread>` in a large floating layer over the TUI's own tab. Press Ctrl-C to close it.
 
-To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session, the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
+To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session (`null` outside any Project), the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
 
 ## `.regent.toml`
 
