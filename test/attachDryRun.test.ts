@@ -7,7 +7,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
-import { rejected } from "./harness.ts";
+import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
+import { connect, rejected } from "./harness.ts";
 import { settle, waitFor } from "./probe.ts";
 
 describe("an Attach's dry run", () => {
@@ -62,6 +63,43 @@ describe("an Attach's dry run", () => {
           focus: false,
         });
       }).pipe(Effect.scoped),
+  );
+  it.effect("gives a Hook's dry run the request its Attach sends, as hook:<name>", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, hooks, socketPath } = yield* setupAttach({
+        config: '[hooks.post-create]\nopener = ["opener"]',
+      });
+      const { thread } = yield* idleThread;
+      const asked: Array<unknown> = [];
+      hooks.play((run) =>
+        run.payload.thread?.name !== "trigger"
+          ? Effect.succeed({ ok: true })
+          : Effect.scoped(
+              Effect.gen(function* () {
+                const client = yield* connect(socketPath, {
+                  hook: { credential: run.credential },
+                });
+                asked.push(
+                  yield* client.query(AttachDryRun, {
+                    threadId: thread.id,
+                    origin: "block:hook",
+                  }),
+                );
+                yield* client.dispatch(
+                  ThreadAttach,
+                  { origin: "block:hook" },
+                  { threadId: thread.id },
+                );
+                return { ok: true } as const;
+              }),
+            ).pipe(Effect.orDie),
+      );
+      yield* regent.create("trigger");
+      yield* waitFor(() => layout.opens.length === 1);
+      const [dryRun] = asked as ReadonlyArray<typeof AttachDryRun.result.Type>;
+      expect(dryRun!.request).toEqual(layout.opens[0]!.request);
+      expect(dryRun!.request).toMatchObject({ requestedBy: "hook:opener", focus: false });
+    }).pipe(Effect.scoped),
   );
 });
 

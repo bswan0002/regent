@@ -14,8 +14,9 @@ import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Stream from "effect/Stream";
+import type { HookRuns } from "../hooks/HookRuns.ts";
 import type { CommandEnvelope } from "../protocol.ts";
-import type { DispatchError, DispatchResult } from "./Engine.ts";
+import type { DispatchError, DispatchResult, QueryError } from "./Engine.ts";
 import type {
   CommandOperation,
   EventOf,
@@ -24,11 +25,23 @@ import type {
   StreamOperation,
 } from "./Operation.ts";
 
+/**
+ * A Hook as the sender of a command (ADR-0015): its name, the causation depth its commands carry
+ * (the depth of the event that ran it, plus one), and the chain of events and Hooks that led here.
+ */
+export interface HookPrincipal {
+  readonly name: string;
+  readonly depth: number;
+  readonly chain: ReadonlyArray<string>;
+}
+
 export interface Command<P = unknown> {
   readonly commandId: string;
   readonly type: string;
   readonly threadId: string | undefined;
   readonly payload: P;
+  /** The Hook that sent it. Absent for Ben, agents, and regent itself: depth 0. */
+  readonly hook?: HookPrincipal;
 }
 
 export interface NewEvent {
@@ -127,6 +140,8 @@ export interface FollowUp {
   readonly type: string;
   readonly threadId?: string;
   readonly payload: unknown;
+  /** Reports as this Hook, so what the report causes keeps the Hook's causation depth. */
+  readonly hook?: HookPrincipal;
 }
 
 export interface ClaimedEffect<P = unknown> {
@@ -153,7 +168,10 @@ export interface EffectHandler {
 export interface QueryHandler {
   readonly operation?: QueryOperation;
   readonly decodeInput: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
-  readonly run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>;
+  readonly run: (
+    input: unknown,
+    caller: DispatchOptions,
+  ) => Effect.Effect<unknown, CommandRejected | SqlError>;
 }
 
 export interface StreamHandler {
@@ -180,6 +198,17 @@ export interface Module {
    */
   readonly projectors?: Readonly<
     Record<string, (event: StoredEvent) => Effect.Effect<void, CommandRejected | SqlError>>
+  >;
+  /**
+   * Effects to enqueue for an event, keyed by event type: run in the command's transaction after
+   * its projectors, so a module can react to another module's events durably without its
+   * deciders calling it. Reads only, like a decider.
+   */
+  readonly reactions?: Readonly<
+    Record<
+      string,
+      (event: StoredEvent, command: Command) => Effect.Effect<ReadonlyArray<NewEffect>, SqlError>
+    >
   >;
   readonly effects?: Readonly<Record<string, EffectHandler>>;
   readonly queries?: Readonly<Record<string, QueryHandler>>;
@@ -257,15 +286,21 @@ export const effect = <A>(
 
 export function query<Op extends QueryOperation>(
   operation: Op,
-  run: (input: Op["input"]["Type"]) => Effect.Effect<ResultOf<Op>, CommandRejected | SqlError>,
+  run: (
+    input: Op["input"]["Type"],
+    caller: DispatchOptions,
+  ) => Effect.Effect<ResultOf<Op>, CommandRejected | SqlError>,
 ): QueryHandler;
 export function query<A>(
   input: Schema.Codec<A, any, never, never>,
-  run: (input: A) => Effect.Effect<unknown, CommandRejected | SqlError>,
+  run: (input: A, caller: DispatchOptions) => Effect.Effect<unknown, CommandRejected | SqlError>,
 ): QueryHandler;
 export function query(
   declared: AnyCodec | QueryOperation,
-  run: (input: unknown) => Effect.Effect<unknown, CommandRejected | SqlError>,
+  run: (
+    input: unknown,
+    caller: DispatchOptions,
+  ) => Effect.Effect<unknown, CommandRejected | SqlError>,
 ): QueryHandler {
   const operation = isOperation(declared) ? declared : undefined;
   return {
@@ -307,8 +342,21 @@ export function stream(
  * The engine as modules see it. Modules are built before the engine exists, so these wait for
  * it; call them from fibers and effects, not from the factory itself.
  */
+export interface DispatchOptions {
+  /** The Hook sending or asking it, from its credential (see `../hooks/HookRuns.ts`). */
+  readonly hook?: HookPrincipal;
+}
+
 export interface EngineHandle {
-  readonly dispatch: (command: CommandEnvelope) => Effect.Effect<DispatchResult, DispatchError>;
+  readonly dispatch: (
+    command: CommandEnvelope,
+    options?: DispatchOptions,
+  ) => Effect.Effect<DispatchResult, DispatchError>;
+  readonly query: (
+    name: string,
+    input: unknown,
+    options?: DispatchOptions,
+  ) => Effect.Effect<unknown, QueryError>;
   /** Committed events, in commit order per Thread, from the moment of subscribing. */
   readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
 }
@@ -329,7 +377,7 @@ export class DaemonSocketPath extends Context.Service<DaemonSocketPath, string>(
 export type ModuleFactory = Effect.Effect<
   Module,
   never,
-  SqlClient.SqlClient | DaemonEngine | DaemonSocketPath | Scope.Scope
+  SqlClient.SqlClient | DaemonEngine | DaemonSocketPath | HookRuns | Scope.Scope
 >;
 
 /** The modules a Daemon runs. Production and tests provide different lists. */

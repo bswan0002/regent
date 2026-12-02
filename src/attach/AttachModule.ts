@@ -69,9 +69,10 @@ import {
   DaemonSocketPath,
   type Decision,
   effect,
-  query,
+  type HookPrincipal,
   type ModuleFactory,
   type NewEvent,
+  query,
   stream,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -107,6 +108,7 @@ import { isSameProcess } from "../headless/processIdentity.ts";
 import { REGENT_ROOT } from "../paths.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "./detach.ts";
+import { hookSenderOf } from "../headless/envelope.ts";
 import { decodeLayout, type LayoutExecutor, type LayoutRequest } from "./Layout.ts";
 
 /** The Headless process has exited for the Attach: the Headless module's yield reports it. */
@@ -362,13 +364,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   }, Effect.scoped);
 
   /** Who asks for an Attach, and so whether it takes focus by default. */
-  const askedBy = Effect.fn("AttachModule.askedBy")(function* (payload: {
-    readonly origin?: string;
-    readonly focus?: boolean;
-    readonly from?: AgentCredentials;
-  }) {
+  const askedBy = Effect.fn("AttachModule.askedBy")(function* (
+    payload: {
+      readonly origin?: string;
+      readonly focus?: boolean;
+      readonly from?: AgentCredentials;
+    },
+    hook: HookPrincipal | undefined,
+  ) {
     if (payload.from !== undefined) yield* authenticateAgent(sql, payload.from);
-    const requestedBy: RequestedBy = payload.from === undefined ? "ben" : "agent";
+    const requestedBy: RequestedBy =
+      payload.from !== undefined ? "agent" : hook !== undefined ? hookSenderOf(hook.name) : "ben";
     return {
       requestedBy,
       origin: payload.origin ?? null,
@@ -509,10 +515,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   return {
     name: "attach",
     commands: {
-      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload }, { now }) =>
+      [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
-          const asked = yield* askedBy(payload);
+          const asked = yield* askedBy(payload, hook);
           if (payload.here === true && asked.requestedBy !== "ben") {
             return yield* reject(
               "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
@@ -991,9 +997,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     queries: {
       // Refuses what `thread.attach` refuses of any Thread in this state; a Lease another TUI
       // holds is left to the Attach itself.
-      [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }) =>
+      [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }, { hook }) =>
         Effect.gen(function* () {
-          const asked = yield* askedBy(payload);
+          const asked = yield* askedBy(payload, hook);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (thread.archived_at !== null) {

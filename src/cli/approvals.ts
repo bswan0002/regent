@@ -18,7 +18,7 @@ import { connectOrStart } from "../client/ensureDaemon.ts";
 import type { PayloadOf } from "../engine/Operation.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly } from "./shellIdentity.ts";
+import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
 
 const idArgument = Argument.String("id").pipe(
   Argument.withDescription("The Approval's id, as `regent attention` shows it."),
@@ -30,7 +30,10 @@ const answer = Effect.fn("cli/approvals.answer")(function* (
 ) {
   const refused = benOnly(process.env, "answer an Approval");
   if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
-  const daemon = yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" });
+  const daemon = yield* connectOrStart(
+    statePaths(defaultStateDir()),
+    cliConnectOptions(process.env),
+  );
   const approval = yield* daemon.query(ApprovalGet, { approvalId });
   return yield* daemon.dispatch(
     ApprovalAnswer,

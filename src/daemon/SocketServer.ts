@@ -21,6 +21,7 @@ import type { DispatchError, Engine, InvalidPayload, UnknownQuery } from "../eng
 import { CommandRejected } from "../engine/Module.ts";
 import { handshakeCommand } from "../adapters/AdapterModule.ts";
 import { hookCommand } from "../claude/hooks.ts";
+import type { HookRunsRegistry } from "../hooks/HookRuns.ts";
 import {
   type ClientKind,
   type DaemonActivity,
@@ -51,12 +52,16 @@ export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
 export interface ServerHandlers {
   readonly versions: Versions;
   readonly engine: Engine;
+  readonly hookRuns: HookRunsRegistry;
   /** Read for every handshake answer. Left out of the answer if it fails. */
   readonly activity: Effect.Effect<DaemonActivity, SqlError>;
   readonly status: Effect.Effect<StatusResult, SqlError>;
   /** Called after the result of `stop` is flushed. */
   readonly requestStop: Effect.Effect<void>;
 }
+
+const HOOK_ENDED =
+  "This shell's Hook credential is unknown or its run has ended, so regent will not act for it.";
 
 const decodeHello = Schema.decodeUnknownExit(Schema.fromJsonString(Hello));
 const decodeCall = Schema.decodeUnknownExit(Schema.fromJsonString(CallFrame));
@@ -98,6 +103,7 @@ export const listen: (
     const handle = (
       call: Exclude<Call, { readonly type: "subscribe" }>,
       client: ClientKind,
+      hookCredential: string | undefined,
     ): Effect.Effect<
       unknown,
       SqlError | DispatchError | UnknownQuery | InvalidPayload | CommandRejected
@@ -107,7 +113,7 @@ export const listen: (
           return handlers.status;
         case "stop":
           return Effect.succeed<StopResult>({ type: "stopping", pid: process.pid });
-        case "dispatch":
+        case "dispatch": {
           if (client !== "cli" && handlers.engine.benOnly(call.command.type)) {
             return Effect.fail(
               new CommandRejected({
@@ -115,9 +121,20 @@ export const listen: (
               }),
             );
           }
-          return handlers.engine.dispatch(call.command);
-        case "query":
-          return handlers.engine.query(call.name, call.input);
+          if (hookCredential === undefined) return handlers.engine.dispatch(call.command);
+          // Checked at each command, so a Hook's leftover process cannot act once its run ended.
+          const hook = handlers.hookRuns.authenticate(hookCredential);
+          if (hook === undefined) return Effect.fail(new CommandRejected({ reason: HOOK_ENDED }));
+          return handlers.engine.dispatch(call.command, { hook });
+        }
+        case "query": {
+          // A Hook whose run ended still reads; only `attach.dry-run` asks who is asking.
+          const hook =
+            hookCredential === undefined
+              ? undefined
+              : handlers.hookRuns.authenticate(hookCredential);
+          return handlers.engine.query(call.name, call.input, hook === undefined ? {} : { hook });
+        }
         case "claude-hook":
           return handlers.engine.dispatch(hookCommand(call));
       }
@@ -157,6 +174,7 @@ export const listen: (
       let greeted = false;
       let welcomed = false;
       let client: ClientKind = "cli";
+      let hookCredential: string | undefined;
       socket.on(
         "data",
         makeLineSplitter((line) => {
@@ -174,6 +192,15 @@ export const listen: (
             const { versions } = handlers;
             const { protocol, build, adapter } = hello.value;
             client = hello.value.client;
+            hookCredential = hello.value.hook?.credential;
+            if (
+              hookCredential !== undefined &&
+              handlers.hookRuns.authenticate(hookCredential) === undefined
+            ) {
+              write({ type: "error", error: { code: "rejected", message: HOOK_ENDED } });
+              socket.end();
+              return;
+            }
             // Only the protocol must match. Ben's installed plugin runs code from his checkout,
             // so after a pull an Adapter's build differs from a Daemon started earlier, and
             // refusing it would break the tools until the Daemon restarted. A differing
@@ -283,7 +310,7 @@ export const listen: (
             return;
           }
           runFork(
-            Effect.exit(handle(call, client)).pipe(
+            Effect.exit(handle(call, client, hookCredential)).pipe(
               Effect.flatMap((exit) =>
                 Effect.sync(() =>
                   exit._tag === "Success"

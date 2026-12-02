@@ -369,7 +369,6 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           });
           return {
             events: [{ type: WORKSPACE_KEPT, payload: { threadId, reason } }, ...attention.events],
-            effects: attention.effects,
           };
         }),
       ),

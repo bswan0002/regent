@@ -73,7 +73,13 @@ import {
   ThreadStop,
 } from "../requests/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly, partyNamer, shellIdentity } from "./shellIdentity.ts";
+import {
+  AgentShellRefused,
+  benOnly,
+  cliConnectOptions,
+  partyNamer,
+  shellIdentity,
+} from "./shellIdentity.ts";
 
 const projectFlag = Flag.String("project").pipe(
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
@@ -183,7 +189,9 @@ const scopeOf = (project: Option.Option<string>) => ({
 const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
   use: (daemon: DaemonClient) => Effect.Effect<A, E>,
 ) {
-  return yield* use(yield* connectOrStart(statePaths(defaultStateDir()), { client: "cli" }));
+  return yield* use(
+    yield* connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
+  );
 }, Effect.scoped);
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
@@ -1318,25 +1326,31 @@ const answerCommand = Command.make("answer", {
     "Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, it answers as that agent, which must be the Parent asked.
+    // From an agent's shell, it answers as that agent, which must be the Parent asked. A Hook
+    // never answers (ADR-0015).
     Effect.flatMap(sender, (identity) =>
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const from = identity.kind === "agent" ? { from: identity.from } : {};
-          const question = yield* daemon.query(RequestGet, {
-            requestId: flags.question,
-            ...from,
-          });
-          const result = yield* daemon.dispatch(
-            QuestionAnswer,
-            { questionId: flags.question, answer: flags.answer, ...from },
-            question.requesterId === null ? {} : { threadId: question.requesterId },
-          );
-          if (flags.json) return yield* printJson(result);
-          yield* Console.log(
-            `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
-          );
-        }),
+      Effect.andThen(
+        refuseUnless(
+          identity.kind === "hook" ? benOnly(process.env, "answer a Question") : undefined,
+        ),
+        withDaemon((daemon) =>
+          Effect.gen(function* () {
+            const from = identity.kind === "agent" ? { from: identity.from } : {};
+            const question = yield* daemon.query(RequestGet, {
+              requestId: flags.question,
+              ...from,
+            });
+            const result = yield* daemon.dispatch(
+              QuestionAnswer,
+              { questionId: flags.question, answer: flags.answer, ...from },
+              question.requesterId === null ? {} : { threadId: question.requesterId },
+            );
+            if (flags.json) return yield* printJson(result);
+            yield* Console.log(
+              `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+            );
+          }),
+        ),
       ),
     ),
   ),

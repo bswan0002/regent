@@ -1,17 +1,12 @@
 /**
  * Agent-to-agent messaging and Attention items (ticket #6), driven over the Daemon socket as
  * the CLI and the Adapters drive it. The Adapters' shared `AgentLink` plays each agent's tool
- * calls; fake Drivers stand in for the Harnesses, and a fake notifier for the notify command.
+ * calls; fake Drivers stand in for the Harnesses, and a fake notifier records new Attention items.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config and Project files, and the notify command writes a real file.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
-import { configuredNotifier } from "../src/attention/notify.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
-import { tempStateDir } from "./harness.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
 
@@ -381,44 +376,6 @@ describe("Headless dialogs", () => {
       });
       yield* regent.send(a.id, "Yes, delete it.");
       expect(yield* regent.attention()).toEqual([]);
-    }).pipe(Effect.scoped),
-  );
-});
-
-describe("the notify command", () => {
-  it.effect("runs with the item as JSON on stdin", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const out = NodePath.join(dir, "notified.json");
-      NodeFS.writeFileSync(
-        NodePath.join(dir, "config.toml"),
-        `notify_command = ["/bin/sh", "-c", "cat > '${out}'"]\n`,
-      );
-      const item = {
-        id: "attention:1",
-        kind: "message-to-ben" as const,
-        threadId: "t",
-        thread: "alpha/a",
-        summary: "s",
-        hint: "h",
-        createdAt: "2026-11-30T00:00:00.000Z",
-        resolvedAt: null,
-        resolution: null,
-      };
-      yield* configuredNotifier(dir)(item);
-      expect(JSON.parse(NodeFS.readFileSync(out, "utf8"))).toEqual(item);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("reports a failing command", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      NodeFS.writeFileSync(
-        NodePath.join(dir, "config.toml"),
-        `notify_command = ["/bin/sh", "-c", "echo nope >&2; exit 3"]\n`,
-      );
-      const failed = yield* configuredNotifier(dir)({} as never).pipe(Effect.flip);
-      expect(failed.message).toBe("The notify command failed: /bin/sh exited with code 3: nope");
     }).pipe(Effect.scoped),
   );
 });

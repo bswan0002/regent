@@ -10,6 +10,10 @@
  *   session, so the Daemon refuses it.
  * - Otherwise (a pi shell, which names no session, or one variable alone): it cannot prove which
  *   Thread it is, so it refuses rather than fall back to `ben`.
+ * - A Hook's shell (ADR-0015) has the run's credential in `REGENT_HOOK_CREDENTIAL` and neither
+ *   agent variable: the CLI sends the credential in its `hello`, and the Daemon takes its
+ *   commands as `hook:<name>`. A shell with the credential and an agent's variables refuses, so an
+ *   agent's shell cannot pass for a Hook.
  *
  * This guards Ben's own CLI from an agent's shell. It is not authentication: the socket accepts
  * anything the user's processes send.
@@ -22,6 +26,8 @@
  */
 import * as Schema from "effect/Schema";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
+import type { ConnectOptions } from "../client/Connection.ts";
+import { HOOK_CREDENTIAL_VARIABLE } from "../hooks/HookRuns.ts";
 
 /** A command refused in an agent's shell, before anything reaches the Daemon. */
 export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
@@ -37,19 +43,31 @@ export interface ShellEnv {
   readonly REGENT_THREAD?: string | undefined;
   readonly REGENT_TOKEN?: string | undefined;
   readonly CLAUDE_CODE_SESSION_ID?: string | undefined;
+  readonly [HOOK_CREDENTIAL_VARIABLE]?: string | undefined;
 }
 
 export type ShellIdentity =
   | { readonly kind: "ben" }
   | { readonly kind: "agent"; readonly from: AgentCredentials }
+  | { readonly kind: "hook"; readonly credential: string }
   | { readonly kind: "refused"; readonly reason: string };
 
 const IN_AGENT_SHELL =
   "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
+const IN_HOOK_SHELL = `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human.`;
 
 export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   const threadId = env.REGENT_THREAD ?? "";
   const token = env.REGENT_TOKEN ?? "";
+  const hook = env[HOOK_CREDENTIAL_VARIABLE] ?? "";
+  if (hook !== "") {
+    return threadId === "" && token === ""
+      ? { kind: "hook", credential: hook }
+      : {
+          kind: "refused",
+          reason: `${IN_AGENT_SHELL} It also holds a Hook's credential, which only a Hook's own shell may present.`,
+        };
+  }
   if (threadId === "" && token === "") return { kind: "ben" };
   const session = env.CLAUDE_CODE_SESSION_ID ?? "";
   if (threadId !== "" && token !== "" && session !== "") {
@@ -62,10 +80,19 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
 };
 
 /** Why a command only Ben may run is refused here, or undefined in Ben's own shell. */
-export const benOnly = (env: ShellEnv, what: string): string | undefined =>
-  shellIdentity(env).kind === "ben"
-    ? undefined
-    : `${IN_AGENT_SHELL} Only the human can ${what}, from their own shell.`;
+export const benOnly = (env: ShellEnv, what: string): string | undefined => {
+  const kind = shellIdentity(env).kind;
+  if (kind === "ben") return undefined;
+  return `${kind === "hook" ? IN_HOOK_SHELL : IN_AGENT_SHELL} Only the human can ${what}, from their own shell.`;
+};
+
+/** How this shell's CLI connects: as itself, with a Hook's credential when it has one. */
+export const cliConnectOptions = (env: ShellEnv): ConnectOptions => {
+  const identity = shellIdentity(env);
+  return identity.kind === "hook"
+    ? { client: "cli", hook: { credential: identity.credential } }
+    : { client: "cli" };
+};
 
 /**
  * How human-readable output names a sender, requester, or turn origin. `ben` is "you" in Ben's
