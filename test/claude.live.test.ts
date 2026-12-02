@@ -21,6 +21,8 @@
  *   `SessionStart` hook (#52), and its Request stays open.
  * - An agent in one Project calls `regent_delegate` with `parent` naming a Thread in another
  *   (#226): the Child is created there, and its Reply Wakes that Parent, not the caller.
+ * - Delegated in a scratch folder outside every Project (#240), a Thread has no Project, runs
+ *   there, and its Reply reaches Ben's Inbox.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
@@ -275,6 +277,41 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect((await live.regent("requests")).requests).toEqual([
         expect.objectContaining({ id: delegated.requestId, state: "open" }),
       ]);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "runs outside any Project in a scratch folder, and Replies",
+    async () => {
+      const scratch = live.scratch();
+      const delegated = await live.regentIn(
+        scratch,
+        "delegate",
+        "--harness",
+        "claude",
+        "--model",
+        CLAUDE_MODEL,
+        "--name",
+        "loose",
+        "Reply with just: hello from nowhere",
+      );
+      expect(delegated.thread).toMatchObject({ project: "~", name: "loose", cwd: scratch });
+      const replied = async () =>
+        (await live.regent("requests", "--all")).requests.find(
+          (request: any) => request.id === delegated.requestId,
+        )?.state;
+      await expect.poll(replied, POLL).toBe("replied");
+      const inbox = (await live.regent("inbox", "--all")).messages;
+      expect(inbox).toContainEqual(
+        expect.objectContaining({
+          from: "~/loose",
+          body: expect.stringContaining("hello from nowhere"),
+        }),
+      );
+      const shown = await live.show("~/loose");
+      expect(shown).toMatchObject({ project: "~", cwd: scratch, harness: "claude" });
+      expect(rexSessionsFor(delegated.thread.id)).toEqual([]);
     },
     SCENARIO_TIMEOUT,
   );

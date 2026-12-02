@@ -2,7 +2,7 @@
 
 # regent new
 
-Create a Thread in a Project. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
+Create a Thread in a Project, or, outside every Project's directories, one with no Project that runs in this directory. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
 
 ```sh
 regent new [flags] [<message>]

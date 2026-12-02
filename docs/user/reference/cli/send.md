@@ -12,7 +12,7 @@ regent send [flags] <thread> <text>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
 | `text` | `string` | The Message. |
 
 ## Flags
