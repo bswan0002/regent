@@ -7,7 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
-import { makeAttentionModule } from "../src/attention/AttentionModule.ts";
+import { attentionModule } from "../src/attention/AttentionModule.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeProbe, ProbeHistory, settle, waitFor } from "./probe.ts";
 import { AttentionList } from "../src/attention/operations.ts";
@@ -17,10 +17,7 @@ const bootWithProbe = Effect.gen(function* () {
   const notifier = makeFakeNotifier();
   const daemon = yield* bootDaemon({
     stateDir: yield* tempStateDir,
-    modules: [
-      probe.module,
-      makeAttentionModule({ configDir: yield* tempStateDir, notify: notifier.notify }),
-    ],
+    modules: [probe.module, attentionModule, notifier.module],
   });
   const client = yield* connect(daemon.socketPath);
   return { probe, client, notifier };

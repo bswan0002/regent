@@ -18,10 +18,11 @@ An Attention item is something only you can unblock, or something you should kno
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing, so regent stopped restarting it
 - archiving a Thread kept its isolated Workspace, because removing it would lose work
+- a Hook failed, or regent stopped a chain of Hooks
 
 Each item says how to resolve it. Most items resolve themselves when their cause clears. For example, you answer the Approval, or you message the Thread. You never dismiss an item by hand.
 
-To be told when a new item opens, set `notify_command` in the [config file](../reference/config.md). regent runs that command once for each new item.
+For a notification when an item opens, add a `post-attention` [Hook](../reference/config.md#hooks).
 
 ## Approvals stop a Headless Thread
 

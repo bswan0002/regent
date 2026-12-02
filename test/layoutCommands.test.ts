@@ -14,8 +14,10 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { makeRexLayout } from "../src/attach/Layout.ts";
 import { setupAttach } from "./attachFixture.ts";
+import * as Deferred from "effect/Deferred";
+import { ThreadAttach } from "../src/attach/operations.ts";
 import { fakeRex } from "./fakeRex.ts";
-import { rejected, tempStateDir } from "./harness.ts";
+import { connect, rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
@@ -299,6 +301,33 @@ describe("regent attach --here", () => {
       yield* waitFor(() => layout.focuses.length === 1);
       expect(layout.focuses).toEqual(["block:test"]);
       expect((yield* regent.show(thread.id)).attach?.block).toBe("block:test");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records a Hook's Attach as hook:<name>, and does not take focus", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ config: '[hooks.post-create]\nopen = ["open"]' });
+      const gate = yield* Deferred.make<void>();
+      fixture.hooks.play((run) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* Deferred.await(gate);
+            const client = yield* connect(fixture.socketPath, {
+              hook: { credential: run.credential },
+            });
+            yield* client.tryDispatch(ThreadAttach, {}, { threadId: run.payload.thread!.id });
+            return { ok: true } as const;
+          }),
+        ).pipe(Effect.orDie),
+      );
+      const { thread } = yield* fixture.idleThread;
+      yield* Deferred.succeed(gate, undefined);
+      yield* waitFor(() => fixture.layout.opens.length === 1);
+      expect(fixture.layout.opens[0]!.request).toMatchObject({
+        thread: { id: thread.id },
+        requestedBy: "hook:open",
+        focus: false,
+      });
     }).pipe(Effect.scoped),
   );
 
