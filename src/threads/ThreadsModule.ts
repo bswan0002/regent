@@ -77,6 +77,7 @@ import {
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
 import * as Inbox from "../headless/inbox.ts";
+import { isQuiet } from "../headless/operations.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
@@ -189,21 +190,23 @@ const parentNotice = (input: {
   }>;
 }) => {
   const { creator, parent, batch, children } = input;
-  const local = creator.project === parent.project;
-  const who = `Thread "${creator.name}"${local ? "" : ` in Project "${creator.project}"`}`;
-  const back = `"${local ? creator.name : `${creator.project}/${creator.name}`}"`;
-  const head = (text: string) => `[regent: ${text} Nothing is needed from you until then.`;
+  const creatorLabel = `Thread "${creator.name}" in Project "${creator.project}"`;
+  const creatorAddress = `"${creator.project === parent.project ? creator.name : `${creator.project}/${creator.name}`}"`;
+  const note = (text: string, follows: string) =>
+    `[regent: ${creatorLabel} ${text}, not to ${creatorAddress}. Nothing is needed from you until then. ${follows}]`;
   if (batch === undefined) {
     const [child] = children as readonly [(typeof children)[number]];
-    return `${head(
-      `${who} created your Child "${child.name}" (Request ${child.requestId}). You are its Parent, so its Reply comes to you, not to ${back}.`,
-    )} Its task follows.]\n\n${child.task}`;
+    return `${note(
+      `created your Child "${child.name}" (Request ${child.requestId}). You are its Parent, so its Reply comes to you`,
+      "Its task follows.",
+    )}\n\n${child.task}`;
   }
   const when = batch.wake === "all" ? `once all ${children.length} have ended` : "each as it comes";
   return [
-    `${head(
-      `${who} created ${children.length} Children under you, in Batch ${batch.batchId}. You are their Parent, so their Replies come to you, ${when}, not to ${back}.`,
-    )} Their tasks follow.]`,
+    note(
+      `created ${children.length} Children under you, in Batch ${batch.batchId}. You are their Parent, so their Replies come to you, ${when}`,
+      "Their tasks follow.",
+    ),
     ...children.map(
       (child, index) =>
         `[${index + 1}] "${child.name}" (Request ${child.requestId}):\n${child.task}`,
@@ -953,8 +956,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const turnState = yield* readModel.turnState(id);
       if (turnState === "working") add("working", "is mid-turn");
       if (turnState === "blocked-on-approval") add("blocked-on-approval", "waits for an Approval");
-      // A Message being delivered is the running turn's.
-      const waiting = (yield* readModel.inbox(id)).filter((m) => m.status !== "delivering");
+      // A Message being delivered is the running turn's, and a quiet one never needs a turn.
+      const waiting = (yield* readModel.inbox(id)).filter(
+        (m) => m.status !== "delivering" && !isQuiet(m),
+      );
       if (waiting.length > 0) add("inbox", `has ${count(waiting.length, "undelivered Message")}`);
       const incoming = (yield* Requests.openIncoming(sql, id)).length;
       if (incoming > 0)

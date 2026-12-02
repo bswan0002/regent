@@ -16,6 +16,15 @@ export const THREAD_PEEK = "thread.peek";
 export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
 export type DeliveryMode = typeof DeliveryMode.Type;
 
+/**
+ * The Delivery mode of a quiet Message, which only regent composes (#227): it never starts a
+ * turn, and goes with the Thread's next one. No sender asks for it, so it is no `DeliveryMode`.
+ */
+export const QUIET_MODE = "quiet";
+
+export const isQuiet = (message: { readonly requested_mode?: string | null }) =>
+  message.requested_mode === QUIET_MODE;
+
 /** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
 export const TurnState = Schema.Literals([
   "idle",

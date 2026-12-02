@@ -1,10 +1,11 @@
 /**
  * The quiet notice (#227, spec #225 part 2): when an agent's Delegate names another Thread as
  * Parent, the Parent gets a plain Message naming the Child, its Creator, and its task. It never
- * Wakes the Parent and spends no Wake budget: it waits in the Inbox and arrives with the Parent's
- * next turn, whatever starts that turn. Driven over the Daemon socket as the Adapters drive it,
- * with fake pi processes, regent's pi extension in a fake Attached pi, and the plugin's real
- * Claude hook script.
+ * Wakes the Parent and spends no Wake budget: it waits in the Inbox and arrives with the next
+ * prompt regent delivers, or, for Claude, with any turn through the UserPromptSubmit hook. It is
+ * never steered, since a late steer would run as a turn of its own. Driven over the Daemon socket
+ * as the Adapters drive it, with fake pi processes, regent's pi extension in a fake Attached pi,
+ * and the plugin's real Claude hook script.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -93,26 +94,28 @@ describe("the quiet notice to a named Parent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is steered into a turn regent did not deliver", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      const lead = yield* agent(fixture, "beta", "lead");
-      const impl = yield* agent(fixture, "alpha", "impl");
-      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
-      expect(reply.isError, reply.text).toBe(false);
-      yield* settle;
-      expect(lead.process.steers).toHaveLength(0);
+  it.effect(
+    "is never steered into a turn regent did not deliver, and waits for the next prompt",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+        const lead = yield* agent(fixture, "beta", "lead");
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
+        expect(reply.isError, reply.text).toBe(false);
 
-      yield* lead.process.startTurnByBen;
-      yield* waitFor(() => lead.process.steers.length === 1);
-      expect(lead.process.steers[0]!.text).toContain(NOTICE(requestIdOf(reply.text)));
-      yield* lead.process.readSteer(lead.process.steers[0]!.ref);
-      yield* lead.process.endTurn("completed", "Done.");
-      yield* lead.process.handled;
-      yield* settle;
-      expect(lead.process.prompts).toHaveLength(1);
-      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 0 });
-    }).pipe(Effect.scoped),
+        // A steer could arrive after the turn ended and run as a turn of its own.
+        yield* lead.process.startTurnByBen;
+        yield* lead.process.endTurn("completed", "Done.");
+        yield* lead.process.handled;
+        yield* settle;
+        expect(lead.process.steers).toHaveLength(0);
+        expect(lead.process.prompts).toHaveLength(1);
+
+        yield* fixture.regent.send(lead.thread.id, "What's new?");
+        yield* waitFor(() => lead.process.prompts.length === 2);
+        expect(lead.process.prompts[1]).toContain(NOTICE(requestIdOf(reply.text)));
+      }).pipe(Effect.scoped),
   );
 
   it.effect("names each Child of a Batch, and its task", () =>
@@ -194,7 +197,7 @@ describe("the quiet notice to a Claude Parent", () => {
 });
 
 describe("the quiet notice to an Attached pi Parent", () => {
-  it.effect("is steered into a turn Ben typed in the TUI", () =>
+  it.effect("waits through a turn Ben typed, and goes with the next delivery", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const lead = yield* fixture.idleThread;
@@ -203,18 +206,23 @@ describe("the quiet notice to an Attached pi Parent", () => {
       const link = yield* fixture.linkOf(impl.process);
       const reply = yield* link.delegate({ task: "Fix the bug.", parent: lead.thread.name });
       expect(reply.isError, reply.text).toBe(false);
+
+      yield* pi.benTypes;
+      yield* pi.settles();
+      yield* eventually(
+        fixture.regent.show(lead.thread.id),
+        (detail) => detail.turnState === "waiting",
+      );
       yield* settle;
       expect(pi.sent).toHaveLength(0);
 
-      yield* pi.benTypes;
+      yield* fixture.regent.send(lead.thread.id, "What's new?");
       yield* waitFor(() => pi.sent.length === 1);
-      expect(pi.sent[0]).toMatchObject({ deliverAs: "steer" });
+      expect(pi.sent[0]).toMatchObject({ deliverAs: "followUp" });
       expect(pi.sent[0]!.content).toContain(
-        `[regent: Thread "${impl.thread.name}" created your Child "`,
+        `[regent: Thread "${impl.thread.name}" in Project "alpha" created your Child "`,
       );
       expect(pi.sent[0]!.content).toContain("Fix the bug.");
-      yield* pi.reads(pi.sent[0]!.deliveryId);
-      yield* eventually(fixture.regent.show(lead.thread.id), (detail) => detail.inboxCount === 0);
     }).pipe(Effect.scoped),
   );
 });

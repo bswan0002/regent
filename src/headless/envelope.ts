@@ -30,6 +30,7 @@
 
 import { firstLine } from "../requests/requests.ts";
 import { hookNameOf, isHookSender } from "../engine/Module.ts";
+import { isQuiet } from "./operations.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -202,8 +203,7 @@ const address = (sender: SenderLabel, recipientProject: string) =>
   sender.project === recipientProject ? sender.name : `${sender.project}/${sender.name}`;
 
 /** regent wrote it: a Continuation, or a quiet notice about its sender (#227). */
-const fromRegent = (message: EnvelopeMessage) =>
-  message.sender === "regent" || message.requested_mode === "quiet";
+const fromRegent = (message: EnvelopeMessage) => message.sender === "regent" || isQuiet(message);
 
 const describeSender = (
   message: EnvelopeMessage,

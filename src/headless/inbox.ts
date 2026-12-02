@@ -19,10 +19,10 @@
  * also finishes or requeues deliveries says so (`Staged`). Each staged value is the one the
  * staging call returned, never one the caller works out (#98, #119).
  *
- * A `quiet` Message (#227) never starts a turn: no delivery carries only quiet Messages. Each
- * goes out with the next prompt regent delivers, or `joinTurn` adds it to a turn that started
- * otherwise. It never spends the Wake budget, so the budget never holds it. t3code has no
- * counterpart: every queued message there runs as a turn.
+ * A quiet Message (#227) never starts a turn: no delivery carries only quiet Messages. It goes
+ * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn
+ * that started otherwise. It is never steered, since a late steer runs as a prompt of its own.
+ * It spends no Wake budget. t3code has no counterpart: every queued message there runs a turn.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -51,7 +51,7 @@ import {
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
-import type { DeliveryMode } from "./operations.ts";
+import { type DeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
@@ -64,14 +64,6 @@ interface Planned {
 const NOTHING = (): Planned => ({ events: [], effects: [] });
 
 /**
- * The Delivery mode of a Message regent composes that never starts a turn of its own (#227). It
- * is no mode a sender can ask for (`DeliveryMode`).
- */
-const QUIET = "quiet";
-
-const isQuiet = (row: Pick<ReadModel.MessageRow, "requested_mode">) => row.requested_mode === QUIET;
-
-/**
  * Queues a quiet Message: it waits in the Inbox, whatever the Thread is doing, until a turn takes
  * it. It is free, so the Wake budget never holds it. The Thread must be live and this command's.
  */
@@ -82,7 +74,7 @@ export const quiet = (message: {
   readonly body: string;
 }): NewEvent => ({
   type: MESSAGE_QUEUED,
-  payload: { ...message, deliveryMode: QUIET, outcome: "queued", free: true },
+  payload: { ...message, deliveryMode: QUIET_MODE, outcome: "queued", free: true },
 });
 
 /**
@@ -190,21 +182,6 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         (attached) =>
           attached !== undefined && (attached.status !== "running" || attached.adapter === null),
       ),
-    );
-
-  /**
-   * Who holds the Thread's session, and whether regent can steer or stop its running turn there.
-   * Some Harnesses can while Attached (pi through its Adapter: #1, 71-72).
-   */
-  const reach = (thread: ThreadRow) =>
-    readModel.lease(thread.thread_id).pipe(
-      Effect.map((lease) => {
-        const holder = lease?.holder_kind;
-        const reachable =
-          holder === "headless" ||
-          (holder === "attached" && harnesses.get(thread.harness)?.steersWhileAttached === true);
-        return { holder, reachable };
-      }),
     );
 
   const messagesOf = (deliveryId: string) =>
@@ -403,7 +380,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (open === undefined) {
       return waits(`no turn is running yet to ${mode}, so it waits for the next one`);
     }
-    const { holder, reachable } = yield* reach(thread);
+    const holder = (yield* readModel.lease(threadId))?.holder_kind;
+    // Some Harnesses steer and stop turns while Attached (pi through its Adapter: #1, 71-72).
+    const reachable =
+      holder === "headless" ||
+      (holder === "attached" && harnesses.get(thread.harness)?.steersWhileAttached === true);
     if (!reachable) {
       return waits(
         holder === "attached"
@@ -450,7 +431,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       }
     }
     const earlier = waiting.filter((message) => senders.has(message.sender));
-    // A steer of only quiet Messages could run as a prompt of its own if it came too late.
+    // A late steer runs as a prompt of its own, so quiet Messages are never steered alone.
     if (input.extra === undefined && earlier.every(isQuiet)) return waits();
     const delivery = scheduleDelivery(
       commandId,
@@ -804,43 +785,28 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * A turn started that regent did not deliver, or that started before a quiet Message arrived:
-   * the quiet Messages waiting join it (#227), unless an earlier Message from the same sender
-   * still waits, which they would overtake.
-   * - `context`: the source adds them to the prompt that starts the turn (Claude's
-   *   `UserPromptSubmit` hook), so they are delivered now, and `text` is what it adds.
-   * - `steer`: they are steered into the turn, when regent can reach it, as `route` would. A
-   *   steer that arrives after the turn ended runs as a prompt, a known gap like the late steer
-   *   of the Wake budget's: it spends nothing, but it starts a turn.
+   * The quiet Messages waiting, as text a Harness hook adds to the prompt that starts a turn
+   * (Claude's `UserPromptSubmit`, #227), and delivered with it. One behind a waiting Message from
+   * its sender stays. Should the hook give up before the Daemon answers, they are lost.
    */
-  const joinTurn = Effect.fn("inbox.joinTurn")(function* (
-    commandId: string,
-    thread: ThreadRow,
-    via: "context" | "steer",
-  ) {
-    const threadId = thread.thread_id;
-    const passed = new Set<string>();
+  const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (commandId: string, threadId: string) {
+    const blockedSenders = new Set<string>();
     const joining: Array<ReadModel.InboxRow> = [];
     for (const row of (yield* readModel.inbox(threadId)).filter(deliverable)) {
-      if (!isQuiet(row)) passed.add(row.sender);
-      else if (!passed.has(row.sender)) joining.push(row);
+      if (!isQuiet(row)) blockedSenders.add(row.sender);
+      else if (!blockedSenders.has(row.sender)) joining.push(row);
     }
-    const none = { events: [] as Array<NewEvent>, effects: [] as Array<NewEffect> };
-    if (joining.length === 0) return { ...none, text: undefined };
+    if (joining.length === 0) return { ...NOTHING(), text: undefined };
+    const deliveryId = `delivery:${commandId}:joined`;
     const messageIds = joining.map((row) => row.message_id);
-    if (via === "context") {
-      const deliveryId = `delivery:${commandId}:joined`;
-      return {
-        events: [
-          { type: DELIVERY_SCHEDULED, payload: { deliveryId, messageIds, kind: "prompt" } },
-          { type: DELIVERY_SENT_EVENT, payload: { deliveryId, messageIds, done: true } },
-        ] satisfies Array<NewEvent>,
-        effects: [] as Array<NewEffect>,
-        text: yield* promptFor(threadId, joining),
-      };
-    }
-    if (!(yield* reach(thread)).reachable) return { ...none, text: undefined };
-    return { ...scheduleDelivery(`${commandId}:joined`, messageIds, "steer"), text: undefined };
+    return {
+      events: [
+        { type: DELIVERY_SCHEDULED, payload: { deliveryId, messageIds, kind: "prompt" } },
+        { type: DELIVERY_SENT_EVENT, payload: { deliveryId, messageIds, done: true } },
+      ] satisfies Array<NewEvent>,
+      effects: [],
+      text: yield* promptFor(threadId, joining),
+    };
   });
 
   /** The prompt for a delivery's Messages, with each sender's envelope. */
@@ -913,7 +879,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     continueWith,
     unfinished,
     promptFor,
-    joinTurn,
+    joinPrompt,
   };
 };
 
