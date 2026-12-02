@@ -1,5 +1,5 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `set`, `send`,
+ * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `detach`, `set`, `send`,
  * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
  * Each maps to one engine command or query (#1, "Daemon socket protocol"), with a
@@ -47,7 +47,12 @@ import {
   type ThreadView,
   WakePolicy,
 } from "../threads/operations.ts";
-import { type AttachResult, ThreadAttach } from "../attach/operations.ts";
+import {
+  type AttachResult,
+  type DetachRequestResult,
+  ThreadAttach,
+  ThreadDetach,
+} from "../attach/operations.ts";
 import { askHere, claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import { Born, PermissionMode } from "../threads/vocabulary.ts";
@@ -112,10 +117,15 @@ class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAt
   }
 }
 
-/** Ben's or an agent's Attach, from the Origin. */
-const attachPayload = (origin: string | undefined, identity: Effect.Success<typeof sender>) => ({
+/** Ben's or an agent's Attach, from the Origin, taking focus when `--focus` says. */
+const attachPayload = (
+  origin: string | undefined,
+  identity: Effect.Success<typeof sender>,
+  focus: Option.Option<boolean> = Option.none(),
+) => ({
   ...(origin === undefined ? {} : { origin }),
   ...(identity.kind === "agent" ? { from: identity.from } : {}),
+  ...Option.match(focus, { onNone: () => ({}), onSome: (value) => ({ focus: value }) }),
 });
 
 /** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
@@ -697,6 +707,12 @@ const attachCommand = Command.make("attach", {
   thread: threadArgument,
   here: hereFlag,
   rexBlock: rexBlockFlag,
+  focus: Flag.Boolean("focus").pipe(
+    Flag.withDescription(
+      "Whether the Layout takes focus, and whether an already Attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a Hook's.",
+    ),
+    Flag.optional,
+  ),
   project: projectFlag,
   json: jsonFlag,
 }).pipe(
@@ -715,13 +731,72 @@ const attachCommand = Command.make("attach", {
               const asked = yield* askHere(daemon, target.id, origin);
               return yield* runHere(daemon, target.id, asked, flags.json);
             }
-            const result = yield* daemon.dispatch(ThreadAttach, attachPayload(origin, identity), {
-              threadId: target.id,
-            });
+            const result = yield* daemon.dispatch(
+              ThreadAttach,
+              attachPayload(origin, identity, flags.focus),
+              { threadId: target.id },
+            );
             if (flags.json) return yield* printJson(result);
             yield* Console.log(describeAttach(result));
           }),
         ),
+      ),
+    ),
+  ),
+);
+
+/**
+ * `detach`'s exit code when the TUI was kept because it is Ben's (#177): not 1, so a Hook can
+ * tell it from a failure, as `archive --if-idle` does.
+ */
+const DETACH_KEPT_EXIT_CODE = 2;
+
+const describeDetach = (result: DetachRequestResult): string => {
+  switch (result.outcome) {
+    case "headless":
+      return `${result.thread} is not Attached; nothing to close.`;
+    case "closing":
+      return `Closing ${result.thread}'s TUI; the Thread Detaches when it exits, and a turn it cut off continues Headless.`;
+    case "kept":
+      return `Left ${result.thread}'s TUI open: ${result.reason ?? "it is the human's"}`;
+  }
+};
+
+const detachCommand = Command.make("detach", {
+  thread: threadArgument,
+  force: Flag.Boolean("force").pipe(
+    Flag.withDescription(
+      `From a Hook: close the TUI even when the human opened it or typed in it. Without it, a Hook's or an agent's Detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Refused for agents. Off by default.`,
+    ),
+    Flag.withDefault(false),
+  ),
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.flatMap(sender, (identity) =>
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const target = yield* resolveThread(daemon, flags.thread, flags.project);
+          const result = yield* daemon.dispatch(
+            ThreadDetach,
+            {
+              ...(flags.force ? { force: true } : {}),
+              ...(identity.kind === "agent" ? { from: identity.from } : {}),
+            },
+            { threadId: target.id },
+          );
+          if (result.outcome === "kept") {
+            yield* Effect.sync(() => {
+              process.exitCode = DETACH_KEPT_EXIT_CODE;
+            });
+          }
+          if (flags.json) return yield* printJson(result);
+          yield* Console.log(describeDetach(result));
+        }),
       ),
     ),
   ),
@@ -1352,6 +1427,7 @@ export const threadCommands = [
   archiveCommand,
   stopCommand,
   attachCommand,
+  detachCommand,
   setCommand,
   sendCommand,
   peekCommand,

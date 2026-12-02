@@ -35,14 +35,18 @@ import {
   threadLabel,
   toItemView,
 } from "../attention/attention.ts";
+import { ATTACH_RUNNING } from "../attach/AttachModule.ts";
+import { ATTACH_ENDED, principalOf } from "../attach/detach.ts";
+import type { EndedAttach } from "../attach/operations.ts";
 import * as Config from "../config/Config.ts";
+import type { AttachmentRow } from "../headless/decisions.ts";
 import {
   type Command,
   command,
   DaemonEngine,
   DaemonSocketPath,
   effect,
-  type HookPrincipal,
+  HookPrincipal,
   type ModuleFactory,
   type NewEffect,
   type StoredEvent,
@@ -65,12 +69,6 @@ const HOOK_CHAIN_EFFECT = "hook.chain";
 const HOOK_FINISHED = "hook.finished";
 const HOOK_CHAIN_STOPPED = "hook.chain-stopped";
 
-const Principal = Schema.Struct({
-  name: Schema.String,
-  depth: Schema.Number,
-  chain: Schema.Array(Schema.String),
-});
-
 /** What one Hook run needs, fixed when its event commits. */
 const HookRunPayload = Schema.Struct({
   event: Config.HookEvent,
@@ -85,6 +83,8 @@ const HookRunPayload = Schema.Struct({
   label: Schema.String,
   requestId: Schema.optionalKey(Schema.String),
   attention: Schema.optionalKey(Schema.Unknown),
+  /** The Attach whose TUI opened or closed: the Thread's own, or its Parent's. */
+  attach: Schema.optionalKey(Schema.Unknown),
 });
 type HookRunPayload = typeof HookRunPayload.Type;
 
@@ -93,7 +93,7 @@ const HookChainPayload = Schema.Struct({
   threadId: Schema.NullOr(Schema.String),
   label: Schema.String,
   /** The Hook whose command caused the event. */
-  principal: Principal,
+  principal: HookPrincipal,
 });
 
 const HookFinished = commandOperation(HOOK_FINISHED, {
@@ -142,8 +142,12 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     threadId: string | null,
     stored: StoredEvent,
     cause: Command,
-    data: Pick<HookRunPayload, "requestId" | "attention"> = {},
-    maxDepth = Infinity,
+    how: {
+      readonly data?: Pick<HookRunPayload, "requestId" | "attention" | "attach">;
+      readonly maxDepth?: number;
+      /** The Hook the event's causation runs back to, when not the command's own sender. */
+      readonly hook?: HookPrincipal | undefined;
+    } = {},
   ) {
     const settings = Config.load(options.configDir).settings;
     if ("problem" in settings) {
@@ -156,15 +160,17 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const hooks = settings.hooks.filter((hook) => hook.event === event);
     if (hooks.length === 0) return [];
     const label = yield* labelOf(threadId);
-    const id = `${cause.commandId}:${stored.sequence}`;
-    const depth = Math.min(cause.hook?.depth ?? 0, maxDepth);
-    if (cause.hook !== undefined && depth > MAX_HOOK_DEPTH) {
+    // One event can run Hooks for several Threads (a Parent's Children).
+    const id = `${cause.commandId}:${stored.sequence}:${threadId ?? "regent"}`;
+    const principal = how.hook ?? cause.hook;
+    const depth = Math.min(principal?.depth ?? 0, how.maxDepth ?? Infinity);
+    if (principal !== undefined && depth > MAX_HOOK_DEPTH) {
       return [
         {
           id: `hook-chain:${id}`,
           type: HOOK_CHAIN_EFFECT,
           threadId: queueOf(threadId),
-          payload: { event, threadId, label, principal: cause.hook },
+          payload: { event, threadId, label, principal },
         },
       ] satisfies ReadonlyArray<NewEffect>;
     }
@@ -179,9 +185,9 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         source: hook.source,
         threadId,
         depth,
-        chain: cause.hook?.chain ?? [],
+        chain: principal?.chain ?? [],
         label,
-        ...data,
+        ...how.data,
       } satisfies HookRunPayload,
     }));
   });
@@ -208,6 +214,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         ? {}
         : { request: yield* engine.query("request.get", { requestId: run.requestId }) };
     const attention = run.attention === undefined ? {} : { attention: run.attention };
+    const attach = run.attach === undefined ? {} : { attach: run.attach };
     return {
       payload: {
         version: 1,
@@ -217,6 +224,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         parent,
         ...request,
         ...attention,
+        ...attach,
         depth: run.depth,
       },
       cwd: cwdOf(thread),
@@ -269,6 +277,35 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     };
   });
 
+  /**
+   * A Thread's TUI opened or closed: its own Hooks, then each live Child's parent Hooks, at the
+   * causation depth of whoever asked for the Attach or the Detach. The wrapper's report that
+   * records the change speaks for no one, so the depth comes from the Attach's record.
+   */
+  const modeChanged = Effect.fn("HooksModule.modeChanged")(function* (
+    change: "attach" | "detach",
+    threadId: string,
+    stored: StoredEvent,
+    cause: Command,
+    attach: Record<string, unknown>,
+    hook: HookPrincipal | undefined,
+  ) {
+    const how = { data: { attach }, hook };
+    const own = yield* hooksFor(`post-${change}`, threadId, stored, cause, how);
+    const children = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM threads
+      WHERE parent = ${threadId} AND archived_at IS NULL
+      ORDER BY created_at, thread_id
+    `;
+    const followers = [];
+    for (const child of children) {
+      followers.push(
+        ...(yield* hooksFor(`post-parent-${change}`, child.thread_id, stored, cause, how)),
+      );
+    }
+    return [...own, ...followers];
+  });
+
   return {
     name: "hooks",
     reactions: {
@@ -288,8 +325,38 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         `;
         const responder = rows[0]?.responder;
         if (responder === undefined) return [];
-        return yield* hooksFor("post-request-end", responder, event, cause, { requestId });
+        return yield* hooksFor("post-request-end", responder, event, cause, {
+          data: { requestId },
+        });
       }),
+      [ATTACH_RUNNING]: Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
+        if (event.threadId === undefined) return [];
+        const row = (yield* sql<AttachmentRow>`
+          SELECT * FROM attachments WHERE thread_id = ${event.threadId}
+        `)[0];
+        if (row === undefined) return [];
+        const attach = {
+          id: row.attach_id,
+          requestedBy: row.requested_by,
+          origin: row.origin,
+          block: row.block,
+        };
+        return yield* modeChanged(
+          "attach",
+          event.threadId,
+          event,
+          cause,
+          attach,
+          principalOf(row.hook),
+        );
+      }),
+      [ATTACH_ENDED]: (event, cause) => {
+        const ended = (event.payload as { readonly attach?: EndedAttach }).attach;
+        // An Attach whose TUI never ran changed no Mode a Hook follows.
+        if (event.threadId === undefined || ended?.ran !== true) return Effect.succeed([]);
+        const { ran: _ran, hook, ...attach } = ended;
+        return modeChanged("detach", event.threadId, event, cause, attach, hook);
+      },
       [ATTENTION_OPENED]: Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
         const itemId = (event.payload as { readonly itemId: string }).itemId;
         const rows = yield* sql<AttentionRow & { readonly label: string | null }>`
@@ -302,14 +369,10 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         // An item about Hooks runs post-attention even past the depth cap, so Ben hears of it, but
         // at the cap, so nothing that Hook causes runs another. Its own items open at most once.
         const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
-        return yield* hooksFor(
-          "post-attention",
-          row.thread_id,
-          event,
-          cause,
-          { attention: toItemView(row, row.label) },
-          aboutHooks ? MAX_HOOK_DEPTH : Infinity,
-        );
+        return yield* hooksFor("post-attention", row.thread_id, event, cause, {
+          data: { attention: toItemView(row, row.label) },
+          maxDepth: aboutHooks ? MAX_HOOK_DEPTH : Infinity,
+        });
       }),
     },
     effects: {

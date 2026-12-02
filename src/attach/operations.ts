@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema";
 import { AdapterFrame } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
+import { HookPrincipal } from "../engine/Module.ts";
 import { commandOperation, streamOperation } from "../engine/Operation.ts";
 import { DetachResult } from "./detach.ts";
 
@@ -10,6 +11,8 @@ export const ATTACH_WRAPPER_READY = "attach.wrapper-ready";
 export const ATTACH_STARTED = "attach.started";
 export const ATTACH_EXITED = "attach.exited";
 export const ATTACH_CLAIMABLE = "attach.claimable";
+export const THREAD_DETACH = "thread.detach";
+export const ATTACH_INSTRUCTIONS = "attach.instructions";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
 /** Who asked for an Attach: Ben, an agent Attaching its own descendant, or a Hook by name. */
@@ -18,6 +21,21 @@ export const RequestedBy = Schema.Union([
   Schema.TemplateLiteral(["hook:", Schema.String]),
 ]);
 export type RequestedBy = typeof RequestedBy.Type;
+
+/** The Attach an `attach.ended` event ended, for the Hooks it runs (`../hooks/HooksModule.ts`). */
+export const EndedAttach = Schema.Struct({
+  id: Schema.String,
+  requestedBy: RequestedBy,
+  origin: Schema.NullOr(Schema.String),
+  block: Schema.NullOr(Schema.String),
+  /** Its TUI ran: an Attach that never got one changed no Mode a Hook follows. */
+  ran: Schema.Boolean,
+  /** Who asked `regent detach` to close it, or null when its TUI ended by itself. */
+  detachedBy: Schema.NullOr(RequestedBy),
+  /** The Hook that asked to close it, whose causation depth the Detach carries. */
+  hook: Schema.optionalKey(HookPrincipal),
+});
+export type EndedAttach = typeof EndedAttach.Type;
 
 export const AttachResult = Schema.Struct({
   /**
@@ -55,6 +73,30 @@ export const ThreadAttach = commandOperation(THREAD_ATTACH, {
   result: AttachResult,
 });
 
+export const DetachRequestResult = Schema.Struct({
+  /**
+   * `headless`: the Thread was not Attached, so nothing changed. `closing`: its TUI was told to
+   * close, and the Thread Detaches when it exits; a TUI still opening closes once it starts.
+   * `kept`: a Hook's or an agent's Detach of a TUI that is Ben's.
+   */
+  outcome: Schema.Literals(["headless", "closing", "kept"]),
+  thread: Schema.String,
+  /** Why the TUI was kept. */
+  reason: Schema.optionalKey(Schema.String),
+});
+export type DetachRequestResult = typeof DetachRequestResult.Type;
+
+/** `regent detach`: close the Thread's TUI, which Detaches it as closing the TUI would. */
+export const ThreadDetach = commandOperation(THREAD_DETACH, {
+  payload: Schema.Struct({
+    /** A Hook's Detach of a TUI Ben opened or typed in. Refused for agents. */
+    force: Schema.optionalKey(Schema.Boolean),
+    /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: DetachRequestResult,
+});
+
 /**
  * What `regent attach --here` waits for before it reports `attach.wrapper-ready`: the Attach is
  * ready for its TUI (the Headless process has exited, or a shared one serves it), or it ended
@@ -73,6 +115,15 @@ export const AttachClaimable = streamOperation(ATTACH_CLAIMABLE, {
  * it made: its first report records the token's hash, and later reports must match it.
  */
 const WrapperReport = { attachId: Schema.String, token: Schema.String };
+
+/**
+ * What the Daemon tells a running wrapper: `close` its TUI (`regent detach`), or that its Attach
+ * is `over`, so nothing more will come.
+ */
+export const AttachInstructions = streamOperation(ATTACH_INSTRUCTIONS, {
+  input: Schema.Struct({ threadId: Schema.String, ...WrapperReport }),
+  event: Schema.Struct({ instruction: Schema.Literals(["close", "over"]) }),
+});
 
 /** What the wrapper runs, from `attach.wrapper-ready`. */
 export const WrapperLaunch = Schema.Struct({

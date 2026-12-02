@@ -9,11 +9,12 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { Decision, NewEvent } from "../engine/Module.ts";
+import { type Decision, HookPrincipal, type NewEvent } from "../engine/Module.ts";
 import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
+import type { EndedAttach } from "./operations.ts";
 
 // Attach's events that more than the Attach module emits. Their projectors are the Attach
 // module's.
@@ -21,6 +22,33 @@ import { cutOpenTurn } from "../headless/TurnLedger.ts";
 export const ATTACH_ENDED = "attach.ended";
 /** The Thread's live Adapter changed: a connection id, or null when none is registered. */
 export const ATTACH_ADAPTER = "attach.adapter";
+
+const PrincipalJson = Schema.fromJsonString(HookPrincipal);
+/** A Hook principal as an attachment row stores it. */
+export const encodePrincipal = Schema.encodeSync(PrincipalJson);
+const decodePrincipal = Schema.decodeUnknownSync(PrincipalJson);
+export const principalOf = (stored: string | null): HookPrincipal | undefined =>
+  stored === null ? undefined : decodePrincipal(stored);
+
+/** The event that ends `row`'s Attach, saying which Attach it was and who closed it. */
+export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEvent => {
+  const hook = principalOf(row.closing_hook);
+  return {
+    type: ATTACH_ENDED,
+    payload: {
+      detail,
+      attach: {
+        id: row.attach_id,
+        requestedBy: row.requested_by,
+        origin: row.origin,
+        block: row.block,
+        ran: row.status === "running",
+        detachedBy: row.closing_by,
+        ...(hook === undefined ? {} : { hook }),
+      } satisfies EndedAttach,
+    },
+  };
+};
 
 /**
  * How a Detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
@@ -62,7 +90,7 @@ export const detach = Effect.fn("detach")(function* (
   const { inbox, continuations } = kit;
   const { readModel } = kit.decisions;
   const threadId = row.thread_id;
-  const events: Array<NewEvent> = [{ type: ATTACH_ENDED, payload: { detail } }];
+  const events: Array<NewEvent> = [attachEnded(row, detail)];
   // The TUI was a second client of the Headless process (Codex, ADR-0012), which keeps the
   // Lease, its turn, and its deliveries: only what the TUI never answered goes back to regent.
   if (row.shared === 1) {

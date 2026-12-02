@@ -145,7 +145,7 @@ import { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { BIRTH_EXITED, BIRTH_FELL_BACK, BIRTH_STARTED } from "../birth/Birth.ts";
-import { ATTACH_ADAPTER, ATTACH_ENDED, detach } from "../attach/detach.ts";
+import { ATTACH_ADAPTER, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
 import type { HiddenTui } from "../birth/HiddenTui.ts";
 import { lostReport } from "./Driver.ts";
@@ -1033,12 +1033,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ];
       // A TUI that shared the process (Codex, #60) lost it: its Attach ends with it, and a
       // later process serves no TUI.
-      const attachEnded = (yield* decisions.anyAttachment(threadId))?.shared === 1;
-      if (attachEnded) {
-        events.push({
-          type: ATTACH_ENDED,
-          payload: { detail: `the Headless process the TUI shared exited (${payload.detail})` },
-        });
+      const sharedAttach = yield* decisions.anyAttachment(threadId);
+      const shareEnded = sharedAttach?.shared === 1;
+      if (sharedAttach?.shared === 1) {
+        events.push(
+          attachEnded(
+            sharedAttach,
+            `the Headless process the TUI shared exited (${payload.detail})`,
+          ),
+        );
       }
       const effects: Array<NewEffect> = [...orphaned.effects];
       const unfinished = yield* readModel.unfinishedDeliveries(threadId);
@@ -1069,7 +1072,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           turnId: open.turn_id,
           why: `Your Headless process exited unexpectedly (${payload.detail}), so regent started a new one.`,
           expired: orphaned,
-          ...(attachEnded ? { attach: "headless" as const } : {}),
+          ...(shareEnded ? { attach: "headless" as const } : {}),
         });
         if (resumed.effects.length > 0 || resumed.events.length > 0) {
           return combine({ events, effects }, resumed);
@@ -1560,12 +1563,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const attached = yield* decisions.attachment(threadId);
           // A TUI that shared the lost Headless process lost it too (Codex, #60): the Thread
           // recovers as Headless.
-          let attachEnded = (yield* decisions.anyAttachment(threadId))?.shared === 1;
-          if (attachEnded) {
-            events.push({
-              type: ATTACH_ENDED,
-              payload: { detail: "the Daemon ended, and the Headless process the TUI shared" },
-            });
+          const shared = yield* decisions.anyAttachment(threadId);
+          let ended = false;
+          if (shared?.shared === 1) {
+            events.push(
+              attachEnded(shared, "the Daemon ended, and the Headless process the TUI shared"),
+            );
+            ended = true;
           }
           if (attached?.status === "running" && payload.attachedAlive) {
             events.push(...(yield* inbox.requeue({ threadId, status: "scheduled" })).events);
@@ -1596,8 +1600,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           // An Attach that was still stopping the Headless process: it never began.
           if (attached !== undefined) {
-            events.push({ type: ATTACH_ENDED, payload: { detail: "the Daemon stopped first" } });
-            attachEnded = true;
+            events.push(attachEnded(attached, "the Daemon stopped first"));
+            ended = true;
           }
           if (lease !== undefined && lease.holder_kind !== "attached") {
             // regent last knew the session when the last Daemon last recorded something for the
@@ -1640,7 +1644,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 : "the regent Daemon ended unexpectedly, and your Headless process with it.",
             requeued,
             expired: orphaned,
-            ...(attachEnded ? { attach: "headless" as const } : {}),
+            ...(ended ? { attach: "headless" as const } : {}),
           });
           return combine({ events }, orphaned, resumed);
         }),

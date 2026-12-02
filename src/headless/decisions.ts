@@ -144,6 +144,12 @@ export interface AttachmentRow {
   readonly focus: number;
   /** 1: `regent attach --here` runs the TUI, so no Layout opens. */
   readonly here: number;
+  /** The Hook that asked for the Attach, as a JSON principal, so its depth carries on. */
+  readonly hook: string | null;
+  /** Who asked `regent detach` to close the TUI, once one has. */
+  readonly closing_by: RequestedBy | null;
+  /** The Hook that asked to close it, as a JSON principal. */
+  readonly closing_hook: string | null;
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

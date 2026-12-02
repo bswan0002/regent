@@ -20,6 +20,8 @@ const operations = [
   Attach.AttachWrapperReady,
   Attach.AttachStarted,
   Attach.AttachExited,
+  Attach.ThreadDetach,
+  Attach.AttachInstructions,
   Attach.AdapterDeliveries,
   Attention.BenReceive,
   Attention.BenInboxRead,

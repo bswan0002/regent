@@ -35,6 +35,12 @@ export interface HookPrincipal {
   readonly chain: ReadonlyArray<string>;
 }
 
+export const HookPrincipal: Schema.Codec<HookPrincipal> = Schema.Struct({
+  name: Schema.String,
+  depth: Schema.Number,
+  chain: Schema.Array(Schema.String),
+});
+
 export interface Command<P = unknown> {
   readonly commandId: string;
   readonly type: string;

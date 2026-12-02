@@ -28,6 +28,10 @@
     "link": "/reference/cli/attach"
   },
   {
+    "text": "detach",
+    "link": "/reference/cli/detach"
+  },
+  {
     "text": "set",
     "link": "/reference/cli/set"
   },

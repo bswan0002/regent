@@ -48,6 +48,10 @@ export const HookEvent = Schema.Literals([
   "post-archive",
   "post-request-end",
   "post-attention",
+  "post-attach",
+  "post-detach",
+  "post-parent-attach",
+  "post-parent-detach",
 ]);
 export type HookEvent = typeof HookEvent.Type;
 
