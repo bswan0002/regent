@@ -22,6 +22,7 @@ pnpm docs:build                 # builds the docs site (docs/user); fails on a d
 pnpm docs:preview               # serves that build; pnpm docs:dev live-reloads instead
 ./bin/regent.ts daemon status   # starts the Daemon if it is not running
 ./bin/regent.ts daemon stop
+./bin/regent.ts daemon restart  # after a git pull, moves a busy Daemon to the new build
 ```
 
 The toolchain is [Vite+](https://viteplus.dev) (`vp`), configured in `vite.config.ts`, as in t3code. The pre-commit hook (`.vite-hooks/pre-commit`) runs `vp staged`: it formats and then lints the staged files, and runs knip when code or a manifest changes.
