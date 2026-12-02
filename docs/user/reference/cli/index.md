@@ -34,7 +34,7 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent inbox`](./inbox): Read the Messages Threads sent you, oldest first, and mark them read.
 - [`regent approve`](./approve): Approve a pending Approval: the Thread's tool call runs. Only you can run it, not an agent.
 - [`regent deny`](./deny): Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
-- [`regent tui`](./tui): Show a live tree of every Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. Read-only. Enter opens Peek in a Rex split beside it.
+- [`regent tui`](./tui): Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter opens the selected Thread through its Layout, v opens Peek in a Rex split beside it, and p switches between this Project and every Project. It changes nothing else.
 - [`regent doctor`](./doctor): Check regent's setup: Node, Claude Code, pi, Codex, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.
 - [`regent daemon`](./daemon): Inspect or stop the regent Daemon.
   - [`regent daemon status`](./daemon#regent-daemon-status): Start the Daemon if it is not running, then show its pid, version, and Thread count.

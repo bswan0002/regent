@@ -1,22 +1,20 @@
 # Watch the fleet with `regent tui`
 
-See every Thread at once, with who delegated to whom and what each one is doing, and look inside any of them. `regent tui` is read-only and never changes a Thread.
+See a Project's Threads at once, with who delegated to whom and what each one is doing, and open or look inside any of them. Opening a Thread is the only change `regent tui` makes.
 
 ## 1. Open the tree
 
-Run `regent tui` in a Rex pane. Rex is what lets it open Peek beside itself.
+Run `regent tui` in a Rex pane inside a Project's directory. It shows that Project's Threads. `--project <name>` shows another Project, and `--all`, or running it outside any Project, shows every Project.
 
 ```text
-regent fleet · all Projects
+regent fleet · Project demo
   THREAD          ROLE      HARNESS  MODE      STATE                INBOX       !   SERVING
 demo (3)
 › ▾ lead          general   claude   attached  working              0
       general-1   general   claude   headless  working              0               Add tests for the date parser in src/dates.ts. · 4m from demo/lead
       reviewer-1  reviewer  claude   headless  blocked-on-approval  0           !1  Review the date parser tests · 1m from demo/lead
-api (1)
-    claude-1      general   claude   headless  idle                 2 (1 held)
 
-Attention: 1 open  ·  ↑↓ move  ←→ collapse  space toggle  p project  a archived  ⏎ peek  q quit
+Attention: 1 open  ·  ↑↓ move  ←→ collapse  space toggle  p scope  a archived  ⏎ open  v peek  q quit
 ```
 
 Each Project is a tree. A Child sits under its [Parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
@@ -30,7 +28,21 @@ Each Project is a tree. A Child sits under its [Parent](../concepts/messages-and
 | `!`         | Open [Attention items](../concepts/attention-and-inbox.md) for the Thread                                                                         |
 | `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                            |
 
-The footer shows how many Attention items are open across the fleet.
+The footer shows how many Attention items are open in the Projects shown.
+
+In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
+
+```text
+regent · demo
+demo (3)
+› ▾ lead ●
+      general-1 ●
+      reviewer-1 ■ !1
+
+Attention: 1 open
+```
+
+The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an Approval. Widen the pane and the full table comes back.
 
 ## 2. Move around
 
@@ -40,18 +52,23 @@ The footer shows how many Attention items are open across the fleet.
 | ←, or h     | Collapse the selected Thread, or go to its Parent |
 | →, or l     | Expand the selected Thread                        |
 | Space       | Collapse or expand the selected Thread            |
-| p           | Show one Project at a time, then all again        |
+| p           | Switch between this Project and every Project     |
 | a           | Show or hide archived Threads                     |
-| Enter       | Open Peek on the selected Thread                  |
+| Enter       | Open the selected Thread                          |
+| v           | Peek at the selected Thread                       |
 | q, or Esc   | Quit                                              |
 
-## 3. Peek at a Thread
+## 3. Open a Thread
 
-Select a Thread and press Enter. Peek opens in a Rex split beside the tree and follows the Thread's turns and tool calls live. Press Ctrl-C in the split to stop it.
+Select a Thread and press Enter. Its TUI opens through its [Layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, Enter focuses it instead. The line under the footer says what happened, or why the Thread didn't open. Close the Thread's TUI and it goes back to Headless.
+
+## 4. Peek at a Thread
+
+Select a Thread and press `v`. Peek opens in a Rex split beside the tree and follows the Thread's turns and tool calls live. Press Ctrl-C in the split to stop it.
 
 Outside Rex, the TUI can't open a split. Run `regent peek <thread>` in another terminal instead.
 
-## 4. List the open Requests
+## 5. List the open Requests
 
 The tree shows the Request each Thread serves. To see every open Request in one list, including Questions, run:
 
@@ -68,10 +85,9 @@ question-…  demo/general-1  demo/lead        open   30s  Should the parser acc
 
 Add `--all` to include Requests that ended.
 
-## 5. Act on what you see
+## 6. Act on what you see
 
-The TUI only shows the fleet. Act from another pane:
+The TUI never stops, archives, messages, approves, or answers. Do those from another pane, or from the Thread's own TUI:
 
 - A `!` or a `blocked-on-approval` state means a Thread needs you. Work through [Triage after being away](./triage.md).
-- To open a Thread in its TUI, run `regent attach <thread>`.
 - To message a Thread, run `regent send <thread> <text>`.
