@@ -1,19 +1,9 @@
-/**
- * The Claude Driver against a fake Agent SDK `query()`. The fake starts a real child through
- * the Driver's own spawn hook (so the pid, the watchdog, and exit are real), records the
- * options and prompts it gets, and lets the test play the SDK's message stream.
- */
+/** The Claude Driver against a fake Agent SDK `query()` (`fakeClaudeQuery.ts`). */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real transcript files and spawn real children.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type {
-  Options,
-  query as sdkQuery,
-  SDKUserMessage,
-  SpawnedProcess,
-} from "@anthropic-ai/claude-agent-sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -35,121 +25,13 @@ import {
 } from "../src/claude/turnOrigin.ts";
 import type { DriverEvent } from "../src/headless/Driver.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
+import { type FakeQuery, makeFakeQuery, result } from "./fakeClaudeQuery.ts";
 import { tempStateDir } from "./harness.ts";
 import { waitFor } from "./probe.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
 /** A scheduled wakeup far in the future. */
 const FAR_FUTURE = 4_102_444_800_000;
-
-interface FakeQuery {
-  options: Options | undefined;
-  readonly received: Array<SDKUserMessage>;
-  push: (message: unknown) => void;
-  interrupts: number;
-  closed: boolean;
-  /** What `setModel` and `setPermissionMode` were called with, in order. */
-  readonly settings: Array<string>;
-  /**
-   * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
-   * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
-   */
-  interruptStyle: "throws" | "result" | "ignored";
-}
-
-/** A stand-in for the SDK's `query()`: one per Driver start. */
-const makeFakeQuery = () => {
-  const fake: FakeQuery = {
-    options: undefined,
-    received: [],
-    push: () => {},
-    interrupts: 0,
-    closed: false,
-    settings: [],
-    interruptStyle: "throws",
-  };
-  const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
-    fake.options = params.options;
-    // The fake CLI reads stdin until it closes, as a streaming CLI does.
-    const child: SpawnedProcess = params.options.spawnClaudeCodeProcess!({
-      command: "/bin/sh",
-      args: ["-c", "cat >/dev/null"],
-      cwd: params.options.cwd!,
-      env: params.options.env!,
-      signal: new AbortController().signal,
-    });
-    void (async () => {
-      for await (const message of params.prompt) fake.received.push(message);
-      child.stdin.end();
-    })();
-    const buffered: Array<IteratorResult<unknown>> = [];
-    const waiting: Array<{
-      resolve: (result: IteratorResult<unknown>) => void;
-      reject: (error: Error) => void;
-    }> = [];
-    let failure: Error | undefined;
-    const deliver = (result: IteratorResult<unknown>) => {
-      const next = waiting.shift();
-      if (next === undefined) buffered.push(result);
-      else next.resolve(result);
-    };
-    fake.push = (message) => deliver({ done: false, value: message });
-    child.once("exit", () => deliver({ done: true, value: undefined }));
-    return {
-      next: () => {
-        if (failure !== undefined) return Promise.reject(failure);
-        const ready = buffered.shift();
-        if (ready !== undefined) return Promise.resolve(ready);
-        return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
-      },
-      return: () => Promise.resolve({ done: true, value: undefined }),
-      [Symbol.asyncIterator]() {
-        return this;
-      },
-      // The SDK's iterator throws once interrupt() has cut the turn.
-      interrupt: () => {
-        fake.interrupts++;
-        if (fake.interruptStyle === "ignored") return Promise.resolve({ still_queued: [] });
-        if (fake.interruptStyle === "result") {
-          deliver({
-            done: false,
-            value: result({
-              subtype: "error_during_execution",
-              terminal_reason: "aborted_tools",
-              errors: [],
-            }),
-          });
-          return Promise.resolve({ still_queued: [] });
-        }
-        failure = new Error("Claude Code process aborted by user");
-        for (const next of waiting.splice(0)) next.reject(failure);
-        return Promise.resolve(undefined);
-      },
-      close: () => {
-        fake.closed = true;
-        child.kill("SIGKILL");
-      },
-      setModel: (model: string) => {
-        fake.settings.push(`model ${model}`);
-        return Promise.resolve();
-      },
-      setPermissionMode: (mode: string) => {
-        fake.settings.push(`mode ${mode}`);
-        return Promise.resolve(undefined);
-      },
-    };
-  }) as unknown as typeof sdkQuery;
-  return { fake, query };
-};
-
-const result = (fields: Record<string, unknown> = {}) => ({
-  type: "result",
-  subtype: "success",
-  is_error: false,
-  result: "done",
-  terminal_reason: "completed",
-  ...fields,
-});
 
 const start = (
   options: {
@@ -473,6 +355,20 @@ describe("the Claude Driver", () => {
         },
         { type: "activity", activity: { kind: "tool-ended", tool: "Bash", isError: false } },
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("opens a turn Claude starts by itself at its init, for a steer and an interrupt", () =>
+    Effect.gen(function* () {
+      const { fake, process, events } = yield* start();
+      // A background command finished: Claude starts a turn for its notice (#268).
+      fake.push({ type: "system", subtype: "task_notification", task_id: "b1" });
+      fake.push({ type: "system", subtype: "init", session_id: fake.options!.sessionId });
+      yield* waitFor(() => turnEvents(events).length === 1);
+      expect(turnEvents(events)).toEqual([{ type: "turn-started" }]);
+      expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+      yield* process.interrupt;
+      expect(fake.interrupts).toBe(1);
     }).pipe(Effect.scoped),
   );
 

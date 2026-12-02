@@ -1,0 +1,120 @@
+/**
+ * A stand-in for the Agent SDK's \`query()\`. It starts a real child through the Claude Driver's
+ * own spawn hook (so the pid, the watchdog, and exit are real), records the options and prompts
+ * it gets, and lets the test play the SDK's message stream.
+ */
+import type {
+  Options,
+  query as sdkQuery,
+  SDKUserMessage,
+  SpawnedProcess,
+} from "@anthropic-ai/claude-agent-sdk";
+
+export interface FakeQuery {
+  options: Options | undefined;
+  readonly received: Array<SDKUserMessage>;
+  push: (message: unknown) => void;
+  interrupts: number;
+  closed: boolean;
+  /** What `setModel` and `setPermissionMode` were called with, in order. */
+  readonly settings: Array<string>;
+  /**
+   * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
+   * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
+   */
+  interruptStyle: "throws" | "result" | "ignored";
+}
+
+/** A stand-in for the SDK's `query()`: one per Driver start. */
+export const makeFakeQuery = () => {
+  const fake: FakeQuery = {
+    options: undefined,
+    received: [],
+    push: () => {},
+    interrupts: 0,
+    closed: false,
+    settings: [],
+    interruptStyle: "throws",
+  };
+  const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
+    fake.options = params.options;
+    // The fake CLI reads stdin until it closes, as a streaming CLI does.
+    const child: SpawnedProcess = params.options.spawnClaudeCodeProcess!({
+      command: "/bin/sh",
+      args: ["-c", "cat >/dev/null"],
+      cwd: params.options.cwd!,
+      env: params.options.env!,
+      signal: new AbortController().signal,
+    });
+    void (async () => {
+      for await (const message of params.prompt) fake.received.push(message);
+      child.stdin.end();
+    })();
+    const buffered: Array<IteratorResult<unknown>> = [];
+    const waiting: Array<{
+      resolve: (result: IteratorResult<unknown>) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    let failure: Error | undefined;
+    const deliver = (result: IteratorResult<unknown>) => {
+      const next = waiting.shift();
+      if (next === undefined) buffered.push(result);
+      else next.resolve(result);
+    };
+    fake.push = (message) => deliver({ done: false, value: message });
+    child.once("exit", () => deliver({ done: true, value: undefined }));
+    return {
+      next: () => {
+        if (failure !== undefined) return Promise.reject(failure);
+        const ready = buffered.shift();
+        if (ready !== undefined) return Promise.resolve(ready);
+        return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+      },
+      return: () => Promise.resolve({ done: true, value: undefined }),
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+      // The SDK's iterator throws once interrupt() has cut the turn.
+      interrupt: () => {
+        fake.interrupts++;
+        if (fake.interruptStyle === "ignored") return Promise.resolve({ still_queued: [] });
+        if (fake.interruptStyle === "result") {
+          deliver({
+            done: false,
+            value: result({
+              subtype: "error_during_execution",
+              terminal_reason: "aborted_tools",
+              errors: [],
+            }),
+          });
+          return Promise.resolve({ still_queued: [] });
+        }
+        failure = new Error("Claude Code process aborted by user");
+        for (const next of waiting.splice(0)) next.reject(failure);
+        return Promise.resolve(undefined);
+      },
+      close: () => {
+        fake.closed = true;
+        child.kill("SIGKILL");
+      },
+      setModel: (model: string) => {
+        fake.settings.push(`model ${model}`);
+        return Promise.resolve();
+      },
+      setPermissionMode: (mode: string) => {
+        fake.settings.push(`mode ${mode}`);
+        return Promise.resolve(undefined);
+      },
+    };
+  }) as unknown as typeof sdkQuery;
+  return { fake, query };
+};
+
+export const result = (fields: Record<string, unknown> = {}) => ({
+  type: "result",
+  subtype: "success",
+  is_error: false,
+  result: "done",
+  terminal_reason: "completed",
+  ...fields,
+});

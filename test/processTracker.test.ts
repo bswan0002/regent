@@ -254,24 +254,29 @@ describe("the process tracker", () => {
     expect([...before.pendingSteers]).toEqual([["s1", "d1"]]);
   });
 
-  describe("the differences nobody has explained (#246)", () => {
-    it("only a hook-ledger turn's end counts as activity", () => {
-      const inputs = [turnStarted, turnEnded({ now: 5_000 })];
-      expect(run(Tracker.DRIVER_TURNS, inputs).state.lastActiveAt).toBe(0);
-      expect(run(Tracker.HOOK_TURNS, inputs).state.lastActiveAt).toBe(5_000);
+  describe("what both turn sources do at a turn's end (#268)", () => {
+    it.each([
+      ["a Driver", Tracker.DRIVER_TURNS],
+      ["a hook-ledger", Tracker.HOOK_TURNS],
+    ])("%s turn's end counts as activity", (_, source) => {
+      expect(run(source, [turnStarted, turnEnded({ now: 5_000 })]).state.lastActiveAt).toBe(5_000);
     });
 
-    it("only a hook-ledger turn's end forgets the prompts it consumed", () => {
+    it.each([
+      ["a Driver", Tracker.DRIVER_TURNS],
+      ["a hook-ledger", Tracker.HOOK_TURNS],
+    ])("%s turn's end forgets the prompts it consumed", (_, source) => {
       const inputs = [
         { type: "prompt-writing", deliveryId: "d1" } as const,
         promptWritten("d1", "p1"),
         turnStarted,
         turnEnded({ promptRefs: ["p1"] }),
       ];
-      expect([...run(Tracker.DRIVER_TURNS, inputs).state.promptDeliveries]).toEqual([["p1", "d1"]]);
-      expect([...run(Tracker.HOOK_TURNS, inputs).state.promptDeliveries]).toEqual([]);
+      expect([...run(source, inputs).state.promptDeliveries]).toEqual([]);
     });
+  });
 
+  describe("what differs between the turn sources", () => {
     it("only a Driver turn's end clears a prompt the Harness already accepted", () => {
       const inputs = [
         turnStarted,
