@@ -137,6 +137,7 @@ export const start: (
       threads: Number(rows[0]?.count ?? 0),
     })),
   );
+  // Attached as `regent list` counts it: an Attach recorded, since a shared one holds no Lease.
   const activity: Effect.Effect<DaemonActivity, SqlError> = sql<{
     readonly turns: number;
     readonly attached: number;
@@ -149,7 +150,7 @@ export const start: (
           UNION
           SELECT thread_id FROM subagents WHERE ended_at IS NULL
         )) AS turns,
-        (SELECT COUNT(*) FROM leases WHERE holder_kind = 'attached') AS attached
+        (SELECT COUNT(*) FROM attachments) AS attached
     `.pipe(
     NodeSqliteClient.readOnly,
     Effect.flatMap((rows) =>
