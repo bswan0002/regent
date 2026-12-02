@@ -176,7 +176,7 @@ export interface LiveFixture {
   /** A trusted temp folder under `~/Dev`, and a Project on it. */
   readonly project: (
     name: string,
-    defaults: { readonly harness: "claude" | "pi"; readonly model: string },
+    defaults: { readonly harness: "claude" | "pi" | "codex"; readonly model: string },
     parent?: string,
   ) => string;
   /** Adds TOML to a Project's file. */

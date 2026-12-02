@@ -423,7 +423,7 @@ describe("regent in an agent's shell", () => {
     const stateDir = newStateDir();
     const agent = { REGENT_STATE_DIR: stateDir, REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" };
 
-    // A pi shell names no session, so it cannot prove its Thread.
+    // A shell that names no session cannot prove its Thread.
     const send = await runCli(["send", "lead", "hi", "--json"], {
       ...agent,
       CLAUDE_CODE_SESSION_ID: "",
@@ -467,7 +467,7 @@ describe("regent in an agent's shell", () => {
     const stateDir = newStateDir();
     const { pid } = await statusOf({ REGENT_STATE_DIR: stateDir });
     const agent = { REGENT_STATE_DIR: stateDir, REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" };
-    // A Claude shell names its session; a pi shell names none and cannot prove its Thread.
+    // A Claude shell names its session; a shell that names none cannot prove its Thread.
     for (const session of ["s", ""]) {
       for (const [verb, what] of [
         ["stop", "stop the Daemon"],

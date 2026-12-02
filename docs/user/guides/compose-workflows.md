@@ -90,7 +90,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/bin/regent-delegate-to{sh}
 
-Only a Claude Code agent can run `regent` from its shell, so the Role runs on Claude Code. An orchestrator the script creates gets the agent's Harness, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
+A Codex agent's sandbox keeps the `regent` command from reaching the Daemon, so a Codex implementor needs `bypassPermissions`, or your approval when it asks to run the script outside the sandbox. A pi agent runs it with pi's own bash tool: a pi package whose shell tool replaces it must set `PI_SESSION_FILE`, as pi's does, or `regent` refuses. An orchestrator the script creates gets the agent's Harness, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
 
 The Child's Reply Wakes the orchestrator, which also gets a notice of who created the Child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
 

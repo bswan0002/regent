@@ -1,0 +1,135 @@
+/**
+ * `regent` from a real pi or Codex agent's shell (#234): the real CLI, Daemon, Harness, and the
+ * guide's `regent-delegate-to` script. Each agent runs the script and a `regent send` with its
+ * bash tool. Both act as its Thread, proven by the session its Harness names in the shell
+ * (`src/cli/shellIdentity.ts`): `PI_SESSION_FILE` for pi, `CODEX_THREAD_ID` for Codex.
+ * Opt-in: `pnpm test:live` (see `liveFixture.ts`).
+ *
+ * The Codex Thread runs in `bypassPermissions`: a `workspace-write` sandbox keeps its shell off
+ * the Daemon's socket, and regent leaves it closed. The pi Thread runs commands with pi's own
+ * bash tool: a package's shell tool that names no session (as Ben's Codex-style exec tool does)
+ * makes `regent` refuse, so the Project's pi settings turn off the resources of Ben's packages
+ * (`ownShellTool`). A nested Harness is refused before it gets
+ * this far, by the same proof; `workflowGuide.test.ts` covers that with each Harness's variables.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Writes the shim the agents' shells run regent through.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { BIN } from "./cliProcess.ts";
+import {
+  CLEANUP_TIMEOUT,
+  LIVE,
+  type LiveFixture,
+  makeLiveFixture,
+  piDefaultModel,
+  POLL,
+  SCENARIO_TIMEOUT,
+} from "./liveFixture.ts";
+
+const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
+
+/**
+ * Turns off, for pi in `root`, every resource of the packages Ben's pi settings load, so the
+ * agent's shell commands run in pi's own bash tool, which names its session. A Project entry for
+ * a package overrides the global one; `autoload: false` keeps an npm or git package from being
+ * installed into the Project. Ben's settings are only read.
+ */
+const ownShellTool = (root: string) => {
+  const global = NodePath.join(NodeOS.homedir(), ".pi", "agent", "settings.json");
+  const packages: ReadonlyArray<string | { readonly source: string }> =
+    JSON.parse(NodeFS.readFileSync(global, "utf8")).packages ?? [];
+  const off = { extensions: [], skills: [], prompts: [], themes: [] };
+  NodeFS.mkdirSync(NodePath.join(root, ".pi"));
+  NodeFS.writeFileSync(
+    NodePath.join(root, ".pi", "settings.json"),
+    JSON.stringify({
+      packages: packages.map((entry) => {
+        const source = typeof entry === "string" ? entry : entry.source;
+        return NodePath.isAbsolute(source)
+          ? { source, ...off }
+          : { source, autoload: false, ...off };
+      }),
+    }),
+  );
+};
+const CODEX_MODEL = "gpt-6-luna@low";
+
+describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
+  let live: LiveFixture;
+  /** This checkout's `regent`, and the guide's `regent-delegate-to` beside it. */
+  let bin: string;
+
+  beforeAll(() => {
+    live = makeLiveFixture("shell");
+    bin = NodeFS.mkdtempSync(NodePath.join(live.configDir, "bin-"));
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "regent"),
+      `#!/bin/sh\nexec '${process.execPath}' '${BIN}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    NodeFS.copyFileSync(
+      NodePath.join(EXAMPLES, "bin", "regent-delegate-to"),
+      NodePath.join(bin, "regent-delegate-to"),
+    );
+    NodeFS.chmodSync(NodePath.join(bin, "regent-delegate-to"), 0o755);
+  });
+  afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
+
+  it.each([
+    { harness: "pi" as const, model: () => piDefaultModel(), mode: undefined },
+    { harness: "codex" as const, model: () => CODEX_MODEL, mode: "bypassPermissions" },
+  ])(
+    "a $harness agent's regent send and regent delegate-to act as its Thread",
+    async ({ harness, model, mode }) => {
+      const work = `work-${harness}`;
+      const target = `to-${harness}`;
+      const root = live.project(work, { harness, model: model() });
+      if (harness === "pi") ownShellTool(root);
+      if (mode !== undefined) live.appendProject(work, `permission_mode = "${mode}"\n`);
+      live.project(target, { harness: "pi", model: piDefaultModel() });
+
+      // The PATH is spelled out: a shell's own profile may reorder it.
+      const regent = `PATH='${bin}':"$PATH" regent`;
+      const created = await live.regent(
+        "new",
+        "--project",
+        work,
+        "--name",
+        "impl",
+        [
+          "Run these two shell commands with your bash tool, exactly as written, one after the other:",
+          `${regent} delegate-to ${target} "Reply with just: hi"`,
+          `${regent} send ${target}/${target}-main "hello from ${harness}'s shell"`,
+          "Then reply with just: done",
+        ].join("\n"),
+      );
+      const impl = `${work}/impl`;
+      const ended = await live.turnEnded(impl, undefined);
+      const why = JSON.stringify(await live.show(impl));
+      expect(ended, why).toMatchObject({ status: "completed" });
+
+      // delegate-to created the orchestrator as the agent, on the agent's Harness, and the Child
+      // under it.
+      const main = await live.show(`${target}/${target}-main`);
+      expect(main, why).toMatchObject({ creator: created.id, harness });
+      const listed = await live.regent("list", "--project", target);
+      expect(listed.threads, why).toContainEqual(
+        expect.objectContaining({ parent: main.id, creator: created.id }),
+      );
+
+      // The Message came from the Thread, not from the human.
+      await expect
+        .poll(async () => (await live.show(`${target}/${target}-main`)).recentMessages, POLL)
+        .toContainEqual(
+          expect.objectContaining({
+            sender: impl,
+            senderThreadId: created.id,
+            body: expect.stringContaining(`hello from ${harness}`),
+          }),
+        );
+    },
+    SCENARIO_TIMEOUT,
+  );
+});
