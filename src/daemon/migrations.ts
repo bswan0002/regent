@@ -734,6 +734,15 @@ const harnessModel = Effect.gen(function* () {
   yield* sql`CREATE INDEX threads_by_parent ON threads (parent)`;
 });
 
+/**
+ * An Attach asked while its Thread's Headless start is pending waits for the session that start
+ * makes, holding the Thread Headless until then (#363).
+ */
+const attachAwaitsSession = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN awaiting_session INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -758,4 +767,5 @@ export const migrations = {
   "21_detach_requests": detachRequests,
   "22_retire_born": retireBorn,
   "23_harness_model": harnessModel,
+  "24_attach_awaits_session": attachAwaitsSession,
 };
