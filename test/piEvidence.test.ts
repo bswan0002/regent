@@ -83,6 +83,15 @@ describe("Headless pi's settle evidence", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("reads one row as one delivery, when two were sent with the same text", () =>
+    Effect.gen(function* () {
+      const path = write(yield* tempStateDir, [...header, user(2, "Again."), assistant(3, "Ok.")]);
+      expect(
+        piEvidence(path, [delivery("d1", "Again."), delivery("d2", "Again.", SENT_AT + 1000)]),
+      ).toEqual({ d1: "read", d2: "unread" });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is unknown when a user row after the send matches no delivery", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
@@ -93,13 +102,14 @@ describe("Headless pi's settle evidence", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is lost when the session file is gone, and unknown when it can't be read", () =>
+  it.effect("is lost when the session file is gone, and nothing when it can't be read", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       expect(piEvidence(NodePath.join(dir, "gone.jsonl"), [delivery("d1", "Hi.")])).toEqual({
         d1: "lost",
       });
-      expect(piEvidence(dir, [delivery("d1", "Hi.")])).toEqual({ d1: "unknown" });
+      // A directory can't be read as a file: the settle tries again.
+      expect(piEvidence(dir, [delivery("d1", "Hi.")])).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 });

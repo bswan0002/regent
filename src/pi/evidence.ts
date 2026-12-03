@@ -3,7 +3,7 @@
  * a prompt no id on disk, so its text is the match: pi writes a prompt's user `message` row when a
  * turn takes it, and a dead pi loses the prompts still in its memory.
  * - read: a user row after the send with the delivery's exact text;
- * - unread: no user row after the send, apart from ones that are other deliveries' text;
+ * - unread: no user row after the send, apart from ones other deliveries read;
  * - unknown: a user row after the send that is no delivery's, such as one pi rewrote;
  * - lost: the session file is gone.
  */
@@ -57,18 +57,36 @@ const promptsOf = (path: string): ReadonlyArray<Prompt> | "lost" | "unreadable" 
   return prompts;
 };
 
+/**
+ * The verdicts, or undefined when the file can't be read now, for the settle to try again. Rows
+ * match deliveries one to one, in send order, so one row never reads two deliveries alike.
+ */
 export const piEvidence = (
   sessionFile: string,
   deliveries: ReadonlyArray<SentDelivery>,
-): Readonly<Record<string, DeliveryVerdict>> => {
+): Readonly<Record<string, DeliveryVerdict>> | undefined => {
   const prompts = promptsOf(sessionFile);
+  if (prompts === "unreadable") return undefined;
+  if (prompts === "lost") {
+    return Object.fromEntries(deliveries.map((delivery) => [delivery.deliveryId, "lost"]));
+  }
+  const matched = new Set<Prompt>();
+  const read = new Set<string>();
+  for (const delivery of [...deliveries].sort((a, b) => a.sentAt - b.sentAt)) {
+    const row = prompts.find(
+      (prompt) =>
+        !matched.has(prompt) && prompt.at >= delivery.sentAt && prompt.text === delivery.text,
+    );
+    if (row === undefined) continue;
+    matched.add(row);
+    read.add(delivery.deliveryId);
+  }
   const verdictOf = (delivery: SentDelivery): DeliveryVerdict => {
-    if (prompts === "lost") return "lost";
-    if (prompts === "unreadable") return "unknown";
-    const after = prompts.filter((prompt) => prompt.at >= delivery.sentAt);
-    if (after.some((prompt) => prompt.text === delivery.text)) return "read";
-    const others = new Set(deliveries.map((other) => other.text));
-    return after.every((prompt) => others.has(prompt.text)) ? "unread" : "unknown";
+    if (read.has(delivery.deliveryId)) return "read";
+    const unaccounted = prompts.some(
+      (prompt) => prompt.at >= delivery.sentAt && !matched.has(prompt),
+    );
+    return unaccounted ? "unknown" : "unread";
   };
   return Object.fromEntries(
     deliveries.map((delivery) => [delivery.deliveryId, verdictOf(delivery)]),

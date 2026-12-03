@@ -178,7 +178,7 @@ export const PeekEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("settled"),
     ...ids,
-    verdict: Schema.optionalKey(Schema.String),
+    verdict: Schema.optionalKey(Schema.Literals(["read", "unread", "unknown", "lost"])),
   }),
   Schema.Struct({
     type: Schema.Literal("accepted"),

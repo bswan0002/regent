@@ -23,6 +23,7 @@
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { Check, DoctorHost } from "../doctor/probe.ts";
+import type { DeliveryVerdict as DeliveryVerdictSchema } from "../headless/decisions.ts";
 import type { DriverError, HeadlessDriver } from "../headless/Driver.ts";
 import type { AccountLaunch } from "./account.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
@@ -158,7 +159,7 @@ export interface TranscriptReaders {
  * - `unknown`: the record can't tell.
  * - `lost`: the record is gone, so the session is lost, which the next start replaces (#14).
  */
-export type DeliveryVerdict = "read" | "unread" | "unknown" | "lost";
+export type DeliveryVerdict = typeof DeliveryVerdictSchema.Type;
 
 /** A delivery a settle asks about: sent, with the exact text regent wrote, and when. */
 export interface SentDelivery {

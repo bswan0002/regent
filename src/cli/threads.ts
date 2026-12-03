@@ -10,6 +10,7 @@
  * Deviation: t3code's thread CLI calls one tool per command. A command here first resolves the
  * Thread with a query, because an engine command is addressed by Thread id.
  */
+import type { DeliveryVerdict } from "../harness/HarnessDefinition.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -1016,15 +1017,15 @@ const accountWait = (paused: AccountPause) =>
 const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
-/** One Peek event as a line, or undefined to skip it. `party` names senders and origins. */
 /** What a settle verdict means for the Messages (#413). */
-const SETTLED: Readonly<Record<string, string>> = {
+const SETTLED: Readonly<Record<DeliveryVerdict, string>> = {
   read: "read by the Harness",
   unread: "never read, so back in the Inbox",
   unknown: "regent can't tell whether the Harness read them, so they go again as a possible repeat",
   lost: "its session is lost, so back in the Inbox for a new one",
 };
 
+/** One Peek event as a line, or undefined to skip it. `party` names senders and origins. */
 export const formatPeek = (
   event: PeekEvent,
   party: (id: string | undefined) => string,
@@ -1059,7 +1060,7 @@ export const formatPeek = (
     case "sent":
       return `${time} sent ${count(event.messageIds)} Message(s) to the Harness${event.possibleRepeat === true ? ", marked as a possible repeat" : ""}`;
     case "settled":
-      return `${time} ${count(event.messageIds)} Message(s) the gone process was sent: ${SETTLED[event.verdict ?? ""] ?? String(event.verdict)}`;
+      return `${time} ${count(event.messageIds)} Message(s) the gone process was sent: ${event.verdict === undefined ? "settled" : SETTLED[event.verdict]}`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":

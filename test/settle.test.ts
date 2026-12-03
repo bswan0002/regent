@@ -186,6 +186,43 @@ describe("settling after a process exit", () => {
   );
 
   it.effect(
+    "holds a delivery scheduled behind the sent one until the verdict, then keeps order",
+    () =>
+      Effect.gen(function* () {
+        const held = yield* heldScript("unread");
+        const daemon = yield* setupAttach({ settle: held.script });
+        const { thread, process } = yield* daemon.idleThread;
+        yield* process.startTurn;
+        yield* process.handled;
+        // The first steer is sent and its write held; the second waits behind it, scheduled.
+        daemon.fake.holdNextWrites(1, "after-send");
+        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "S1.", mode: "steer" });
+        yield* daemon.fake.writeHeld;
+        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "S2.", mode: "steer" });
+
+        yield* process.exit(1);
+        yield* process.released;
+        yield* daemon.fake.releaseWrites;
+        yield* held.asked;
+        yield* daemon.drain({ held: 1 });
+        expect(process.steers.map((steer) => steer.text)).toEqual(["S1."]);
+        expect(daemon.fake.processes).toHaveLength(1);
+
+        yield* held.release;
+        yield* daemon.drain();
+        // The cut turn is continued first; both steers follow it, in order.
+        const next = daemon.fake.latest;
+        expect(next.prompts).toHaveLength(1);
+        expect(next.prompts[0]).toContain("Continue where you left off.");
+        yield* next.startTurn;
+        yield* next.endTurn("completed", "Done.");
+        yield* next.handled;
+        yield* daemon.drain();
+        expect(next.prompts[1]).toMatch(/S1\.[\s\S]*S2\./);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "resends an unknown delivery marked as a possible repeat, and the timeline says so",
     () =>
       Effect.gen(function* () {
