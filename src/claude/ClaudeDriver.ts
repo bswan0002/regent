@@ -27,6 +27,11 @@
  *   reasons are interruptions, and a `success` result carrying `is_error`, a 429, or a 529 is a
  *   failure (amendment 7). The extra mid-turn result a steer produces is ignored
  *   (`:13122-13145`): an `aborted_*` result regent did not ask for can only come from one.
+ * - A failed turn's class comes from its last assistant `error`, else the result's
+ *   `api_error_status`, and a usage limit's reset time from its last rejected `rate_limit_event`
+ *   (#424; t3code reads the same event for its usage limits). Claude never continues a Headless
+ *   session at the reset by itself (#419), so the launch leaves `autoContinueAtUsageLimit` alone
+ *   and regent's own Continuation is the only one.
  * - After `interrupt()`, the stream's exception is a normal cut-off (`finalizeActiveTurnAfterQueryExit`,
  *   `:10832-10887`): the turn is `interrupted`, never `failed`.
  * - A steer is a user message with `priority: "next"` and a fresh uuid (`:15312-15472`); `"now"`
@@ -106,7 +111,9 @@ import {
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import type { TurnFailure } from "../headless/turnFailure.ts";
 import { launchWatched, type WatchedProcess } from "../headless/watchedProcess.ts";
+import { type SdkTurnErrors, sdkTurnFailure } from "./failure.ts";
 import { ADAPTER_PLUGIN_DIR, findClaude, noClaude } from "./launch.ts";
 import { sdkLaunchOptions } from "./launchArgs.ts";
 import { claudeTranscriptPath } from "./transcript.ts";
@@ -168,12 +175,25 @@ type ResultReading =
       readonly outcome: TurnOutcome;
       readonly finalText: string | undefined;
       readonly detail: string | undefined;
+      readonly failure?: TurnFailure | undefined;
     };
 
 /**
  * What a `result` means for the turn. `interruptRequested`: regent asked this turn to stop.
+ * `errors`: what the turn's messages said about its failure, which classes a failed turn.
  */
-const readResult = (result: SDKResultMessage, interruptRequested: boolean): ResultReading => {
+const readResult = (
+  result: SDKResultMessage,
+  interruptRequested: boolean,
+  errors: SdkTurnErrors,
+): ResultReading => {
+  const failed = (detail: string, apiErrorStatus?: number | null): ResultReading => ({
+    kind: "turn-ended",
+    outcome: "failed",
+    finalText: undefined,
+    detail,
+    failure: sdkTurnFailure({ ...errors, apiErrorStatus }),
+  });
   const aborted =
     result.terminal_reason === "aborted_streaming" || result.terminal_reason === "aborted_tools";
   if (aborted && !interruptRequested) return { kind: "ignore" };
@@ -183,17 +203,14 @@ const readResult = (result: SDKResultMessage, interruptRequested: boolean): Resu
   if (result.subtype === "success") {
     const status = result.api_error_status;
     if (result.is_error || status === 429 || status === 529) {
-      return {
-        kind: "turn-ended",
-        outcome: "failed",
-        finalText: undefined,
-        detail:
-          status === 429
-            ? "Claude API rate limit reached."
-            : result.result.length > 0
-              ? result.result
-              : "Claude reported an error.",
-      };
+      return failed(
+        status === 429
+          ? "Claude API rate limit reached."
+          : result.result.length > 0
+            ? result.result
+            : "Claude reported an error.",
+        status,
+      );
     }
     return {
       kind: "turn-ended",
@@ -202,16 +219,11 @@ const readResult = (result: SDKResultMessage, interruptRequested: boolean): Resu
       detail: undefined,
     };
   }
-  const errors = result.errors.join("\n");
-  if (interruptRequested || errors.toLowerCase().includes("interrupt")) {
+  const reported = result.errors.join("\n");
+  if (interruptRequested || reported.toLowerCase().includes("interrupt")) {
     return { kind: "turn-ended", outcome: "interrupted", finalText: undefined, detail: undefined };
   }
-  return {
-    kind: "turn-ended",
-    outcome: "failed",
-    finalText: undefined,
-    detail: errors.length > 0 ? errors : result.subtype,
-  };
+  return failed(reported.length > 0 ? reported : result.subtype);
 };
 
 /**
@@ -606,6 +618,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const wakeupCalls = new Set<string>();
     let wakeupAt: number | undefined;
     let backgroundTasks = 0;
+    /** What this turn's messages said about a failure, for its result to class (#424). */
+    let turnErrors: { error?: string; rejectedResetsAt?: number } = {};
 
     const startTurn = Effect.gen(function* () {
       if (inTurn) return;
@@ -629,12 +643,14 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         // Whatever ended it, the turn an interrupt was asked for is over: a later steer's
         // stray `aborted_*` result must not read as an interruption.
         interruptRequested = false;
+        turnErrors = {};
         return emit({
           type: "turn-ended",
           outcome: reading.outcome,
           finalText: reading.finalText,
           promptRefs: refs,
           ...(reading.detail === undefined ? {} : { detail: reading.detail }),
+          ...(reading.failure === undefined ? {} : { failure: reading.failure }),
         });
       });
 
@@ -701,6 +717,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         case "assistant": {
           if (message.parent_tool_use_id !== null) return;
           yield* startTurn;
+          if (message.error !== undefined) turnErrors = { ...turnErrors, error: message.error };
           for (const block of contentBlocks(message.message)) {
             const type = stringField(block, "type");
             if (type === "text") {
@@ -721,6 +738,14 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
                 },
               });
             }
+          }
+          return;
+        }
+        case "rate_limit_event": {
+          // The last rejection in a turn says when its limit resets (#424).
+          const info = message.rate_limit_info;
+          if (info.status === "rejected" && info.resetsAt !== undefined) {
+            turnErrors = { ...turnErrors, rejectedResetsAt: info.resetsAt };
           }
           return;
         }
@@ -755,7 +780,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           ) {
             resumeFailed ??= "Claude found no conversation to resume";
           }
-          const reading = readResult(message, interruptRequested);
+          const reading = readResult(message, interruptRequested, turnErrors);
           if (reading.kind === "ignore") return;
           return yield* endTurn(reading, message.user_message_uuids ?? []);
         }
