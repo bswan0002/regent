@@ -102,6 +102,9 @@ const REGENT_INPUT_PREFIX = "regent:";
 
 /** The `clientUserMessageId` regent gives the prompt or steer that carries this delivery. */
 export const codexPromptId = (deliveryId: string): string => `${REGENT_INPUT_PREFIX}${deliveryId}`;
+/** Whether a `clientUserMessageId` is one regent gave. */
+export const isRegentPrompt = (clientId: string): boolean =>
+  clientId.startsWith(REGENT_INPUT_PREFIX);
 /** How long an interrupt waits for a turn regent just started to report `turn/started`. */
 const TURN_START_WAIT = Duration.seconds(10);
 /** How long a usage-limited turn's end waits for `account/rateLimits/read` to give its reset. */
@@ -127,7 +130,7 @@ const isRequestError = (error: unknown): error is CodexError.CodexAppServerReque
   Predicate.isTagged(error, "CodexAppServerRequestError");
 
 /** Codex cannot find the thread: no rollout for its id. */
-const isThreadMissing = (error: CodexError.CodexAppServerError) =>
+export const isThreadMissing = (error: CodexError.CodexAppServerError) =>
   isRequestError(error) && /not found|no rollout/i.test(error.errorMessage);
 
 /** Codex's writer lock: another app-server or TUI holds the thread. */
@@ -384,14 +387,14 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
                 : undefined;
             unannounced = false;
             yield* emit(
-              clientId !== undefined && !clientId.startsWith(REGENT_INPUT_PREFIX)
+              clientId !== undefined && !isRegentPrompt(clientId)
                 ? { type: "turn-started", byBen: true }
                 : { type: "turn-started" },
             );
           }
           if (stringField(item, "type") === "userMessage") {
             const clientId = stringField(item, "clientId");
-            if (clientId === undefined || !clientId.startsWith(REGENT_INPUT_PREFIX)) return;
+            if (clientId === undefined || !isRegentPrompt(clientId)) return;
             turnRefs.push(clientId);
             for (const [id, ref] of regentQueued) if (ref === clientId) regentQueued.delete(id);
             if (pendingSteers.delete(clientId)) {

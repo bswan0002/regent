@@ -172,6 +172,8 @@ export interface SentDelivery {
 export interface EvidenceSpec extends TranscriptSpec {
   /** How the Thread ran when the deliveries were sent. */
   readonly mode: "headless" | "attached";
+  /** The Role's `[launch] args`, for a reader that starts the Harness as its Driver does. */
+  readonly launchArgs: ReadonlyArray<string>;
   readonly deliveries: ReadonlyArray<SentDelivery>;
 }
 

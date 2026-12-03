@@ -25,7 +25,8 @@ import type { Versions } from "../src/protocol.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { readOutsideDaemon } from "./realWait.ts";
-import { makeWorld, nextCommandId, type SettleScript } from "./world.ts";
+import type { CodexHome } from "./scriptedCodex.ts";
+import { makeWorld, nextCommandId, type SettleScript, type WorldOptions } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
@@ -190,6 +191,10 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly versions?: Versions;
   /** The settle verdicts from the start (`WorldOptions`). */
   readonly settle?: SettleScript;
+  /** Codex's queue and rollouts (`WorldOptions`). */
+  readonly codexHome?: CodexHome;
+  /** Changes the registry entries (`WorldOptions`), before `tui` applies. */
+  readonly definitions?: WorldOptions["definitions"];
 }
 
 /**
@@ -221,18 +226,17 @@ export const setupAttach = ({
       ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
       ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
       ...(options.settle === undefined ? {} : { settle: options.settle }),
+      ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
-      ...(options.tui === undefined
-        ? {}
-        : {
-            definitions: (builtIn) =>
-              builtIn.map((definition) =>
-                definition.name === harness && definition.attach !== undefined
-                  ? { ...definition, attach: { ...definition.attach, command: options.tui! } }
-                  : definition,
-              ),
-          }),
+      definitions: (builtIn) =>
+        (options.definitions?.(builtIn) ?? builtIn).map((definition) =>
+          options.tui !== undefined &&
+          definition.name === harness &&
+          definition.attach !== undefined
+            ? { ...definition, attach: { ...definition.attach, command: options.tui } }
+            : definition,
+        ),
     });
     const fake = world[harness];
     const { layout, query } = world;
@@ -379,6 +383,7 @@ export const setupAttach = ({
       fake,
       setTranscriptTip: world.setTranscriptTip,
       settleWith: world.settleWith,
+      codexHome: world.codexHome,
       layout,
       regent,
       verbs: world.verbs,

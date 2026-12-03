@@ -1212,13 +1212,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     const launch = (yield* sql<{ readonly launch: string | null }>`
       SELECT launch FROM threads WHERE thread_id = ${thread.thread_id}
     `)[0]?.launch;
+    const settings = roleLaunchSettings(launch ?? null);
     const read =
       reader === undefined || asked.length === 0 || thread.session_ref === null
         ? {}
         : yield* reader({
             cwd: thread.cwd,
             sessionRef: thread.session_ref,
-            env: scrubbedEnv(process.env, roleLaunchSettings(launch ?? null).env),
+            env: scrubbedEnv(process.env, settings.env),
+            launchArgs: settings.args,
             mode: "headless",
             deliveries: asked,
           }).pipe(Effect.catch((error) => (lastAttempt ? Effect.succeed({}) : Effect.fail(error))));

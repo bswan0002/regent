@@ -13,11 +13,14 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as CodexError from "../src/codex/appServer/errors.ts";
+import { makeCodexHarness } from "../src/codex/harness.ts";
 import { DriverError } from "../src/headless/Driver.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
+import { makeCodexHome } from "./scriptedCodex.ts";
 import type { SettleScript } from "./world.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
@@ -361,7 +364,10 @@ describe("settling after a Daemon restart", () => {
 
   it.effect("settles as unknown for a Harness with no evidence reader", () =>
     Effect.gen(function* () {
-      const daemons = yield* restartable({ harness: "codex" });
+      const daemons = yield* restartable({
+        definitions: (builtIn) =>
+          builtIn.map((definition) => ({ ...definition, evidence: undefined })),
+      });
       yield* sentTo(daemons.first);
 
       const next = yield* daemons.crash({ settle: () => undefined });
@@ -370,6 +376,112 @@ describe("settling after a Daemon restart", () => {
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain(REPEAT);
       expect(next.fake.prompts[0]).toContain("Open a PR.");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("settling a Codex Thread through its app-server (#416)", () => {
+  /**
+   * A Codex Thread whose process ran its first prompt's turn and was sent "Open a PR.", which
+   * Codex keeps as `left` says, as a dead process leaves its thread on disk. The settle asks the
+   * real Codex reader, over a scripted app-server.
+   */
+  const codexSentTo = (left: "queued" | "read") =>
+    Effect.gen(function* () {
+      const codexHome = makeCodexHome();
+      const daemon = yield* setupAttach({ harness: "codex", codexHome, settle: () => undefined });
+      const { thread, process } = yield* sentTo(daemon);
+      const [first, sent] = process.promptRefs;
+      const userMessage = (ref: string | undefined) => ({
+        type: "userMessage",
+        id: `u-${ref}`,
+        clientId: ref,
+      });
+      codexHome.threads.add(process.sessionRef);
+      codexHome.turns.set(process.sessionRef, [
+        { id: "turn-1", status: "completed", items: [userMessage(first)] },
+        ...(left === "read"
+          ? [{ id: "turn-2", status: "interrupted", items: [userMessage(sent)] }]
+          : []),
+      ]);
+      codexHome.queues.set(
+        process.sessionRef,
+        left === "queued" ? [{ id: "q-1", clientUserMessageId: sent! }] : [],
+      );
+      return { daemon, thread, codexHome, sessionRef: process.sessionRef };
+    });
+
+  it.effect("takes a prompt still in Codex's queue back, and delivers it once", () =>
+    Effect.gen(function* () {
+      const { daemon, thread, codexHome, sessionRef } = yield* codexSentTo("queued");
+
+      yield* dies(daemon);
+
+      // Out of Codex's queue, so only regent's resend runs it, with the next delivery.
+      expect(codexHome.queues.get(sessionRef)).toEqual([]);
+      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Then rest." });
+      yield* daemon.drain();
+
+      expect(daemon.fake.processes).toHaveLength(2);
+      expect(daemon.fake.latest.prompts).toHaveLength(1);
+      expect(daemon.fake.latest.prompts[0]).toContain("Open a PR.");
+      expect(daemon.fake.latest.prompts[0]).toContain("Then rest.");
+      expect(daemon.fake.latest.prompts[0]).not.toContain("may be a repeat");
+      expect(daemon.fake.prompts.filter((prompt) => prompt.includes("Open a PR."))).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a prompt Codex's turns show it read no more, and continues the cut turn", () =>
+    Effect.gen(function* () {
+      const { daemon, thread } = yield* codexSentTo("read");
+
+      yield* dies(daemon);
+
+      expect(daemon.fake.processes).toHaveLength(2);
+      expect(daemon.fake.latest.prompts).toHaveLength(1);
+      expect(daemon.fake.latest.prompts[0]).toContain("Continue where you left off.");
+      expect(daemon.fake.latest.prompts[0]).not.toContain("Open a PR.");
+      expect(
+        (yield* daemon.regent.show(thread.id)).recentMessages.find((m) => m.body === "Open a PR."),
+      ).toMatchObject({ status: "delivered" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resends as a possible repeat when the app-server can't be reached", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach({
+        harness: "codex",
+        settle: () => undefined,
+        definitions: (builtIn) =>
+          builtIn.map((definition) =>
+            definition.name === "codex"
+              ? makeCodexHarness({
+                  appServer: () =>
+                    Effect.fail(
+                      new CodexError.CodexAppServerSpawnError({
+                        command: "codex app-server",
+                        cause: new Error("spawn codex ENOENT"),
+                      }),
+                    ),
+                })
+              : definition,
+          ),
+      });
+      const { thread } = yield* sentTo(daemon);
+
+      const dying = daemon.fake.latest;
+      yield* dying.exit(1);
+      yield* dying.released;
+      // Every attempt fails, and the last gives the unknown verdict.
+      yield* daemon.drain({ advance: true });
+      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Then rest." });
+      yield* daemon.drain();
+
+      expect(daemon.fake.processes).toHaveLength(2);
+      expect(daemon.fake.latest.prompts).toHaveLength(1);
+      expect(daemon.fake.latest.prompts[0]).toContain("[1] From the human (it may be a repeat:");
+      expect(daemon.fake.latest.prompts[0]).toContain("Open a PR.");
+      expect(yield* daemon.regent.attention).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
