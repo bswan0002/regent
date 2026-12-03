@@ -47,10 +47,7 @@ const restartable = (next: Versions) =>
     return { stateDir, oldScope, paths: statePaths(stateDir), launcher, log };
   });
 
-/**
- * An old Daemon with no modules, on `old` versions (OLD by default), and a launcher that replaces
- * it with one on `next`.
- */
+/** An old Daemon with no modules, and a launcher that replaces it with one on `next`. */
 const oldDaemon = (options: { readonly next: Versions; readonly old?: Versions }) =>
   Effect.gen(function* () {
     const { stateDir, oldScope, ...rest } = yield* restartable(options.next);

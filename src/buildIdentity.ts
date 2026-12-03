@@ -21,7 +21,8 @@ const IDENTIFIER = /(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)/.source;
 const VERSION = new RegExp(
   `^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(${IDENTIFIER}(?:\\.${IDENTIFIER})*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$`,
 );
-/** A local build's version: `0.0.0-local`, with its checkout's commit time and hash if it had one. */
+/** A local build's version: this, then its checkout's commit time and hash if it had one. */
+const LOCAL = "0.0.0-local";
 const LOCAL_VERSION = /^0\.0\.0-local(?:\.(\d+)\+([0-9a-f]+))?$/;
 
 /** The build of a package with no readable version. Unordered against every build. */
@@ -68,22 +69,25 @@ const readVersion = (root: string): string => {
   }
 };
 
-/** Whether `version` is a semver version a release can carry. */
-export const isVersion = (version: string): boolean => VERSION.test(version);
+const isLocal = (version: string) => version === LOCAL || version.startsWith(`${LOCAL}.`);
+
+/** Whether `version` is a semver version a release can carry: not a local build's. */
+export const isReleaseVersion = (version: string): boolean =>
+  VERSION.test(version) && !isLocal(version);
 
 /**
- * The version of a build given none, from the commit build of the checkout it was built in.
- * Its `0.0.0` prerelease orders below every release, and two local builds order by commit time.
+ * The version of a build given none, from the commit build of the checkout it was built in. It
+ * orders below every release, and two local builds order by commit time.
  */
 export const localVersion = (commitBuild: string | undefined): string => {
   const commit = commitBuild === undefined ? null : COMMIT_BUILD.exec(commitBuild);
-  return commit === null ? "0.0.0-local" : `0.0.0-local.${commit[2]}+${commit[1]}`;
+  return commit === null ? LOCAL : `${LOCAL}.${commit[2]}+${commit[1]}`;
 };
 
 /** How build `a` stands to build `b`. */
 export type BuildOrder = "older" | "same" | "newer" | "unordered";
 
-const sign = (difference: number): BuildOrder =>
+const orderOf = (difference: number): BuildOrder =>
   difference < 0 ? "older" : difference > 0 ? "newer" : "same";
 
 /** semver.org's precedence of two prerelease identifiers. */
@@ -113,7 +117,7 @@ const compareVersions = (a: RegExpExecArray, b: RegExpExecArray): number => {
 
 /**
  * Orders two builds. Commit builds order by committer timestamp, and versions by semver
- * precedence, so a local build is older than any release. A commit build and a version, anything
+ * precedence, except that a local build is older than every release. A commit build and a version, anything
  * that does not parse, and two different builds of equal rank are unordered: the CLI never
  * restarts a Daemon it cannot prove older.
  */
@@ -125,9 +129,13 @@ export const orderBuilds = (a: string, b: string): BuildOrder => {
   const versionB = VERSION.exec(b);
   const order =
     commitA !== null && commitB !== null
-      ? sign(Number(commitA[2]) - Number(commitB[2]))
+      ? orderOf(Number(commitA[2]) - Number(commitB[2]))
       : versionA !== null && versionB !== null
-        ? sign(compareVersions(versionA, versionB))
+        ? isLocal(a) === isLocal(b)
+          ? orderOf(compareVersions(versionA, versionB))
+          : isLocal(a)
+            ? "older"
+            : "newer"
         : "unordered";
   return order === "same" ? "unordered" : order;
 };
@@ -135,10 +143,7 @@ export const orderBuilds = (a: string, b: string): BuildOrder => {
 const committedAt = (seconds: string) =>
   DateTime.formatIso(DateTime.makeUnsafe(Number(seconds) * 1_000)).replace(/\.000Z$/, "Z");
 
-/**
- * A build for people: `a25b878 (committed 2026-11-30T20:00:00Z)` for a commit build, `local build
- * a25b878 (committed …)` for a local build, and a release's version as is.
- */
+/** A build for people: a commit build's hash and time, marking a local build, or a release's version. */
 export const describeBuild = (build: string): string => {
   const commit = COMMIT_BUILD.exec(build);
   if (commit !== null) return `${commit[1]} (committed ${committedAt(commit[2]!)})`;

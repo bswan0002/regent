@@ -15,7 +15,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import packageJson from "../package.json" with { type: "json" };
-import { isVersion, localVersion, readCommitBuild } from "../src/buildIdentity.ts";
+import { isReleaseVersion, localVersion, readCommitBuild } from "../src/buildIdentity.ts";
 import { ENTRIES } from "../src/regentFiles.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
@@ -25,11 +25,13 @@ const LICENCES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
 
 const { values } = NodeUtil.parseArgs({ options: { version: { type: "string" } } });
 // A tag's leading `v` is not part of its version.
-const given = values.version?.replace(/^v/, "");
-if (given !== undefined && !isVersion(given)) {
-  throw new Error(`--version ${values.version} is not a semver version, such as 1.2.3.`);
+const requested = values.version?.replace(/^v/, "");
+if (requested !== undefined && !isReleaseVersion(requested)) {
+  throw new Error(
+    `--version ${values.version} is not a release's semver version, such as 1.2.3. Leave it out for a local build.`,
+  );
 }
-const version = given ?? localVersion(readCommitBuild(REPO));
+const version = requested ?? localVersion(readCommitBuild(REPO));
 
 const bin = `${ENTRIES.cli}.js`;
 if (!NodeFS.existsSync(NodePath.join(PACKAGE, bin))) {

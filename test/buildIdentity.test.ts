@@ -11,7 +11,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   describeBuild,
-  isVersion,
+  isReleaseVersion,
   localVersion,
   orderBuilds,
   readBuild,
@@ -83,7 +83,6 @@ describe("localVersion", () => {
   it("marks a build given no version as local, with its commit", () => {
     expect(localVersion("abc1234@1700000000")).toBe("0.0.0-local.1700000000+abc1234");
     expect(localVersion(undefined)).toBe("0.0.0-local");
-    expect(isVersion(localVersion("abc1234@1700000000"))).toBe(true);
   });
 });
 
@@ -112,6 +111,7 @@ describe("orderBuilds", () => {
     expect(orderBuilds(local, "0.1.0-rc.1")).toBe("older");
     expect(orderBuilds("0.0.1", local)).toBe("newer");
     expect(orderBuilds(localVersion(undefined), "0.0.1")).toBe("older");
+    expect(orderBuilds(local, "0.0.0-alpha")).toBe("older");
     expect(orderBuilds(localVersion("abc1234@1700000000"), local)).toBe("older");
   });
 
@@ -126,14 +126,17 @@ describe("orderBuilds", () => {
   });
 });
 
-describe("isVersion", () => {
-  it("takes semver versions and nothing else", () => {
-    expect(isVersion("1.2.3")).toBe(true);
-    expect(isVersion("1.2.3-rc.1+sha.abc")).toBe(true);
-    expect(isVersion("v1.2.3")).toBe(false);
-    expect(isVersion("1.2")).toBe(false);
-    expect(isVersion("01.2.3")).toBe(false);
-    expect(isVersion("1.2.3-01")).toBe(false);
+describe("isReleaseVersion", () => {
+  it("takes semver versions that are not a local build's", () => {
+    expect(isReleaseVersion("1.2.3")).toBe(true);
+    expect(isReleaseVersion("1.2.3-rc.1+sha.abc")).toBe(true);
+    expect(isReleaseVersion("0.0.0-localhost")).toBe(true);
+    expect(isReleaseVersion("v1.2.3")).toBe(false);
+    expect(isReleaseVersion("1.2")).toBe(false);
+    expect(isReleaseVersion("01.2.3")).toBe(false);
+    expect(isReleaseVersion("1.2.3-01")).toBe(false);
+    expect(isReleaseVersion("0.0.0-local")).toBe(false);
+    expect(isReleaseVersion(localVersion("abc1234@1700000000"))).toBe(false);
   });
 });
 

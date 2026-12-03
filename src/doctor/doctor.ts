@@ -235,7 +235,6 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
         fix: "Run regent from the checkout or install that runs the Daemon, or update this one.",
       } satisfies Check;
     case "unordered":
-      // A checkout's commit and an installed version (#399), or two builds of one rank.
       return {
         id: "daemon",
         status: "warn",
