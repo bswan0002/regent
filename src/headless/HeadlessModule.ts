@@ -138,6 +138,7 @@ import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
   acknowledgeExpired,
+  pendingApprovals,
   ApprovalAnswered,
   ApprovalExpired,
   ApprovalOpened,
@@ -205,7 +206,11 @@ import {
   SteerLate,
   SteerRead,
   TurnEnded,
+  TurnSilenceOver,
+  TurnSilent,
   TurnStarted,
+  TurnWatchArmed,
+  TurnWatchPayload,
 } from "./reports.ts";
 
 export type { MessageOutcome, SendOutcome } from "./decisions.ts";
@@ -248,6 +253,8 @@ const HEADLESS_STOP_EFFECT = "headless.stop";
 const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
 /** A process's idle timer: it stops the process if it is still quiet (`Supervisor.ts`). */
 const HEADLESS_IDLE_EFFECT = "headless.idle";
+/** A watched turn's silence watch: it opens `turn-silent` once the turn is quiet too long. */
+const TURN_SILENCE_EFFECT = "turn.silence";
 /** A delivery's start found the Thread's session lost (#14). */
 const SESSION_LOST = "session.lost";
 /** A delivery's start found the directory of a Thread outside any Project missing (#242). */
@@ -372,6 +379,12 @@ const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
 });
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
+
+/** A silence as a `turn-silent` item gives it: whole minutes, or seconds under two. */
+const silentFor = (ms: number) => {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 120 ? `${seconds} seconds` : `${Math.floor(seconds / 60)} minutes`;
+};
 
 /** What Peek shows for a committed event, or undefined for events it does not show. */
 const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
@@ -654,6 +667,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   }
 
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
+  /** Resolves the Thread's `turn-silent` item, if one is open. */
+  const resolveSilent = (threadId: string, resolution: string) =>
+    resolveAttention(sql, { threadId, kinds: ["turn-silent"] }, resolution);
 
   const budgetSize = () => WakeBudget.budgetSize(options.configDir);
 
@@ -917,6 +933,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       newEvent(LeaseReleased, { generation: payload.generation, detail: payload.detail }),
       ...(yield* cutOpenTurn(readModel, threadId, payload.detail)),
       ...orphaned.events,
+      ...(yield* resolveSilent(threadId, "Its Headless process exited.")),
     ];
     // A TUI that shared the process (Codex, #60) lost it: its Attach ends with it, and a
     // later process serves no TUI.
@@ -1431,6 +1448,52 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           ],
         }),
       ),
+      // A watched turn's silence clock started again: its earlier item, if any, resolves (#385).
+      [Reports.TURN_WATCH_ARMED]: command(TurnWatchArmed, ({ threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          yield* stage(yield* resolveSilent(threadId, "Its Harness reported again."));
+          return {
+            effects: [
+              {
+                id: `effect:turn-silence:${payload.turnId}:${payload.watch}`,
+                type: TURN_SILENCE_EFFECT,
+                payload,
+                delayMs: Math.max(0, payload.dueAt - now),
+              },
+            ],
+          };
+        }),
+      ),
+      [Reports.TURN_SILENT]: command(TurnSilent, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          // The ledger's turn, which a hook may already have ended.
+          const open = yield* readModel.openTurn(threadId);
+          if (open === undefined) return {};
+          // It waits for Ben's answer, which `approval-pending` already asks of him.
+          if ((yield* pendingApprovals(sql, threadId)).length > 0) return {};
+          const thread = yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          const label = describe(thread);
+          const opened = yield* openAttention(sql, commandId, now, {
+            kind: "turn-silent",
+            threadId,
+            causeKey: `turn-silent:${open.turn_id}`,
+            summary: `${label}'s turn ${open.turn_id} has had no event from its Harness for ${silentFor(payload.silentForMs)}${payload.tool === undefined ? "" : `, while ${payload.tool} runs`}.`,
+            hint: `See what it last did with \`regent peek ${label}\`. regent stopped nothing: \`regent stop ${label}\` ends the turn. This clears at the turn's next event, or its end.`,
+          });
+          yield* stage(opened.events);
+          return {};
+        }),
+      ),
+      [Reports.TURN_SILENCE_OVER]: command(TurnSilenceOver, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          yield* stage(yield* resolveSilent(threadId, payload.resolution));
+          return {};
+        }),
+      ),
       // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
       // about to cut is continued by the next start, free (#13).
       [Reports.HEADLESS_STOPPING]: command(HeadlessStopping, ({ threadId }) =>
@@ -1457,7 +1520,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [HEADLESS_RECOVER]: command(HeadlessRecover, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const events: Array<NewEvent> = [];
+          // The process whose silence opened it is gone.
+          const events: Array<NewEvent> = [
+            ...(yield* resolveSilent(threadId, "The Daemon restarted.")),
+          ];
           const planned = (yield* sql<{ readonly turn_id: string | null }>`
             SELECT turn_id FROM planned_resumes WHERE thread_id = ${threadId}
           `)[0];
@@ -1891,6 +1957,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         processBound: true,
         execute: ({ threadId, payload }) =>
           threadId === undefined ? Effect.void : supervisor.idleCheck(threadId, payload),
+      }),
+      // Process-bound: the silence clock is the process's, and the Daemon's end cuts the turn.
+      [TURN_SILENCE_EFFECT]: effect(TurnWatchPayload, {
+        processBound: true,
+        execute: ({ threadId, payload }) =>
+          threadId === undefined ? Effect.void : supervisor.silenceCheck(threadId, payload),
       }),
       // Process-bound: after a crash the process is gone, and the next launch reads the Thread.
       [HEADLESS_APPLY_SETTINGS_EFFECT]: effect(ApplySettingsPayload, {
