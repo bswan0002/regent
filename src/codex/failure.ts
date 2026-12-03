@@ -1,13 +1,12 @@
 /**
  * Codex's failures, classed as #418 maps them, and the reset time of a usage limit.
  *
- * A failed turn's `TurnError.codexErrorInfo` gives the class. The reset comes from Codex's
- * rate-limit snapshot, which `account/rateLimits/updated` keeps current in sparse updates.
  * Follows t3code's Codex usage-limit module (`apps/server/src/provider/codexUsageLimits.ts`,
- * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md: only the `codex` limit counts, an update
- * keeps the fields it omits, and the reset is the latest among the exhausted windows.
- * Deviations: no reset is parsed from Codex's error text (#418), and a reset already past is
- * none, so the Driver asks `account/rateLimits/read` for a fresh one.
+ * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. Deviations:
+ * - No reset is parsed from Codex's error text (#418).
+ * - A reset already past is none, so the Driver asks for a fresh one.
+ * - A `null` in an update keeps the value kept, as Codex's protocol says
+ *   (`AccountRateLimitsUpdatedNotification`): t3code clears it.
  */
 import * as Predicate from "effect/Predicate";
 import type { FailureClass, TurnFailure } from "../headless/turnFailure.ts";
@@ -31,12 +30,12 @@ const field = (value: unknown, key: string): unknown =>
 const finite = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
-/** A window as Codex sent it: absent, `null` (cleared), or a window. */
-const parseWindow = (value: unknown): RateLimitWindow | null | undefined => {
-  if (value === undefined) return undefined;
+/** A window as Codex sent it, if it sent one. */
+const parseWindow = (value: unknown): RateLimitWindow | undefined => {
   const usedPercent = finite(field(value, "usedPercent"));
-  if (usedPercent === undefined) return null;
-  return { usedPercent, resetsAt: finite(field(value, "resetsAt")) };
+  return usedPercent === undefined
+    ? undefined
+    : { usedPercent, resetsAt: finite(field(value, "resetsAt")) };
 };
 
 /**
@@ -55,12 +54,10 @@ export const mergeRateLimits = (
   };
   for (const key of ["primary", "secondary"] as const) {
     const window = parseWindow(field(update, key));
-    if (window !== undefined) merged[key] = window ?? undefined;
+    if (window !== undefined) merged[key] = window;
   }
   const reached = field(update, "rateLimitReachedType");
-  if (reached !== undefined) {
-    merged.rateLimitReachedType = typeof reached === "string" ? reached : undefined;
-  }
+  if (typeof reached === "string") merged.rateLimitReachedType = reached;
   return merged;
 };
 
@@ -73,7 +70,7 @@ export const readRateLimits = (response: unknown): unknown =>
  * that are 100% used, since every one must reset first. None when no window is exhausted, when
  * one gives no reset, or when the reset is not after `now`.
  */
-export const usageLimitResetAt = (
+const usageLimitResetAt = (
   snapshot: RateLimitSnapshot | undefined,
   now: number,
 ): number | undefined => {
@@ -113,11 +110,13 @@ const CREDITS_DEPLETED = new Set([
 
 /**
  * The failure a `codexErrorInfo` names: a string such as `usageLimitExceeded`, or an object
- * keyed by its variant, such as `{ responseTooManyFailedAttempts: { httpStatusCode } }`.
+ * keyed by its variant, such as `{ responseTooManyFailedAttempts: { httpStatusCode } }`. A usage
+ * limit carries the snapshot's reset, when it has one after `now`.
  */
 export const codexFailure = (
   errorInfo: unknown,
   snapshot: RateLimitSnapshot | undefined,
+  now: number,
 ): TurnFailure => {
   const label =
     typeof errorInfo === "string"
@@ -134,11 +133,13 @@ export const codexFailure = (
       : Object.hasOwn(CLASSES, label)
         ? CLASSES[label]!
         : "unknown";
-  if (
-    failureClass === "usage-limit" &&
-    CREDITS_DEPLETED.has(snapshot?.rateLimitReachedType ?? "")
-  ) {
-    return { class: "billing", label: snapshot!.rateLimitReachedType! };
+  if (failureClass !== "usage-limit") return { class: failureClass, label };
+  const reached = snapshot?.rateLimitReachedType;
+  if (reached !== undefined && CREDITS_DEPLETED.has(reached)) {
+    return { class: "billing", label: reached };
   }
-  return { class: failureClass, label };
+  const resetsAt = usageLimitResetAt(snapshot, now);
+  return resetsAt === undefined
+    ? { class: failureClass, label }
+    : { class: failureClass, label, resetsAt };
 };

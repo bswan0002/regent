@@ -87,7 +87,6 @@ import {
   mergeRateLimits,
   type RateLimitSnapshot,
   readRateLimits,
-  usageLimitResetAt,
 } from "./failure.ts";
 import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
@@ -342,7 +341,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     /** The Account's rate limits, merged from Codex's sparse updates. */
     let rateLimits: RateLimitSnapshot | undefined;
     /** The running turn's error that Codex will not retry, from its `error` notification. */
-    let gaveUp: unknown;
+    let finalError: unknown;
 
     /** Whether a notification is about this Thread's Codex thread, not a subagent's. */
     const isThisThread = (params: unknown) => {
@@ -365,7 +364,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           startingTurn = false;
           turnRefs = [];
           finalText = undefined;
-          gaveUp = undefined;
+          finalError = undefined;
           yield* Deferred.succeed(turnStarted, undefined);
           if (unannounced) return;
           return yield* emit({ type: "turn-started" });
@@ -444,10 +443,10 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
               : status === "failed"
                 ? "failed"
                 : "completed";
-          const error = field(turn, "error") ?? gaveUp;
-          const detail = stringField(error, "message") ?? stringField(gaveUp, "message");
-          const errorInfo = field(error, "codexErrorInfo") ?? field(gaveUp, "codexErrorInfo");
-          gaveUp = undefined;
+          const error = field(turn, "error") ?? finalError;
+          const detail = stringField(error, "message") ?? stringField(finalError, "message");
+          const errorInfo = field(error, "codexErrorInfo") ?? field(finalError, "codexErrorInfo");
+          finalError = undefined;
           // Interrupted without regent asking, while a TUI is on the process: Ben's Esc there.
           const byBen = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
@@ -482,7 +481,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             field(params, "willRetry") === false &&
             stringField(params, "turnId") === activeTurnId
           ) {
-            gaveUp = field(params, "error");
+            finalError = field(params, "error");
           }
           return;
       }
@@ -512,17 +511,10 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
      * from `account/rateLimits/read` when the snapshot has none (#422).
      */
     const failureOf = Effect.fn("CodexDriver.failureOf")(function* (errorInfo: unknown) {
-      if (codexFailure(errorInfo, rateLimits).class !== "usage-limit") {
-        return codexFailure(errorInfo, rateLimits);
-      }
-      if (usageLimitResetAt(rateLimits, yield* Clock.currentTimeMillis) === undefined) {
-        yield* readLimits;
-      }
-      const failure = codexFailure(errorInfo, rateLimits);
-      const resetsAt = usageLimitResetAt(rateLimits, yield* Clock.currentTimeMillis);
-      return failure.class === "usage-limit" && resetsAt !== undefined
-        ? { ...failure, resetsAt }
-        : failure;
+      const failure = codexFailure(errorInfo, rateLimits, yield* Clock.currentTimeMillis);
+      if (failure.class !== "usage-limit" || failure.resetsAt !== undefined) return failure;
+      yield* readLimits;
+      return codexFailure(errorInfo, rateLimits, yield* Clock.currentTimeMillis);
     });
 
     /** Server requests waiting for a person, each with its Headless handling. */
