@@ -21,7 +21,11 @@ import { ENTRIES } from "../src/regentFiles.ts";
 const REPO = NodePath.resolve(import.meta.dirname, "..");
 const DIST = NodePath.join(REPO, "dist");
 const PACKAGE = NodePath.join(DIST, "package");
-const LICENCES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
+/**
+ * Files the package carries as they are: the licences, and Claude's marketplace and the plugin it
+ * lists, which Claude Code installs from the package's own root (#398).
+ */
+const AS_IS = ["LICENSE", "THIRD_PARTY_NOTICES.md", ".claude-plugin", "plugins"];
 
 const { values } = NodeUtil.parseArgs({ options: { version: { type: "string" } } });
 // A tag's leading `v` is not part of its version.
@@ -53,8 +57,9 @@ NodeFS.writeFileSync(
   NodePath.join(PACKAGE, "package.json"),
   `${JSON.stringify(manifest, null, 2)}\n`,
 );
-for (const file of LICENCES)
-  NodeFS.copyFileSync(NodePath.join(REPO, file), NodePath.join(PACKAGE, file));
+for (const file of AS_IS) {
+  NodeFS.cpSync(NodePath.join(REPO, file), NodePath.join(PACKAGE, file), { recursive: true });
+}
 
 // One tarball in dist/, so the smoke test cannot pick up an older one.
 for (const file of NodeFS.readdirSync(DIST)) {

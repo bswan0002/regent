@@ -55,7 +55,7 @@ interface Marketplace {
   readonly pluginSource: string | undefined;
 }
 
-/** The regent marketplace Claude knows, preferring one added from this checkout. */
+/** The regent marketplace Claude knows, preferring one added from this regent's root. */
 const findMarketplace = (host: DoctorHost, claude: ClaudeFiles): Marketplace | undefined => {
   const known = readJson(NodePath.join(claude.configDir, "plugins", "known_marketplaces.json"));
   if (known._tag !== "Read" || !isRecord(known.value)) return undefined;
@@ -130,8 +130,8 @@ const claudeCheck = Effect.fn("doctor.claudeCheck")(function* (host: DoctorHost)
 const updateFix = (marketplace: string) =>
   `claude plugin marketplace update ${marketplace} && claude plugin update ${PLUGIN}@${marketplace}`;
 
-/** Points Claude's regent marketplace at this checkout. */
-const addThisCheckoutFix = (host: DoctorHost, marketplace: string) =>
+/** Points Claude's regent marketplace at this regent's root: its checkout or its install. */
+const addThisRegentFix = (host: DoctorHost, marketplace: string) =>
   `claude plugin marketplace remove ${marketplace} && claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`;
 
 /** The folder Claude runs the plugin from, and the command that brings it up to date. */
@@ -139,6 +139,11 @@ interface PluginFolder {
   readonly dir: string;
   readonly marketplace: Marketplace;
   readonly installed: InstalledPlugin;
+  /**
+   * Claude should read this regent's own plugin: it reads a local marketplace in place, and an
+   * install ships the plugin that matches it. Otherwise the copy should match its marketplace.
+   */
+  readonly readsOwn: boolean;
   readonly fix: string;
 }
 
@@ -177,8 +182,10 @@ const claudePluginChecks = (
   if (!pluginEnabled(claude, key)) {
     return fail(`${key} is installed but not enabled.`, `claude plugin enable ${key}`);
   }
-  // Claude reads a local directory marketplace's plugin in place. Its cache entry in
-  // installed_plugins.json is then stale bookkeeping, so only a copied plugin runs from it.
+  // Claude reads a local directory marketplace's plugin in place (checked on 2.1.336): its cache
+  // copy is stale bookkeeping, and only a copied plugin runs from it. So a marketplace added from
+  // an install's root follows each `npm i -g` of that install.
+  const readsOwn = marketplace.local || host.layout === "package";
   const folder: PluginFolder = {
     dir:
       marketplace.local && marketplace.pluginSource !== undefined
@@ -186,9 +193,8 @@ const claudePluginChecks = (
         : installed.installPath,
     marketplace,
     installed,
-    fix: marketplace.local
-      ? addThisCheckoutFix(host, marketplace.name)
-      : updateFix(marketplace.name),
+    readsOwn,
+    fix: readsOwn ? addThisRegentFix(host, marketplace.name) : updateFix(marketplace.name),
   };
   return {
     marketplace: marketplace.name,
@@ -206,12 +212,17 @@ const claudePluginChecks = (
 
 const HOOK_PROTOCOL = /^my \$PROTOCOL = (\d+);$/m;
 
+const differingFiles = (one: string, other: string): ReadonlyArray<string> =>
+  [...new Set([...listFiles(one), ...listFiles(other)])].filter(
+    (file) => readText(NodePath.join(one, file)) !== readText(NodePath.join(other, file)),
+  );
+
 /**
- * The plugin Claude runs must speak the Daemon's protocol, or the Daemon refuses its hooks. A
- * local plugin should be this checkout's, and a copied one should match its marketplace.
+ * The plugin Claude runs must speak the Daemon's protocol, or the Daemon refuses its hooks, and
+ * should be the one `PluginFolder.readsOwn` names.
  */
 const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
-  const { dir, marketplace, installed, fix } = folder;
+  const { dir, marketplace, installed, readsOwn, fix } = folder;
   const hook = readText(NodePath.join(dir, "hooks", "regent-hook.pl"));
   const protocol = hook === undefined ? undefined : HOOK_PROTOCOL.exec(hook)?.[1];
   if (protocol === undefined) {
@@ -227,31 +238,32 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
       id: "adapter",
       status: "fail",
       summary: `The plugin at ${dir} speaks protocol ${protocol}, but this regent speaks ${PROTOCOL_VERSION}: the Daemon refuses its hooks.`,
-      fix: marketplace.local
-        ? `Update that checkout (\`git -C ${JSON.stringify(marketplace.path)} pull\`), or point Claude at this one: ${fix}`
-        : fix,
+      fix:
+        marketplace.local && host.layout === "checkout"
+          ? `Update that checkout (\`git -C ${JSON.stringify(marketplace.path)} pull\`), or point Claude at this one: ${fix}`
+          : fix,
     };
   }
-  if (marketplace.local) {
+  if (readsOwn) {
+    const here = host.layout === "checkout" ? "this checkout" : "this install";
     const own = NodePath.join(host.repoRoot, "plugins", PLUGIN);
     if (realPath(dir) !== realPath(own)) {
+      const differing = differingFiles(own, dir);
       return {
         id: "adapter",
         status: "warn",
-        summary: `Claude reads regent's plugin from ${dir}, not from this checkout's ${own}, so attached sessions run that checkout's hooks and channel launcher.`,
+        summary: `Claude reads regent's plugin from ${dir}, not from ${here}'s ${own}, so attached sessions run the hooks and channel launcher there${differing.length > 0 ? `, whose ${differing.join(", ")} differ` : ""}.`,
         fix,
       };
     }
     return {
       id: "adapter",
       status: "ok",
-      summary: `Plugin protocol ${protocol}, from this checkout (build ${describeBuild(BUILD_VERSION)}).`,
+      summary: `Plugin protocol ${protocol}, from ${here} (build ${describeBuild(BUILD_VERSION)}).`,
     };
   }
   const source = marketplace.pluginSource ?? NodePath.join(marketplace.path, "plugins", PLUGIN);
-  const differing = [...new Set([...listFiles(source), ...listFiles(dir)])].filter(
-    (file) => readText(NodePath.join(source, file)) !== readText(NodePath.join(dir, file)),
-  );
+  const differing = differingFiles(source, dir);
   if (differing.length > 0) {
     const from =
       installed.gitCommitSha === undefined
@@ -274,8 +286,8 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
 /**
  * The channel server command in the plugin's `.mcp.json` must point at files that exist, after
  * Claude's substitutions: `${CLAUDE_PLUGIN_ROOT}` is the folder Claude runs the plugin from.
- * The launcher it names then runs the channel server from `REGENT_ROOT`, which regent sets to
- * this checkout.
+ * The launcher it names then runs the channel server named by `REGENT_CHANNEL_SERVER`, which
+ * regent sets to this regent's own.
  */
 const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
   const mcpPath = NodePath.join(folder.dir, ".mcp.json");
@@ -291,10 +303,11 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
       fix,
     };
   }
+  const channelServer = entryFile("claudeChannel", host.repoRoot);
   const variables: Record<string, string | undefined> = {
     ...host.env,
     CLAUDE_PLUGIN_ROOT: folder.dir,
-    REGENT_ROOT: host.repoRoot,
+    REGENT_CHANNEL_SERVER: channelServer,
   };
   const expand = (value: string) =>
     value.replaceAll(
@@ -317,7 +330,6 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
       fix: `Install ${command} and put it on PATH.`,
     };
   }
-  const channelServer = entryFile("claudeChannel", host.repoRoot);
   const missing = [
     ...[command, ...args]
       .map(expand)

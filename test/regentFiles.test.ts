@@ -12,12 +12,14 @@ import {
   entryPath,
   ENTRY_NAMES,
   isDaemonCommand,
+  LAYOUT,
   REGENT_ROOT,
 } from "../src/regentFiles.ts";
 
 describe("regentFiles", () => {
   it("finds each entry's source in a checkout", () => {
     expect(REGENT_ROOT).toBe(NodePath.resolve(import.meta.dirname, ".."));
+    expect(LAYOUT).toBe("checkout");
     for (const entry of ENTRY_NAMES) {
       expect(entryPath(entry)).toBe(`${ENTRIES[entry]}.ts`);
       expect(NodeFS.existsSync(entryFile(entry))).toBe(true);

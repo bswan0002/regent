@@ -11,9 +11,14 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as RuntimeRecord from "../src/daemon/RuntimeRecord.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { statePaths } from "../src/paths.ts";
+import { isDaemonCommand } from "../src/regentFiles.ts";
 
-/** This checkout's `regent` CLI. */
-export const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
+/**
+ * The `regent` CLI the tests run: this checkout's, or the one `REGENT_TEST_BIN` names, such as
+ * an installed package's `bin/regent.js` (`scripts/live-package.sh`, #398).
+ */
+export const BIN =
+  process.env["REGENT_TEST_BIN"] || NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
 
 export interface CliRun {
   readonly code: number | null;
@@ -40,7 +45,7 @@ const asBen = (env: Record<string, string>) => ({
 });
 
 /**
- * Runs `bin` (this checkout's CLI by default) with `args`, adding `env` to this process's. It runs
+ * Runs `bin` (`BIN` by default) with `args`, adding `env` to this process's. It runs
  * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the Harness session
  * variables are cleared unless `env` sets them. `signal`, such as a test's, kills the CLI and
  * rejects, so a test that timed out starts nothing after its cleanup.
@@ -67,7 +72,7 @@ export const runCli = (
   });
 
 /**
- * Starts this checkout's CLI with `args` as `runCli` does, and returns it running, with its stdin
+ * Starts the tests' CLI (`BIN`) with `args` as `runCli` does, and returns it running, with its stdin
  * and stdout piped and its stderr this process's, for a test that talks to it while it runs.
  */
 export const spawnCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
@@ -113,7 +118,7 @@ export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void
         const command = NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
           encoding: "utf8",
         });
-        if (command.includes("daemon/main.ts")) process.kill(pid, "SIGKILL");
+        if (isDaemonCommand(command)) process.kill(pid, "SIGKILL");
       } catch {
         // Exited between the checks.
       }
@@ -124,8 +129,9 @@ export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void
 };
 
 /**
- * Pids of Daemon processes started for this state directory, from any checkout. BSD-style `axeww`:
- * on macOS, `-axeww` omits the environment of some processes, so it can find nothing.
+ * Pids of Daemon processes started for this state directory, from any checkout or install.
+ * BSD-style `axeww`: on macOS, `-axeww` omits the environment of some processes, so it can find
+ * nothing.
  * For assertions only: these pids come from matching `ps` output, so never signal them (AGENTS.md
  * rule 1). To kill a test's Daemons, use `killDaemonsIn`.
  */
@@ -137,7 +143,5 @@ export const daemonsFor = (stateDir: string): Array<number> =>
     maxBuffer: 64 * 1024 * 1024,
   })
     .split("\n")
-    .filter(
-      (line) => line.includes("daemon/main.ts") && line.includes(`REGENT_STATE_DIR=${stateDir}`),
-    )
+    .filter((line) => isDaemonCommand(line) && line.includes(`REGENT_STATE_DIR=${stateDir}`))
     .map((line) => Number(line.trim().split(/\s+/)[0]));
