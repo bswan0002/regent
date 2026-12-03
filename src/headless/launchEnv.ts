@@ -22,7 +22,7 @@
  * found Headless.
  */
 import { mergePathEntries, scrubbedEnv } from "../env.ts";
-import { entryFile } from "../regentFiles.ts";
+import { entryFile, LAYOUT, REGENT_ROOT } from "../regentFiles.ts";
 
 /** The PATH of a Headless launch with the Role's `[launch] env`: the Daemon's, or the Role's own. */
 export const launchPath = (roleEnv: Readonly<Record<string, string>>): string | undefined =>
@@ -52,6 +52,10 @@ export const launchEnv = (input: {
     // The Adapter plugin's channel launcher runs this file, from this regent's checkout or
     // package, on the Daemon's own Node: a `node` on PATH may be too old.
     REGENT_CHANNEL_SERVER: entryFile("claudeChannel"),
+    // A launcher from before #398 reads only this. Claude reads a local plugin in place, so an
+    // unpulled checkout's launcher can meet this Daemon (#471). Only a checkout has its `.ts`.
+    // Remove once no such launcher can run.
+    ...(LAYOUT === "checkout" ? { REGENT_ROOT } : {}),
     REGENT_NODE: process.execPath,
   });
   if (input.headlessPath !== undefined) {
