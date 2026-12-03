@@ -161,6 +161,36 @@ export const piChain = (sessionFile: string): Chain & { readonly headers: number
   };
 };
 
+/**
+ * What pi put into the turn that `prompt` started, from its session file: Ben's message, then
+ * each message pi added to the run, up to the turn's first answer. A custom message comes as
+ * `custom:<customType>: <content>`.
+ */
+export const piTurnInput = (sessionFile: string, prompt: string): ReadonlyArray<string> => {
+  const rows = readJsonl(sessionFile);
+  const textOf = (content: unknown): string =>
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((part: { text?: string }) => part.text ?? "").join("")
+        : "";
+  const start = rows.findIndex(
+    (row) =>
+      row.type === "message" &&
+      row.message?.role === "user" &&
+      textOf(row.message.content) === prompt,
+  );
+  if (start === -1) return [];
+  const input: Array<string> = [];
+  for (const row of rows.slice(start)) {
+    if (row.type === "message" && row.message?.role === "assistant") break;
+    if (row.type === "message") input.push(`${row.message.role}: ${textOf(row.message.content)}`);
+    if (row.type === "custom_message")
+      input.push(`custom:${row.customType}: ${textOf(row.content)}`);
+  }
+  return input;
+};
+
 /** pi's session directory for a cwd, as pi names it. */
 export const piSessionDir = (cwd: string) =>
   NodePath.join(
