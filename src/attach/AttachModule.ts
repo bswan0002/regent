@@ -40,8 +40,7 @@
  * which makes the session if there is none yet), and `attach.served` opens the Layout on the
  * process's endpoint. The Headless process keeps the Lease, its turns, and the Thread's
  * deliveries throughout, so the Attach's row holds the wrapper's token and the TUI's pid. While
- * attached, the Driver leaves Approvals
- * and dialogs to Ben in the TUI. Detach is the TUI exiting: the process runs on, and what the
+ * attached, the Driver leaves Approvals and dialogs to Ben in the TUI. Detach is the TUI exiting: the process runs on, and what the
  * TUI never answered goes back to regent (`headless.tui-left`).
  *
  * t3code has no TUI handoff (ADR-0003), so this module follows #1 and the shapes of t3code's

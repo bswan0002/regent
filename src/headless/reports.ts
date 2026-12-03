@@ -110,6 +110,7 @@ export const HeadlessStopping = commandOperation(HEADLESS_STOPPING, {
 });
 /** `arm` counts the process's idle timers: only the latest one may stop it. */
 export const IdleArmedPayload = Schema.Struct({ generation: Schema.String, arm: Schema.Number });
+export type IdleArmedPayload = typeof IdleArmedPayload.Type;
 export const HeadlessIdleArmed = commandOperation(HEADLESS_IDLE_ARMED, {
   payload: IdleArmedPayload,
   result: NoResult,

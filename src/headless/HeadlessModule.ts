@@ -1417,8 +1417,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       ...translated,
-      // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
-      // about to cut is continued by the next start, free (#13).
       [Reports.HEADLESS_IDLE_ARMED]: command(HeadlessIdleArmed, ({ payload }) =>
         Effect.succeed({
           effects: [
@@ -1431,6 +1429,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           ],
         }),
       ),
+      // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
+      // about to cut is continued by the next start, free (#13).
       [Reports.HEADLESS_STOPPING]: command(HeadlessStopping, ({ threadId }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};

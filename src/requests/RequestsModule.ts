@@ -37,8 +37,7 @@
  * `request-stalled` (#44, "Requests"): each Request a Thread serves gets a watch (an outbox
  * effect that runs again, #343) once it is `request_attention_after_seconds` old, and every minute
  * after while it is open. A watch that finds its Request open past the threshold, with a responder
- * idle and nothing holding its Reply, dispatches `REQUEST_STALLED_CHECK`, so a quiet Daemon
- * writes nothing.
+ * idle and nothing holding its Reply, dispatches `REQUEST_STALLED_CHECK`, which opens its item.
  * The item resolves when the Request ends (`endRequest`) or the responder starts a turn
  * (`responderStarted`, called where the Headless module starts turns).
  *

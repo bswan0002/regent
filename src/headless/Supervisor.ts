@@ -65,6 +65,7 @@ import {
   HeadlessExited,
   HeadlessIdleArmed,
   HeadlessModelReported,
+  type IdleArmedPayload,
   HeadlessSessionChanged,
   HeadlessStarted,
   HeadlessStopping,
@@ -103,7 +104,7 @@ interface Live {
   tracker: Tracker.State;
   readonly interrupter: Interrupter;
   /** How many idle timers this process has armed. */
-  idleArms: number;
+  idleArmCount: number;
   /** The arm of the idle timer that may stop it, if one runs. */
   idleArmed: number | undefined;
   stopping: boolean;
@@ -150,7 +151,7 @@ const STOP_ALL_TIMEOUT = Duration.seconds(10);
 const SHUTDOWN_INTERRUPT_GRACE = Duration.seconds(2);
 
 /** How long a quiet process runs before it is stopped: the setting, or its default. */
-export const idleTimeout = (configDir: string) => {
+export const idleTimeout = (configDir: string): Duration.Duration => {
   const settings = Config.load(configDir).settings;
   return Duration.seconds(
     "problem" in settings
@@ -237,7 +238,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
 
   /** Starts the idle timer anew: its outbox effect is due at the timeout. */
   const armIdle = Effect.fn("Supervisor.armIdle")(function* (entry: Live) {
-    const arm = ++entry.idleArms;
+    const arm = ++entry.idleArmCount;
     entry.idleArmed = arm;
     yield* report(HeadlessIdleArmed, `${entry.generation}:idle:${arm}`, entry.threadId, {
       generation: entry.generation,
@@ -248,7 +249,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   /** The idle timer is due: stops the process if this timer is still its latest, and it is quiet. */
   const idleCheck = Effect.fn("Supervisor.idleCheck")(function* (
     threadId: string,
-    timer: { readonly generation: string; readonly arm: number },
+    timer: IdleArmedPayload,
   ) {
     const entry = live.get(threadId);
     if (entry?.generation !== timer.generation || entry.idleArmed !== timer.arm) return;
@@ -479,7 +480,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         // Waits until the exit is recorded: the exit cuts the turn and requeues unread prompts.
         kill: Effect.suspend(() => stopEntry(entry)),
       }),
-      idleArms: 0,
+      idleArmCount: 0,
       idleArmed: undefined,
       stopping: false,
       shuttingDown: false,
@@ -767,10 +768,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         }),
       ),
     /** An idle timer is due (`armIdle`). Under the Thread's lock, as a delivery is. */
-    idleCheck: (
-      threadId: string,
-      timer: { readonly generation: string; readonly arm: number },
-    ): Effect.Effect<void> => lock.withLock(threadId, idleCheck(threadId, timer)),
+    idleCheck: (threadId: string, timer: IdleArmedPayload): Effect.Effect<void> =>
+      lock.withLock(threadId, idleCheck(threadId, timer)),
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */
     stop: (threadId: string) =>
       lock.withLock(
