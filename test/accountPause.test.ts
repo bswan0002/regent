@@ -282,7 +282,19 @@ describe("a paused Account", () => {
       const next = yield* setup({ dirs });
       yield* next.drain();
       expect((yield* next.regent.show(b.thread.id)).paused?.until).toBe(iso(resetsAt));
-      const sent = yield* next.verbs.ben.send({ to: { ref: b.thread.id }, body: "After." });
+      // A Thread on another Account sends: a turn completing on this one would lift the pause.
+      const { thread: c } = yield* next.verbs.ben.create({
+        where: { project: "alpha" },
+        role: "anthropic",
+      });
+      yield* next.verbs.ben.send({ to: { ref: c.id }, body: "First task." });
+      const cProcess = yield* next.fake.started(c.id);
+      yield* cProcess.startTurn;
+      yield* cProcess.endTurn("completed", "Did it.");
+      yield* cProcess.handled;
+      const sent = yield* next.verbs
+        .of(cProcess)
+        .send({ to: { ref: b.thread.id }, body: "After." });
       expect(sent.sent.outcome).toBe("queued");
       yield* next.drain();
       expect(promptsOf(next, b.thread.id)).toEqual([]);
