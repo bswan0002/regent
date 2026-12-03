@@ -1,0 +1,375 @@
+/**
+ * Settling what a gone process was sent (#413, ADR-0017), over the socket with the fake Driver.
+ * The test plays the Harness's record: the world's settle script gives the verdict the registry
+ * entry's evidence reader would. A crash is a database image (`crashImage`), as in
+ * `recovery.test.ts`.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- A crash test edits the database the crash left, as an older build left it.
+import * as NodeSqlite from "node:sqlite";
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { DriverError } from "../src/headless/Driver.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
+import { statePaths } from "../src/paths.ts";
+import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
+import { crashImage, tempStateDir } from "./harness.ts";
+import type { SettleScript } from "./world.ts";
+
+type Running = Effect.Success<ReturnType<typeof setupAttach>>;
+
+const REPEAT = "This Message may be a repeat.";
+
+/** A first Daemon that can crash or stop, then hand over to the next on the same directories. */
+const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
+  Effect.gen(function* () {
+    const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+    const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const first = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(scope));
+    const boot = (next: Omit<AttachSetupOptions, "dirs">) =>
+      setupAttach({ ...options, ...next, dirs });
+    return {
+      first,
+      /** The first Daemon crashes here. `edit` changes the database the crash left. */
+      crash: (
+        next: Omit<AttachSetupOptions, "dirs"> = {},
+        edit: (database: NodeSqlite.DatabaseSync) => void = () => {},
+      ) =>
+        Effect.gen(function* () {
+          const image = yield* crashImage(dirs.stateDir);
+          yield* Scope.close(scope, Exit.void);
+          yield* image.restore;
+          const database = new NodeSqlite.DatabaseSync(statePaths(dirs.stateDir).database);
+          try {
+            edit(database);
+          } finally {
+            database.close();
+          }
+          return yield* boot(next);
+        }),
+      /** `regent daemon stop`, then a start. */
+      stop: (next: Omit<AttachSetupOptions, "dirs"> = {}) =>
+        Effect.gen(function* () {
+          yield* Scope.close(scope, Exit.void);
+          return yield* boot(next);
+        }),
+    };
+  });
+
+/** A Thread that ran a turn, then was sent `body`, which its process holds unread. */
+const sentTo = (daemon: Running, body = "Open a PR.") =>
+  Effect.gen(function* () {
+    const { thread, process } = yield* daemon.idleThread;
+    yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body });
+    yield* daemon.drain();
+    expect(process.prompts).toEqual(["First task.", body]);
+    return { thread, process };
+  });
+
+/** The process dies by itself, and the Daemon settles what it was sent. */
+const dies = (daemon: Running) =>
+  Effect.gen(function* () {
+    const dying = daemon.fake.latest;
+    yield* dying.exit(1);
+    yield* dying.released;
+    yield* daemon.drain();
+  });
+
+/** A script whose reader waits for `release` once it is asked. */
+const heldScript = (verdict: "read" | "unread") =>
+  Effect.gen(function* () {
+    const asked = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const script: SettleScript = () =>
+      Deferred.succeed(asked, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as(verdict),
+      );
+    return {
+      script,
+      asked: Deferred.await(asked),
+      release: Deferred.succeed(release, undefined),
+    };
+  });
+
+/** Records the Thread's Peek events from now on, once the subscription is live. */
+const peekQueue = (daemon: Running, threadId: string) =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<PeekEvent>();
+    yield* daemon.regent.peek(threadId).pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(events);
+    return events;
+  });
+
+/** Takes Peek events until one `matches`, and returns it. */
+const peekUntil = (events: Queue.Queue<PeekEvent>, matches: (event: PeekEvent) => boolean) =>
+  Effect.gen(function* () {
+    while (true) {
+      const event = yield* Queue.take(events);
+      if (matches(event)) return event;
+    }
+  });
+
+describe("settling after a process exit", () => {
+  it.effect("marks a read delivery done, and continues the turn it started, which was cut", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach({ settle: () => "read" });
+      const { thread } = yield* sentTo(daemon);
+
+      yield* dies(daemon);
+
+      expect(daemon.fake.processes).toHaveLength(2);
+      expect(daemon.fake.latest.prompts).toHaveLength(1);
+      expect(daemon.fake.latest.prompts[0]).toContain("Continue where you left off.");
+      expect(daemon.fake.latest.prompts[0]).not.toContain("Open a PR.");
+      const detail = yield* daemon.regent.show(thread.id);
+      expect(detail.recentMessages.find((m) => m.body === "Open a PR.")).toMatchObject({
+        status: "delivered",
+      });
+      // The turn the read prompt started, which the ledger never saw, is recorded cut.
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "regent", status: "interrupted" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts each read-and-cut turn's Continuation against the crash-loop cap", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach({ settle: () => "read" });
+      const { thread } = yield* sentTo(daemon);
+
+      // Each process dies holding the Continuation it was sent, which it read.
+      for (let i = 0; i < 3; i++) yield* dies(daemon);
+      expect(daemon.fake.processes).toHaveLength(4);
+      expect(yield* daemon.regent.attention).toEqual([]);
+
+      yield* dies(daemon);
+
+      expect(daemon.fake.processes).toHaveLength(4);
+      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["crash-loop"]);
+      expect((yield* daemon.regent.show(thread.id)).turnState).toBe("cut-off");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "holds a Message sent while the verdict is pending, and sends it after the unread one",
+    () =>
+      Effect.gen(function* () {
+        const held = yield* heldScript("unread");
+        const daemon = yield* setupAttach({ settle: held.script });
+        const { thread } = yield* sentTo(daemon, "First.");
+        yield* daemon.fake.latest.exit(1);
+        yield* daemon.fake.latest.released;
+        yield* held.asked;
+        yield* daemon.drain({ held: 1 });
+
+        const sent = yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Second." });
+        yield* daemon.drain({ held: 1 });
+        expect(sent.sent).toMatchObject({ outcome: "queued" });
+        expect(daemon.fake.processes).toHaveLength(1);
+
+        yield* held.release;
+        yield* daemon.drain();
+
+        expect(daemon.fake.processes).toHaveLength(2);
+        expect(daemon.fake.latest.prompts).toHaveLength(1);
+        expect(daemon.fake.latest.prompts[0]).toMatch(
+          /\[1\][^\n]*\nFirst\.[\s\S]*\[2\][^\n]*\nSecond\./,
+        );
+        expect(daemon.fake.latest.prompts[0]).not.toContain(REPEAT);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "holds a delivery scheduled behind the sent one until the verdict, then keeps order",
+    () =>
+      Effect.gen(function* () {
+        const held = yield* heldScript("unread");
+        const daemon = yield* setupAttach({ settle: held.script });
+        const { thread, process } = yield* daemon.idleThread;
+        yield* process.startTurn;
+        yield* process.handled;
+        // The first steer is sent and its write held; the second waits behind it, scheduled.
+        daemon.fake.holdNextWrites(1, "after-send");
+        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "S1.", mode: "steer" });
+        yield* daemon.fake.writeHeld;
+        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "S2.", mode: "steer" });
+
+        yield* process.exit(1);
+        yield* process.released;
+        yield* daemon.fake.releaseWrites;
+        yield* held.asked;
+        yield* daemon.drain({ held: 1 });
+        expect(process.steers.map((steer) => steer.text)).toEqual(["S1."]);
+        expect(daemon.fake.processes).toHaveLength(1);
+
+        yield* held.release;
+        yield* daemon.drain();
+        // The cut turn is continued first; both steers follow it, in order.
+        const next = daemon.fake.latest;
+        expect(next.prompts).toHaveLength(1);
+        expect(next.prompts[0]).toContain("Continue where you left off.");
+        yield* next.startTurn;
+        yield* next.endTurn("completed", "Done.");
+        yield* next.handled;
+        yield* daemon.drain();
+        expect(next.prompts[1]).toMatch(/S1\.[\s\S]*S2\./);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "resends an unknown delivery marked as a possible repeat, and the timeline says so",
+    () =>
+      Effect.gen(function* () {
+        const daemon = yield* setupAttach({ settle: () => "unknown" });
+        const { thread } = yield* sentTo(daemon);
+        const events = yield* peekQueue(daemon, thread.id);
+
+        yield* dies(daemon);
+        // It waits for the next delivery, as an unread one does.
+        expect(daemon.fake.processes).toHaveLength(1);
+        expect(yield* peekUntil(events, (event) => event.type === "settled")).toMatchObject({
+          verdict: "unknown",
+        });
+
+        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Then rest." });
+        yield* daemon.drain();
+
+        const prompt = daemon.fake.latest.prompts[0]!;
+        expect(prompt).toContain("[1] From the human (it may be a repeat:");
+        expect(prompt).toContain("Open a PR.");
+        expect(prompt).toContain("[2] From the human:\nThen rest.");
+        expect(yield* peekUntil(events, (event) => event.type === "sent")).toMatchObject({
+          possibleRepeat: true,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("puts a lost session's delivery back, for the lost-session path to replace it", () =>
+    Effect.gen(function* () {
+      // pi's own reader: the fake writes no session file, so it is gone.
+      const daemon = yield* setupAttach({ settle: () => undefined });
+      const { thread, process } = yield* daemon.idleThread;
+      yield* process.startTurn;
+      yield* process.handled;
+      yield* daemon.verbs.ben.send({
+        to: { ref: thread.id },
+        body: "Also this.",
+        mode: "steer",
+      });
+      yield* daemon.drain();
+      expect(process.steers.map((steer) => steer.text)).toEqual(["Also this."]);
+      daemon.fake.loseSession(process.sessionRef);
+
+      yield* dies(daemon);
+
+      const prompt = daemon.fake.latest.prompts[0]!;
+      expect(prompt).toContain("could not be resumed");
+      expect(prompt).toContain("Also this.");
+      expect(prompt).not.toContain(REPEAT);
+      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["lost-session"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("settling after a Daemon restart", () => {
+  it.effect("continues a read delivery's cut turn for free after a planned stop", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread } = yield* sentTo(daemons.first);
+      const before = yield* daemons.first.regent.show(thread.id);
+
+      const next = yield* daemons.stop({ settle: () => "read" });
+
+      yield* next.drain();
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toContain("regent was restarted");
+      expect(next.fake.prompts[0]).not.toContain("Open a PR.");
+      yield* next.fake.latest.startTurn;
+      yield* next.fake.latest.handled;
+      const after = yield* next.regent.show(thread.id);
+      expect(after.recentTurns.slice(0, 2)).toMatchObject([
+        { origin: "continuation", status: "open" },
+        { origin: "regent", status: "interrupted" },
+      ]);
+      expect(after.wakeBudgetLeft).toBe(before.wakeBudgetLeft);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs a settle the crash cut again after the restart", () =>
+    Effect.gen(function* () {
+      const held = yield* heldScript("read");
+      const daemons = yield* restartable({ settle: held.script });
+      const { thread } = yield* sentTo(daemons.first);
+      yield* daemons.first.fake.latest.exit(1);
+      yield* daemons.first.fake.latest.released;
+      yield* held.asked;
+
+      const next = yield* daemons.crash({ settle: () => "unread" });
+
+      yield* next.drain();
+      // Unread after an exit, so it waits for the next delivery.
+      expect(next.fake.prompts).toHaveLength(0);
+      expect((yield* next.regent.show(thread.id)).inboxCount).toBe(1);
+      yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
+      yield* next.drain();
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toMatch(/Open a PR\.[\s\S]*Again\./);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends in the unknown verdict when the record can't be read on any attempt", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      yield* sentTo(daemons.first);
+
+      const next = yield* daemons.crash({
+        settle: () =>
+          Effect.fail(new DriverError({ operation: "read the session", detail: "unreachable" })),
+      });
+
+      yield* next.drain({ advance: true });
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toMatch(
+        /^\[regent: This Message may be a repeat\.[\s\S]*Open a PR\.$/,
+      );
+      expect(yield* next.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("settles a delivery sent before regent stored its text as unknown", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      yield* sentTo(daemons.first);
+
+      // The record says read, but nothing can be matched without the text.
+      const next = yield* daemons.crash({ settle: () => "read" }, (database) => {
+        database.exec("UPDATE deliveries SET sent_text = NULL, sent_at = NULL");
+      });
+
+      yield* next.drain();
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toContain(REPEAT);
+      expect(next.fake.prompts[0]).toContain("Open a PR.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("settles as unknown for a Harness with no evidence reader", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable({ harness: "codex" });
+      yield* sentTo(daemons.first);
+
+      const next = yield* daemons.crash({ settle: () => undefined });
+
+      yield* next.drain();
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toContain(REPEAT);
+      expect(next.fake.prompts[0]).toContain("Open a PR.");
+    }).pipe(Effect.scoped),
+  );
+});

@@ -26,6 +26,8 @@
  * - The endings of a complete `all` Batch (#147) go out together, under one line that names the
  *   Batch, says it is complete, and says how many of its endings follow. t3code has no Batch.
  * - A quiet notice (#227) is regent's own note about its sender, so it has no sender note.
+ * - A Message settling could not account for (#413, ADR-0017) says it may be a repeat, so the
+ *   agent checks its own context before it acts on it. t3code never resends a prompt.
  */
 
 import { firstLine } from "../requests/requests.ts";
@@ -94,6 +96,8 @@ export interface EnvelopeMessage {
   /** The Request it carries, if any (#48). */
   readonly request_id?: string | null;
   readonly request_part?: "request" | "ending" | null;
+  /** 1: it may already have reached the agent (#413). */
+  readonly possible_repeat?: number;
 }
 
 /** What the envelope of a Request or its ending names. */
@@ -241,7 +245,26 @@ const describeSender = (
   };
 };
 
+const REPEAT_NOTE =
+  "[regent: This Message may be a repeat. regent sent it before, and the process it went to ended before regent could tell whether you received it. If you already did, don't act on it twice.]";
+
+const isRepeat = (message: EnvelopeMessage) => message.possible_repeat === 1;
+
 export const formatPrompt = (
+  sent: ReadonlyArray<EnvelopeMessage>,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
+): string => {
+  const prompt = formatMessages(sent, senders, recipientProject, requests);
+  if (sent.length !== 1 || !isRepeat(sent[0]!)) return prompt;
+  // A leading slash command or skill stays first, so the Harness still parses it.
+  return LEADING_COMMAND.test(prompt)
+    ? `${prompt}\n\n${REPEAT_NOTE}`
+    : `${REPEAT_NOTE}\n\n${prompt}`;
+};
+
+const formatMessages = (
   sent: ReadonlyArray<EnvelopeMessage>,
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
@@ -270,8 +293,11 @@ export const formatPrompt = (
     `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
     ...batches,
     ...messages.map((message, index) => {
+      const repeat = isRepeat(message)
+        ? " (it may be a repeat: regent sent it before, and the process it went to ended before regent could tell whether you received it; if you did, don't act on it twice)"
+        : "";
       const note = requestNote(message, senders, recipientProject, requests);
-      if (note !== undefined) return `[${index + 1}] ${note}\n${message.body}`;
+      if (note !== undefined) return `[${index + 1}]${repeat} ${note}\n${message.body}`;
       const sender = describeSender(message, senders, recipientProject);
       const from =
         sender === undefined
@@ -281,7 +307,7 @@ export const formatPrompt = (
             : sender.reply === undefined
               ? `From ${sender.who} (not the human; it reads no answer)`
               : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;
-      return `[${index + 1}] ${from}:\n${message.body}`;
+      return `[${index + 1}] ${from}${repeat}:\n${message.body}`;
     }),
   ].join("\n\n");
 };

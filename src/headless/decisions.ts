@@ -102,6 +102,21 @@ export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
     messageIds: MessageIds,
     text: Schema.String,
     generation: Schema.String,
+    /** It carries a Message settling could not account for (#413). */
+    possibleRepeat: Schema.optionalKey(Schema.Boolean),
+  }),
+});
+/** What a Harness's record says of a sent delivery (`HarnessDefinition.DeliveryVerdict`). */
+export const DeliveryVerdict = Schema.Literals(["read", "unread", "unknown", "lost"]);
+/**
+ * A delivery sent to a process that is gone was settled on the Harness's record (#413,
+ * ADR-0017). An `unknown` one's Messages go again marked as a possible repeat.
+ */
+export const DeliverySettled = eventDefinition("delivery.settled", {
+  payload: Schema.Struct({
+    deliveryId: Schema.String,
+    messageIds: MessageIds,
+    verdict: DeliveryVerdict,
   }),
 });
 /**

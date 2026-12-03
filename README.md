@@ -47,6 +47,8 @@ Before you run them, set up your machine:
 
 Each live test file uses its own temp state and config directories, so it doesn't touch your Daemon. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
 
+To run the live tests against the package instead of the checkout, run `vp run build:package`, then `vp run test:live:package`. The script installs the tarball into a temp npm prefix, and the tests run that install's CLI, Daemon, and Adapters. To run one file, run `scripts/live-package.sh test/pi.live.test.ts`. Claude Code still runs the regent plugin from the marketplace you added, which may be your checkout.
+
 ### Run the Daemon
 
 ```sh
@@ -57,6 +59,17 @@ Each live test file uses its own temp state and config directories, so it doesn'
 ```
 
 By default, the Daemon keeps its state in `~/.local/state/regent`, and regent reads its config from `~/.config/regent`. To experiment without touching your own Threads, set `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR` to temp directories. The [environment variables table](docs/user/reference/config.md#environment-variables) lists the defaults in full.
+
+### Cut a release
+
+A `v*` tag cuts a release with `.github/workflows/release.yml`. Rehearse it first: a manual run builds and smoke-tests the tarball with the version you give it, and stops before it creates a Release.
+
+```sh
+gh workflow run release.yml -f version=0.1.0           # dry run
+git tag v0.1.0 origin/main && git push origin v0.1.0   # cuts the release
+```
+
+A version with a prerelease part, such as `0.1.0-rc.1`, makes a prerelease, which `releases/latest/download/regent.tgz` skips. A tag that isn't a semver version fails the build and creates no Release.
 
 ## Acknowledgements
 

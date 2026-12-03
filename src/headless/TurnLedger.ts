@@ -674,7 +674,29 @@ export const make = (
     }
   });
 
-  return { record };
+  /**
+   * A delivery settled as read whose turn the ledger never saw, because its process went first
+   * (#413): the turn is recorded as started, which delivers its Messages, and cut, so a
+   * Continuation can finish it. Returns the events; the settle stages them.
+   */
+  const readWhileGone = Effect.fn("TurnLedger.readWhileGone")(function* (
+    threadId: string,
+    deliveryId: string,
+    detail: string,
+  ) {
+    const turnId = `turn:settled:${deliveryId}`;
+    const origin = yield* deliveryOrigin(deliveryId);
+    const wakeSpend =
+      origin === "continuation" ? yield* wakeSpendForContinuation(turnId, deliveryId) : [];
+    const events: Array<NewEvent> = [
+      ...wakeSpend,
+      ...(yield* startEvents(threadId, { turnId, origin, deliveryId, promptId: undefined })),
+      ...cutTurn({ turn_id: turnId }, detail),
+    ];
+    return { turnId, events };
+  });
+
+  return { record, readWhileGone };
 };
 
 export type TurnLedger = ReturnType<typeof make>;
