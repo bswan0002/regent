@@ -81,7 +81,7 @@ const delivery = (deliveryId: string, text = "Open a PR.") => ({
   text,
   sentAt: SENT_AT,
 });
-const ref = claudePromptUuid;
+const uuidOf = claudePromptUuid;
 
 describe("Headless Claude's settle evidence", () => {
   it.effect("is read when a user row's uuid is the one derived from the delivery", () =>
@@ -90,7 +90,7 @@ describe("Headless Claude's settle evidence", () => {
         user("d4d4e91f-e5f5-4d8a-aa02-d85ed592be14", -300, "Earlier."),
         assistant(-299, "Done."),
         // Claude may rewrite the text, as a slash command's expansion does: the id is the match.
-        user(ref("d1"), 2, "Open a PR, expanded."),
+        user(uuidOf("d1"), 2, "Open a PR, expanded."),
         assistant(5, "Opening it."),
       ]);
       expect(claudeEvidence(path, [delivery("d1")])).toEqual({ d1: "read" });
@@ -100,9 +100,9 @@ describe("Headless Claude's settle evidence", () => {
   it.effect("reads every prompt merged into one user row, by its uuid or mergedSendUuids", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
-        user(ref("d0"), -10, "Hold the turn."),
+        user(uuidOf("d0"), -10, "Hold the turn."),
         assistant(-5, "Holding."),
-        user(ref("d3"), 20, "B\nC\nD", { mergedSendUuids: [ref("d1"), ref("d2")] }),
+        user(uuidOf("d3"), 20, "B\nC\nD", { mergedSendUuids: [uuidOf("d1"), uuidOf("d2")] }),
         assistant(25, "B C D."),
       ]);
       expect(claudeEvidence(path, [delivery("d1"), delivery("d2"), delivery("d3")])).toEqual({
@@ -116,9 +116,9 @@ describe("Headless Claude's settle evidence", () => {
   it.effect("reads a steer absorbed mid-turn by its queued_command's source_uuid", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
-        user(ref("d0"), -10, "Run the long job."),
+        user(uuidOf("d0"), -10, "Run the long job."),
         enqueue(2),
-        steered(ref("d1"), 4),
+        steered(uuidOf("d1"), 4),
         assistant(6, "STEERED."),
       ]);
       expect(claudeEvidence(path, [delivery("d1", "Also say STEERED.")])).toEqual({ d1: "read" });
@@ -128,13 +128,13 @@ describe("Headless Claude's settle evidence", () => {
   it.effect("is unread when no row has the id: a prompt still queued leaves only its enqueue", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
-        user(ref("d0"), -10, "Run the long job."),
+        user(uuidOf("d0"), -10, "Run the long job."),
         // Same text as the delivery, under another id: Claude matched none of it.
         user("d4d4e91f-e5f5-4d8a-aa02-d85ed592be14", -300, "Open a PR."),
         enqueue(2),
       ]);
       // A row Claude was still writing when it died, with no id in it yet.
-      NodeFS.appendFileSync(path, `{"parentUuid":"${ref("d0")}","type":"assistant","mess`);
+      NodeFS.appendFileSync(path, `{"parentUuid":"${uuidOf("d0")}","type":"assistant","mess`);
       expect(claudeEvidence(path, [delivery("d0"), delivery("d1")])).toEqual({
         d0: "read",
         d1: "unread",
@@ -144,8 +144,11 @@ describe("Headless Claude's settle evidence", () => {
 
   it.effect("can't tell from a row cut off mid-write that names the id", () =>
     Effect.gen(function* () {
-      const path = write(yield* tempStateDir, [user(ref("d0"), -10, "First.")]);
-      NodeFS.appendFileSync(path, `{"type":"user","message":{"role":"user"},"uuid":"${ref("d1")}`);
+      const path = write(yield* tempStateDir, [user(uuidOf("d0"), -10, "First.")]);
+      NodeFS.appendFileSync(
+        path,
+        `{"type":"user","message":{"role":"user"},"uuid":"${uuidOf("d1")}`,
+      );
       expect(claudeEvidence(path, [delivery("d1")])).toEqual({ d1: "unknown" });
     }).pipe(Effect.scoped),
   );

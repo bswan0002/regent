@@ -291,7 +291,7 @@ describe("settling after a Daemon restart", () => {
 
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
-      expect(next.fake.prompts[0]).toContain("Continue where you left off.");
+      expect(next.fake.prompts[0]).toContain("regent was restarted");
       expect(next.fake.prompts[0]).not.toContain("Open a PR.");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.handled;
