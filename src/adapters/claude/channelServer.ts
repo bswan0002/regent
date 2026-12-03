@@ -1,8 +1,7 @@
 /**
  * The Claude Adapter's channel server: the stdio MCP server in regent's Claude plugin. The
- * plugin's launcher (`plugins/regent/channel/regent-channel.pl`) runs it from the checkout named
- * by `REGENT_ROOT`, because an installed plugin runs from Claude Code's cache copy, which holds
- * none of regent's source. In a session regent launched (`REGENT_THREAD` set) it handshakes
+ * plugin's launcher (`plugins/regent/channel/regent-channel.pl`) runs the file regent names in
+ * `REGENT_CHANNEL_SERVER`, because the plugin Claude Code reads may hold none of regent's files. In a session regent launched (`REGENT_THREAD` set) it handshakes
  * with the Daemon and serves `regent_send` and `regent_threads`. In any other session it serves
  * no tools, so Ben's own Claude sessions are unaffected (#1, story 56).
  *

@@ -11,6 +11,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { type Check, type DoctorHost, type Report, runDoctor } from "../src/doctor/doctor.ts";
+import { REINSTALL_FIX } from "../src/doctor/probe.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { formatReport } from "../src/cli/doctor.ts";
 import { makeCli } from "./cliInProcess.ts";
@@ -148,6 +149,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
       platform: "darwin",
       systemRoot: root,
       repoRoot: repo,
+      layout: "checkout",
     },
   };
 });
@@ -653,6 +655,107 @@ describe("regent doctor", () => {
         expect(report.ok).toBe(true);
         expect(NodeFS.readFileSync(machine.stateFile, "utf8")).toBe(records);
       }),
+  );
+});
+
+/** The same machine, with regent installed from its package rather than checked out (#398). */
+const installedMachine = Effect.map(healthyMachine, (machine) => ({
+  ...machine,
+  host: { ...machine.host, layout: "package" as const },
+}));
+
+/** A fix line that only makes sense in a checkout. */
+const CHECKOUT_FIX = /\bgit -C\b|\bgit pull\b|checkout/;
+
+describe("regent doctor from an install", () => {
+  it.live("passes the Adapter checks with Claude's marketplace added from the install", () =>
+    Effect.gen(function* () {
+      const machine = yield* installedMachine;
+      const report = yield* runDoctor(machine.host);
+      for (const id of ["claude-plugin", "adapter", "channel", "pi-extension", "codex-adapter"]) {
+        expect(check(report, id).status, JSON.stringify(check(report, id))).toBe("ok");
+      }
+      expect(check(report, "adapter").summary).toContain("from this install");
+    }),
+  );
+
+  it.live("adds the marketplace from the install when Claude knows none", () =>
+    Effect.gen(function* () {
+      const machine = yield* installedMachine;
+      NodeFS.rmSync(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"));
+      expect(check(yield* runDoctor(machine.host), "claude-plugin")).toMatchObject({
+        status: "fail",
+        fix: `claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
+      });
+    }),
+  );
+
+  it.live("reinstalls regent for a missing Adapter, and never names git or a checkout", () =>
+    Effect.gen(function* () {
+      const machine = yield* installedMachine;
+      NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "pi", "extension.ts"));
+      NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "codex", "main.ts"));
+      yield* bootDaemon({
+        stateDir: machine.host.stateDir,
+        versions: { protocol: PROTOCOL_VERSION, build: "9999999@99999999999" },
+      });
+      const report = yield* runDoctor(machine.host);
+      expect(check(report, "pi-extension")).toMatchObject({ status: "fail", fix: REINSTALL_FIX });
+      expect(check(report, "codex-adapter")).toMatchObject({ status: "fail", fix: REINSTALL_FIX });
+      expect(check(report, "daemon")).toMatchObject({ status: "warn", fix: REINSTALL_FIX });
+      for (const found of report.checks) expect(found.fix ?? "").not.toMatch(CHECKOUT_FIX);
+    }),
+  );
+
+  it.live(
+    "says when Claude reads an older plugin from elsewhere, and points it at the install",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* installedMachine;
+        // An earlier install, under another npm prefix, that Claude's marketplace still names.
+        const earlier = NodePath.join(machine.root, "old-prefix", "lib", "node_modules", "regent");
+        writeJson(NodePath.join(earlier, ".claude-plugin", "marketplace.json"), {
+          name: "regent",
+          plugins: [{ name: "regent", source: "./plugins/regent" }],
+        });
+        machine.plugin(NodePath.join(earlier, "plugins", "regent"));
+        write(
+          NodePath.join(earlier, "plugins", "regent", "hooks", "regent-hook.pl"),
+          `${hookScript(PROTOCOL_VERSION)}# an older hook\n`,
+        );
+        writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
+          regent: { source: { source: "directory", path: earlier }, installLocation: earlier },
+        });
+        const repoint = `claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`;
+        const behind = check(yield* runDoctor(machine.host), "adapter");
+        expect(behind).toMatchObject({ status: "warn", fix: repoint });
+        expect(behind.summary).toContain("this install's");
+        expect(behind.summary).toContain(NodePath.join("hooks", "regent-hook.pl"));
+
+        write(
+          NodePath.join(earlier, "plugins", "regent", "hooks", "regent-hook.pl"),
+          hookScript(PROTOCOL_VERSION - 1),
+        );
+        const refused = check(yield* runDoctor(machine.host), "adapter");
+        expect(refused).toMatchObject({ status: "fail", fix: repoint });
+      }),
+  );
+
+  it.live("points a plugin copied from another marketplace at the install", () =>
+    Effect.gen(function* () {
+      const machine = yield* installedMachine;
+      writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
+        regent: {
+          source: { source: "github", repo: "example/regent" },
+          installLocation: machine.repo,
+        },
+      });
+      machine.plugin(machine.installPath);
+      expect(check(yield* runDoctor(machine.host), "adapter")).toMatchObject({
+        status: "warn",
+        fix: `claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
+      });
+    }),
   );
 });
 

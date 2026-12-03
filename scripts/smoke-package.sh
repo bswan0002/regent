@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Installs regent's tarball into a scratch npm prefix and runs it as a machine with no checkout
-# would (#397): `env -i`, scratch home, state, and config, and no checkout on PATH.
+# would (#397): `env -i`, scratch home, state, and config, and no checkout on PATH. It then
+# launches each Harness's Adapter from the install, and checks what `regent doctor` says of them
+# before and after Claude's plugin is installed from the package (#398).
 # Usage: scripts/smoke-package.sh [tarball]   (default: the one `vp run build:package` left in dist/)
 # Deviation from t3code's `scripts/smoke-cli-archive.ts`, an Effect program: this runs only
 # shell commands against the install, and imports nothing from the checkout it must not use.
@@ -14,12 +16,16 @@ tarball=$(cd "$(dirname "$tarball")" && pwd)/$(basename "$tarball")
 scratch=$(mktemp -d)
 prefix=$scratch/prefix
 state=$scratch/state
-mkdir -p "$scratch/home" "$scratch/work"
+tools=$scratch/tools
+mkdir -p "$scratch/home" "$scratch/work" "$tools"
 node_dir=$(dirname "$(node -p process.execPath)")
+path="$prefix/bin:$tools:$node_dir:/usr/bin:/bin"
 
+# Runs a command as the machine with no checkout, adding the NAME=value arguments before it.
+machine() { env -i HOME="$scratch/home" PATH="$path" "$@"; }
 regent() {
-  (cd "$scratch/work" && env -i HOME="$scratch/home" PATH="$prefix/bin:$node_dir:/usr/bin:/bin" \
-    REGENT_STATE_DIR="$state" REGENT_CONFIG_DIR="$scratch/config" regent "$@")
+  (cd "$scratch/work" &&
+    machine REGENT_STATE_DIR="$state" REGENT_CONFIG_DIR="$scratch/config" regent "$@")
 }
 fail() {
   echo "smoke: $*" >&2
@@ -32,9 +38,42 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Runs an MCP server as Claude Code and Codex do (stdio, a JSON-RPC message a line) and prints
+# `<name> <version> <tool>...` from its `initialize` and `tools/list` answers.
+MCP_PROBE='
+const [command, ...args] = process.argv.slice(1);
+const server = require("node:child_process").spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+const write = (message) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+setTimeout(() => { console.error(`${command}: no answer`); server.kill(); process.exit(1); }, 20000);
+let buffer = "";
+let info;
+server.stdout.setEncoding("utf8").on("data", (chunk) => {
+  buffer += chunk;
+  for (let at; (at = buffer.indexOf("\n")) >= 0; buffer = buffer.slice(at + 1)) {
+    const message = JSON.parse(buffer.slice(0, at));
+    if (message.id === 1) {
+      info = message.result.serverInfo;
+      write({ method: "notifications/initialized" });
+      write({ id: 2, method: "tools/list" });
+    } else if (message.id === 2) {
+      console.log([info.name, info.version, ...message.result.tools.map((tool) => tool.name)].join(" "));
+      server.kill();
+      process.exit(0);
+    }
+  }
+});
+write({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "0" } } });
+'
+# One field of one check in the last `regent doctor --json`.
+doctor_field() {
+  node -e 'const found = JSON.parse(process.argv[1]).checks.find((check) => check.id === process.argv[2]);
+    console.log(found === undefined ? "missing" : (found[process.argv[3]] ?? ""))' "$doctor" "$1" "$2"
+}
+
 echo "smoke: installing $tarball into $prefix"
 npm install --global --prefix "$prefix" --no-audit --no-fund "$tarball"
-package=$prefix/lib/node_modules/regent
+# Its real path, as regent reports it: macOS temp folders are under a symlink.
+package=$(cd "$prefix/lib/node_modules/regent" && pwd -P)
 
 ts_files=$(find "$package" -path "$package/node_modules" -prune -o -name '*.ts' -print)
 [ -z "$ts_files" ] || fail "the package has .ts files: $ts_files"
@@ -62,5 +101,51 @@ regent daemon status
 regent daemon stop
 [ ! -f "$state/daemon.json" ] || fail "regent daemon stop left $state/daemon.json"
 ! kill -0 "$second" 2>/dev/null || fail "the stopped Daemon's pid $second is still alive"
+
+# Each Adapter, launched from the install as its Harness launches it. A session regent launched
+# has REGENT_THREAD; with no Daemon behind it, the Adapter starts and serves no tools.
+thread=REGENT_THREAD=00000000-0000-0000-0000-000000000000
+claude=$(machine "$thread" REGENT_NODE="$(command -v node)" \
+  REGENT_CHANNEL_SERVER="$package/src/adapters/claude/main.js" \
+  node -e "$MCP_PROBE" perl "$package/plugins/regent/channel/regent-channel.pl")
+echo "smoke: Claude channel: $claude"
+# The launcher's own quiet server answers as version 0; the channel server, as regent's build.
+[[ $claude == "regent "* && $claude != "regent 0 "* && $claude != "regent 0" ]] ||
+  fail "the plugin's launcher did not run the installed channel server: $claude"
+codex=$(machine "$thread" node -e "$MCP_PROBE" node "$package/src/adapters/codex/main.js")
+echo "smoke: Codex Adapter: $codex"
+[[ $codex == "regent "* ]] || fail "the Codex Adapter did not start: $codex"
+pi=$(machine "$thread" node --input-type=module \
+  -e 'console.log(typeof (await import(process.argv[1])).default)' \
+  "$package/src/adapters/pi/extension.js")
+[ "$pi" = function ] || fail "the pi extension's default export is a $pi, not a function"
+
+# doctor checks a Harness's Adapter only when the Harness's CLI is on PATH; these stand in.
+for cli in "claude:2.1.336 (Claude Code)" "pi:0.84.4" "codex:codex-cli 0.172.0"; do
+  printf '#!/bin/sh\necho "%s"\n' "${cli#*:}" >"$tools/${cli%%:*}"
+  chmod +x "$tools/${cli%%:*}"
+done
+doctor=$(regent doctor --json) || true
+fix=$(doctor_field claude-plugin fix)
+[ "$fix" = "claude plugin marketplace add \"$package\" && claude plugin install regent@regent" ] ||
+  fail "doctor's plugin fix does not install the plugin from the package: $fix"
+checkout_fixes=$(node -e 'for (const check of JSON.parse(process.argv[1]).checks)
+  if (/\bgit -C\b|\bgit pull\b|checkout/.test(check.fix ?? "")) console.log(`${check.id}: ${check.fix}`)' "$doctor")
+[ -z "$checkout_fixes" ] || fail "doctor's fixes name git or a checkout: $checkout_fixes"
+
+# What `claude plugin marketplace add "$package"` and `claude plugin install regent@regent`
+# record, as Claude Code 2.1.336 writes it: a local marketplace, whose plugin Claude reads in place.
+claude_plugins=$scratch/home/.claude/plugins
+mkdir -p "$claude_plugins"
+printf '{"regent": {"source": {"source": "directory", "path": "%s"}, "installLocation": "%s"}}\n' \
+  "$package" "$package" >"$claude_plugins/known_marketplaces.json"
+printf '{"version": 2, "plugins": {"regent@regent": [{"scope": "user", "installPath": "%s", "version": "0.0.0"}]}}\n' \
+  "$claude_plugins/cache/regent/regent/0.0.0" >"$claude_plugins/installed_plugins.json"
+echo '{"enabledPlugins": {"regent@regent": true}}' >"$scratch/home/.claude/settings.json"
+doctor=$(regent doctor --json) || true
+for id in claude-plugin adapter channel pi-extension codex-adapter; do
+  [ "$(doctor_field "$id" status)" = ok ] ||
+    fail "doctor's $id check is not ok from the install: $(doctor_field "$id" summary)"
+done
 
 echo "smoke: ok"

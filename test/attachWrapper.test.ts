@@ -11,6 +11,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { entryFile } from "../src/regentFiles.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { isAlive, runCli } from "./cliProcess.ts";
@@ -93,7 +94,7 @@ describe("the attached-run wrapper", () => {
         REGENT_THREAD: thread.id,
         REGENT_SOCKET: socketPath,
         REGENT_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
-        REGENT_ROOT: NodePath.resolve(import.meta.dirname, ".."),
+        REGENT_CHANNEL_SERVER: entryFile("claudeChannel"),
         ROLE_VAR: "yes",
         REX_BLOCK: "block:own",
         REX_SERVER: "unix:///own.sock",

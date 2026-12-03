@@ -31,7 +31,7 @@ import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { statePaths } from "../paths.ts";
-import { REGENT_ROOT } from "../regentFiles.ts";
+import { LAYOUT, REGENT_ROOT } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { compareVersions, parseVersion } from "../version.ts";
 import { describeWtGitProblem, usesWtPreset, WT_GIT_FIX } from "../workspaces/wtGit.ts";
@@ -40,6 +40,7 @@ import {
   describeRunFailure,
   type DoctorHost,
   findOnPath,
+  REINSTALL_FIX,
   runCommand,
 } from "./probe.ts";
 
@@ -58,13 +59,14 @@ export interface Report {
 
 /** The host this process runs on. */
 export const currentHost = Effect.fn("doctor.currentHost")(function* (
-  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot">,
+  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot" | "layout">,
 ) {
   return {
     ...input,
     platform: yield* HostProcess.Platform,
     systemRoot: "/",
     repoRoot: REGENT_ROOT,
+    layout: LAYOUT,
   } satisfies DoctorHost;
 });
 
@@ -232,7 +234,10 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
       id: "daemon",
       status: "warn",
       summary: `${running}, newer than this CLI's ${describeBuild(BUILD_VERSION)}.`,
-      fix: "Run regent from the Daemon's checkout, or update this one.",
+      fix:
+        host.layout === "checkout"
+          ? "Run regent from the Daemon's checkout, or update this one."
+          : REINSTALL_FIX,
     } satisfies Check;
   }
   return { id: "daemon", status: "ok", summary: `${running}.` } satisfies Check;

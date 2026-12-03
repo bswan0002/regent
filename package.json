@@ -18,6 +18,7 @@
     "knip:check": "knip --no-config-hints",
     "test": "vp test run",
     "test:live": "REGENT_LIVE=1 vp test run .live.test",
+    "test:live:package": "scripts/live-package.sh",
     "sync:repos": "scripts/sync-reference-repos.sh",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
