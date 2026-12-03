@@ -31,7 +31,6 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     },
     // regent reads no Codex rollout: the TUI shares the process, whose events say it all.
     transcript: undefined,
-    // Each mode maps to an approval policy, sandbox, and reviewer (`./policy.ts`).
     // Codex's queue and turns, by the id regent gives each prompt (#416). Loaded on demand, as
     // the Driver is: the reader runs an app-server.
     evidence: (spec) =>
@@ -43,6 +42,7 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
           })(spec),
         ),
       ),
+    // Each mode maps to an approval policy, sandbox, and reviewer (`./policy.ts`).
     enforcesPermissionModes: true,
     steersWhileAttached: true,
     subagentTool: undefined,

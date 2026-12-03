@@ -205,6 +205,20 @@ describe("Codex's evidence reader", () => {
     }),
   );
 
+  it.effect("fails, for a retry, and calls nothing lost, when Codex has no queue methods", () =>
+    Effect.gen(function* () {
+      const home = homeWith({});
+      home.answers.set("thread/queue/list", () => ({
+        error: { code: -32601, message: "Method not found: thread/queue/list" },
+      }));
+      const servers = makeScriptedAppServers(home);
+      const failed = yield* codexEvidence({ command: "codex", appServer: servers.factory })(
+        specFor(THREAD, [sent("d1")]),
+      ).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "DriverError" });
+    }),
+  );
+
   it.effect("fails, for a retry, when the app-server can't be reached", () =>
     Effect.gen(function* () {
       const failed = yield* codexEvidence({

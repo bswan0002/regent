@@ -111,9 +111,9 @@ const TURN_START_WAIT = Duration.seconds(10);
 const RATE_LIMITS_READ_WAIT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
 
-const field = (value: unknown, key: string): unknown =>
+export const field = (value: unknown, key: string): unknown =>
   Predicate.isObject(value) ? (value as Record<string, unknown>)[key] : undefined;
-const stringField = (value: unknown, key: string): string | undefined => {
+export const stringField = (value: unknown, key: string): string | undefined => {
   const found = field(value, key);
   return typeof found === "string" ? found : undefined;
 };
@@ -247,6 +247,15 @@ const itemFailed = (item: unknown) => {
   const status = stringField(item, "status");
   return status === "failed" || status === "declined";
 };
+
+/** The handshake every client of an app-server opens with. */
+export const initializeAppServer = (server: AppServer) =>
+  server
+    .request("initialize", {
+      clientInfo: { name: "regent", title: "regent", version: BUILD_VERSION },
+      capabilities: { experimentalApi: true },
+    })
+    .pipe(Effect.andThen(server.notify("initialized")));
 
 /** Starts the app-server a process runs on: the real one, or a test's scripted one. */
 export type AppServerFactory = (
@@ -646,12 +655,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       onNotification,
     }).pipe(Effect.mapError(toDriverError("start")));
 
-    yield* server
-      .request("initialize", {
-        clientInfo: { name: "regent", title: "regent", version: BUILD_VERSION },
-        capabilities: { experimentalApi: true },
-      })
-      .pipe(Effect.andThen(server.notify("initialized")), Effect.mapError(toDriverError("start")));
+    yield* initializeAppServer(server).pipe(Effect.mapError(toDriverError("start")));
 
     const threadParams = {
       ...(model === undefined ? {} : { model }),
