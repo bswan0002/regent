@@ -28,6 +28,8 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     // regent reads no Codex rollout: the TUI shares the process, whose events say it all.
     transcript: undefined,
     // Each mode maps to an approval policy, sandbox, and reviewer (`./policy.ts`).
+    // Settled by the id regent gives each prompt (#415, #416); until then it can't tell.
+    evidence: undefined,
     enforcesPermissionModes: true,
     steersWhileAttached: true,
     subagentTool: undefined,

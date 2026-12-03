@@ -42,28 +42,30 @@ export const DELIVERY_TRANSITIONS = {
   attach: { from: ["scheduled"], to: "cancelled", requeues: true },
   /** A Thread stop cancels what is not yet claimed; a claimed one finishes and is interrupted. */
   stop: { from: ["scheduled"], to: "cancelled", requeues: true },
-  /** The delivery's start found the session lost (#14). */
-  "session-lost": { from: ["scheduled"], to: "cancelled", requeues: true },
+  /**
+   * The session is lost (#14): the delivery's start found it so, its process could not resume
+   * it, or settling found its record gone. The next start replaces it, seeded with the Thread's
+   * record, so a new session never saw the delivery.
+   */
+  "session-lost": { from: ["scheduled", "sent"], to: "cancelled", requeues: true },
   /** The delivery's start found the Thread's directory missing (#242). */
   "directory-missing": { from: ["scheduled"], to: "cancelled", requeues: true },
   /** Crash recovery: the effect that would have sent it was cancelled. */
   recovery: { from: ["scheduled"], to: "cancelled", requeues: true },
   /** The Thread is archived: its deliveries end with it, and its Messages fail. */
   archive: { from: ["scheduled", "sent"], to: "cancelled", requeues: false },
-  /** The process that held a sent delivery exited, so it goes again, read or not. */
-  "blind-requeue-on-exit": {
-    from: ["sent"],
-    to: "cancelled",
-    requeues: true,
-    temporaryUntil: "#413",
-  },
-  /** Crash recovery puts a sent delivery back, read or not. */
-  "blind-requeue-on-recovery": {
-    from: ["sent"],
-    to: "cancelled",
-    requeues: true,
-    temporaryUntil: "#413",
-  },
+  /**
+   * Settling (#413): the Harness's record shows it read the delivery, after its process was
+   * gone.
+   */
+  "settled-read": { from: ["sent"], to: "done", requeues: false },
+  /** Settling: the Harness's record shows it never read the delivery. */
+  "settled-unread": { from: ["sent"], to: "cancelled", requeues: true },
+  /**
+   * Settling: the Harness's record can't tell, so the Messages go again, marked as a possible
+   * repeat.
+   */
+  "settled-unknown": { from: ["sent"], to: "cancelled", requeues: true },
   /** A Detach puts back what the TUI's Adapter was handed, read or not. */
   "blind-requeue-on-detach": {
     from: ["sent"],

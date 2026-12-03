@@ -1017,6 +1017,14 @@ const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
 /** One Peek event as a line, or undefined to skip it. `party` names senders and origins. */
+/** What a settle verdict means for the Messages (#413). */
+const SETTLED: Readonly<Record<string, string>> = {
+  read: "read by the Harness",
+  unread: "never read, so back in the Inbox",
+  unknown: "regent can't tell whether the Harness read them, so they go again as a possible repeat",
+  lost: "its session is lost, so back in the Inbox for a new one",
+};
+
 export const formatPeek = (
   event: PeekEvent,
   party: (id: string | undefined) => string,
@@ -1049,7 +1057,9 @@ export const formatPeek = (
     case "outcome":
       return `${time} ${count(event.messageIds)} Message(s) now ${event.outcome}`;
     case "sent":
-      return `${time} sent ${count(event.messageIds)} Message(s) to the Harness`;
+      return `${time} sent ${count(event.messageIds)} Message(s) to the Harness${event.possibleRepeat === true ? ", marked as a possible repeat" : ""}`;
+    case "settled":
+      return `${time} ${count(event.messageIds)} Message(s) the gone process was sent: ${SETTLED[event.verdict ?? ""] ?? String(event.verdict)}`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":

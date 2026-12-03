@@ -4,6 +4,7 @@ import { normalizeDirectory } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { piChecks } from "./doctor.ts";
+import { piEvidence } from "./evidence.ts";
 import { buildPiAttachLaunch, PI_ADAPTER_EXTENSION, PI_ROLE_LAUNCH } from "./launch.ts";
 import { flagValue, newPiSessionFile } from "./sessionFile.ts";
 
@@ -65,6 +66,11 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
           return message?.role === "assistant" && message.stopReason === "aborted";
         }),
     },
+    // Attached pi's evidence is the Adapter's own row (#414); until then it can't tell.
+    evidence: (spec) =>
+      Effect.sync(() =>
+        spec.mode === "headless" ? piEvidence(spec.sessionRef, spec.deliveries) : {},
+      ),
     // pi has no permission prompts: it records the mode only.
     enforcesPermissionModes: false,
     // The extension steers and stops turns while Attached (#1, stories 71-72).

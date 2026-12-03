@@ -35,6 +35,30 @@ describe("the sender envelope", () => {
   });
 });
 
+describe("a Message settling could not account for (#413)", () => {
+  it("says it may be a repeat, before the Message or after a leading slash command", () => {
+    const repeat = (body: string) =>
+      formatPrompt([{ sender: "ben", body, possible_repeat: 1 }], senders, "alpha");
+    expect(repeat("Open a PR.")).toMatch(
+      /^\[regent: This Message may be a repeat\.[^\]]*\]\n\nOpen a PR\.$/,
+    );
+    expect(repeat("/compact")).toMatch(/^\/compact\n\n\[regent: This Message may be a repeat\./);
+  });
+
+  it("marks only the repeated one among several", () => {
+    const prompt = formatPrompt(
+      [
+        { sender: "ben", body: "Open a PR.", possible_repeat: 1 },
+        { sender: "ben", body: "Then rest." },
+      ],
+      senders,
+      "alpha",
+    );
+    expect(prompt).toContain("[1] From the human (it may be a repeat:");
+    expect(prompt).toContain("[2] From the human:\nThen rest.");
+  });
+});
+
 describe("the inline cap on Replies (#49, #145)", () => {
   const ending = (requestId: string, body: string) => ({
     sender: "t-a",

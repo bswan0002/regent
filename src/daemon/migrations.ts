@@ -799,6 +799,15 @@ const deliverySend = Effect.gen(function* () {
   yield* sql`UPDATE deliveries SET accepted_at = updated_at WHERE status = 'sent'`;
 });
 
+/**
+ * A Message settling could not account for goes again marked as a possible repeat (#413,
+ * ADR-0017), and every later prompt that carries it says so.
+ */
+const possibleRepeat = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE messages ADD COLUMN possible_repeat INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -828,4 +837,5 @@ export const migrations = {
   "26_send_after": sendAfter,
   "27_paused_accounts": pausedAccounts,
   "28_delivery_send": deliverySend,
+  "29_possible_repeat": possibleRepeat,
 };

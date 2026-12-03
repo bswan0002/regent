@@ -20,11 +20,16 @@ import {
 import type { ModuleFactory } from "../src/engine/Module.ts";
 import { makeClaudeHarness } from "../src/claude/harness.ts";
 import { CODEX_HARNESS } from "../src/codex/harness.ts";
-import type { HarnessDefinition, HarnessName } from "../src/harness/HarnessDefinition.ts";
+import type {
+  DeliveryVerdict,
+  HarnessDefinition,
+  HarnessName,
+  SentDelivery,
+} from "../src/harness/HarnessDefinition.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { makePiHarness } from "../src/pi/harness.ts";
 import { newPiSessionFile } from "../src/pi/sessionFile.ts";
-import type { HeadlessDriver } from "../src/headless/Driver.ts";
+import type { DriverError, HeadlessDriver } from "../src/headless/Driver.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import type {
   CommandOperation,
@@ -50,6 +55,14 @@ export interface WorldFakes {
   readonly claude: FakeDriver;
   readonly codex: FakeDriver;
 }
+
+/**
+ * What the test machine's Harness record says of each delivery a settle asks about (#413).
+ * Undefined: ask the registry entry's own reader, which reads nothing the fakes wrote.
+ */
+export type SettleScript = (
+  delivery: SentDelivery,
+) => DeliveryVerdict | undefined | Effect.Effect<DeliveryVerdict | undefined, DriverError>;
 
 export interface WorldOptions {
   /**
@@ -79,6 +92,12 @@ export interface WorldOptions {
    * Defaults to a path under `/fake/transcripts`, which holds nothing.
    */
   readonly transcriptOf?: (sessionRef: string) => string;
+  /**
+   * The settle verdicts from the start, for a Daemon that settles as it boots. Defaults to
+   * `unread` for every delivery: the fakes leave no record, and unread puts a delivery back as
+   * it was before settling.
+   */
+  readonly settle?: SettleScript;
   /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
   readonly transcriptTips?: Readonly<Record<string, number>>;
   readonly workspaces?: DaemonPorts["workspaces"];
@@ -193,18 +212,33 @@ export const makeWorld = (options: WorldOptions = {}) =>
      * write no transcripts, so every Harness that reads its tip reads it here.
      */
     const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
+    let settle: SettleScript = options.settle ?? (() => "unread");
     const builtIn = testMachineHarnesses(options.transcriptOf, NodePath.join(root, "pi-agent"));
     const definitions = (options.definitions?.(builtIn) ?? builtIn).map(
-      (definition): HarnessDefinition =>
-        definition.transcript === undefined
-          ? definition
+      (definition): HarnessDefinition => ({
+        ...definition,
+        ...(definition.transcript === undefined
+          ? {}
           : {
-              ...definition,
               transcript: {
                 ...definition.transcript,
                 tip: (spec) => Effect.sync(() => tips.get(spec.sessionRef)),
               },
-            },
+            }),
+        evidence: (spec) =>
+          Effect.gen(function* () {
+            const own: Readonly<Record<string, DeliveryVerdict>> =
+              definition.evidence === undefined ? {} : yield* definition.evidence(spec);
+            const verdicts: Record<string, DeliveryVerdict> = {};
+            for (const delivery of spec.deliveries) {
+              const scripted = settle(delivery);
+              const verdict = Effect.isEffect(scripted) ? yield* scripted : scripted;
+              const chosen = verdict ?? own[delivery.deliveryId];
+              if (chosen !== undefined) verdicts[delivery.deliveryId] = chosen;
+            }
+            return verdicts;
+          }),
+      }),
     );
     const layout = makeFakeLayout();
     const notifier = makeFakeNotifier();
@@ -401,6 +435,10 @@ export const makeWorld = (options: WorldOptions = {}) =>
       processOf,
       wake,
       linkOf,
+      /** What the Harness's record says of each delivery a settle asks about from now on. */
+      settleWith: (script: SettleScript) => {
+        settle = script;
+      },
       /** Something wrote to the session's transcript at `at`. */
       setTranscriptTip: (sessionRef: string, at: number) => {
         tips.set(sessionRef, at);

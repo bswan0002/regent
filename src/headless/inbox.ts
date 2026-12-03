@@ -307,6 +307,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const heldBack = (row: ReadModel.InboxRow) => options.holdBack?.has(row.message_id) === true;
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return none;
+    // Held while a gone process's deliveries are unsettled: their verdict delivers (#413).
+    if ((yield* readModel.unsettledDeliveries(threadId)).length > 0) return none;
     if (thread.session_held !== null) {
       const waiting = (yield* readModel.inbox(threadId))
         .filter((row) => deliverable(row) && !heldBack(row))
@@ -850,8 +852,13 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         outcome,
         ...(free ? { free: true } : {}),
       });
-    // A paused Account's Continuation waits for the pause to lift, as anything else does (#421).
-    if ((yield* awaitingTui(threadId)) || (yield* accounts.pauseOf(threadId)) !== undefined) {
+    // A paused Account's Continuation waits for the pause to lift, as anything else does (#421),
+    // and one planned while a gone process's deliveries are unsettled for their verdict (#413).
+    if (
+      (yield* awaitingTui(threadId)) ||
+      (yield* accounts.pauseOf(threadId)) !== undefined ||
+      (yield* readModel.unsettledDeliveries(threadId)).length > 0
+    ) {
       return { events: [queued("queued")], effects: [] } satisfies Planned;
     }
     const size = budgetSize();

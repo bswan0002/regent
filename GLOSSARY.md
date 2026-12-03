@@ -158,7 +158,7 @@ The **Messages** addressed to a **Thread** that it has not yet received.
 _Avoid_: Queue, mailbox
 
 **Delivery**:
-One attempt to give a **Thread** **Messages** from its **Inbox**, as a prompt or a steer. It is _sent_ from the moment regent starts writing it to the **Harness**. Past that point regent treats it as possibly read, and puts its Messages back in the Inbox only with evidence that the Harness never read them.
+One attempt to give a **Thread** **Messages** from its **Inbox**, as a prompt or a steer. It is _sent_ from the moment regent starts writing it to the **Harness**. Past that point regent treats it as possibly read, and puts its Messages back in the Inbox only with evidence that the Harness never read them. Once the process it was sent to is gone, regent _settles_ it on the Harness's own record: read, unread, or unknown. An unknown one's Messages go again, marked as a _possible repeat_.
 _Avoid_: Hand-off, handing over (an **Attach**'s handoff passes the **Lease**, not a prompt)
 
 **Delivery mode**:
