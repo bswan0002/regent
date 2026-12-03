@@ -1448,17 +1448,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // A TUI that shared the lost Headless process lost it too (Codex, #60), and an Attach
           // still waiting for the Headless start never began (#363): the Thread recovers as
           // Headless.
-          const unattached = yield* decisions.anyAttachment(threadId);
-          if (unattached?.shared === 1) {
+          const attachRow = yield* decisions.anyAttachment(threadId);
+          if (attachRow?.shared === 1) {
             events.push(
-              attachEnded(unattached, "the Daemon ended, and the Headless process the TUI shared"),
+              attachEnded(attachRow, "the Daemon ended, and the Headless process the TUI shared"),
             );
-          } else if (unattached?.awaiting_session === 1) {
+          } else if (attachRow?.awaiting_session === 1) {
             events.push(
-              attachEnded(
-                unattached,
-                "the Daemon stopped before the Headless start made a session",
-              ),
+              attachEnded(attachRow, "the Daemon stopped before the Headless start made a session"),
             );
           }
           if (attached?.status === "running" && payload.attachedAlive) {

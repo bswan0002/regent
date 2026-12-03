@@ -9,6 +9,7 @@ import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import * as Verbs from "../src/client/Verbs.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { makeWorld } from "./world.ts";
 
 const BETA = '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n';
@@ -201,18 +202,20 @@ describe("The stop verb", () => {
  * A pi world whose TUI cannot make a session, as a Harness without `newSessionRef`: a Thread with
  * no session is Attached only after a first Message starts one Headless.
  */
-const noTuiSessions = makeWorld({
-  projects: {
-    alpha: `rex_session = "alpha-rex"\n[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n`,
-  },
-  definitions: (builtIn) =>
-    builtIn.map((definition) =>
-      definition.name === "pi" && definition.attach !== undefined
-        ? { ...definition, attach: { ...definition.attach, newSessionRef: undefined } }
-        : definition,
-    ),
-  drivers: ({ pi }) => ({ pi: pi.driver }),
-});
+const noTuiSessions = (pi: FakeDriverOptions = {}) =>
+  makeWorld({
+    projects: {
+      alpha: `rex_session = "alpha-rex"\n[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n`,
+    },
+    pi,
+    definitions: (builtIn) =>
+      builtIn.map((definition) =>
+        definition.name === "pi" && definition.attach !== undefined
+          ? { ...definition, attach: { ...definition.attach, newSessionRef: undefined } }
+          : definition,
+      ),
+    drivers: ({ pi }) => ({ pi: pi.driver }),
+  });
 
 /** Ben's verbs on `client`, recording the name of each command they dispatch, in order. */
 const recordingBen = (client: DaemonClient) => {
@@ -292,7 +295,7 @@ describe("The create verb", () => {
 
   it.effect("sends between two Attaches when the TUI cannot make the Thread's session", () =>
     Effect.gen(function* () {
-      const world = yield* noTuiSessions;
+      const world = yield* noTuiSessions();
       // The second Attach comes before the woken process reports its session: the Daemon
       // accepts it and hands off once the start has made one (#363).
       const { verbs, dispatched } = recordingBen(world.client);
@@ -318,7 +321,7 @@ describe("The create verb", () => {
 
   it.effect("fails with the Attach's rejection when there is no Message to start a session", () =>
     Effect.gen(function* () {
-      const world = yield* noTuiSessions;
+      const world = yield* noTuiSessions();
       const failed = yield* Effect.flip(
         world.verbs.ben.create({ where: { project: "alpha" }, name: "bare", attach: {} }),
       );
@@ -333,9 +336,33 @@ describe("The create verb", () => {
 });
 
 describe("An Attach that waits for the Headless start", () => {
+  it.effect("ends at a Detach, and the first turn carries on Headless", () =>
+    Effect.gen(function* () {
+      const world = yield* noTuiSessions({ holdStarts: true });
+      const { thread } = yield* world.verbs.ben.create({ where: { project: "alpha" } });
+      yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      // The Attach and Detach come while the Message's delivery is starting the process.
+      yield* world.pi.startHeld;
+      yield* world.verbs.ben.attach({ thread: { ref: thread.id } });
+      const { detached } = yield* world.verbs.ben.detach({ thread: { ref: thread.id } });
+      expect(detached.outcome).toBe("closing");
+
+      yield* world.pi.releaseStarts;
+      yield* world.drain();
+      const detail = yield* world.regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
+      expect(detail.attach).toBeNull();
+      expect(world.layout.opens).toHaveLength(0);
+      // The process the Message started still runs its turn: nothing stopped or continued it.
+      expect(world.pi.processes).toHaveLength(1);
+      expect(world.pi.latest.prompts).toEqual(["First task."]);
+      expect(world.pi.latest.exited).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is given up, with an Attention item, when the start makes no session", () =>
     Effect.gen(function* () {
-      const world = yield* noTuiSessions;
+      const world = yield* noTuiSessions();
       const { thread } = yield* world.verbs.ben.create({ where: { project: "alpha" } });
       // Every attempt of the first delivery fails to start the process.
       world.pi.failNextStarts(5);
