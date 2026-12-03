@@ -1,7 +1,7 @@
 /**
  * Headless Codex Threads (ADR-0012), driven over the Daemon socket as the CLI and the Adapters
  * drive it, with the fake Driver playing Codex, pi, and Claude. The real Codex Driver is tested
- * against a fake app-server in `codexDriver.test.ts`; the Codex Adapter here is the real MCP
+ * against a scripted app-server in `codexDriver.test.ts`; the Codex Adapter here is the real MCP
  * server, run as Codex runs it: a subprocess a real MCP client speaks to.
  */
 import { describe, expect, it } from "@effect/vitest";

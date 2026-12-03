@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import { ASK_REDIRECT } from "../src/headless/Driver.ts";
 import {
   CLAUDE_FACTS,
+  CODEX_FACTS,
   type DriverEntry,
   PI_FACTS,
   type HarnessFacts,
@@ -20,6 +21,7 @@ import {
 } from "./driverContract.ts";
 import { scriptClaude } from "./scriptedClaude.ts";
 import { scriptPi } from "./scriptedPi.ts";
+import { scriptCodex } from "./scriptedCodex.ts";
 
 /** The fake Driver with none of a Harness's traits, as the Daemon tests make it by default. */
 const FAKE_DEFAULTS: HarnessFacts = {
@@ -42,6 +44,18 @@ const ENTRIES: ReadonlyArray<DriverEntry> = [
     facts: CLAUDE_FACTS,
     roleArgs: ["--effort", "high"],
     script: scriptFake(CLAUDE_FACTS),
+  },
+  {
+    name: "the Codex Driver",
+    facts: CODEX_FACTS,
+    roleArgs: ["-c", "model_verbosity=low", "--enable", "unified_exec"],
+    script: scriptCodex,
+  },
+  {
+    name: "the fake Driver as Codex",
+    facts: CODEX_FACTS,
+    roleArgs: ["-c", "model_verbosity=low"],
+    script: scriptFake(CODEX_FACTS),
   },
   {
     name: "the pi Driver",
