@@ -482,6 +482,24 @@ describe("the Claude Driver's failures (#424)", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("takes the reset for a bare 429 too, and the 429 over an unknown error", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt("Work.");
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        failure: { class: "usage-limit", resetsAt: RESET * 1000 },
+      });
+      yield* process.prompt("Again.");
+      sdk.push(apiError("unknown"));
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        failure: { class: "usage-limit", label: "unknown" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { with: "no assistant error", messages: [] },
     { with: "a rate_limit assistant error", messages: [apiError("rate_limit")] },
@@ -523,8 +541,7 @@ describe("the Claude Driver's failures (#424)", () => {
 
   it.effect("leaves Claude's own auto-continue alone: Headless never continues at the reset", () =>
     Effect.gen(function* () {
-      // #419: stream-json never arms `autoContinueAtUsageLimit`, so regent's Continuation is the
-      // only one, and the launch sets nothing to turn Claude's off.
+      // #419: stream-json never arms `autoContinueAtUsageLimit`.
       const { sdk } = yield* start();
       expect(sdk.options?.settings).toBeUndefined();
       expect(sdk.options?.env).not.toHaveProperty("CLAUDE_CODE_RESUME_INTERRUPTED_TURN");

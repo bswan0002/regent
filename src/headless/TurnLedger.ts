@@ -473,8 +473,6 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const idle = (yield* readModel.openTurn(threadId)) === undefined;
     // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
     yield* stage(read.events);
-    // The hooks may have failed the turn already, but only the check knows when a usage limit
-    // resets (#424): a check that classes the failure differently restates it.
     const restated =
       turn.status === "failed" &&
       input.failure !== undefined &&

@@ -29,9 +29,8 @@
  *   (`:13122-13145`): an `aborted_*` result regent did not ask for can only come from one.
  * - A failed turn's class comes from its last assistant `error`, else the result's
  *   `api_error_status`, and a usage limit's reset time from its last rejected `rate_limit_event`
- *   (#424; t3code reads the same event for its usage limits). Claude never continues a Headless
- *   session at the reset by itself (#419), so the launch leaves `autoContinueAtUsageLimit` alone
- *   and regent's own Continuation is the only one.
+ *   (#424). Claude never continues a Headless session at the reset (#419): regent's
+ *   Continuation is the only one.
  * - After `interrupt()`, the stream's exception is a normal cut-off (`finalizeActiveTurnAfterQueryExit`,
  *   `:10832-10887`): the turn is `interrupted`, never `failed`.
  * - A steer is a user message with `priority: "next"` and a fresh uuid (`:15312-15472`); `"now"`
@@ -180,19 +179,19 @@ type ResultReading =
 
 /**
  * What a `result` means for the turn. `interruptRequested`: regent asked this turn to stop.
- * `errors`: what the turn's messages said about its failure, which classes a failed turn.
+ * `turnErrors`: what the turn's messages said about its failure, which classes a failed turn.
  */
 const readResult = (
   result: SDKResultMessage,
   interruptRequested: boolean,
-  errors: SdkTurnErrors,
+  turnErrors: SdkTurnErrors,
 ): ResultReading => {
   const failed = (detail: string, apiErrorStatus?: number | null): ResultReading => ({
     kind: "turn-ended",
     outcome: "failed",
     finalText: undefined,
     detail,
-    failure: sdkTurnFailure({ ...errors, apiErrorStatus }),
+    failure: sdkTurnFailure({ ...turnErrors, apiErrorStatus }),
   });
   const aborted =
     result.terminal_reason === "aborted_streaming" || result.terminal_reason === "aborted_tools";
@@ -219,11 +218,11 @@ const readResult = (
       detail: undefined,
     };
   }
-  const reported = result.errors.join("\n");
-  if (interruptRequested || reported.toLowerCase().includes("interrupt")) {
+  const errors = result.errors.join("\n");
+  if (interruptRequested || errors.toLowerCase().includes("interrupt")) {
     return { kind: "turn-ended", outcome: "interrupted", finalText: undefined, detail: undefined };
   }
-  return failed(reported.length > 0 ? reported : result.subtype);
+  return failed(errors.length > 0 ? errors : result.subtype);
 };
 
 /**
@@ -619,7 +618,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     let wakeupAt: number | undefined;
     let backgroundTasks = 0;
     /** What this turn's messages said about a failure, for its result to class (#424). */
-    let turnErrors: { error?: string; rejectedResetsAt?: number } = {};
+    let turnErrors: Omit<SdkTurnErrors, "apiErrorStatus"> = {};
 
     const startTurn = Effect.gen(function* () {
       if (inTurn) return;

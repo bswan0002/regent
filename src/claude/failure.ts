@@ -29,28 +29,29 @@ export const claudeFailure = (error: string | undefined): TurnFailure =>
 export interface SdkTurnErrors {
   /** The `error` of the turn's last top-level assistant message that had one. */
   readonly error?: string | undefined;
-  /** The result's `api_error_status`. */
   readonly apiErrorStatus?: number | null | undefined;
   /** `resetsAt` of the turn's last `rate_limit_event` with `status: rejected`, in epoch seconds. */
   readonly rejectedResetsAt?: number | undefined;
 }
 
 /**
- * A failed Headless turn's failure (#424). The assistant `error` gives the class, else the API
- * status does: a 429 with no `error` is a usage limit. A usage limit resets when the turn's last
- * rejected `rate_limit_event` says; an API key's 429 has none, so no reset time. `resetsAt` is in
- * epoch seconds (#419, docs/research/claude-usage-limit-facts-2.1.336.md).
+ * A failed Headless turn's failure (#424). The assistant `error` gives the class; when it names
+ * none Claude maps, the API status does, and a 429 is a usage limit. A usage limit resets when the
+ * turn's last rejected `rate_limit_event` says; an API key's 429 has none, so no reset time.
+ * `resetsAt` is in epoch seconds (#419, docs/research/claude-usage-limit-facts-2.1.336.md).
  */
 export const sdkTurnFailure = (turn: SdkTurnErrors): TurnFailure | undefined => {
   const status = turn.apiErrorStatus ?? undefined;
+  const named = turn.error === undefined ? undefined : claudeFailure(turn.error);
+  const label = named?.label === undefined ? {} : { label: named.label };
   const failure: TurnFailure | undefined =
-    turn.error !== undefined
-      ? claudeFailure(turn.error)
+    named !== undefined && named.class !== "unknown"
+      ? named
       : status === 429
-        ? { class: "usage-limit" }
+        ? { class: "usage-limit", ...label }
         : status !== undefined && status >= 500
-          ? { class: "transient" }
-          : undefined;
+          ? { class: "transient", ...label }
+          : named;
   return failure?.class === "usage-limit" && turn.rejectedResetsAt !== undefined
     ? { ...failure, resetsAt: turn.rejectedResetsAt * 1000 }
     : failure;
