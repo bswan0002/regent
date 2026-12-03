@@ -44,7 +44,7 @@ export interface DoctorHost {
    * (Claude's managed settings) under it.
    */
   readonly systemRoot: string;
-  /** The regent checkout, where each Harness's Adapter lives. */
+  /** The root regent runs from (a checkout or the installed package), where each Adapter lives. */
   readonly repoRoot: string;
 }
 

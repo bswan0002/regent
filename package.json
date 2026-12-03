@@ -11,6 +11,8 @@
   "scripts": {
     "prepare": "vp config --no-agent",
     "typecheck": "effect-tsgo tsrs --noEmit",
+    "build:package": "vp pack && node scripts/build-package.ts",
+    "smoke:package": "scripts/smoke-package.sh",
     "lint": "vp lint --report-unused-disable-directives",
     "knip": "knip",
     "knip:check": "knip --no-config-hints",
