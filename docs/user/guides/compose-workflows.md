@@ -20,7 +20,7 @@ cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
 cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
 ```
 
-The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run regent from. Each Role below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
+The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run regent from. Each Role or skill below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
 
 ## 2. A reviewer that follows its implementor
 
@@ -59,19 +59,19 @@ regent delegate --role ui-check "Check the new login form at http://localhost:30
 
 Each task gets its own Child, and their Replies come back together. An agent does the same with the `regent_delegate` tool. To watch one, Peek at it from `regent tui`.
 
-## 4. Ask several Harnesses the same question
+## 4. An ensemble of reviewers
 
-Section 3 is a split: each Child gets its own piece of the work. An ensemble gives several Children the same task, each on a different Harness or model, and compares their Replies. Use a split when the work divides into parts that no two Children share. Use an ensemble when one model's blind spot could hide a problem, as in a review or a diagnosis. It costs a Child per opinion, so keep it for work where a miss costs more.
+Section 3 splits the work: each Child gets its own piece. An ensemble gives several Children the same task, each on a different Harness or model, and compares their Replies. Split the work when it divides into parts that no two Children share. Use an ensemble when one model's blind spot could hide a problem, as in a review or a diagnosis. It costs a Child per opinion, so keep it for work where a miss costs more.
 
 Copy `docs/user/examples/roles/ensemble-reviewer.toml` to `~/.config/regent/roles/`. It names no Harness and lets an agent choose one, so one Role serves every reviewer:
 
 <<< @/examples/roles/ensemble-reviewer.toml
 
-Save this skill as `~/.claude/skills/ensemble-review/SKILL.md`, and replace its three models:
+Save this skill as `~/.claude/skills/ensemble-review/SKILL.md`, and replace its three models. Keep all three: a Child given another Harness but no model can get a model that Harness doesn't take.
 
 <<< @/examples/skills/ensemble-review/SKILL.md{md}
 
-With `wake` `all`, the implementor Wakes once, with every Reply. A reviewer that fails still ends its Request, so the others' Replies still come back.
+A reviewer that fails still ends its Request, so it doesn't hold up the others' Replies.
 
 ## 5. The Advisor
 
