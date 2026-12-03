@@ -86,8 +86,8 @@ export interface FakeProcess {
   readonly compact: Effect.Effect<void>;
   /**
    * The Harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
-   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`,
-   * and anyone else's question is cancelled and reported.
+   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`
+   * (unless `noAskRedirect`), and anyone else's question is cancelled and reported.
    */
   readonly ask: (question: string) => Effect.Effect<string>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
@@ -145,6 +145,16 @@ export interface FakeDriverOptions {
   readonly realProcesses?: boolean;
   /** As Codex's process: a TUI joins it at its `attachEndpoint` (#60). */
   readonly sharesProcess?: boolean;
+  /**
+   * As pi's process: a Child's own question is cancelled and reported, as anyone else's is.
+   * pi has no native question; its extension dialogs are never sent to `regent_ask`.
+   */
+  readonly noAskRedirect?: boolean;
+  /**
+   * As pi's and Codex's Drivers: a prompt delivered while a turn runs is `queued`, and an
+   * interrupt reports it `input-dropped`, as the Driver clears the Harness's queue.
+   */
+  readonly dropsQueuedPromptsOnInterrupt?: boolean;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -193,8 +203,17 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         }
         const events = yield* Queue.unbounded<Emitted, Cause.Done>();
         let lastHandled: Deferred.Deferred<void> | undefined;
+        let inTurn = false;
+        /** Under `dropsQueuedPromptsOnInterrupt`: prompts queued behind the running turn. */
+        const queued: Array<string> = [];
         const emit = (event: DriverEvent) =>
           Effect.gen(function* () {
+            if (event.type === "turn-started") {
+              inTurn = true;
+              // The new turn took what was queued.
+              queued.length = 0;
+            }
+            if (event.type === "turn-ended") inTurn = false;
             const handled = yield* Deferred.make<void>();
             lastHandled = handled;
             yield* Queue.offer(events, { event, handled });
@@ -260,7 +279,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           reportModel: (model) => emit({ type: "model-reported", model }),
           compact: emit({ type: "context-compacted" }),
           ask: (question) =>
-            spec.hasParent === true
+            spec.hasParent === true && options.noAskRedirect !== true
               ? Effect.succeed(ASK_REDIRECT)
               : emit({ type: "dialog-cancelled", method: "AskUserQuestion", title: question }).pipe(
                   Effect.as("No one is here to answer; the question went to the human."),
@@ -312,6 +331,10 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   const ref = `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
                   if (fake.handlesPrompts) return { disposition: "handled" as const, ref };
+                  if (options.dropsQueuedPromptsOnInterrupt === true && inTurn) {
+                    queued.push(ref);
+                    return { disposition: "queued" as const, ref };
+                  }
                   // As the Claude Driver does: a prompt starts the Harness working.
                   if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
                     yield* fake.startTurn;
@@ -333,6 +356,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                 }),
           interrupt: Effect.gen(function* () {
             fake.interrupts++;
+            for (const ref of queued.splice(0)) yield* emit({ type: "input-dropped", ref });
             if (options.holdInterrupts !== true) return;
             yield* Deferred.await(interruptAck);
             interruptAck = yield* Deferred.make<void>();

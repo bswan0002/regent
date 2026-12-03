@@ -29,12 +29,26 @@ export interface HarnessFacts {
   readonly sharesProcess: boolean;
   /** `regent set` reaches the running process; without it the Supervisor restarts it (not pi). */
   readonly liveSettings: boolean;
+  /**
+   * A Child's own question (Claude's AskUserQuestion, Codex's `request_user_input`) is answered
+   * by pointing it to `regent_ask` (#51). pi has no native question: its extension dialogs are
+   * cancelled and reported for every Thread.
+   */
+  readonly redirectsChildQuestions: boolean;
+  /**
+   * An interrupt clears the prompts queued behind the running turn, and the Driver reports each
+   * dropped (pi's `clear_queue`, Codex's `thread/queue/delete`). Claude's Driver leaves them to
+   * Claude, which runs them after the interrupt.
+   */
+  readonly dropsQueuedPromptsOnInterrupt: boolean;
 }
 
 export const CLAUDE_FACTS: HarnessFacts = {
   turnStartsOnPrompt: true,
   sharesProcess: false,
   liveSettings: true,
+  redirectsChildQuestions: true,
+  dropsQueuedPromptsOnInterrupt: false,
 };
 
 /** The fake Driver's trait options that make it behave as a Harness with these facts. */
@@ -42,6 +56,8 @@ export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   startsTurnOnPrompt: facts.turnStartsOnPrompt,
   sharesProcess: facts.sharesProcess,
   noLiveSettings: !facts.liveSettings,
+  noAskRedirect: !facts.redirectsChildQuestions,
+  dropsQueuedPromptsOnInterrupt: facts.dropsQueuedPromptsOnInterrupt,
 });
 
 /** What the Harness was launched with, as the Harness reads its launch. */
@@ -58,6 +74,8 @@ export interface ScriptedDriver {
   readonly start: (
     spec?: Partial<StartSpec>,
   ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
+  /** A session this Harness could resume, named as it names one. */
+  readonly sessionRef: string;
   /** The session has a conversation the Harness can resume. */
   readonly seedSession: (sessionRef: string) => Effect.Effect<void>;
   /** The session's transcript or file is gone. */
@@ -84,7 +102,6 @@ export interface ScriptedDriver {
     readonly endInterruptedTurn: Effect.Effect<void>;
     /** The Harness reads a steer into its running turn. */
     readonly readSteer: (ref: string) => Effect.Effect<void>;
-    readonly dropInput: (ref: string) => Effect.Effect<void>;
     /** The Harness asks a person a question of its own, and returns what it was told. */
     readonly ask: (question: string) => Effect.Effect<string>;
     readonly exit: (code: number) => Effect.Effect<void>;
@@ -142,6 +159,7 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
       Effect.suspend(() => play(fakes.latest));
     let defaultModel: string | undefined;
     return {
+      sessionRef: "33333333-3333-3333-3333-333333333333",
       start: (spec = {}) =>
         fakes.driver
           .start({
@@ -190,7 +208,6 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
           latest((process) => process.result({ outcome: "completed", finalText, promptRefs })),
         endInterruptedTurn: latest((process) => process.endTurn("interrupted")),
         readSteer: (ref) => latest((process) => process.readSteer(ref)),
-        dropInput: (ref) => latest((process) => process.dropInput(ref)),
         ask: (question) => Effect.suspend(() => fakes.latest.ask(question)),
         exit: (code) => latest((process) => process.exit(code)),
       },
