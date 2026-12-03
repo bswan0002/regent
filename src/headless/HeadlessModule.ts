@@ -156,6 +156,7 @@ import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
 import { lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
+import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
@@ -163,6 +164,8 @@ import * as Inbox from "./inbox.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
 import {
+  AccountLifted,
+  AccountPaused,
   ContinuationCounted,
   DeliveryCancelled,
   DeliveryFailed,
@@ -252,6 +255,9 @@ const ORPHAN_EXIT_WAIT_MS = 5_000;
 const DELIVERY_CONFIRM = "delivery.confirm";
 const DELIVERY_FAIL = "delivery.fail";
 const HEADLESS_RECOVER = "headless.recover";
+// A paused Account's timer, and each of its Threads' resume (#421).
+const ACCOUNT_LIFT = "account.lift";
+const ACCOUNT_RESUME = "account.resume";
 const INTERRUPT_SETTLED = "interrupt.settled";
 /** A delayed Message's timer is due: it is sent now (#388). */
 const MESSAGE_RELEASE = "message.release";
@@ -386,6 +392,12 @@ const DirectoryMissing = commandOperation(DIRECTORY_MISSING, {
 });
 const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
   payload: RecoverPayload,
+  result: NoResult,
+});
+const LiftPayload = Schema.Struct({ account: Schema.String, pausedUntil: Schema.Number });
+const AccountLift = commandOperation(ACCOUNT_LIFT, { payload: LiftPayload, result: NoResult });
+const AccountResume = commandOperation(ACCOUNT_RESUME, {
+  payload: Schema.Struct({}),
   result: NoResult,
 });
 
@@ -664,6 +676,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const { readModel, threadById } = decisions;
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
+  const accounts = Accounts.make(sql, options.configDir, options.harnesses);
   const { adapters } = options;
   const supervisor = yield* Supervisor.make({
     sql,
@@ -674,7 +687,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   const approvals = makeApprovalCommands({ sql, supervisor });
-  const ledger = TurnLedger.make(sql, inbox);
+  const ledger = TurnLedger.make(sql, inbox, accounts);
   const translated: Record<string, CommandHandler> = {};
   for (const translate of options.turnTranslators) {
     const commands = translate({ sql, decisions, inbox, ledger, harnesses: options.harnesses });
@@ -1483,6 +1496,25 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       ...translated,
+      [ACCOUNT_LIFT]: command(AccountLift, ({ commandId, payload }) =>
+        Effect.gen(function* () {
+          const lifted = yield* accounts.lift(commandId, payload.account, payload.pausedUntil);
+          yield* stage(lifted.events);
+          return { effects: lifted.effects };
+        }),
+      ),
+      [ACCOUNT_RESUME]: command(AccountResume, ({ commandId, threadId }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const resumed = yield* continuations.afterUsageLimit(
+            commandId,
+            threadId,
+            Accounts.resumesAfterUsageLimit(options.configDir),
+          );
+          yield* stage(resumed.events);
+          return { effects: resumed.effects };
+        }),
+      ),
       [Reports.HEADLESS_IDLE_ARMED]: command(HeadlessIdleArmed, ({ payload }) =>
         Effect.succeed({
           effects: [
@@ -1692,6 +1724,32 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         sql`
           INSERT INTO automatic_continuations (thread_id, cause, created_at)
           VALUES (${event.threadId!}, ${event.payload.cause}, ${event.occurredAt})
+        `.pipe(Effect.asVoid),
+      ),
+      // A pause already running is extended, never shortened; a lifted one starts again.
+      projector(AccountPaused, (event) => {
+        const p = event.payload;
+        return sql`
+          INSERT INTO paused_accounts (
+            account, harness, paused_at, paused_until, reported, paused_by
+          ) VALUES (
+            ${p.account}, ${p.harness}, ${event.occurredAt}, ${p.pausedUntil},
+            ${p.reported ? 1 : 0}, ${event.threadId!}
+          )
+          ON CONFLICT (account) DO UPDATE SET
+            paused_at = CASE WHEN lifted_at IS NULL THEN paused_at ELSE excluded.paused_at END,
+            paused_by = CASE WHEN lifted_at IS NULL THEN paused_by ELSE excluded.paused_by END,
+            reported = CASE WHEN lifted_at IS NOT NULL OR excluded.paused_until > paused_until
+              THEN excluded.reported ELSE reported END,
+            paused_until = CASE WHEN lifted_at IS NULL
+              THEN MAX(paused_until, excluded.paused_until) ELSE excluded.paused_until END,
+            lifted_at = NULL
+        `.pipe(Effect.asVoid);
+      }),
+      projector(AccountLifted, (event) =>
+        sql`
+          UPDATE paused_accounts SET lifted_at = ${event.occurredAt}
+          WHERE account = ${event.payload.account}
         `.pipe(Effect.asVoid),
       ),
       projector(ResumePlanned, (event) =>
@@ -2089,6 +2147,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         execute: ({ threadId }) =>
           threadId === undefined ? Effect.void : supervisor.tuiLeft(threadId),
       }),
+      // Replay-safe: the lift checks the pause it is for, and each resume reads the Thread.
+      [Accounts.ACCOUNT_LIFT_EFFECT]: effect(LiftPayload, {
+        processBound: false,
+        execute: ({ payload }) => Effect.succeed({ type: ACCOUNT_LIFT, payload }),
+      }),
+      [Accounts.ACCOUNT_RESUME_EFFECT]: effect(Schema.Struct({}), {
+        processBound: false,
+        execute: ({ threadId }) =>
+          Effect.succeed(
+            threadId === undefined ? undefined : { type: ACCOUNT_RESUME, threadId, payload: {} },
+          ),
+      }),
       // What Ben speaking released in a descendant goes out under the descendant's lock.
       [WakeBudget.WAKE_RELEASE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {
         processBound: false,
@@ -2110,6 +2180,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // Subscribe before reading the snapshot, so nothing falls between them.
           const committed = yield* engine.subscribe;
           const activity = yield* supervisor.activity(threadId);
+          const paused = yield* accounts.pauseView(threadId);
           const snapshot: PeekEvent = {
             type: "snapshot",
             thread: describe(thread),
@@ -2123,6 +2194,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 ? {}
                 : { dueAt: DateTime.formatIso(DateTime.makeUnsafe(message.not_before)) }),
             })),
+            ...(paused === undefined ? {} : { paused }),
           };
           const recorded = committed.pipe(
             Stream.filter((event) => event.threadId === threadId),

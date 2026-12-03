@@ -17,7 +17,8 @@ An Attention item is something only you can unblock, or something you should kno
 - regent answered a dialog a Headless Harness opened for a person
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing, so regent stopped restarting it
-- archiving a Thread kept its isolated Workspace, because removing it would lose work
+- an Account hit its usage limit, so its Threads wait until the limit resets
+- archiving a Thread kept its Workspace, because removing it would lose work
 - a Thread's directory is missing
 - a Hook failed, or regent stopped a chain of Hooks
 
@@ -27,9 +28,9 @@ For a notification when an item opens, add a `post-attention` [Hook](../referenc
 
 ## Approvals stop a Headless Thread
 
-An Approval is a Headless Thread asking to do something outside its Permission mode, such as running a command its mode doesn't allow. The Thread is blocked until you answer. Only you can answer an Approval. An agent can't, even a Parent.
+An Approval is a Headless Thread asking to do something outside its Permission mode. It's blocked until you answer. Only you can answer an Approval. An agent can't, even a Parent.
 
-- `regent approve <id>` lets the call run. Add `--session` to allow the same call for the rest of the Thread's session.
+- `regent approve <id>` lets the call run. Add `--session` to allow it for the rest of the session.
 - `regent deny <id> [reason]` refuses it. The agent hears your reason.
 
 An Approval expires if it can no longer be answered: its turn ended, its process exited, or the Daemon restarted. The action didn't run, and the Thread doesn't continue on its own until you message it.
@@ -44,7 +45,7 @@ A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You 
 
 ## What you'll see
 
-`regent attention` lists every open item with the Thread it concerns and how to resolve it, including the id that `approve`, `deny`, or `answer` needs. `regent tui` shows how many items are open.
+`regent attention` lists every open item with its Thread, how to resolve it, and the id `approve`, `deny`, or `answer` needs. `regent tui` shows how many are open.
 
 ## What you can do
 

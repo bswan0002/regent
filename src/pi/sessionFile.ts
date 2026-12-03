@@ -15,7 +15,7 @@ import * as DateTime from "effect/DateTime";
 import type { NewSessionSpec } from "../harness/HarnessDefinition.ts";
 
 /** The value of a flag that takes one (`--flag value`), its last occurrence winning, as pi's parser. */
-const flagValue = (args: ReadonlyArray<string>, flag: string): string | undefined => {
+export const flagValue = (args: ReadonlyArray<string>, flag: string): string | undefined => {
   let value: string | undefined;
   for (let i = 0; i < args.length - 1; i++) {
     if (args[i] === "--") break;
