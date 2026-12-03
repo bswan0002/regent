@@ -87,6 +87,7 @@ import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
 import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
 import * as ReadModel from "../headless/readModel.ts";
+import { failureView } from "../headless/turnFailure.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
   GENERAL_ROLE,
@@ -585,6 +586,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         startedAt: iso(turn.started_at)!,
         endedAt: iso(turn.ended_at),
         finalText: turn.final_text,
+        failure:
+          turn.failure_class === null
+            ? null
+            : failureView({
+                class: turn.failure_class,
+                resetsAt: turn.failure_resets_at,
+                label: turn.failure_label,
+              }),
       })),
       recentMessages: messages.map((message) => ({
         id: message.message_id,
