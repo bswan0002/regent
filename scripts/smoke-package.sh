@@ -3,7 +3,11 @@
 # would (#397): `env -i`, scratch home, state, and config, and no checkout on PATH. It then
 # launches each Harness's Adapter from the install, and checks what `regent doctor` says of them
 # before and after Claude's plugin is installed from the package (#398).
-# Usage: scripts/smoke-package.sh [tarball]   (default: the one `vp run build:package` left in dist/)
+# Usage: scripts/smoke-package.sh [tarball [newer]]
+#   tarball: default, the one `vp run build:package` left in dist/.
+#   newer: a tarball of a newer version, installed over the first with a Daemon running from it:
+#   the next command must move the Daemon to the newer build (#399), and Claude, which reads the
+#   plugin in place, must still read the install's.
 # Deviation from t3code's `scripts/smoke-cli-archive.ts`, an Effect program: this runs only
 # shell commands against the install, and imports nothing from the checkout it must not use.
 set -euo pipefail
@@ -11,7 +15,13 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tarball=${1:-$(ls "$repo"/dist/regent-*.tgz 2>/dev/null | head -n 1)}
 [ -f "$tarball" ] || { echo "smoke: no tarball; run \`vp run build:package\` first" >&2; exit 1; }
-tarball=$(cd "$(dirname "$tarball")" && pwd)/$(basename "$tarball")
+absolute() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+tarball=$(absolute "$tarball")
+newer=${2:-}
+if [ -n "$newer" ]; then
+  [ -f "$newer" ] || { echo "smoke: no tarball at $newer" >&2; exit 1; }
+  newer=$(absolute "$newer")
+fi
 
 scratch=$(mktemp -d)
 prefix=$scratch/prefix
@@ -32,6 +42,7 @@ fail() {
   exit 1
 }
 daemon_pid() { node -p "require('$state/daemon.json').pid"; }
+daemon_build() { regent daemon status --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).build'; }
 cleanup() {
   if [ -f "$state/daemon.json" ]; then regent daemon stop >/dev/null 2>&1 || true; fi
   rm -rf "$scratch"
@@ -91,6 +102,8 @@ first=$(daemon_pid)
 ps -o command= -p "$first" | grep -qF "$package/src/daemon/main.js" ||
   fail "the Daemon (pid $first) does not run from the install: $(ps -o command= -p "$first")"
 regent daemon status
+version=$(node -p "require('$package/package.json').version")
+[ "$(daemon_build)" = "$version" ] || fail "the Daemon reports build $(daemon_build), not the stamped version $version"
 
 regent daemon restart
 second=$(daemon_pid)
@@ -150,5 +163,23 @@ for id in claude-plugin adapter channel pi-extension codex-adapter; do
   [ "$(doctor_field "$id" status)" = ok ] ||
     fail "doctor's $id check is not ok from the install: $(doctor_field "$id" summary)"
 done
+
+if [ -n "$newer" ]; then
+  regent list
+  old=$(daemon_pid)
+  echo "smoke: upgrading to $newer over the Daemon at pid $old"
+  npm install --global --prefix "$prefix" --no-audit --no-fund "$newer"
+  upgraded=$(node -p "require('$package/package.json').version")
+  [ "$upgraded" != "$version" ] || fail "the newer tarball has the same version, $version"
+  regent list
+  [ "$(daemon_pid)" != "$old" ] || fail "the upgrade left the Daemon of $version (pid $old) running"
+  ! kill -0 "$old" 2>/dev/null || fail "the upgraded Daemon's old pid $old is still alive"
+  [ "$(daemon_build)" = "$upgraded" ] || fail "the Daemon reports build $(daemon_build), not $upgraded"
+  regent daemon status
+  doctor=$(regent doctor --json) || true
+  [ "$(doctor_field adapter status)" = ok ] ||
+    fail "after the upgrade, doctor's adapter check is not ok: $(doctor_field adapter summary)"
+  regent daemon stop
+fi
 
 echo "smoke: ok"

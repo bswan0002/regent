@@ -3,11 +3,15 @@
  *
  * Follows t3code `apps/server/src/persistence/Sqlite.ts` (worker-thread client, pragma block,
  * statistics reset, damaged-database message) and `persistence/databaseMigrationHead.ts`
- * (the "newer than this build" refusal), commit 73c1866.
+ * (the "newer than this build" refusal), and `persistence/Migrations.ts`
+ * `assertV2MigrationsCanRun` (the refusal of a history the Migrator would skip a migration of),
+ * commit 73c1866.
  *
  * Deviations:
  * - Migrations run through `effect/sql/Migrator` in one transaction, without t3code's
- *   history-divergence checks; regent has one migration so far.
+ *   history-divergence warning.
+ * - The skipped-migration refusal covers every migration, where t3code's covers only its V2 ones,
+ *   and it runs before the database opens, beside the "newer than this build" one.
  * - `synchronous = FULL` with `fullfsync`, where t3code uses NORMAL: acknowledged commits
  *   survive a power cut (docs/research/async-sqlite.md).
  * - `auto_vacuum = INCREMENTAL` is set as in t3code, but regent has no counterpart yet to
@@ -30,9 +34,12 @@ import { migrations } from "./migrations.ts";
 
 const MIGRATIONS_TABLE = "regent_migrations";
 
-const BUILD_MIGRATION_HEAD = Math.max(
-  ...Object.keys(migrations).map((key) => Number(key.split("_")[0])),
-);
+const BUILD_MIGRATIONS = Object.keys(migrations).map((key) => {
+  const [id, ...name] = key.split("_");
+  return { id: Number(id), name: name.join("_") };
+});
+
+const BUILD_MIGRATION_HEAD = Math.max(...BUILD_MIGRATIONS.map(({ id }) => id));
 
 export class DatabaseTooNew extends Schema.TaggedError<DatabaseTooNew>()("DatabaseTooNew", {
   databasePath: Schema.String,
@@ -41,6 +48,24 @@ export class DatabaseTooNew extends Schema.TaggedError<DatabaseTooNew>()("Databa
 }) {
   override get message(): string {
     return `The regent database at ${this.databasePath} has schema version ${this.databaseHead}, newer than the ${this.buildHead} this build knows. A newer regent wrote it. Run that regent version, or move the database aside to start fresh.`;
+  }
+}
+
+/**
+ * The database ran a migration numbered above one of this build's, but not that one: the Migrator
+ * runs only ids above the highest one recorded, so it would never run it (#455).
+ */
+export class DatabaseSkipsMigrations extends Schema.TaggedError<DatabaseSkipsMigrations>()(
+  "DatabaseSkipsMigrations",
+  {
+    databasePath: Schema.String,
+    databaseHead: Schema.Number,
+    /** `<id>_<name>`, with what the database ran under that id instead, if anything. */
+    skipped: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `The regent database at ${this.databasePath} has run migrations up to ${this.databaseHead} but not ${this.skipped.join(", ")}, which this build has. regent runs only migrations numbered above the highest one a database has run, so it would never run them: a migration was numbered below one that had already run. Run a build whose migrations are numbered in order, or move the database aside to start fresh.`;
   }
 }
 
@@ -98,21 +123,57 @@ export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()(
   }
 }
 
-/** The highest migration the database records, read without changing the file. 0 when there is none. */
-const recordedHead = (databasePath: string): number => {
-  if (!NodeFS.existsSync(databasePath)) return 0;
+/** The migrations the database records, read without changing the file. */
+const recordedMigrations = (
+  databasePath: string,
+): ReadonlyArray<{ readonly id: number; readonly name: string }> => {
+  if (!NodeFS.existsSync(databasePath)) return [];
   const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   try {
     const table = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(MIGRATIONS_TABLE);
-    if (table === undefined) return 0;
-    const row = db.prepare(`SELECT MAX(migration_id) AS head FROM ${MIGRATIONS_TABLE}`).get();
-    return Number(row?.head ?? 0);
+    if (table === undefined) return [];
+    return db
+      .prepare(`SELECT migration_id, name FROM ${MIGRATIONS_TABLE}`)
+      .all()
+      .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
   } finally {
     db.close();
   }
 };
+
+/**
+ * Refuses a database this build cannot migrate: one a newer build wrote, or one whose history
+ * skips a migration this build has. Returns the database's highest migration, 0 when it has none.
+ */
+const checkHistory = Effect.fnUntraced(function* (databasePath: string) {
+  const recorded = yield* Effect.try({
+    try: () => recordedMigrations(databasePath),
+    catch: openError(databasePath),
+  });
+  const databaseHead = Math.max(0, ...recorded.map(({ id }) => id));
+  if (databaseHead > BUILD_MIGRATION_HEAD) {
+    return yield* new DatabaseTooNew({
+      databasePath,
+      databaseHead,
+      buildHead: BUILD_MIGRATION_HEAD,
+    });
+  }
+  const recordedNames = new Map(recorded.map(({ id, name }) => [id, name]));
+  const skipped = BUILD_MIGRATIONS.flatMap(({ id, name }) => {
+    if (id > databaseHead) return [];
+    const ran = recordedNames.get(id);
+    if (ran === name) return [];
+    return [
+      ran === undefined ? `${id}_${name}` : `${id}_${name} (it ran ${id}_${ran} in its place)`,
+    ];
+  });
+  if (skipped.length > 0) {
+    return yield* new DatabaseSkipsMigrations({ databasePath, databaseHead, skipped });
+  }
+  return databaseHead;
+});
 
 /**
  * What an acknowledged commit survives. `power-cut` syncs the WAL to the drive on every commit:
@@ -167,7 +228,8 @@ const setup = Effect.fnUntraced(function* (durability: Durability) {
 });
 
 /**
- * Opens the database for the scope, refusing one written by a newer build, then migrates it.
+ * Opens the database for the scope, refusing one written by a newer build or one whose history
+ * skips a migration of this build's, then migrates it.
  * Run only while holding the ownership lock.
  */
 export const open: (
@@ -177,20 +239,10 @@ export const open: (
   durability?: Durability,
 ) => Effect.Effect<
   SqlClient.SqlClient,
-  DatabaseTooNew | DatabaseDamaged | DatabaseOpenError,
+  DatabaseTooNew | DatabaseSkipsMigrations | DatabaseDamaged | DatabaseOpenError,
   Scope.Scope
 > = Effect.fn("Database.open")(function* (databasePath, onWriterExit, durability = "power-cut") {
-  const databaseHead = yield* Effect.try({
-    try: () => recordedHead(databasePath),
-    catch: openError(databasePath),
-  });
-  if (databaseHead > BUILD_MIGRATION_HEAD) {
-    return yield* new DatabaseTooNew({
-      databasePath,
-      databaseHead,
-      buildHead: BUILD_MIGRATION_HEAD,
-    });
-  }
+  yield* checkHistory(databasePath);
   // Reads and writes run on worker threads, so a slow disk delays them instead of freezing the socket.
   const context = yield* Layer.build(
     NodeSqliteClient.layer({
@@ -218,20 +270,11 @@ export const open: (
 export const preflight: (
   databasePath: string,
   scratchPath: string,
-) => Effect.Effect<void, DatabaseTooNew | DatabaseDamaged | DatabaseOpenError> = Effect.fn(
-  "Database.preflight",
-)(function* (databasePath, scratchPath) {
-  const databaseHead = yield* Effect.try({
-    try: () => recordedHead(databasePath),
-    catch: openError(databasePath),
-  });
-  if (databaseHead > BUILD_MIGRATION_HEAD) {
-    return yield* new DatabaseTooNew({
-      databasePath,
-      databaseHead,
-      buildHead: BUILD_MIGRATION_HEAD,
-    });
-  }
+) => Effect.Effect<
+  void,
+  DatabaseTooNew | DatabaseSkipsMigrations | DatabaseDamaged | DatabaseOpenError
+> = Effect.fn("Database.preflight")(function* (databasePath, scratchPath) {
+  const databaseHead = yield* checkHistory(databasePath);
   if (databaseHead === BUILD_MIGRATION_HEAD) return;
   const removeScratch = Effect.sync(() => {
     for (const suffix of ["", "-wal", "-shm"]) {
@@ -253,7 +296,9 @@ export const preflight: (
     Effect.andThen(
       Effect.scoped(open(scratchPath, () => {})).pipe(
         Effect.mapError((error) =>
-          error._tag === "DatabaseTooNew" ? error : openError(databasePath)(error.cause),
+          error._tag === "DatabaseTooNew" || error._tag === "DatabaseSkipsMigrations"
+            ? error
+            : openError(databasePath)(error.cause),
         ),
       ),
     ),

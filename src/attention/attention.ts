@@ -128,6 +128,23 @@ const AttentionKind = Schema.Literals([
    * archived.
    */
   "directory-missing",
+  /**
+   * An Account hit its usage limit, so its Threads' Inboxes wait until it resets (#421). One per
+   * Account, on the Thread whose failure paused it. Resolved when the pause lifts.
+   */
+  "usage-limit",
+  /**
+   * A turn failed for the Account's credentials or billing (#427), which waiting won't fix. One
+   * per Account and class, on the Thread whose failure raised it. Resolved when a turn on the
+   * Account next completes.
+   */
+  "account-blocked",
+  /**
+   * A turn failed in a way only a change to its Thread fixes: an unknown model, an invalid
+   * request, a full context window, an output limit (#427). Resolved when the Thread next
+   * completes a turn.
+   */
+  "turn-failed",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 

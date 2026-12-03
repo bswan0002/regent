@@ -113,6 +113,15 @@ export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
   benOnly: true,
 });
 
+/** The pause on a Thread's Account (#421), while one holds its Inbox. */
+export const AccountPause = Schema.Struct({
+  /** The Account's key: its Harness and config directory, and for pi its model provider. */
+  account: Schema.String,
+  /** When the pause lifts, as an ISO time. */
+  until: Schema.String,
+});
+export type AccountPause = typeof AccountPause.Type;
+
 const at = { at: Schema.String };
 const ids = { ...at, messageIds: Schema.optionalKey(Schema.Array(Schema.String)) };
 
@@ -137,6 +146,8 @@ export const PeekEvent = Schema.Union([
         dueAt: Schema.optionalKey(Schema.String),
       }),
     ),
+    /** The Inbox waits for the Thread's paused Account (#421). Absent otherwise. */
+    paused: Schema.optionalKey(AccountPause),
   }),
   Schema.Struct({
     type: Schema.Literal("message"),
@@ -154,6 +165,12 @@ export const PeekEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literals(["delivering", "steering", "delivered", "held"]),
     ...ids,
+  }),
+  /** The delivery's send was recorded: its prompt is being written to the Harness (#412). */
+  Schema.Struct({
+    type: Schema.Literal("sent"),
+    ...ids,
+    deliveryId: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("accepted"),

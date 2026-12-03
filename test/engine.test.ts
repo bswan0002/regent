@@ -126,6 +126,37 @@ describe("engine drain", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("with advance, reaches a Thread's later timer past its quiet watch (#443)", () =>
+    Effect.gen(function* () {
+      const { probe, client, drain } = yield* bootWithProbe;
+      const start = yield* Clock.currentTimeMillis;
+      yield* client.send({
+        commandId: "w-1",
+        type: "probe.watch",
+        threadId: "t-1",
+        payload: { key: "w", changes: 0 },
+      });
+      yield* drain({ advance: true });
+      yield* client.send({
+        commandId: "c-1",
+        type: "probe.start",
+        threadId: "t-1",
+        payload: { key: "timer", delayMs: 600_000 },
+      });
+
+      // The watch has the lower rowid and is quiet once it has run again, yet the drain moves the
+      // clock to the timer. The watch, due first, runs before it.
+      yield* drain({ advance: true });
+      const timerAt = PROBE_WATCH_INTERVAL_MS + 600_000;
+      const runs = probe.calls.map((call) => [call.key, call.at - start]);
+      const timer = runs.findIndex(([key]) => key === "timer");
+      expect(runs.slice(timer - 1, timer + 1)).toEqual([
+        ["w", timerAt],
+        ["timer", timerAt],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "counts the effects run since the last drain: none for a command that enqueues none",
     () =>

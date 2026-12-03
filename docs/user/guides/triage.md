@@ -63,6 +63,9 @@ Run the command in each item's **To resolve** line. The common cases:
 | `approval-expired`  | Tell the Thread what to do next with `regent send <thread> <text>`                                                  |
 | `workspace-kept`    | Merge or push the branch, then run `regent workspace rm <thread>`                                                   |
 | `attach-failed`     | Fix the Thread's Layout, then run `regent attach <thread>` again, or `regent attach <thread> --here`                |
+| `usage-limit`       | Nothing. The Account's Threads wait until its limit resets, then carry on, and the item clears                      |
+| `account-blocked`   | Fix the Account's login, or its credits or spend limit. The item clears when a turn on the Account next completes   |
+| `turn-failed`       | Fix the Thread's model or Role, or Attach and `/compact` its session. The item clears when it next completes a turn |
 
 ## 6. Attach where you need a conversation
 

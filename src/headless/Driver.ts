@@ -213,6 +213,12 @@ export interface ProcessExit {
 export interface PromptInput {
   readonly deliveryId: string;
   readonly text: string;
+  /**
+   * Records the delivery's send (ADR-0017). The Driver runs it, and waits for it, immediately
+   * before the write that may put bytes in the process. When it fails, the Driver writes nothing
+   * and fails with its error.
+   */
+  readonly handOver: Effect.Effect<void, DriverError>;
 }
 
 export interface HeadlessProcess {

@@ -40,8 +40,15 @@ export interface AdapterHub {
   readonly register: (
     threadId: string,
   ) => Effect.Effect<Stream.Stream<AdapterFrame>, never, Scope.Scope>;
-  /** Pushes a frame to the Thread's live Adapter. False when it has none. */
-  readonly push: (threadId: string, frame: AdapterFrame) => Effect.Effect<boolean>;
+  /**
+   * Pushes a frame to the Thread's live Adapter. False when it has none. `handOver`, if given,
+   * runs immediately before the push, once an Adapter is there; when it fails, nothing is pushed.
+   */
+  readonly push: <E = never>(
+    threadId: string,
+    frame: AdapterFrame,
+    handOver?: Effect.Effect<void, E>,
+  ) => Effect.Effect<boolean, E>;
 }
 
 export const make = (): AdapterHub => {
@@ -66,11 +73,17 @@ export const make = (): AdapterHub => {
             return Queue.end(registration.queue);
           }),
       ).pipe(Effect.map((registration) => Stream.fromQueue(registration.queue))),
-    push: (threadId, frame) =>
-      Effect.suspend(() => {
-        const registration = live.get(threadId);
-        if (registration === undefined) return Effect.succeed(false);
-        return Queue.offer(registration.queue, frame);
-      }),
+    push: Effect.fn("AdapterHub.push")(function* <E>(
+      threadId: string,
+      frame: AdapterFrame,
+      handOver?: Effect.Effect<void, E>,
+    ) {
+      if (!live.has(threadId)) return false;
+      if (handOver !== undefined) yield* handOver;
+      // The Adapter may have gone while the send was recorded.
+      const registration = live.get(threadId);
+      if (registration === undefined) return false;
+      return yield* Queue.offer(registration.queue, frame);
+    }),
   };
 };

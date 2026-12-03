@@ -79,10 +79,16 @@ export const PI_FACTS: HarnessFacts = {
 };
 
 let deliveries = 0;
-/** A prompt for a delivery of its own, as the Supervisor hands one to a Driver. */
-export const delivering = (text: string): PromptInput => {
+/**
+ * A prompt for a delivery of its own, as the Supervisor hands one to a Driver. Its send is
+ * recorded at once unless `handOver` says otherwise.
+ */
+export const delivering = (
+  text: string,
+  handOver: Effect.Effect<void, DriverError> = Effect.void,
+): PromptInput => {
   deliveries++;
-  return { deliveryId: `delivery:test-${deliveries}`, text };
+  return { deliveryId: `delivery:test-${deliveries}`, text, handOver };
 };
 
 /** The fake Driver's trait options that make it behave as a Harness with these facts. */

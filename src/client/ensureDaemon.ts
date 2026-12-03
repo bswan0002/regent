@@ -20,7 +20,7 @@
  * restart is `regent daemon stop`'s path, then the normal start; Messages and turn records are
  * durable, and the Daemon runs recovery on start. A busy Daemon keeps running (#210): on this
  * CLI's protocol it serves the command, with one line on stderr naming `regent daemon restart`,
- * since after a `git pull` every CLI is newer; on another protocol the CLI refuses.
+ * since after a `git pull` or an upgrade every CLI is newer; on another protocol the CLI refuses.
  * Deviation from t3code, whose `t3 up` restarts a stale service after asking and warns that
  * running agent turns will stop (`apps/server/src/cli/up.ts:297-330`): regent restarts without
  * asking, so it leaves a busy Daemon running instead, while a Headless turn is in progress or a
@@ -41,7 +41,7 @@ import * as Scope from "effect/Scope";
 import { ALREADY_RUNNING_EXIT_CODE } from "../daemon/OwnershipLock.ts";
 import { daemonEnv } from "../env.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
-import { compareBuilds, describeBuild } from "../buildIdentity.ts";
+import { describeBuild, orderBuilds } from "../buildIdentity.ts";
 import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
 import { entryFile } from "../regentFiles.ts";
 import * as Connection from "./Connection.ts";
@@ -245,7 +245,7 @@ const staleDaemon = (
 ): { readonly daemon: Versions; readonly activity: DaemonActivity | undefined } | undefined => {
   if (!("_tag" in attempt)) {
     const { welcome } = attempt;
-    return compareBuilds(welcome.build, client.build) < 0
+    return orderBuilds(welcome.build, client.build) === "older"
       ? { daemon: welcome, activity: welcome.activity }
       : undefined;
   }
