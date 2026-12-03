@@ -223,6 +223,22 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("still runs a checkout's channel server for a Daemon from before #398", () =>
+    Effect.gen(function* () {
+      const { wake, verbs, socketPath } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const processA = yield* wake(a.id);
+      const plugin = yield* cachedPlugin;
+      const { client } = yield* startFromPlugin(plugin, {
+        ...sessionEnv(socketPath, processA),
+        REGENT_ROOT: NodePath.resolve(import.meta.dirname, ".."),
+        REGENT_NODE: process.execPath,
+      });
+      const { tools } = yield* Effect.promise(() => client.listTools());
+      expect(tools.map((tool) => tool.name)).toContain("regent_send");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is a quiet MCP server with no tools in Ben's own sessions", () =>
     Effect.gen(function* () {
       const plugin = yield* cachedPlugin;

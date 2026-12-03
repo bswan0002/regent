@@ -19,10 +19,10 @@ state=$scratch/state
 tools=$scratch/tools
 mkdir -p "$scratch/home" "$scratch/work" "$tools"
 node_dir=$(dirname "$(node -p process.execPath)")
-path="$prefix/bin:$tools:$node_dir:/usr/bin:/bin"
+machine_path="$prefix/bin:$tools:$node_dir:/usr/bin:/bin"
 
 # Runs a command as the machine with no checkout, adding the NAME=value arguments before it.
-machine() { env -i HOME="$scratch/home" PATH="$path" "$@"; }
+machine() { env -i HOME="$scratch/home" PATH="$machine_path" "$@"; }
 regent() {
   (cd "$scratch/work" &&
     machine REGENT_STATE_DIR="$state" REGENT_CONFIG_DIR="$scratch/config" regent "$@")
@@ -104,27 +104,30 @@ regent daemon stop
 
 # Each Adapter, launched from the install as its Harness launches it. A session regent launched
 # has REGENT_THREAD; with no Daemon behind it, the Adapter starts and serves no tools.
-thread=REGENT_THREAD=00000000-0000-0000-0000-000000000000
-claude=$(machine "$thread" REGENT_NODE="$(command -v node)" \
+thread_env=REGENT_THREAD=00000000-0000-0000-0000-000000000000
+claude=$(machine "$thread_env" REGENT_NODE="$(command -v node)" \
   REGENT_CHANNEL_SERVER="$package/src/adapters/claude/main.js" \
   node -e "$MCP_PROBE" perl "$package/plugins/regent/channel/regent-channel.pl")
 echo "smoke: Claude channel: $claude"
 # The launcher's own quiet server answers as version 0; the channel server, as regent's build.
 [[ $claude == "regent "* && $claude != "regent 0 "* && $claude != "regent 0" ]] ||
   fail "the plugin's launcher did not run the installed channel server: $claude"
-codex=$(machine "$thread" node -e "$MCP_PROBE" node "$package/src/adapters/codex/main.js")
+codex=$(machine "$thread_env" node -e "$MCP_PROBE" node "$package/src/adapters/codex/main.js")
 echo "smoke: Codex Adapter: $codex"
 [[ $codex == "regent "* ]] || fail "the Codex Adapter did not start: $codex"
-pi=$(machine "$thread" node --input-type=module \
+pi=$(machine "$thread_env" node --input-type=module \
   -e 'console.log(typeof (await import(process.argv[1])).default)' \
   "$package/src/adapters/pi/extension.js")
 [ "$pi" = function ] || fail "the pi extension's default export is a $pi, not a function"
 
 # doctor checks a Harness's Adapter only when the Harness's CLI is on PATH; these stand in.
-for cli in "claude:2.1.336 (Claude Code)" "pi:0.84.4" "codex:codex-cli 0.172.0"; do
-  printf '#!/bin/sh\necho "%s"\n' "${cli#*:}" >"$tools/${cli%%:*}"
-  chmod +x "$tools/${cli%%:*}"
-done
+fake_cli() {
+  printf '#!/bin/sh\necho "%s"\n' "$2" >"$tools/$1"
+  chmod +x "$tools/$1"
+}
+fake_cli claude "2.1.336 (Claude Code)"
+fake_cli pi 0.84.4
+fake_cli codex "codex-cli 0.172.0"
 doctor=$(regent doctor --json) || true
 fix=$(doctor_field claude-plugin fix)
 [ "$fix" = "claude plugin marketplace add \"$package\" && claude plugin install regent@regent" ] ||

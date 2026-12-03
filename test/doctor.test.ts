@@ -664,7 +664,6 @@ const installedMachine = Effect.map(healthyMachine, (machine) => ({
   host: { ...machine.host, layout: "package" as const },
 }));
 
-/** A fix line that only makes sense in a checkout. */
 const CHECKOUT_FIX = /\bgit -C\b|\bgit pull\b|checkout/;
 
 describe("regent doctor from an install", () => {

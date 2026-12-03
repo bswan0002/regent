@@ -139,6 +139,11 @@ interface PluginFolder {
   readonly dir: string;
   readonly marketplace: Marketplace;
   readonly installed: InstalledPlugin;
+  /**
+   * Claude should read this regent's own plugin: it reads a local marketplace in place, and an
+   * install ships the plugin that matches it. Otherwise the copy should match its marketplace.
+   */
+  readonly readsOwn: boolean;
   readonly fix: string;
 }
 
@@ -180,6 +185,7 @@ const claudePluginChecks = (
   // Claude reads a local directory marketplace's plugin in place (checked on 2.1.336): its cache
   // copy is stale bookkeeping, and only a copied plugin runs from it. So a marketplace added from
   // an install's root follows each `npm i -g` of that install.
+  const readsOwn = marketplace.local || host.layout === "package";
   const folder: PluginFolder = {
     dir:
       marketplace.local && marketplace.pluginSource !== undefined
@@ -187,10 +193,8 @@ const claudePluginChecks = (
         : installed.installPath,
     marketplace,
     installed,
-    fix:
-      marketplace.local || host.layout === "package"
-        ? addThisRegentFix(host, marketplace.name)
-        : updateFix(marketplace.name),
+    readsOwn,
+    fix: readsOwn ? addThisRegentFix(host, marketplace.name) : updateFix(marketplace.name),
   };
   return {
     marketplace: marketplace.name,
@@ -208,19 +212,17 @@ const claudePluginChecks = (
 
 const HOOK_PROTOCOL = /^my \$PROTOCOL = (\d+);$/m;
 
-/** The files, by path from each folder, that one of the two lacks or that differ between them. */
 const differingFiles = (one: string, other: string): ReadonlyArray<string> =>
   [...new Set([...listFiles(one), ...listFiles(other)])].filter(
     (file) => readText(NodePath.join(one, file)) !== readText(NodePath.join(other, file)),
   );
 
 /**
- * The plugin Claude runs must speak the Daemon's protocol, or the Daemon refuses its hooks. A
- * local plugin should be this regent's own. An installed regent ships its plugin, so Claude
- * should read that one; in a checkout, a copied plugin should match its marketplace.
+ * The plugin Claude runs must speak the Daemon's protocol, or the Daemon refuses its hooks, and
+ * should be the one `PluginFolder.readsOwn` names.
  */
 const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
-  const { dir, marketplace, installed, fix } = folder;
+  const { dir, marketplace, installed, readsOwn, fix } = folder;
   const hook = readText(NodePath.join(dir, "hooks", "regent-hook.pl"));
   const protocol = hook === undefined ? undefined : HOOK_PROTOCOL.exec(hook)?.[1];
   if (protocol === undefined) {
@@ -242,7 +244,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
           : fix,
     };
   }
-  if (marketplace.local || host.layout === "package") {
+  if (readsOwn) {
     const here = host.layout === "checkout" ? "this checkout" : "this install";
     const own = NodePath.join(host.repoRoot, "plugins", PLUGIN);
     if (realPath(dir) !== realPath(own)) {

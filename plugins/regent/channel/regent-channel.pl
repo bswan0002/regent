@@ -3,11 +3,9 @@
 #
 # Usage: perl regent-channel.pl
 #
-# An installed plugin runs from where Claude Code reads it, which may hold none of regent's
-# files, and regent itself may be a checkout or an installed package. So this launcher is
-# self-contained, like the hook, and assumes no layout: in a session regent launched
-# (REGENT_THREAD set) it execs the file regent names in REGENT_CHANNEL_SERVER, on REGENT_NODE
-# (the Daemon's Node).
+# The folder Claude Code reads the plugin from may hold none of regent's files, so this launcher
+# assumes no layout: in a session regent launched (REGENT_THREAD set) it execs the file regent
+# names in REGENT_CHANNEL_SERVER, on REGENT_NODE (the Daemon's Node).
 #
 # In any other session (Ben's own) it serves a quiet MCP server with no tools, so the plugin
 # never shows as failed in /mcp and costs the session nothing. It answers `initialize`,
@@ -20,6 +18,10 @@ use JSON::PP;
 
 my $thread = $ENV{REGENT_THREAD} // '';
 my $server = $ENV{REGENT_CHANNEL_SERVER} // '';
+# A Daemon from before #398 names its checkout instead. A busy one outlives a `git pull`, and
+# Claude reads a local plugin in place, so this launcher can meet it. Remove once none can run.
+my $root = $ENV{REGENT_ROOT} // '';
+$server = "$root/src/adapters/claude/main.ts" if $server eq '' && $root ne '';
 if ($thread ne '' && $server ne '' && -f $server) {
   my $node = $ENV{REGENT_NODE} // '';
   $node = 'node' if $node eq '';
