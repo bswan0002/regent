@@ -111,10 +111,12 @@ export const detach = Effect.fn("detach")(function* (
   }
   // The Continuations are planned before the requeue and the cut are staged: a Continuation
   // this Detach puts back stops no other (#289), and a turn it cuts reads as still open.
-  const requeued = yield* inbox.requeue({
-    threadId,
-    status: options.afterCrash === true ? "unfinished" : "sent",
-  });
+  const requeued = yield* inbox.requeue(
+    options.afterCrash === true
+      ? ["recovery", "blind-requeue-on-detach"]
+      : "blind-requeue-on-detach",
+    { threadId },
+  );
   const open = yield* readModel.openTurn(threadId);
   if (open !== undefined && options.benStopped === true) {
     // Ben's stop holds the Inbox (amendment 11 of #1), so nothing goes out.
