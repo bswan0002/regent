@@ -40,7 +40,9 @@ import {
   TurnStartedEvent,
 } from "./decisions.ts";
 import type { Accounts } from "./accounts.ts";
+import type { Continuations } from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
+import * as FailureAttention from "./failureAttention.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
@@ -186,8 +188,14 @@ const NO_BEN: BenConfirmed = {
 
 type EndingTurn = Pick<TurnRow, "turn_id" | "origin" | "prompt_id">;
 
-export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts) => {
+export const make = (
+  sql: SqlClient.SqlClient,
+  inbox: Inbox,
+  accounts: Accounts,
+  continuations: Continuations,
+) => {
   const { readModel, threadById } = Decisions.make(sql);
+  const failureAttention = FailureAttention.make(sql, accounts);
 
   /** A delivery's Messages still on their way, if it is unfinished. */
   const deliveringOf = (deliveryId: string) =>
@@ -385,6 +393,39 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
   });
 
   /**
+   * A turn that failed at its Account's usage limit pauses the Account (#421), unless `pauses`
+   * is false because a later check decides the pause (#425), and stops a Thread that keeps
+   * failing at it right after each reset (#426); one that failed in a way only Ben can fix
+   * raises Attention (#427).
+   */
+  const turnFailed = Effect.fn("TurnLedger.turnFailed")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+    failure: TurnFailure | undefined,
+    pauses = true,
+  ) {
+    const paused = pauses ? yield* staged(accounts.failed(commandId, threadId, now, failure)) : [];
+    yield* stage(yield* failureAttention.failed(commandId, threadId, now, failure));
+    if (failure?.class !== "usage-limit") return paused;
+    const stopped = yield* continuations.usageLimitFailed(commandId, threadId, now);
+    yield* stage(stopped.events);
+    return [...paused, ...stopped.effects];
+  });
+
+  /**
+   * A turn completed, and no later report can fail it: what its failures raised resolves (#427),
+   * and its Account's pause lifts (#425).
+   */
+  const turnCompleted = Effect.fn("TurnLedger.turnCompleted")(function* (
+    commandId: string,
+    threadId: string,
+  ) {
+    yield* stage(yield* failureAttention.completed(threadId));
+    return yield* staged(accounts.completed(commandId, threadId));
+  });
+
+  /**
    * Stages as it goes, so each read after a stage sees what this command did: the deliveries
    * the turn read, Ben speaking, and the dropped ones put back.
    */
@@ -442,13 +483,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
         }),
       ]);
       // Before the delivery below, which then waits for the reset as the Account's do. A source
-      // whose check follows may yet report the reset time, so with none the check decides.
-      const checkDecides = source.endCheckedLater && input.failure?.resetsAt === undefined;
-      if (input.outcome === "failed" && !checkDecides) {
-        effects.push(...(yield* staged(accounts.failed(commandId, threadId, now, input.failure))));
-      }
-      if (input.outcome === "completed" && !source.endCheckedLater) {
-        effects.push(...(yield* staged(accounts.completed(commandId, threadId))));
+      // whose check follows may yet report the reset time, so with none the check pauses.
+      if (input.outcome === "failed") {
+        const checkPauses = source.endCheckedLater && input.failure?.resetsAt === undefined;
+        effects.push(...(yield* turnFailed(commandId, threadId, now, input.failure, !checkPauses)));
+      } else if (input.outcome === "completed" && !source.endCheckedLater) {
+        // A source that checks later may yet fail this turn, so `turnChecked` resolves then.
+        effects.push(...(yield* turnCompleted(commandId, threadId)));
       }
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
@@ -526,9 +567,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
           ...(input.failure === undefined ? {} : { failure: input.failure }),
         }),
       ]);
-      paused.push(...(yield* staged(accounts.failed(commandId, threadId, now, input.failure))));
+      paused.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
     } else if (turn.status === "failed" && input.outcome === "failed") {
-      // The failure stands as the first report gave it, which deferred its pause to this check.
+      // The failure stands as the first report gave it, which left its pause to this check.
       const firstReport =
         turn.failure_class === null
           ? undefined
@@ -537,19 +578,18 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
               ...(turn.failure_resets_at === null ? {} : { resetsAt: turn.failure_resets_at }),
             };
       paused.push(...(yield* staged(accounts.failed(commandId, threadId, now, firstReport))));
-    } else if (turn.status === "completed" && input.outcome === "completed") {
-      paused.push(...(yield* staged(accounts.completed(commandId, threadId))));
     }
-    const reply =
-      turn.status === "completed" && input.outcome === "completed"
-        ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
-            turnId: turn.turn_id,
-            outcome: "completed",
-            origin: turn.origin,
-            finalText: turn.final_text,
-            backgroundPending: turn.background_pending === 1,
-          })
-        : { events: [], effects: [] };
+    const completed = turn.status === "completed" && input.outcome === "completed";
+    if (completed) paused.push(...(yield* turnCompleted(commandId, threadId)));
+    const reply = completed
+      ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
+          turnId: turn.turn_id,
+          outcome: "completed",
+          origin: turn.origin,
+          finalText: turn.final_text,
+          backgroundPending: turn.background_pending === 1,
+        })
+      : { events: [], effects: [] };
     yield* stage(reply.events);
     if (input.read.length === 0 || !idle) return { effects: [...paused, ...reply.effects] };
     const next = yield* inbox.deliver(commandId, threadId);

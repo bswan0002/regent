@@ -4,7 +4,7 @@ When you come back to a busy fleet, two commands tell you what needs you. `regen
 
 ## Attention items are what needs you
 
-An Attention item is something only you can unblock, or something you should know. regent raises one instead of failing silently. You'll see one when:
+An Attention item is something only you can unblock, or something you should know, raised instead of failing silently. You'll see one when:
 
 - a Thread waits for your Approval, or an Approval expired
 - a Question has gone unanswered
@@ -16,7 +16,7 @@ An Attention item is something only you can unblock, or something you should kno
 - regent's Adapter inside a Harness doesn't match the running Daemon
 - regent answered a dialog a Headless Harness opened for a person
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
-- a Thread kept crashing, so regent stopped restarting it
+- a Thread kept crashing or hitting its usage limit, so regent stopped it
 - an Account hit its usage limit, so its Threads wait until the limit resets. Your own Messages still go through
 - archiving a Thread kept its Workspace, because removing it would lose work
 - a Thread's directory is missing
@@ -39,7 +39,7 @@ When you Attach a Thread, its TUI asks you natively instead, and regent raises n
 
 ## Your Inbox holds Messages sent to you
 
-A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`. A Thread writes there when it wants you to know something.
+A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`.
 
 `regent inbox` prints your unread Messages, oldest first, and marks them read. Each Message to you also raises an Attention item, which resolves when you read it or message that Thread.
 

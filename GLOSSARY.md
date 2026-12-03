@@ -75,7 +75,7 @@ The credentials a **Harness** bills a **Thread**'s turns to. regent tells accoun
 _Avoid_: Subscription, provider, profile
 
 **Paused account**:
-An **Account** that hit its usage limit, until the limit resets. The **Inboxes** of its Threads wait. When it resumes, regent sends an **Automatic Continuation** to each **Headless** Thread the limit cut off. Ben's own Message still goes through, and a turn that completes on the account resumes it early.
+An **Account** that hit its usage limit, until the limit resets. The **Inboxes** of its Threads wait. When it resumes, regent sends an **Automatic Continuation** to each **Headless** Thread the limit cut off. Ben's own Message still goes through, and a turn that completes on the account resumes it early. A Thread whose turn hits the limit again right after each of 3 known resets in a row, with no completed turn between, stops as the **crash-loop cap** stops one.
 _Avoid_: Held account, on hold (a Thread on hold has a lost session), rate-limited
 
 **Crash-loop cap**:

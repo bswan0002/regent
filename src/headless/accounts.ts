@@ -36,7 +36,7 @@ import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { AccountTurnCompleted, AccountLifted, AccountPaused } from "./decisions.ts";
 import type { AccountPause } from "./operations.ts";
-import type { TurnFailure } from "./turnFailure.ts";
+import { isKnownReset, type TurnFailure } from "./turnFailure.ts";
 
 /** The timer that lifts a pause at its reset. */
 export const ACCOUNT_LIFT_EFFECT = "account.lift";
@@ -67,9 +67,6 @@ interface LaunchRow {
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
 
 const HOUR_MS = 60 * 60_000;
-/** A reset more than this many days away gets no timer (#418). */
-const FAR_DAYS = 8;
-const FAR_MS = FAR_DAYS * 24 * HOUR_MS;
 /** The longest a fallback pause grows, however many come in a row. */
 const FALLBACK_CAP_MS = 5 * HOUR_MS;
 
@@ -94,7 +91,8 @@ const basisOf = (pause: {
   readonly reported: boolean;
   readonly pausedAt: number;
   readonly until: number;
-}) => (!pause.reported ? "fallback" : pause.until - pause.pausedAt > FAR_MS ? "far" : undefined);
+}) =>
+  !pause.reported ? "fallback" : isKnownReset(pause.until, pause.pausedAt) ? undefined : "far";
 
 /**
  * The cause key of a pause's Attention item. A pause extended to a later reset replaces its
@@ -198,7 +196,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         };
       case "far":
         return {
-          summary: `Account ${account} hit its usage limit, which resets at ${iso(until)}, more than ${FAR_DAYS} days away, so its Threads wait with no automatic resume: ${waiting}.`,
+          summary: `Account ${account} hit its usage limit, which resets at ${iso(until)}, too far away to trust, so its Threads wait with no automatic resume: ${waiting}.`,
           hint: `Send one of its Threads a Message when you think the limit has lifted: your Message is delivered during the pause. ${early}`,
         };
       default:
@@ -356,7 +354,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return { events: [turnCompleted, ...released.events], effects: released.effects };
   });
 
-  return planners({ pauseOf, pauseView, failed, lift, completed });
+  return planners({ accountOf, pauseOf, pauseView, failed, lift, completed });
 };
 
 export type Accounts = ReturnType<typeof make>;

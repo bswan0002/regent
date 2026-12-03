@@ -65,6 +65,15 @@ regent inbox
 
 If it couldn't finish, the Inbox says that instead, with the reason. When you come back to several Threads at once, start with [Triage after being away](./triage.md).
 
+To block a script until the Replies arrive instead, pass the Request or Batch id to `regent wait`:
+
+```sh
+batch=$(regent delegate --json "Fix the flaky date test." "Speed up the CSV import." | jq -r .batchId)
+regent wait "$batch" --timeout 2h
+```
+
+It prints each Reply, or why a Request failed, as it ends. It exits 0 once every Request has ended, and 2 if the timeout passes first. An agent doesn't need it: its Replies arrive as Messages that Wake it.
+
 ## 6. Follow up or finish
 
 - To ask for more, run `regent send general-1 "<text>"`. The Child keeps everything from its earlier turns.

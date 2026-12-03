@@ -68,6 +68,10 @@
     "link": "/reference/cli/answer"
   },
   {
+    "text": "wait",
+    "link": "/reference/cli/wait"
+  },
+  {
     "text": "attention",
     "link": "/reference/cli/attention"
   },

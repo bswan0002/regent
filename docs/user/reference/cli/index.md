@@ -30,6 +30,7 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent workspace`](./workspace): Manage isolated Workspaces.
   - [`regent workspace rm`](./workspace#regent-workspace-rm): Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.
 - [`regent answer`](./answer): Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.
+- [`regent wait`](./wait): Wait until a Request ends, or every Request in a Batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A Daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. Refused in an agent's shell, whose Replies arrive as Messages.
 - [`regent attention`](./attention): List what needs you: every open Attention item, with how to resolve it. Items resolve themselves when their cause clears.
 - [`regent inbox`](./inbox): Read the Messages Threads sent you, oldest first, and mark them read.
 - [`regent approve`](./approve): Approve a pending Approval: the Thread's tool call runs. Only you can run it, not an agent.

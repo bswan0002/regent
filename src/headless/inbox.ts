@@ -177,7 +177,7 @@ const UNTIL_BEN = "Messages wait until the human next speaks to it";
 
 /** Why a send waits, by the hold on the Inbox. */
 const HOLD_FALLBACK: Record<Hold, string> = {
-  "crash-loop": `the Thread kept losing its process, so regent stopped it, and ${UNTIL_BEN}`,
+  "crash-loop": `the Thread kept failing, so regent stopped it, and ${UNTIL_BEN}`,
   stopped: `the Thread was stopped, so ${UNTIL_BEN}`,
   "directory-missing": `the Thread's directory is missing, so ${UNTIL_BEN}`,
   "ben-stopped": `the human stopped the Thread's last turn, so ${UNTIL_BEN}`,
