@@ -12,7 +12,7 @@ regent delegate [flags] [<task...>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `task...` | `string, optional` | The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. |
+| `task...` | `string, optional` | The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. A single task of - is read from stdin. |
 
 ## Flags
 
