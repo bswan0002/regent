@@ -24,8 +24,9 @@
     "entry": ["docs/user/.vitepress/theme/index.ts"],
   },
   // The Adapter plugin's hook script runs under the system perl, as Claude Code runs it. Rex is
-  // a system tool regent requires (ADR-0001); the live birth test calls it.
-  "ignoreBinaries": ["perl", "rex"],
+  // a system tool regent requires (ADR-0001); the live birth test calls it. Codex is a Harness
+  // the user installs; the Codex delivery evidence live test spawns its app-server.
+  "ignoreBinaries": ["perl", "rex", "codex"],
   "ignoreIssues": {
     "src/sqlite/NodeSqliteClient.ts": ["exports"],
     "src/codex/appServer/errors.ts": ["exports"],
