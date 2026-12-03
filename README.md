@@ -60,6 +60,17 @@ To run the live tests against the package instead of the checkout, run `vp run b
 
 By default, the Daemon keeps its state in `~/.local/state/regent`, and regent reads its config from `~/.config/regent`. To experiment without touching your own Threads, set `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR` to temp directories. The [environment variables table](docs/user/reference/config.md#environment-variables) lists the defaults in full.
 
+### Cut a release
+
+A `v*` tag cuts a release with `.github/workflows/release.yml`. Rehearse it first: a manual run builds and smoke-tests the tarball with the version you give it, and stops before it creates a Release.
+
+```sh
+gh workflow run release.yml -f version=0.1.0           # dry run
+git tag v0.1.0 origin/main && git push origin v0.1.0   # cuts the release
+```
+
+A version with a prerelease part, such as `0.1.0-rc.1`, makes a prerelease, which `releases/latest/download/regent.tgz` skips. A tag that isn't a semver version fails the build and creates no Release.
+
 ## Acknowledgements
 
 regent owes a large debt to [t3code](https://github.com/pingdotgg/t3code) by T3 Tools. Its orchestration engine is the main inspiration for this project and its main reference material. We study it for nearly every component, and we copy its patterns, and sometimes its code, without shame. Copied code keeps t3code's MIT notice; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). regent is an independent project, not affiliated with or endorsed by T3 Tools, Inc.
