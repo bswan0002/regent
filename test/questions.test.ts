@@ -10,6 +10,7 @@ import * as Scope from "effect/Scope";
 import * as Verbs from "../src/client/Verbs.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type DelegateFixture, setupDelegate } from "./delegateFixture.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
 
 /** Field `key` of a tool reply's `key: value` lines. */
@@ -154,6 +155,22 @@ describe("Questions", () => {
       expect(f.workerProcess.prompts).toHaveLength(2);
       expect(f.workerProcess.prompts[1]).toBe(
         `[regent: the human answered your Question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("Ben's `regent answer <id> -` reads the answer from stdin, in full", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const f = yield* family(fixture);
+      const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which ports?");
+      const { json } = makeCli({ root: fixture.root, stateDir: fixture.stateDir });
+
+      const answered = yield* json(["answer", asked.id, "-"], { stdin: "8080\n9090" });
+      expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
+      yield* fixture.drain();
+      expect(f.workerProcess.prompts[1]).toBe(
+        `[regent: the human answered your Question ${asked.id} ("Which ports?"). The answer follows.]\n\n8080\n9090`,
       );
     }).pipe(Effect.scoped),
   );

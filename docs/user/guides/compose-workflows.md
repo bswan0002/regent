@@ -59,6 +59,8 @@ regent delegate --role ui-check "Check the new login form at http://localhost:30
 
 Each task gets its own Child, and their Replies come back together. An agent does the same with the `regent_delegate` tool. To watch one, Peek at it from `regent tui`.
 
+A script that builds a long task, such as a Markdown checklist, can pipe it in and give `-` as the only task: `make-checklist | regent delegate --role ui-check -`. `regent new`, `regent send` and `regent answer` read a `-` from stdin the same way.
+
 ## 4. An ensemble of reviewers
 
 Section 3 splits the work: each Child gets its own piece. An ensemble gives several Children the same task, each on a different Harness or model, and compares their Replies. Split the work when it divides into parts that no two Children share. Use an ensemble when one model's blind spot could hide a problem, as in a review or a diagnosis. It costs a Child per opinion, so keep it for work where a miss costs more.

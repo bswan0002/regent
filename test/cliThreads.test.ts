@@ -204,11 +204,17 @@ describe("regent delegate with several targets", () => {
     const world = yield* makeWorld({ projects: { demo: OPUS } });
     const { run } = makeCli(world);
     const cwd = world.dir("demo");
-    const fail = (args: ReadonlyArray<string>) =>
-      Effect.map(run(["delegate", ...args, "--json"], { cwd }), (result) => {
-        expect(result.code).toBe(1);
-        return (JSON.parse(result.stdout) as { error: { message: string } }).error.message;
-      });
+    const fail = (args: ReadonlyArray<string>, stdin?: string) =>
+      Effect.map(
+        run(["delegate", ...args, "--json"], {
+          cwd,
+          ...(stdin === undefined ? {} : { stdin }),
+        }),
+        (result) => {
+          expect(result.code).toBe(1);
+          return (JSON.parse(result.stdout) as { error: { message: string } }).error.message;
+        },
+      );
     return { root: world.root, fail };
   });
 
@@ -236,6 +242,14 @@ describe("regent delegate with several targets", () => {
       expect(yield* fail(["--targets", "local.json"])).toContain(
         "--targets local.json is not JSON",
       );
+      // stdin is one text: the targets, or a single task.
+      expect(yield* fail(["--targets", "-"], "[{")).toContain("--targets - is not JSON");
+      expect(yield* fail(["--targets", "-", "-"], "[]")).toBe(
+        "--targets - and a task of - both read stdin, which holds one. Give the targets in a file, or the task as text.",
+      );
+      expect(yield* fail(["-", "Two."], "One.")).toBe(
+        "A task of - is read from stdin, so it must be the only task.",
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -257,6 +271,54 @@ describe("regent delegate with several targets", () => {
       expect(yield* fail(["--targets", targets, "--wake", "all"])).toMatch(
         /^targets\[1\] \("two"\): No Role/,
       );
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent text given as -", () => {
+  it.effect("reads a Message from stdin, in full, for new and send", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { demo: OPUS } });
+      const { json } = makeCli(world);
+      const at = { cwd: world.dir("demo") };
+      const first = yield* json(["new", "--name", "first", "-"], { ...at, stdin: "a\nb" });
+      expect((yield* world.processOf(world.claude, first.id)).prompts).toEqual(["a\nb"]);
+
+      const idle = yield* json(["new", "--name", "idle"], at);
+      yield* json(["send", "idle", "-"], { ...at, stdin: "c\n\nd\n" });
+      expect((yield* world.processOf(world.claude, idle.id)).prompts).toEqual(["c\n\nd\n"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses empty stdin, and creates nothing", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { demo: OPUS } });
+      const { run, json } = makeCli(world);
+      const at = { cwd: world.dir("demo") };
+      const refused = (what: string) => ({
+        code: 1,
+        stdout: "",
+        stderr: `regent: ${what} is -, which reads it from stdin, but stdin is empty.\n`,
+      });
+      expect(yield* run(["send", "nobody", "-"], at)).toEqual(refused("The Message"));
+      expect(yield* run(["new", "-"], { ...at, stdin: " \n" })).toEqual(refused("The Message"));
+      expect(yield* run(["answer", "q-1", "-"], at)).toEqual(refused("The answer"));
+      expect(yield* run(["delegate", "-"], at)).toEqual(refused("The task"));
+      expect((yield* json(["list"], at)).threads).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("delegates a single task read from stdin", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { demo: OPUS } });
+      const { json } = makeCli(world);
+      const delegated = yield* json(["delegate", "-"], {
+        cwd: world.dir("demo"),
+        stdin: "Fix it.\n\n- one\n- two",
+      });
+      const process = yield* world.processOf(world.claude, delegated.thread.id);
+      expect(process.prompts).toHaveLength(1);
+      expect(process.prompts[0]).toContain("Fix it.\n\n- one\n- two");
     }).pipe(Effect.scoped),
   );
 });
