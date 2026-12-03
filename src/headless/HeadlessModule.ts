@@ -123,6 +123,7 @@ import {
   DaemonEngine,
   DaemonSocketPath,
   type Decision,
+  again,
   effect,
   hookSenderOf,
   type ModuleFactory,
@@ -137,6 +138,7 @@ import {
 import { eventDefinition, isEvent, newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
+import { STOP_GRACE } from "../daemon/stopGrace.ts";
 import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
@@ -208,6 +210,7 @@ import {
   TurnOriginCorrected,
   TurnStartedEvent,
 } from "./decisions.ts";
+import { awaitSentSettled } from "./quiesce.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as Reports from "./reports.ts";
@@ -741,6 +744,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     socketPath: yield* DaemonSocketPath,
   });
 
+  /** A stop request has begun (#384): no delivery is started from now on. */
+  let quiescing = false;
+
   const approvals = makeApprovalCommands({ sql, supervisor });
   const ledger = TurnLedger.make(sql, inbox, accounts, continuations);
   const translated: Record<string, CommandHandler> = {};
@@ -1207,6 +1213,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         attempt,
       }) {
         if (threadId === undefined) return;
+        // The Daemon stops before this runs again; the next start's recovery puts the
+        // delivery's Messages back in the Inbox.
+        if (quiescing) return again(STOP_GRACE);
         // A failure after the send is never retried (ADR-0017). The Harness's refusal puts the
         // delivery back; after any other, the Supervisor stopped the process, whose exit settles it.
         const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
@@ -2585,6 +2594,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
     },
     busy: supervisor.withPendingWork,
+    quiesce: (within) =>
+      Effect.suspend(() => {
+        quiescing = true;
+        return awaitSentSettled(sql, engine, within);
+      }),
     // Crash recovery (#13). Every Lease is checked against its holder's pid and start time
     // (amendment 5 of #1). A Headless process left by the last Daemon is stopped: its pipe
     // watchdog should have, but make sure, and release its Lease only once it is seen gone, so

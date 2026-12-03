@@ -226,6 +226,11 @@ export type StatusResult = typeof StatusResult.Type;
 export const StopResult = Schema.Struct({
   type: Schema.Literal("stopping"),
   pid: Schema.Number,
+  /**
+   * Threads, as `project/name`, with a delivery still sent when the settle limit ran out (#384).
+   * An older Daemon does not report it.
+   */
+  notQuiet: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type StopResult = typeof StopResult.Type;
 

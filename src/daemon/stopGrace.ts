@@ -2,11 +2,17 @@ import * as Duration from "effect/Duration";
 
 /*
  * The Daemon's stop budget (#405). Each timeout nests inside the one before it, so an outer one
- * never cuts an inner one short: the CLI's SIGKILL wait, then the Daemon's grace exit, then the
- * Supervisor's shutdown, then its parts: the interrupt of a running turn and stopping the
- * processes. A part added to the shutdown, such as letting deliveries settle (#384), comes out
- * of SHUTDOWN_TIMEOUT, and STOP_GRACE grows if they no longer fit.
+ * never cuts an inner one short. A stop request first lets sent deliveries settle (#384), within
+ * the CLI's wait for the answer. Then come the CLI's SIGKILL wait, the Daemon's grace exit, the
+ * Supervisor's shutdown, and its parts: the interrupt of a running turn and stopping the
+ * processes.
  */
+
+/** How long a stop request waits for sent deliveries to be read or put back before it answers. */
+export const SETTLE_LIMIT = Duration.seconds(3);
+
+/** How long `regent daemon stop` waits for the Daemon to answer its stop request. */
+export const STOP_ANSWER_TIMEOUT = Duration.sum(SETTLE_LIMIT, Duration.seconds(2));
 
 /** After a stop request or signal, how long shutdown may take before the Daemon exits anyway. */
 export const STOP_GRACE = Duration.seconds(8);

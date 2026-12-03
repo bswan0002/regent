@@ -18,21 +18,26 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { KILL_AFTER } from "../daemon/stopGrace.ts";
+import { KILL_AFTER, STOP_ANSWER_TIMEOUT } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { isDaemonCommand } from "../regentFiles.ts";
 import type * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 
-/** How long the Daemon has to take the connection and answer the stop request. */
-const ANSWER_TIMEOUT = Duration.seconds(5);
-
 /** What `stopDaemon` did. `killed`: the Daemon outlasted its grace period, so it got SIGKILL. */
 export type StopOutcome =
   | { readonly _tag: "NotRunning" }
-  /** The Daemon took the stop request. */
-  | { readonly _tag: "Stopped"; readonly pid: number; readonly killed: boolean }
+  /**
+   * The Daemon took the stop request. `notQuiet`: Threads, as `project/name`, whose sent
+   * deliveries did not settle before it stopped (#384).
+   */
+  | {
+      readonly _tag: "Stopped";
+      readonly pid: number;
+      readonly killed: boolean;
+      readonly notQuiet: ReadonlyArray<string>;
+    }
   /** The CLI could not ask the Daemon to stop, for `reason`, so it sent SIGTERM to its pid. */
   | {
       readonly _tag: "Signalled";
@@ -128,14 +133,14 @@ const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
   });
 });
 
-/** Asks the Daemon over its socket to stop, and returns the pid it reports. */
+/** Asks the Daemon over its socket to stop, and returns its answer, once its deliveries settle. */
 const requestStop = Effect.fn("stopDaemon.requestStop")(
   function* (paths: StatePaths, options: Connection.ConnectOptions) {
     const client = yield* DaemonClient.connect(paths.socket, options);
-    return (yield* client.stop).pid;
+    return yield* client.stop;
   },
   Effect.scoped,
-  Effect.timeout(ANSWER_TIMEOUT),
+  Effect.timeout(STOP_ANSWER_TIMEOUT),
 );
 
 type RequestFailure = Effect.Error<ReturnType<typeof requestStop>>;
@@ -144,7 +149,7 @@ type RequestFailure = Effect.Error<ReturnType<typeof requestStop>>;
 const describeFailure = (failure: Exclude<RequestFailure, { _tag: "SocketPathTooLong" }>) => {
   switch (failure._tag) {
     case "TimeoutError":
-      return `it did not answer within ${Duration.format(ANSWER_TIMEOUT)}`;
+      return `it did not answer within ${Duration.format(STOP_ANSWER_TIMEOUT)}`;
     case "DaemonUnreachable":
       return `nothing answers on ${failure.socketPath} (${failure.detail})`;
     case "HandshakeRejected":
@@ -165,8 +170,8 @@ export const stopDaemon = Effect.fn("stopDaemon")(function* (
 ): Effect.fn.Return<StopOutcome, SocketPathTooLong | DaemonStopFailed> {
   const requested = yield* Effect.result(requestStop(paths, options));
   if (requested._tag === "Success") {
-    const pid = requested.success;
-    return { _tag: "Stopped", pid, killed: yield* awaitExit(pid) };
+    const { pid, notQuiet = [] } = requested.success;
+    return { _tag: "Stopped", pid, killed: yield* awaitExit(pid), notQuiet };
   }
   const failure = requested.failure;
   if (failure._tag === "SocketPathTooLong") return yield* failure;

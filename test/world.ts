@@ -426,6 +426,8 @@ export const makeWorld = (options: WorldOptions = {}) =>
       configDir,
       socketPath: daemon.socketPath,
       drain: daemon.drain,
+      /** Completes once the Daemon has answered a stop request and stops. */
+      untilStop: daemon.untilStop,
       dir,
       writeProject,
       writeConfig,
