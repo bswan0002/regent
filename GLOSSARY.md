@@ -164,7 +164,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a Thread outside any Project whose directory is missing, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
 _Avoid_: Notification, alert
 
 **Hook**:
