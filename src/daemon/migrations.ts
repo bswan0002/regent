@@ -764,6 +764,28 @@ const sendAfter = Effect.gen(function* () {
 });
 
 /**
+ * Paused Accounts (#418, #421): an Account whose usage limit was hit, until it resets. The row
+ * outlives the pause (`lifted_at`), so the fallback streak carries across pauses. `reported`: the
+ * Harness gave the reset time; 0 for a fallback period. `paused_by`: the Thread whose failure
+ * paused it.
+ */
+const pausedAccounts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE paused_accounts (
+      account TEXT PRIMARY KEY,
+      harness TEXT NOT NULL,
+      paused_at INTEGER NOT NULL,
+      paused_until INTEGER NOT NULL,
+      reported INTEGER NOT NULL,
+      fallback_streak INTEGER NOT NULL DEFAULT 0,
+      paused_by TEXT NOT NULL,
+      lifted_at INTEGER
+    )
+  `;
+});
+
+/**
  * A delivery records its send (#412, ADR-0017): the exact text, the Lease generation it went to,
  * and when. `sent` now means sent, not accepted, so acceptance gets its own time; a delivery that
  * was `sent` before this was accepted.
@@ -804,5 +826,6 @@ export const migrations = {
   "24_attach_awaits_session": attachAwaitsSession,
   "25_turn_failures": turnFailures,
   "26_send_after": sendAfter,
+  "27_paused_accounts": pausedAccounts,
   "28_delivery_send": deliverySend,
 };

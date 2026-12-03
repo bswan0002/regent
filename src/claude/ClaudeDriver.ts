@@ -66,6 +66,7 @@
  *   with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
  *   child's exit (prior-art comment on #1, section 6). t3code closes the query and moves on.
+ *   A stop cut short kills the CLI, so the Daemon's stop budget bounds it (#435).
  * - Interrupt keeps the process (#1, "Interrupt keeps the process"); t3code always closes the
  *   query after `interrupt()` (`:15205`). A spike against Claude Code 2.x with the SDK at
  *   0.3.332 confirmed the query takes more input after `interrupt()` and runs it as a new turn.
@@ -880,10 +881,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       return { disposition, ref };
     });
 
-    const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
-      if (yield* Deferred.isDone(exitDeferred)) return yield* exited;
-      stopping = true;
-      if (inTurn) {
+    const stopInOrder = Effect.gen(function* () {
+      // An interrupt already asked for this turn is not asked again: on a Daemon stop, the
+      // Supervisor has waited for it already (#435).
+      if (inTurn && !interruptRequested) {
         interruptRequested = true;
         yield* Effect.tryPromise({
           try: () => running.interrupt(),
@@ -897,6 +898,16 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       if (yield* awaitExit(EXIT_AFTER_CLOSE)) return yield* exited;
       yield* watched.terminate;
       return yield* exited;
+    });
+    /**
+     * Runs once: a second stop, such as the scope's after the Supervisor's, waits for the exit
+     * rather than starting the waits again. Cutting a stop short kills claude, so a caller's
+     * timeout bounds it: the Supervisor's shutdown, within the Daemon's stop grace (#435).
+     */
+    const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
+      if (stopping || (yield* Deferred.isDone(exitDeferred))) return yield* exited;
+      stopping = true;
+      return yield* stopInOrder.pipe(Effect.onInterrupt(() => watched.terminate));
     });
     yield* Effect.addFinalizer(() => stop);
 
