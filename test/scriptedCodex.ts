@@ -1,14 +1,8 @@
 /**
- * The Codex Driver with its app-server played in-process. The scripted app-server runs the real
- * JSON-RPC protocol (`../src/codex/appServer/protocol.ts`) over an in-memory `Stdio` in place of
- * the WebSocket, so the test speaks Codex's wire records: it pushes notifications and server
- * requests, answers the Driver's requests from a table it can change, and reads every message
- * the Driver sent. The Driver contract table runs it through `scriptCodex`, and the Codex-only
- * tests reach the app-server through `server`.
- *
- * The socket, the process and its stop are the transport's, tested against `fake-codex` in
- * `codexTransport.test.ts`. The process here is the test runner's own pid, which only `ps`
- * reads (`processStart`) and nothing signals.
+ * The Codex Driver with its app-server played in-process: the real JSON-RPC protocol
+ * (`../src/codex/appServer/protocol.ts`) over an in-memory `Stdio`, so a test speaks Codex's wire
+ * records and reads every message the Driver sent. Its pid is the test runner's own, which only
+ * `ps` reads (`processStart`) and nothing signals.
  */
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +20,23 @@ import type { StartSpec } from "../src/headless/Driver.ts";
 import type { ScriptedDriver } from "./driverContract.ts";
 
 /** A JSON-RPC message as it crossed the wire. */
+// `any`: these are untyped JSON-RPC records, read field by field as Codex's would be.
 export type WireMessage = Record<string, any>;
+/** A record's `params`, untyped as `WireMessage` is. */
+export type WireParams = WireMessage["params"];
+
+/** One of regent's inputs, as the app-server took it: a prompt (started or queued) or a steer. */
+export interface Input {
+  readonly kind: "prompt" | "steer";
+  readonly text: string;
+  readonly clientId: string;
+}
+
+const INPUT_KINDS: Readonly<Record<string, Input["kind"]>> = {
+  "turn/start": "prompt",
+  "thread/queue/add": "prompt",
+  "turn/steer": "steer",
+};
 
 /** What the app-server answers a request with: a result, or a JSON-RPC error. */
 export type Reply =
@@ -44,7 +54,7 @@ export interface CodexHome {
   /** The model Codex runs when the thread names none. */
   defaultModel: string;
   /** How every app-server answers these requests, in place of its own answer. */
-  readonly answers: Map<string, (params: any) => Reply>;
+  readonly answers: Map<string, (params: WireParams) => Reply>;
 }
 
 const makeCodexHome = (): CodexHome => ({
@@ -59,17 +69,17 @@ export interface ScriptedAppServer {
   /** Every message the Driver sent, in order. */
   readonly sent: ReadonlyArray<WireMessage>;
   /** The params of each request or notification the Driver sent with this method. */
-  readonly requests: (method: string) => ReadonlyArray<any>;
+  readonly requests: (method: string) => ReadonlyArray<WireParams>;
   /** Waits until the Driver has sent this many messages with this method, and returns them. */
-  readonly untilSent: (method: string, count?: number) => Effect.Effect<ReadonlyArray<any>>;
+  readonly untilSent: (method: string, count?: number) => Effect.Effect<ReadonlyArray<WireParams>>;
+  /** regent's inputs, in the order the Driver sent them. */
+  readonly inputs: () => ReadonlyArray<Input>;
   /** Waits until what the Driver sent passes this check. */
   readonly until: (ready: () => boolean) => Effect.Effect<void>;
   /** Changes how the app-server answers a request. */
-  readonly answer: (method: string, reply: (params: any) => Reply) => void;
+  readonly answer: (method: string, reply: (params: WireParams) => Reply) => void;
   /** The Codex thread this app-server opened. */
   readonly threadId: () => string;
-  /** The running turn, as this app-server announced it. */
-  readonly activeTurn: () => string | undefined;
   /** Background terminals the running turn left. `clean` stops them unless `stubborn`. */
   readonly terminals: Set<string>;
   stubborn: boolean;
@@ -95,7 +105,6 @@ export interface ScriptedAppServer {
   readonly settle: (id: number) => Effect.Effect<void>;
   /** The process exits by itself. */
   readonly exit: (code: number) => Effect.Effect<void>;
-  readonly terminated: () => boolean;
 }
 
 /** An app-server factory for `makeCodexDriver`, and the app-servers it started. */
@@ -114,7 +123,7 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       readonly done: Deferred.Deferred<void>;
     }>();
     const replies = new Map<number, Deferred.Deferred<WireMessage>>();
-    const overrides = new Map<string, (params: any) => Reply>();
+    const overrides = new Map<string, (params: WireParams) => Reply>();
     const queued: Array<{ readonly id: string }> = [];
     const terminals = new Set<string>();
     let threadId = "";
@@ -128,7 +137,7 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
     const ofMethod = (method: string) =>
       sent.filter((message) => message["method"] === method).map((message) => message["params"]);
 
-    const opened = (id: string, params: any): Reply => {
+    const opened = (id: string, params: WireParams): Reply => {
       threadId = id;
       home.threads.add(id);
       return {
@@ -139,7 +148,7 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       };
     };
 
-    const builtIn = (method: string, params: any): Reply => {
+    const builtIn = (method: string, params: WireParams): Reply => {
       switch (method) {
         case "initialize":
           return { result: { userAgent: "scripted-codex/0.172.0" } };
@@ -216,7 +225,7 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       const reply = (
         overrides.get(method) ??
         home.answers.get(method) ??
-        ((p: any) => builtIn(method, p))
+        ((p: WireParams) => builtIn(method, p))
       )(params);
       yield* write({ id: message["id"], ...reply });
     });
@@ -284,13 +293,25 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       sent,
       requests: ofMethod,
       until,
+      inputs: () =>
+        sent.flatMap((message) => {
+          const kind = INPUT_KINDS[message["method"]];
+          return kind === undefined
+            ? []
+            : [
+                {
+                  kind,
+                  text: String(message["params"].input[0].text),
+                  clientId: String(message["params"].clientUserMessageId),
+                },
+              ];
+        }),
       untilSent: (method, count = 1) =>
         until(() => ofMethod(method).length >= count).pipe(Effect.map(() => ofMethod(method))),
       answer: (method, reply) => {
         overrides.set(method, reply);
       },
       threadId: () => threadId,
-      activeTurn: () => activeTurn,
       terminals,
       stubborn: false,
       notify,
@@ -342,7 +363,6 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
         }),
       settle: (id) => notify("serverRequest/resolved", { requestId: id }),
       exit: (code) => exit(code),
-      terminated: () => Deferred.isDoneUnsafe(exited),
     };
     started.push(server);
 
@@ -389,17 +409,7 @@ export const scriptCodex = Effect.sync(() => {
     adapter: { command: "/usr/bin/true", args: ["adapter"] },
   });
   const latest = () => servers.latest;
-  /** regent's inputs the app-server took, as the Harness would echo them. */
-  const inputs = () =>
-    latest()
-      .sent.filter((message) =>
-        ["turn/start", "thread/queue/add", "turn/steer"].includes(message["method"]),
-      )
-      .map((message) => ({
-        method: message["method"] as string,
-        text: String(message["params"].input[0].text),
-        clientId: String(message["params"].clientUserMessageId),
-      }));
+  const inputs = () => latest().inputs();
   /** Dies unless the app-server took an input with this ref: Codex only names what it got. */
   const took = (ref: string) =>
     Effect.suspend(() => {
@@ -453,17 +463,15 @@ export const scriptCodex = Effect.sync(() => {
         yield* latest().until(() => inputs().length >= count);
         const all = inputs();
         return {
-          prompts: all.filter((input) => input.method !== "turn/steer").map((input) => input.text),
-          steers: all.filter((input) => input.method === "turn/steer").map((input) => input.text),
+          prompts: all.filter((input) => input.kind === "prompt").map((input) => input.text),
+          steers: all.filter((input) => input.kind === "steer").map((input) => input.text),
         };
       }),
     interrupts: Effect.sync(() => latest().requests("turn/interrupt").length),
     harness: {
       // The turn opens with the oldest prompt it has not read.
       beginTurn: Effect.suspend(() => {
-        const next = inputs().find(
-          (input) => input.method !== "turn/steer" && !read.has(input.clientId),
-        );
+        const next = inputs().find((input) => input.kind === "prompt" && !read.has(input.clientId));
         if (next !== undefined) read.add(next.clientId);
         return latest().startTurn(next).pipe(Effect.asVoid);
       }),
