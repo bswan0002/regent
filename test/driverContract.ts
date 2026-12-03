@@ -37,6 +37,12 @@ export const CLAUDE_FACTS: HarnessFacts = {
   liveSettings: true,
 };
 
+export const CODEX_FACTS: HarnessFacts = {
+  turnStartsOnPrompt: false,
+  sharesProcess: true,
+  liveSettings: false,
+};
+
 /** The fake Driver's trait options that make it behave as a Harness with these facts. */
 export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   startsTurnOnPrompt: facts.turnStartsOnPrompt,
