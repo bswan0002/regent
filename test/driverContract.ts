@@ -1,0 +1,186 @@
+/**
+ * What the Driver contract table (`driverContract.test.ts`) runs against: each Driver's Harness
+ * facts, and the scripting adapter that plays its Harness in-process. A new Driver joins the
+ * table with one entry: its facts and an adapter.
+ */
+import type * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import type {
+  DriverError,
+  DriverEvent,
+  HeadlessProcess,
+  SessionLost,
+  StartSpec,
+} from "../src/headless/Driver.ts";
+import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
+
+/** How a Harness differs from the others, as its Driver shows it. Each is a row of the table. */
+export interface HarnessFacts {
+  /**
+   * A delivered prompt starts the turn: the Driver reports `turn-started` before the Harness
+   * says anything (Claude, whose Turn ledger comes from its hooks).
+   */
+  readonly turnStartsOnPrompt: boolean;
+  /** A TUI joins the Headless process at its `attachEndpoint` (Codex, ADR-0012). */
+  readonly sharesProcess: boolean;
+  /** `regent set` reaches the running process; without it the Supervisor restarts it (not pi). */
+  readonly liveSettings: boolean;
+}
+
+export const CLAUDE_FACTS: HarnessFacts = {
+  turnStartsOnPrompt: true,
+  sharesProcess: false,
+  liveSettings: true,
+};
+
+/** The fake Driver's trait options that make it behave as a Harness with these facts. */
+export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
+  startsTurnOnPrompt: facts.turnStartsOnPrompt,
+  sharesProcess: facts.sharesProcess,
+  noLiveSettings: !facts.liveSettings,
+});
+
+/** What the Harness was launched with, as the Harness reads its launch. */
+export interface Launched {
+  readonly model: string | undefined;
+  /** The session it was told to resume, if any. */
+  readonly resumed: string | undefined;
+  /** The Role's `[launch] args` as they reached the Harness. */
+  readonly roleArgs: ReadonlyArray<string>;
+}
+
+/** One Driver, started through its interface, with its Harness played by the test. */
+export interface ScriptedDriver {
+  readonly start: (
+    spec?: Partial<StartSpec>,
+  ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
+  /** The session has a conversation the Harness can resume. */
+  readonly seedSession: (sessionRef: string) => Effect.Effect<void>;
+  /** The session's transcript or file is gone. */
+  readonly loseSession: (sessionRef: string) => Effect.Effect<void>;
+  /** How the newest process was launched. */
+  readonly launched: Effect.Effect<Launched>;
+  /** Waits until the Harness has received this many prompts and steers, and returns them all. */
+  readonly received: (count: number) => Effect.Effect<{
+    readonly prompts: ReadonlyArray<string>;
+    readonly steers: ReadonlyArray<string>;
+  }>;
+  /** How many interrupts the Harness got. */
+  readonly interrupts: Effect.Effect<number>;
+  readonly harness: {
+    /** The Harness starts working on what it was given. */
+    readonly beginTurn: Effect.Effect<void>;
+    /** The Harness finishes its turn, naming the prompts it consumed. */
+    readonly endTurn: (finalText: string, promptRefs: ReadonlyArray<string>) => Effect.Effect<void>;
+    /** The Harness stops its turn for the interrupt it got. */
+    readonly endInterruptedTurn: Effect.Effect<void>;
+    /** The Harness says which model it runs. */
+    readonly reportModel: (model: string) => Effect.Effect<void>;
+    /** The Harness reads a steer into its running turn. */
+    readonly readSteer: (ref: string) => Effect.Effect<void>;
+    /** The Harness drops a steer unread. */
+    readonly dropInput: (ref: string) => Effect.Effect<void>;
+    /** The Harness asks a person a question of its own, and returns what it was told. */
+    readonly ask: (question: string) => Effect.Effect<string>;
+    /** The process exits by itself. */
+    readonly exit: (code: number) => Effect.Effect<void>;
+  };
+}
+
+export interface DriverEntry {
+  readonly name: string;
+  readonly facts: HarnessFacts;
+  /** A Role's `[launch] args` that this Harness accepts. */
+  readonly roleArgs: ReadonlyArray<string>;
+  readonly script: Effect.Effect<ScriptedDriver, never, Scope.Scope>;
+}
+
+type EventOf<T extends DriverEvent["type"]> = Extract<DriverEvent, { readonly type: T }>;
+
+/** A process's events as the test takes them: each in turn, or all once they end. */
+export const watchEvents = Effect.fn("watchEvents")(function* (process: HeadlessProcess) {
+  const queue = yield* Queue.unbounded<DriverEvent, Cause.Done>();
+  const seen: Array<DriverEvent> = [];
+  const reader = yield* process.events.pipe(
+    Stream.runForEach((event) =>
+      Effect.suspend(() => {
+        seen.push(event);
+        return Queue.offer(queue, event);
+      }),
+    ),
+    Effect.ensuring(Queue.end(queue)),
+    Effect.forkScoped,
+  );
+  /** Takes events until one of this type, and returns it. Dies if the events end first. */
+  const next = <T extends DriverEvent["type"]>(type: T): Effect.Effect<EventOf<T>> =>
+    Queue.take(queue).pipe(
+      Effect.catch(() => Effect.die(new Error(`The events ended before a ${type} event`))),
+      Effect.flatMap((event) =>
+        event.type === type ? Effect.succeed(event as EventOf<T>) : next(type),
+      ),
+    );
+  return {
+    next,
+    /** Waits for the events to end, and returns every one. */
+    all: Fiber.join(reader).pipe(Effect.as(seen as ReadonlyArray<DriverEvent>)),
+  };
+});
+
+/**
+ * The fake Driver, made from a Harness's facts as the Daemon tests make it, with the test playing
+ * its Harness through the fake's own controls.
+ */
+export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =>
+  Effect.sync(() => {
+    const traits = fakeTraits(facts);
+    const fakes = makeFakeDriver(traits);
+    const latest = (play: (process: typeof fakes.latest) => Effect.Effect<void>) =>
+      Effect.suspend(() => play(fakes.latest));
+    return {
+      start: (spec = {}) =>
+        fakes.driver.start({
+          threadId: "thread-1",
+          cwd: "/fake/cwd",
+          model: "model-1",
+          permissionMode: "manual",
+          sessionRef: undefined,
+          mustResume: false,
+          launchArgs: [],
+          env: {},
+          ...spec,
+        }),
+      seedSession: () => Effect.void,
+      loseSession: (sessionRef) => Effect.sync(() => fakes.loseSession(sessionRef)),
+      launched: Effect.sync(() => ({
+        model: fakes.latest.spec.model,
+        resumed: fakes.latest.spec.sessionRef,
+        roleArgs: fakes.latest.spec.launchArgs,
+      })),
+      // The fake records each one before its call returns.
+      received: () =>
+        Effect.sync(() => ({
+          prompts: [...fakes.latest.prompts],
+          steers: fakes.latest.steers.map((steer) => steer.text),
+        })),
+      interrupts: Effect.sync(() => fakes.latest.interrupts),
+      harness: {
+        // Under `startsTurnOnPrompt` the prompt already opened the turn, and the Harness starting
+        // on it adds nothing, as the Claude Driver opens a turn once.
+        beginTurn: latest((process) =>
+          traits.startsTurnOnPrompt ? Effect.void : process.startTurn,
+        ),
+        endTurn: (finalText, promptRefs) =>
+          latest((process) => process.result({ outcome: "completed", finalText, promptRefs })),
+        endInterruptedTurn: latest((process) => process.endTurn("interrupted")),
+        reportModel: (model) => latest((process) => process.reportModel(model)),
+        readSteer: (ref) => latest((process) => process.readSteer(ref)),
+        dropInput: (ref) => latest((process) => process.dropInput(ref)),
+        ask: (question) => Effect.suspend(() => fakes.latest.ask(question)),
+        exit: (code) => latest((process) => process.exit(code)),
+      },
+    };
+  });

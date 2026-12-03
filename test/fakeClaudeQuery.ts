@@ -25,6 +25,10 @@ export interface FakeQuery {
   interruptStyle: "throws" | "result" | "ignored";
   /** The Driver has handled every message pushed so far and waits for the next. */
   drained: () => boolean;
+  /** Resolves once the Driver has sent this many messages. */
+  untilReceived: (count: number) => Promise<void>;
+  /** The CLI exits by itself with this code, as on a crash. */
+  exit: (code: number) => void;
 }
 
 /** A stand-in for the SDK's `query()`: one per Driver start. */
@@ -38,19 +42,37 @@ export const makeFakeQuery = () => {
     settings: [],
     interruptStyle: "throws",
     drained: () => false,
+    untilReceived: () => Promise.reject(new Error("query() was not called")),
+    exit: () => {},
   };
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     fake.options = params.options;
-    // The fake CLI reads stdin until it closes, as a streaming CLI does.
+    // The fake CLI exits when its stdin closes, as a streaming CLI does, or with the code `exit`
+    // writes to it.
     const child: SpawnedProcess = params.options.spawnClaudeCodeProcess!({
       command: "/bin/sh",
-      args: ["-c", "cat >/dev/null"],
+      args: ["-c", 'read -r code; exit "${code:-0}"'],
       cwd: params.options.cwd!,
       env: params.options.env!,
       signal: new AbortController().signal,
     });
+    // A CLI that exited by itself leaves the pipe closed under a later end.
+    child.stdin.on("error", () => {});
+    let receivers: Array<{ readonly count: number; readonly resolve: () => void }> = [];
+    fake.untilReceived = (count) =>
+      fake.received.length >= count
+        ? Promise.resolve()
+        : new Promise((resolve) => receivers.push({ count, resolve }));
+    fake.exit = (code) => {
+      child.stdin.write(`${code}\n`);
+    };
     void (async () => {
-      for await (const message of params.prompt) fake.received.push(message);
+      for await (const message of params.prompt) {
+        fake.received.push(message);
+        const ready = receivers.filter((receiver) => receiver.count <= fake.received.length);
+        receivers = receivers.filter((receiver) => receiver.count > fake.received.length);
+        for (const receiver of ready) receiver.resolve();
+      }
       child.stdin.end();
     })();
     const buffered: Array<IteratorResult<unknown>> = [];
