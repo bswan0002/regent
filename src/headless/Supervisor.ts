@@ -53,8 +53,10 @@ import {
   DriverError,
   type DriverEvent,
   type HeadlessProcess,
+  type InputRefused,
   type LiveSettings,
   lostReport,
+  type PromptInput,
   type SessionLost,
 } from "./Driver.ts";
 import { SHUTDOWN_INTERRUPT_GRACE, SHUTDOWN_TIMEOUT } from "../daemon/stopGrace.ts";
@@ -162,6 +164,11 @@ interface Live {
   /** The arm of the idle timer that may stop it, if one runs. */
   idleArmed: number | undefined;
   stopping: boolean;
+  /**
+   * Why regent stopped the process after a write with no trustworthy answer (ADR-0017). Its exit
+   * is still a fault, not a stop regent planned, so a turn it cut is continued as after a crash.
+   */
+  unansweredCause: string | undefined;
   /** The Daemon is stopping: the exit report says so, and the next start continues the turn. */
   shuttingDown: boolean;
   /**
@@ -702,6 +709,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       idleArmCount: 0,
       idleArmed: undefined,
       stopping: false,
+      unansweredCause: undefined,
       shuttingDown: false,
       staleSettings: false,
       tuiAttached: false,
@@ -732,7 +740,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
               ? `stopped because the Daemon is stopping (${exit.detail})`
               : entry.stopping
                 ? `stopped by regent (${exit.detail})`
-                : exit.detail,
+                : entry.unansweredCause !== undefined
+                  ? `stopped by regent after a prompt got no answer (${entry.unansweredCause})`
+                  : exit.detail,
             // A process that exits by itself while the Daemon stops is still part of the stop.
             ...(entry.shuttingDown
               ? { stoppedBy: "daemon" }
@@ -802,16 +812,50 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }).pipe(Effect.timeoutOption(SHUTDOWN_TIMEOUT), Effect.asVoid),
   );
 
-  /** A prompt or steer for the entry's process, whose send records this process's generation. */
-  const promptInput = (entry: Live, deliveryId: string, text: string) => ({
-    deliveryId,
-    text,
-    handOver: recordSend(engine, {
+  /**
+   * Hands the entry's process a prompt or steer, whose send records this process's generation.
+   * After the send, a failure other than the Harness's refusal leaves the prompt's fate unknown
+   * (ADR-0017): the process is stopped, and its exit settles the delivery on the Harness's
+   * record. Under the Thread's lock.
+   */
+  const writeTo = Effect.fn("Supervisor.writeTo")(function* <A>(
+    entry: Live,
+    deliveryId: string,
+    text: string,
+    write: (input: PromptInput) => Effect.Effect<A, DriverError | InputRefused>,
+  ) {
+    let sent = false;
+    const handOver = recordSend(engine, {
       threadId: entry.threadId,
       deliveryId,
       text,
       generation: entry.generation,
-    }),
+    }).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          sent = true;
+        }),
+      ),
+    );
+    return yield* write({ deliveryId, text, handOver }).pipe(
+      Effect.tapError((error) =>
+        !sent || error._tag === "InputRefused"
+          ? Effect.void
+          : Effect.gen(function* () {
+              yield* Effect.logWarning(
+                "A write after its send got no answer; stopping the process",
+                {
+                  threadId: entry.threadId,
+                  deliveryId,
+                  cause: error.message,
+                },
+              );
+              entry.unansweredCause ??= error.message;
+              yield* entry.process.stop;
+              yield* Deferred.await(entry.exitReported);
+            }),
+      ),
+    );
   });
 
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
@@ -821,7 +865,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     prompt: string,
   ): Effect.fn.Return<
     { readonly disposition: "started" | "queued" | "handled"; readonly ref?: string },
-    DriverError | SessionLost
+    DriverError | InputRefused | SessionLost
   > {
     // An idle process launched with settings `regent set` has since changed starts again.
     const current = live.get(threadId);
@@ -830,9 +874,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }
     const entry = live.get(threadId) ?? (yield* start(threadId));
     yield* track(entry, { type: "prompt-writing", deliveryId });
-    const accepted = yield* entry.process
-      .prompt(promptInput(entry, deliveryId, prompt))
-      .pipe(Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })));
+    const accepted = yield* writeTo(entry, deliveryId, prompt, entry.process.prompt).pipe(
+      Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })),
+    );
     yield* track(entry, {
       type: "prompt-written",
       deliveryId,
@@ -866,7 +910,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       threadId: string,
       deliveryId: string,
       prompt: string,
-    ): Effect.Effect<HandOff, DriverError | SessionLost> =>
+    ): Effect.Effect<HandOff, DriverError | InputRefused | SessionLost> =>
       lock.withLock(
         threadId,
         deliverLocked(threadId, deliveryId, prompt).pipe(
@@ -882,7 +926,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       threadId: string,
       deliveryId: string,
       prompt: string,
-    ): Effect.Effect<HandOff, DriverError | SessionLost> =>
+    ): Effect.Effect<HandOff, DriverError | InputRefused | SessionLost> =>
       lock.withLock(
         threadId,
         Effect.gen(function* () {
@@ -891,7 +935,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
-          const accepted = yield* entry.process.steer(promptInput(entry, deliveryId, prompt));
+          const accepted = yield* writeTo(entry, deliveryId, prompt, entry.process.steer);
           yield* track(entry, {
             type: "steer-returned",
             deliveryId,

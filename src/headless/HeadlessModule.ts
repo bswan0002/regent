@@ -159,7 +159,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
-import { DriverError, lostReport } from "./Driver.ts";
+import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
@@ -169,6 +169,7 @@ import * as Inbox from "./inbox.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
 import {
+  AccountTurnCompleted,
   AccountLifted,
   AccountPaused,
   ContinuationCounted,
@@ -263,6 +264,8 @@ const ORPHAN_EXIT_WAIT_MS = 5_000;
 // Commands the deliver effect reports with.
 const DELIVERY_CONFIRM = "delivery.confirm";
 const DELIVERY_FAIL = "delivery.fail";
+/** The Harness refused a prompt after its send (ADR-0017). */
+const DELIVERY_REFUSED = "delivery.refused";
 /** A settle's verdict on what a gone process was sent (#413, ADR-0017). */
 const DELIVERY_SETTLE = "delivery.settle";
 /** Replay-safe: a settle a crash cut runs again after the restart. */
@@ -428,6 +431,10 @@ const MessageRelease = commandOperation(MESSAGE_RELEASE, {
   result: NoResult,
 });
 const DeliveryFail = commandOperation(DELIVERY_FAIL, {
+  payload: DeliveryFailedPayload,
+  result: NoResult,
+});
+const DeliveryRefused = commandOperation(DELIVERY_REFUSED, {
   payload: DeliveryFailedPayload,
   result: NoResult,
 });
@@ -1244,11 +1251,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         attempt,
       }) {
         if (threadId === undefined) return;
-        // A failure after the send is never retried: the prompt may be in the process (ADR-0017).
+        // A failure after the send is never retried (ADR-0017). The Harness's refusal puts the
+        // delivery back; after any other, the Supervisor stopped the process, whose exit settles it.
         const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
-          failure: DriverError,
+          failure: DriverError | InputRefused,
         ) {
           const after = yield* inbox.unfinished(payload.deliveryId);
+          if (after?.delivery.status === "sent" && failure._tag === "InputRefused") {
+            return {
+              type: DELIVERY_REFUSED,
+              threadId,
+              payload: { deliveryId: payload.deliveryId, error: failure.message },
+            };
+          }
           if (after?.delivery.status !== "scheduled") return undefined;
           if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
           return {
@@ -1610,6 +1625,27 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
           yield* stage(next.events);
           return { effects: next.effects };
+        }),
+      ),
+      // The Harness refused the prompt it was sent (ADR-0017): its Messages go back to the Inbox,
+      // in their arrival slots, and go out with the next delivery, not at once, so a Harness that
+      // refuses every prompt cannot loop. Ben sees why until a delivery reaches the Thread.
+      [DELIVERY_REFUSED]: command(DeliveryRefused, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const requeued = yield* inbox.requeue("refused", [payload.deliveryId]);
+          if (requeued.deliveryIds.size === 0) return {};
+          yield* stage(requeued.events);
+          if (threadId === undefined) return {};
+          const thread = yield* threadById(threadId);
+          const raised = yield* openAttention(sql, commandId, now, {
+            kind: "headless-failure",
+            threadId,
+            causeKey: `headless-failure:${threadId}`,
+            summary: `${thread === undefined ? threadId : describe(thread)} refused ${requeued.messageIds.size} Message(s): ${payload.error}`,
+            hint: "The Messages are back in the Thread's Inbox and go out with its next delivery. Check `regent show` and the Daemon log. This clears when a delivery reaches the Thread.",
+          });
+          yield* stage(raised.events);
+          return {};
         }),
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.
@@ -2050,17 +2086,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         `.pipe(Effect.asVoid),
       ),
       // A pause already running is extended, never shortened; a lifted one starts again.
+      // `paused_at` is when the pause took its end, which a reset's distance is measured from.
       projector(AccountPaused, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO paused_accounts (
-            account, harness, paused_at, paused_until, reported, paused_by
+            account, harness, paused_at, paused_until, reported, fallback_streak, paused_by
           ) VALUES (
             ${p.account}, ${p.harness}, ${event.occurredAt}, ${p.pausedUntil},
-            ${p.reported ? 1 : 0}, ${event.threadId!}
+            ${p.reported ? 1 : 0}, ${p.fallbackStreak ?? 0}, ${event.threadId!}
           )
           ON CONFLICT (account) DO UPDATE SET
-            paused_at = CASE WHEN lifted_at IS NULL THEN paused_at ELSE excluded.paused_at END,
+            fallback_streak = COALESCE(${p.fallbackStreak ?? null}, fallback_streak),
+            paused_at = CASE WHEN lifted_at IS NULL AND excluded.paused_until <= paused_until
+              THEN paused_at ELSE excluded.paused_at END,
             paused_by = CASE WHEN lifted_at IS NULL THEN paused_by ELSE excluded.paused_by END,
             reported = CASE WHEN lifted_at IS NOT NULL OR excluded.paused_until > paused_until
               THEN excluded.reported ELSE reported END,
@@ -2072,6 +2111,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       projector(AccountLifted, (event) =>
         sql`
           UPDATE paused_accounts SET lifted_at = ${event.occurredAt}
+          WHERE account = ${event.payload.account}
+        `.pipe(Effect.asVoid),
+      ),
+      projector(AccountTurnCompleted, (event) =>
+        sql`
+          UPDATE paused_accounts
+          SET fallback_streak = 0, lifted_at = COALESCE(lifted_at, ${event.occurredAt})
           WHERE account = ${event.payload.account}
         `.pipe(Effect.asVoid),
       ),

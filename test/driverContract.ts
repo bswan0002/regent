@@ -49,6 +49,12 @@ export interface HarnessFacts {
    * (ADR-0017): Claude's message `uuid`, Codex's `clientUserMessageId`. pi records none.
    */
   readonly promptId: ((deliveryId: string) => string) | undefined;
+  /**
+   * The Harness answers each prompt and steer (pi's RPC reply, Codex's JSON-RPC reply), so it can
+   * refuse one or leave it unanswered after its send (ADR-0017). Claude's input stream takes
+   * every prompt with no reply.
+   */
+  readonly answersWrites: boolean;
 }
 
 export const CLAUDE_FACTS: HarnessFacts = {
@@ -58,6 +64,7 @@ export const CLAUDE_FACTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
   promptId: claudePromptUuid,
+  answersWrites: false,
 };
 
 export const CODEX_FACTS: HarnessFacts = {
@@ -67,6 +74,7 @@ export const CODEX_FACTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: codexPromptId,
+  answersWrites: true,
 };
 
 export const PI_FACTS: HarnessFacts = {
@@ -76,6 +84,7 @@ export const PI_FACTS: HarnessFacts = {
   redirectsChildQuestions: false,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: undefined,
+  answersWrites: true,
 };
 
 let deliveries = 0;
@@ -137,6 +146,13 @@ export interface ScriptedDriver {
   readonly promptIds: Effect.Effect<ReadonlyArray<string>>;
   readonly interrupts: Effect.Effect<number>;
   readonly harness: {
+    /** Under `answersWrites`: how the Harness answers its next prompt or steer. */
+    readonly answers?: {
+      /** It refuses it, and holds nothing of it. */
+      readonly refuseNext: Effect.Effect<void>;
+      /** It takes it and never answers. */
+      readonly withholdNext: Effect.Effect<void>;
+    };
     /** The Harness starts working on what it was given. */
     readonly beginTurn: Effect.Effect<void>;
     /** The Harness finishes its turn, naming the prompts it consumed. */
@@ -248,6 +264,15 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
       ),
       interrupts: Effect.sync(() => fakes.latest.interrupts),
       harness: {
+        // The fake plays its Driver, so it fails the write as its Driver would.
+        ...(facts.answersWrites
+          ? {
+              answers: {
+                refuseNext: Effect.sync(() => fakes.failNextWrites(1, "refused")),
+                withholdNext: Effect.sync(() => fakes.failNextWrites(1, "after-send")),
+              },
+            }
+          : {}),
         // Under `startsTurnOnPrompt` the prompt already opened the turn, and the Harness starting
         // on it adds nothing, as the Claude Driver opens a turn once.
         beginTurn: latest((process) =>

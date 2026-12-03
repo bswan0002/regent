@@ -20,6 +20,8 @@
  *   end, and the protocol then interrupts its handler (`protocol.ts` `releaseResolvedRequest`),
  *   which reports it withdrawn.
  * - Background terminals are stopped through `thread/backgroundTerminals/*` (`:3222-3260`).
+ * - A request with no answer within `CODEX_APP_SERVER_REQUEST_DEADLINE` fails, and its outcome
+ *   is unknown (`:635`, `:2377-2389`). regent puts the deadline on every request.
  * Deviations:
  * - One app-server per Thread on a unix socket, not one over stdio for every thread, so a TUI
  *   can join it (ADR-0012).
@@ -66,6 +68,7 @@ import {
   type DriverEvent,
   type HeadlessDriver,
   type HeadlessProcess,
+  InputRefused,
   type ProcessExit,
   type PromptInput,
   SessionLost,
@@ -105,6 +108,12 @@ export const codexPromptId = (deliveryId: string): string => `${REGENT_INPUT_PRE
 /** Whether a `clientUserMessageId` is one regent gave. */
 export const isRegentPrompt = (clientId: string): boolean =>
   clientId.startsWith(REGENT_INPUT_PREFIX);
+/**
+ * How long a request may wait for its answer, as t3code's `CODEX_APP_SERVER_REQUEST_DEADLINE`
+ * (`CodexAdapterV2.ts:635`). An unanswered prompt's fate is unknown, so the Supervisor stops the
+ * app-server and its exit settles the delivery.
+ */
+const REQUEST_DEADLINE = Duration.minutes(2);
 /** How long an interrupt waits for a turn regent just started to report `turn/started`. */
 const TURN_START_WAIT = Duration.seconds(10);
 /** How long a usage-limited turn's end waits for `account/rateLimits/read` to give its reset. */
@@ -120,25 +129,39 @@ export const stringField = (value: unknown, key: string): string | undefined => 
 
 const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
 
+/** A request's failure: Codex's, or the Driver's own (a refused send, or no answer in time). */
+type CodexFailure = CodexError.CodexAppServerError | DriverError;
+
 /** A Codex error as the Driver's; a refused send (`handOver`) is one already. */
 const toDriverError =
   (operation: string) =>
-  (error: CodexError.CodexAppServerError | DriverError): DriverError =>
+  (error: CodexFailure): DriverError =>
     error._tag === "DriverError" ? error : new DriverError({ operation, detail: error.message });
 
 const isRequestError = (error: unknown): error is CodexError.CodexAppServerRequestError =>
   Predicate.isTagged(error, "CodexAppServerRequestError");
 
+/**
+ * A prompt's or steer's failure after its send: Codex's error reply is a refusal, which holds
+ * nothing of the input (ADR-0017); anything else, such as no answer, leaves its fate unknown.
+ */
+const toInputError =
+  (operation: string) =>
+  (error: CodexFailure): DriverError | InputRefused =>
+    isRequestError(error)
+      ? new InputRefused({ operation, detail: error.errorMessage })
+      : toDriverError(operation)(error);
+
 /** Codex cannot find the thread: no rollout for its id. */
-export const isThreadMissing = (error: CodexError.CodexAppServerError) =>
+export const isThreadMissing = (error: CodexFailure) =>
   isRequestError(error) && /not found|no rollout/i.test(error.errorMessage);
 
 /** Codex's writer lock: another app-server or TUI holds the thread. */
-const isWriterLocked = (error: CodexError.CodexAppServerError) =>
+const isWriterLocked = (error: CodexFailure) =>
   isRequestError(error) && /active writer/i.test(error.errorMessage);
 
 /** The request needs a running turn and there is none (`no active turn to …`). */
-const isNoActiveTurn = (error: CodexError.CodexAppServerError) =>
+const isNoActiveTurn = (error: CodexFailure) =>
   isRequestError(error) && /no active turn|expected.*turn|turn.*mismatch/i.test(error.errorMessage);
 
 /** What Codex's approval requests carry, for the Approval Ben reads. */
@@ -249,7 +272,10 @@ const itemFailed = (item: unknown) => {
 };
 
 /** The handshake every client of an app-server opens with. */
-export const initializeAppServer = (server: AppServer) =>
+export const initializeAppServer = <E>(server: {
+  readonly request: (method: string, params?: unknown) => Effect.Effect<unknown, E>;
+  readonly notify: AppServer["notify"];
+}) =>
   server
     .request("initialize", {
       clientInfo: { name: "regent", title: "regent", version: BUILD_VERSION },
@@ -646,7 +672,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       }
     });
 
-    const server: AppServer = yield* (options.appServer ?? startAppServer)({
+    const appServer: AppServer = yield* (options.appServer ?? startAppServer)({
       command: options.command ?? "codex",
       args: buildAppServerArgs(spec.launchArgs),
       cwd: spec.cwd,
@@ -654,6 +680,22 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       onRequest,
       onNotification,
     }).pipe(Effect.mapError(toDriverError("start")));
+    const server = {
+      ...appServer,
+      request: (method: string, params?: unknown): Effect.Effect<unknown, CodexFailure> =>
+        appServer.request(method, params).pipe(
+          Effect.timeoutOrElse({
+            duration: REQUEST_DEADLINE,
+            orElse: () =>
+              Effect.fail(
+                new DriverError({
+                  operation: method,
+                  detail: `the Codex app-server did not answer ${method} within ${Duration.format(REQUEST_DEADLINE)}`,
+                }),
+              ),
+          }),
+        ),
+    };
 
     yield* initializeAppServer(server).pipe(Effect.mapError(toDriverError("start")));
 
@@ -843,7 +885,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       attachEndpoint: `unix://${server.socketPath}`,
       prompt: ({ deliveryId, text, handOver }) =>
         deliverInput(text, codexPromptId(deliveryId), handOver).pipe(
-          Effect.mapError(toDriverError("deliver a prompt")),
+          Effect.mapError(toInputError("deliver a prompt")),
         ),
       steer: Effect.fn("CodexDriver.steer")(
         function* ({
@@ -863,7 +905,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           pendingSteers.set(steerRef, { turnId, answered: false });
           return yield* steerInto(turnId, text, steerRef);
         },
-        Effect.mapError(toDriverError("steer")),
+        Effect.mapError(toInputError("steer")),
       ),
       interrupt: Effect.gen(function* () {
         interruptRequested = true;

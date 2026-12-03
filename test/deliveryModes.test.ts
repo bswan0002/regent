@@ -108,6 +108,47 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("goes back to the Inbox when the Harness refuses it, and runs after the turn", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
+      fake.failNextWrites(1, "refused");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+      yield* drain();
+      expect(process.steers).toEqual([]);
+      expect(process.stopRequested).toBe(false);
+      expect(yield* regent.messages(thread.id)).toContainEqual(["Steer me.", "queued", "pending"]);
+
+      yield* process.endTurn();
+      yield* process.handled;
+      yield* drain();
+      expect(fake.prompts).toEqual(["First task.", "Steer me."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops the process when the Harness never answers it, and settles it on the exit", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
+      fake.failNextWrites(1, "after-send");
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+      yield* drain({ advance: true });
+      expect(process.steers).toHaveLength(1);
+      expect(process.exited).toBe(true);
+      // The world's default verdict is unread: the steer is back in the Inbox, and waits while
+      // the cut turn is continued, so a Harness that fails every write cannot loop.
+      expect(fake.processes).toHaveLength(2);
+      const next = fake.latest;
+      expect(next.prompts).toEqual([expect.stringContaining("Continue where you left off.")]);
+      expect(yield* regent.messages(thread.id)).toContainEqual(["Steer me.", "queued", "pending"]);
+
+      yield* next.startTurn;
+      yield* next.endTurn();
+      yield* next.handled;
+      yield* drain();
+      expect(next.prompts).toHaveLength(2);
+      expect(next.prompts[1]).toBe("Steer me.");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is queued for the next turn when the turn ends before the Harness reads it", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* busyThread();
