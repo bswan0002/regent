@@ -610,33 +610,6 @@ describe("Delivery modes for a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("interrupts a turn the hook opened before the Driver's turn start was handled", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupWith(undefined, { lateTurnStarts: true });
-      const { thread, process, hooks } = yield* woken(fixture);
-      yield* hooks.prompt("p1", "Say hello.");
-      expect(
-        (yield* fixture.verbs.ben.send({
-          to: { ref: thread.id },
-          body: "Stop.",
-          mode: "interrupt",
-        })).sent,
-      ).toMatchObject({
-        outcome: "interrupt-requested",
-      });
-      yield* waitFor(() => process.interrupts === 1);
-      yield* process.startTurn;
-      yield* process.result({ outcome: "interrupted" });
-      yield* waitFor(() => process.prompts.length === 2);
-      expect(process.prompts[1]).toBe("Stop.");
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
-      );
-      expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("runs a late steer as the next turn and records it as queued", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;

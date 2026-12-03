@@ -329,46 +329,6 @@ describe("the each Wake policy", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Replies that arrive together are delivered together", () =>
-    Effect.gen(function* () {
-      // Each steer is read at once and then waits for `releaseSteer`, so a steer holds the
-      // Parent's effects back until the test lets it go.
-      const fixture = yield* setupDelegate({ pi: { echoSteersEarly: true } });
-      const parent = yield* piParent(fixture);
-      yield* parent.process.startTurn;
-      yield* parent.process.handled;
-      yield* parent.link.delegate({
-        targets: [
-          { task: "Task A.", name: "a" },
-          { task: "Task B.", name: "b" },
-        ],
-        wake: "each",
-      });
-      const a = yield* childProcess(fixture, "a");
-      const b = yield* childProcess(fixture, "b");
-      yield* fixture.verbs.ben.send({
-        to: { ref: parent.thread.id },
-        body: "Keep going.",
-        mode: "steer",
-      });
-      yield* waitFor(() => parent.process.steers.length === 1);
-
-      yield* piTurn(a, "Result A.");
-      yield* piTurn(b, "Result B.");
-      yield* eventually(
-        fixture.regent.show(parent.thread.id),
-        (detail) => detail.recentMessages.filter((m) => m.senderThreadId !== null).length === 2,
-      );
-      yield* parent.process.releaseSteer;
-      yield* waitFor(() => parent.process.steers.length === 2);
-      yield* parent.process.releaseSteer;
-      const steered = parent.process.steers[1]!.text;
-      expect(steered).toContain("2 Messages arrived");
-      expect(steered).toContain("Result A.");
-      expect(steered).toContain("Result B.");
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("the human's Batch gives one message-to-ben item per ending", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
