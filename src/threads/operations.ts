@@ -12,6 +12,7 @@ import { Dropped } from "../engine/boundedFeed.ts";
 import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import { TurnState } from "../headless/operations.ts";
+import { FailureView } from "../headless/turnFailure.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
 import { PermissionMode } from "./vocabulary.ts";
@@ -114,6 +115,8 @@ const TurnView = Schema.Struct({
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
   finalText: Schema.NullOr(Schema.String),
+  /** Why it failed; null unless it did. */
+  failure: Schema.NullOr(FailureView),
 });
 export type TurnView = typeof TurnView.Type;
 

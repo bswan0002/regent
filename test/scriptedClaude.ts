@@ -122,6 +122,7 @@ export const scriptClaude = Effect.gen(function* () {
           return { prompts: text("later"), steers: text("next") };
         }),
       ),
+    promptIds: Effect.sync(() => latest().fake.received.map((message) => String(message.uuid))),
     interrupts: Effect.sync(() => latest().fake.interrupts),
     harness: {
       // Any message of the turn opens it; Claude's first is its init.

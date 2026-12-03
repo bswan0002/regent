@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { formatAttentionItem } from "../src/cli/attention.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
-import { answerRefusal, formatDelegate, formatPeek } from "../src/cli/threads.ts";
+import { answerRefusal, formatDelegate, formatPeek, formatTurn } from "../src/cli/threads.ts";
 import { NoSuchQuestion } from "../src/client/Verbs.ts";
 import type { DelegatedChild } from "../src/threads/operations.ts";
 
@@ -84,6 +84,69 @@ describe("naming the human in output", () => {
     expect(line.split("\n")[0]).toBe(
       "2026-12-01T10:00:00.000Z  message  app/reviewer  (resolved 2026-12-01T10:05:00.000Z: You read the Message.)",
     );
+  });
+});
+
+describe("a failed turn's text (#420)", () => {
+  const at = "2026-12-03T15:40:00.000Z";
+  const failure = (resetsAt: string | null) => ({
+    class: "usage-limit" as const,
+    resetsAt,
+    label: "rate_limit",
+  });
+  const party = partyNamer(HUMAN_SHELL);
+
+  it("says why in Peek, with the reset time the same day as the turn", () => {
+    expect(
+      formatPeek(
+        { type: "turn-ended", at, outcome: "failed", failure: failure("2026-12-03T16:10:00.000Z") },
+        party,
+      ),
+    ).toBe("15:40:00 turn failed: usage limit (rate_limit), resets 16:10");
+    expect(
+      formatPeek(
+        {
+          type: "turn-ended",
+          at,
+          outcome: "failed",
+          finalText: "API Error: limit\nmore",
+          failure: failure("2026-12-04T09:00:00.000Z"),
+        },
+        party,
+      ),
+    ).toBe(
+      "15:40:00 turn failed: usage limit (rate_limit), resets 2026-12-04 09:00; API Error: limit",
+    );
+  });
+
+  it("says why in regent show, and nothing more for a failure of unknown class", () => {
+    const turn = {
+      id: "t",
+      origin: "regent" as const,
+      status: "failed" as const,
+      startedAt: at,
+      endedAt: at,
+      finalText: null,
+    };
+    expect(formatTurn({ ...turn, failure: failure(null) }, party)).toBe(
+      `${at}  failed (regent): usage limit (rate_limit)`,
+    );
+    expect(
+      formatTurn(
+        {
+          ...turn,
+          finalText: "Gave up.",
+          failure: { class: "unknown", resetsAt: null, label: null },
+        },
+        party,
+      ),
+    ).toBe(`${at}  failed (regent): Gave up.`);
+    expect(
+      formatTurn(
+        { ...turn, failure: { class: "unknown", resetsAt: null, label: "unknown" } },
+        party,
+      ),
+    ).toBe(`${at}  failed (regent)`);
   });
 });
 
