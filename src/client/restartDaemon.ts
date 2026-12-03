@@ -52,7 +52,13 @@ export interface RestartPlan {
 export type RestartOutcome =
   /** No Daemon ran, so this only started one. */
   | { readonly _tag: "Started"; readonly to: DaemonIdentity }
-  | { readonly _tag: "Restarted"; readonly plan: RestartPlan; readonly to: DaemonIdentity };
+  | {
+      readonly _tag: "Restarted";
+      readonly plan: RestartPlan;
+      readonly to: DaemonIdentity;
+      /** Threads whose sent deliveries did not settle before the old Daemon stopped (#384). */
+      readonly unsettled: ReadonlyArray<string>;
+    };
 
 const identity = ({ pid, protocol, build }: DaemonIdentity): DaemonIdentity => ({
   pid,
@@ -178,6 +184,7 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
     Connection.connect(paths.socket, options).pipe(Scope.provide(scope)),
   );
   let plan: RestartPlan | undefined;
+  let unsettled: ReadonlyArray<string> = [];
   if (running._tag === "Success") {
     yield* refuseNewer(running.success.welcome, client);
     plan = yield* planFor(DaemonClient.make(running.success));
@@ -198,16 +205,17 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
   yield* preflight(paths);
   if (plan !== undefined) {
     yield* announce(plan);
-    yield* launcher
+    const stopped = yield* launcher
       .stop(paths, options)
       .pipe(
         Effect.mapError(
           (error) => new DaemonRestartRefused({ reason: `stopping it failed: ${error.message}` }),
         ),
       );
+    if (stopped._tag === "Stopped") unsettled = stopped.unsettled;
   }
   const to = identity((yield* connectOrStart(paths, { ...options, ...client }, launcher)).welcome);
   return plan === undefined
     ? ({ _tag: "Started", to } satisfies RestartOutcome)
-    : ({ _tag: "Restarted", plan, to } satisfies RestartOutcome);
+    : ({ _tag: "Restarted", plan, to, unsettled } satisfies RestartOutcome);
 });

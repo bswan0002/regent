@@ -636,7 +636,7 @@ describe("a Daemon restart", () => {
         expect(before.process.interrupts).toBe(1);
         expect(before.process.exited).toBe(true);
 
-        const { fake, drain } = yield* boot({ root, stateDir });
+        const { fake, regent, drain } = yield* boot({ root, stateDir });
         yield* drain();
         expect(fake.prompts).toHaveLength(1);
         expect(fake.latest.spec.sessionRef).toBe(before.process.sessionRef);
@@ -707,7 +707,13 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
    * Boots a Daemon whose `begun` completes once a stop request has stopped new deliveries: the
    * settle wait subscribes to the engine's events only then.
    */
-  const bootStopping = (options: { readonly root?: string; readonly stateDir?: string } = {}) =>
+  const bootStopping = (
+    options: {
+      readonly root?: string;
+      readonly stateDir?: string;
+      readonly driver?: FakeDriverOptions;
+    } = {},
+  ) =>
     Effect.gen(function* () {
       const begun = yield* Deferred.make<void>();
       const booted = yield* boot({
@@ -725,7 +731,7 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
       const { client, verbs, untilStop } = yield* bootStopping();
       yield* verbs.ben.create({ where: { project: "alpha" } });
       // The TestClock never moves, so a wait on the settle limit would hang here.
-      expect(yield* client.stop).toMatchObject({ type: "stopping", notQuiet: [] });
+      expect(yield* client.stop).toMatchObject({ type: "stopping", unsettled: [] });
       yield* untilStop;
     }).pipe(Effect.scoped),
   );
@@ -743,7 +749,7 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
 
-      expect(yield* Fiber.join(stopping)).toMatchObject({ notQuiet: [] });
+      expect(yield* Fiber.join(stopping)).toMatchObject({ unsettled: [] });
       yield* untilStop;
       expect((yield* regent.show(thread.id)).recentMessages[0]).toMatchObject({
         body: "Sent as the stop begins.",
@@ -766,7 +772,30 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
       yield* TestClock.adjust(SETTLE_LIMIT);
 
       expect(yield* Fiber.join(stopping)).toMatchObject({
-        notQuiet: [`${thread.project}/${thread.name}`],
+        unsettled: [`${thread.project}/${thread.name}`],
+      });
+      yield* untilStop;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts a delivery that was starting its process when the stop began", () =>
+    Effect.gen(function* () {
+      const { client, fake, verbs, drain, begun, untilStop } = yield* bootStopping({
+        driver: { holdStarts: true },
+      });
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Past the gate, not yet sent." });
+      yield* fake.startHeld;
+      const stopping = yield* client.stop.pipe(Effect.forkChild);
+      yield* begun;
+
+      yield* fake.releaseStarts;
+      yield* drain();
+      expect(fake.prompts).toHaveLength(1);
+      yield* TestClock.adjust(SETTLE_LIMIT);
+
+      expect(yield* Fiber.join(stopping)).toMatchObject({
+        unsettled: [`${thread.project}/${thread.name}`],
       });
       yield* untilStop;
     }).pipe(Effect.scoped),

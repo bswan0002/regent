@@ -15,7 +15,7 @@ import { connectOrStart, type DaemonLauncher, restartBlocker } from "../src/clie
 import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts";
 import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
-import { bootDaemon, tempStateDir } from "./harness.ts";
+import { bootDaemon, stoppedInProcess, tempStateDir } from "./harness.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeWorld } from "./world.ts";
 
@@ -35,7 +35,10 @@ const restartable = (next: Versions) =>
     const log: Array<string> = [];
     const launcher: DaemonLauncher = {
       stop: () =>
-        Effect.sync(() => log.push("stop")).pipe(Effect.andThen(Scope.close(oldScope, Exit.void))),
+        Effect.sync(() => log.push("stop")).pipe(
+          Effect.andThen(Scope.close(oldScope, Exit.void)),
+          Effect.as(stoppedInProcess),
+        ),
       spawn: () =>
         Effect.gen(function* () {
           log.push("spawn");

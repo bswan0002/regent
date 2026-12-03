@@ -29,14 +29,14 @@ import * as DaemonClient from "./DaemonClient.ts";
 export type StopOutcome =
   | { readonly _tag: "NotRunning" }
   /**
-   * The Daemon took the stop request. `notQuiet`: Threads, as `project/name`, whose sent
+   * The Daemon took the stop request. `unsettled`: Threads, as `project/name`, whose sent
    * deliveries did not settle before it stopped (#384).
    */
   | {
       readonly _tag: "Stopped";
       readonly pid: number;
       readonly killed: boolean;
-      readonly notQuiet: ReadonlyArray<string>;
+      readonly unsettled: ReadonlyArray<string>;
     }
   /** The CLI could not ask the Daemon to stop, for `reason`, so it sent SIGTERM to its pid. */
   | {
@@ -170,8 +170,8 @@ export const stopDaemon = Effect.fn("stopDaemon")(function* (
 ): Effect.fn.Return<StopOutcome, SocketPathTooLong | DaemonStopFailed> {
   const requested = yield* Effect.result(requestStop(paths, options));
   if (requested._tag === "Success") {
-    const { pid, notQuiet = [] } = requested.success;
-    return { _tag: "Stopped", pid, killed: yield* awaitExit(pid), notQuiet };
+    const { pid, unsettled = [] } = requested.success;
+    return { _tag: "Stopped", pid, killed: yield* awaitExit(pid), unsettled };
   }
   const failure = requested.failure;
   if (failure._tag === "SocketPathTooLong") return yield* failure;

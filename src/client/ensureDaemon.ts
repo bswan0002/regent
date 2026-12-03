@@ -46,7 +46,7 @@ import { currentVersions, type DaemonActivity, type Versions } from "../protocol
 import { entryFile } from "../regentFiles.ts";
 import * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
-import { stopDaemon } from "./stopDaemon.ts";
+import { type StopOutcome, stopDaemon } from "./stopDaemon.ts";
 
 const DAEMON_ENTRY = entryFile("daemon");
 
@@ -127,7 +127,7 @@ export interface DaemonLauncher {
   readonly stop: (
     paths: StatePaths,
     options: Connection.ConnectOptions,
-  ) => Effect.Effect<unknown, Effect.Error<ReturnType<typeof stopDaemon>>>;
+  ) => Effect.Effect<StopOutcome, Effect.Error<ReturnType<typeof stopDaemon>>>;
 }
 
 /** A started Daemon process: `code` is set once it exits, and stays undefined while it runs. */

@@ -177,7 +177,7 @@ export const start: (
     modules,
     (module) => module.quiesce?.(SETTLE_LIMIT) ?? Effect.succeed([]),
     { concurrency: "unbounded" },
-  ).pipe(Effect.map((notQuiet) => notQuiet.flat()));
+  ).pipe(Effect.map((unsettled) => unsettled.flat()));
   yield* SocketServer.listen(paths.socket, {
     versions,
     engine,
