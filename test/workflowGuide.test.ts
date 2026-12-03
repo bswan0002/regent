@@ -473,7 +473,7 @@ describe("nudge-stalled.sh, against a fake regent", () => {
   it.effect("never resends the task, and keeps its record under HOME by default", () =>
     Effect.gen(function* () {
       const { dir, calls } = yield* runAll([input("a-1"), input("a-2")]);
-      expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled/);
+      expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled: .* --mode queue$/);
       expect(calls[1]).toMatch(/^send t-0 Your Child worker stalled again on Request r-1/);
       expect(
         NodeFS.readFileSync(
@@ -508,8 +508,9 @@ describe("nudge-stalled.sh, against a fake regent", () => {
     Effect.gen(function* () {
       const { targets } = yield* runAll([
         input("a-1", { kind: "wake-budget-spent", request: false }),
-        input("a-2", { parent: false }),
+        input("a-2", { kind: "question-unanswered" }),
         input("a-3", { parent: false }),
+        input("a-4", { parent: false }),
       ]);
       expect(targets).toEqual([["send", "t-1"]]);
     }).pipe(Effect.scoped),
@@ -525,7 +526,9 @@ describe("nudge-stalled.sh, against a fake regent", () => {
         ["send", "t-1"],
         ["send", "t-0"],
       ]);
-      expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled: your turn has gone quiet/);
+      expect(calls[0]).toMatch(
+        /^send t-1 Request r-1 has stalled: your turn has gone quiet\..* --mode steer$/,
+      );
     }).pipe(Effect.scoped),
   );
 
