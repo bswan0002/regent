@@ -479,9 +479,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
   });
 
   /**
-   * The second report of an ended turn (`endCheckedLater`). The first report stands, with one
-   * exception: Claude reports an API error, a 429 among them, as a success to its hooks, so a
-   * check may fail a completed turn (amendment 7 of #1). The Reply waited for this.
+   * The second report of an ended turn (`endCheckedLater`). The first report stands, with two
+   * exceptions. Claude reports an API error, a 429 among them, as a success to its hooks, so a
+   * check may fail a completed turn (amendment 7 of #1); the Reply waited for this. And a check
+   * may restate a failed turn's failure, with the reset time the hooks lack.
    */
   const turnChecked = Effect.fn("TurnLedger.turnChecked")(function* (
     commandId: string,
@@ -496,8 +497,14 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
     const idle = (yield* readModel.openTurn(threadId)) === undefined;
     // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
     yield* stage(read.events);
+    const restated =
+      turn.status === "failed" &&
+      input.failure !== undefined &&
+      input.failure.class !== "unknown" &&
+      (input.failure.class !== turn.failure_class ||
+        (input.failure.resetsAt ?? null) !== turn.failure_resets_at);
     const paused: Array<NewEffect> = [];
-    if (turn.status === "completed" && input.outcome === "failed") {
+    if ((turn.status === "completed" || restated) && input.outcome === "failed") {
       yield* stage([
         newEvent(TurnEndedEvent, {
           turnId: turn.turn_id,

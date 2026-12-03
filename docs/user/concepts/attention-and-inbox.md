@@ -10,14 +10,15 @@ An Attention item is something only you can unblock, or something you should kno
 - a Question has gone unanswered
 - a Thread's Wake budget is spent
 - a Request has stayed open with nothing working on it
+- a turn has gone too long with no sign of its Harness working
 - a Thread sent you a Message
-- a delivery or background step failed after regent retried it
+- a delivery or other background step failed after retries
 - regent's Adapter inside a Harness doesn't match the running Daemon
-- regent answered a dialog that a Headless Harness opened for a person
+- regent answered a dialog a Headless Harness opened for a person
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing, so regent stopped restarting it
 - an Account hit its usage limit, so its Threads wait until the limit resets
-- archiving a Thread kept its isolated Workspace, because removing it would lose work
+- archiving a Thread kept its Workspace, because removing it would lose work
 - a Thread's directory is missing
 - a Hook failed, or regent stopped a chain of Hooks
 
@@ -27,9 +28,9 @@ For a notification when an item opens, add a `post-attention` [Hook](../referenc
 
 ## Approvals stop a Headless Thread
 
-An Approval is a Headless Thread asking to do something outside its Permission mode. The Thread is blocked until you answer. Only you can answer an Approval. An agent can't, even a Parent.
+An Approval is a Headless Thread asking to do something outside its Permission mode. It's blocked until you answer. Only you can answer an Approval. An agent can't, even a Parent.
 
-- `regent approve <id>` lets the call run. Add `--session` to allow the same call for the rest of the Thread's session.
+- `regent approve <id>` lets the call run. Add `--session` to allow it for the rest of the session.
 - `regent deny <id> [reason]` refuses it. The agent hears your reason.
 
 An Approval expires if it can no longer be answered: its turn ended, its process exited, or the Daemon restarted. The action didn't run, and the Thread doesn't continue on its own until you message it.
@@ -38,7 +39,7 @@ When you Attach a Thread, its TUI asks you natively instead, and regent raises n
 
 ## Your Inbox holds Messages sent to you
 
-A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`. A Thread writes to you when you should know something but needn't reply.
+A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`. A Thread writes there when it wants you to know something.
 
 `regent inbox` prints your unread Messages, oldest first, and marks them read. Each Message to you also raises an Attention item, which resolves when you read it or message that Thread.
 
@@ -57,4 +58,4 @@ A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You 
 | Answer a Question                      | `regent answer <question> <answer>` |
 | Read Messages sent to you              | `regent inbox`                      |
 
-For a routine to clear all of it after time away, see [Triage after being away](../guides/triage.md).
+To clear it all after time away, see [Triage after being away](../guides/triage.md).

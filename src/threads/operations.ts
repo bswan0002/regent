@@ -138,6 +138,8 @@ const MessageView = Schema.Struct({
   createdAt: Schema.String,
   deliveredAt: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
+  /** A delayed Message's time (#388), until it is released. */
+  dueAt: Schema.optionalKey(Schema.String),
 });
 export type MessageView = typeof MessageView.Type;
 
@@ -191,6 +193,8 @@ export const ThreadDetail = Schema.Struct({
   recentTurns: Schema.Array(TurnView),
   /** Newest first. */
   recentMessages: Schema.Array(MessageView),
+  /** Messages that wait in the Inbox for their time (#388), soonest first. */
+  delayed: Schema.Array(MessageView),
   /** Its Hooks' recent runs, newest first. */
   recentHookRuns: Schema.Array(HookRunView),
 });

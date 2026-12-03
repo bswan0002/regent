@@ -756,6 +756,14 @@ const turnFailures = Effect.gen(function* () {
 });
 
 /**
+ * A delayed Message (#388) waits in the Inbox until `not_before`, which its release clears.
+ */
+const sendAfter = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE messages ADD COLUMN not_before INTEGER`;
+});
+
+/**
  * Paused Accounts (#418, #421): an Account whose usage limit was hit, until it resets. The row
  * outlives the pause (`lifted_at`), so the fallback streak carries across pauses. `reported`: the
  * Harness gave the reset time; 0 for a fallback period. `paused_by`: the Thread whose failure
@@ -803,5 +811,6 @@ export const migrations = {
   "23_harness_model": harnessModel,
   "24_attach_awaits_session": attachAwaitsSession,
   "25_turn_failures": turnFailures,
-  "26_paused_accounts": pausedAccounts,
+  "26_send_after": sendAfter,
+  "27_paused_accounts": pausedAccounts,
 };
