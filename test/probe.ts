@@ -10,11 +10,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition, newEvent } from "../src/engine/Event.ts";
 import {
   command,
   CommandRejected,
   effect,
+  type FollowUp,
   type ModuleFactory,
   projector,
   query,
@@ -44,12 +46,16 @@ const StartPayload = Schema.Struct({
   cancelOthers: Schema.optionalKey(Schema.Boolean),
   /** The effect is a timer: it runs no sooner than this. */
   delayMs: Schema.optionalKey(Schema.Number),
+  /** How many follow-up effects the effect's report enqueues, each after the last. */
+  chain: Schema.optionalKey(Schema.Number),
 });
 const EffectPayload = Schema.Struct({
   key: Schema.String,
   failTimes: Schema.Number,
   hang: Schema.optionalKey(Schema.Boolean),
+  chain: Schema.optionalKey(Schema.Number),
 });
+const ChainPayload = Schema.Struct({ key: Schema.String, chain: Schema.Number });
 
 const DonePayload = Schema.Struct({ key: Schema.String, attempt: Schema.Number });
 
@@ -60,6 +66,7 @@ const ProbeDecided = eventDefinition("probe.decided", {
   payload: Schema.Struct({ first: Schema.Number, second: Schema.Number }),
 });
 const ProbeCancelled = eventDefinition("probe.cancelled", { payload: Schema.Struct({}) });
+const ProbeChained = eventDefinition("probe.chained", { payload: ChainPayload });
 
 class ProbeFailed extends Schema.TaggedError<ProbeFailed>()("ProbeFailed", {
   key: Schema.String,
@@ -88,6 +95,8 @@ export const makeProbe = () => {
   const between = { read: Deferred.makeUnsafe<void>(), resume: Deferred.makeUnsafe<void>() };
   /** `probe.decide-twice` has made its first read and waits for `resume`. */
   const deciding = { read: Deferred.makeUnsafe<void>(), resume: Deferred.makeUnsafe<void>() };
+  /** An effect with `hang` has started its hanging attempt. */
+  const hung = Deferred.makeUnsafe<void>();
 
   const module: ModuleFactory = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -98,7 +107,7 @@ export const makeProbe = () => {
       threadId: string | undefined;
       attempt: number;
       payload: typeof EffectPayload.Type;
-    }) =>
+    }): Effect.Effect<FollowUp, ProbeFailed | SqlError> =>
       Effect.gen(function* () {
         const committed = yield* sql`
           SELECT 1 FROM events WHERE event_type = 'probe.started'
@@ -112,9 +121,20 @@ export const makeProbe = () => {
           at: yield* Clock.currentTimeMillis,
           sawCommit: committed.length > 0,
         });
-        if (claimed.payload.hang === true && claimed.attempt === 1) return yield* Effect.never;
+        if (claimed.payload.hang === true && claimed.attempt === 1) {
+          yield* Deferred.succeed(hung, undefined);
+          return yield* Effect.never;
+        }
         if (claimed.attempt <= claimed.payload.failTimes) {
           return yield* new ProbeFailed({ key: claimed.payload.key, attempt: claimed.attempt });
+        }
+        const chain = claimed.payload.chain ?? 0;
+        if (chain > 0) {
+          return {
+            type: "probe.chain",
+            ...(claimed.threadId === undefined ? {} : { threadId: claimed.threadId }),
+            payload: { key: claimed.payload.key, chain: chain - 1 },
+          };
         }
         return {
           type: "probe.done",
@@ -146,6 +166,7 @@ export const makeProbe = () => {
                         key: payload.key,
                         failTimes: payload.failTimes ?? 0,
                         ...(payload.hang === undefined ? {} : { hang: payload.hang }),
+                        ...(payload.chain === undefined ? {} : { chain: payload.chain }),
                       },
                       ...(payload.delayMs === undefined ? {} : { delayMs: payload.delayMs }),
                     },
@@ -156,6 +177,19 @@ export const makeProbe = () => {
                   result: { started: payload.key },
                 }),
               ),
+        ),
+        "probe.chain": command(ChainPayload, ({ commandId, payload }) =>
+          stage([newEvent(ProbeChained, payload)]).pipe(
+            Effect.as({
+              effects: [
+                {
+                  id: `probe:${commandId}`,
+                  type: "probe.effect",
+                  payload: { key: payload.key, failTimes: 0, chain: payload.chain },
+                },
+              ],
+            }),
+          ),
         ),
         "probe.done": command(DonePayload, ({ payload }) =>
           stage([newEvent(ProbeDone, payload)]).pipe(Effect.as({})),
@@ -213,7 +247,7 @@ export const makeProbe = () => {
     };
   });
 
-  return { module, calls, between, deciding };
+  return { module, calls, between, deciding, hung };
 };
 
 const realPause = TestClock.withLive(Effect.sleep("5 millis"));

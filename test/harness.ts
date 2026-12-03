@@ -11,10 +11,12 @@ import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Connection from "../src/client/Connection.ts";
 import * as DaemonClient from "../src/client/DaemonClient.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
+import type { DrainCeilingReached } from "../src/engine/Worker.ts";
 import { DaemonModules, type EngineHandle, type ModuleFactory } from "../src/engine/Module.ts";
 import { type SocketPathTooLong, statePaths } from "../src/paths.ts";
 import {
@@ -31,9 +33,27 @@ export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.ac
   (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
 );
 
+export interface DrainOptions {
+  /**
+   * Steps the TestClock to each waiting effect's claimable time and keeps draining, so retries
+   * and timers run. The clock is left at the last one's time.
+   */
+  readonly advance?: boolean;
+  /** How many effects may run before the drain fails with `DrainCeilingReached`. */
+  readonly maxEffects?: number;
+}
+
+/**
+ * Waits until the Daemon's effect worker is idle: no effect running and none due. Returns how
+ * many effects ran since the last drain. It does not wait for work outside the outbox, such as
+ * a Driver event the Supervisor is still handling: await the fake Driver's `handled` first.
+ */
+export type Drain = (options?: DrainOptions) => Effect.Effect<number, DrainCeilingReached>;
+
 export interface TestDaemon {
   readonly socketPath: string;
   readonly untilStop: Effect.Effect<void, DatabaseWriterExited>;
+  readonly drain: Drain;
 }
 
 export interface BootOptions {
@@ -60,7 +80,15 @@ export const bootDaemon = (
     ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
   }).pipe(
     Effect.provideService(DaemonModules, options.modules ?? []),
-    Effect.map((daemon) => ({ socketPath: daemon.paths.socket, untilStop: daemon.untilStop })),
+    Effect.map((daemon): TestDaemon => ({
+      socketPath: daemon.paths.socket,
+      untilStop: daemon.untilStop,
+      drain: (drainOptions = {}) =>
+        daemon.drain({
+          ...(drainOptions.advance === true ? { advance: TestClock.setTime } : {}),
+          ...(drainOptions.maxEffects === undefined ? {} : { maxEffects: drainOptions.maxEffects }),
+        }),
+    })),
   );
 
 /** A rejection, as the Daemon's error frame carries it. */
