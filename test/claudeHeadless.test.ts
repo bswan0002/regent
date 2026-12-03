@@ -12,6 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
@@ -22,7 +23,6 @@ import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
 import { makeFakeQuery, result } from "./fakeClaudeQuery.ts";
 import { afterCommit, tempStateDir } from "./harness.ts";
 import { HOOK_SCRIPT, runHookScript } from "./hookScript.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { ThreadDetail } from "../src/threads/operations.ts";
@@ -51,7 +51,14 @@ const setupWith = (
       show: world.regent.show,
       peek: world.regent.peek,
     };
-    return { alpha, fake: world.claude, regent, verbs: world.verbs, socketPath: world.socketPath };
+    return {
+      alpha,
+      fake: world.claude,
+      regent,
+      verbs: world.verbs,
+      socketPath: world.socketPath,
+      drain: world.drain,
+    };
   });
 const setup = setupWith();
 
@@ -91,12 +98,38 @@ const hooksOf = (process: FakeProcess) => {
   };
 };
 
+/**
+ * Subscribes to a Thread's Peek, then returns a wait for its next `count` events that pass
+ * `check`. Peek's first event is its snapshot, so the subscription is live once that arrives.
+ */
+const watchPeek = <E>(
+  peek: Stream.Stream<PeekEvent, E>,
+  check: (event: PeekEvent) => boolean,
+  count = 1,
+) =>
+  Effect.gen(function* () {
+    const subscribed = yield* Deferred.make<void>();
+    const fiber = yield* peek.pipe(
+      Stream.tap((event) =>
+        event.type === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
+      ),
+      Stream.filter(check),
+      Stream.take(count),
+      Stream.runCollect,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(subscribed);
+    return Fiber.join(fiber);
+  });
+
 /** A Thread woken by a first Message, with its process. */
 const woken = (fixture: Effect.Success<typeof setup>, body = "Say hello.") =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
     yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: body });
-    yield* waitFor(() => fixture.fake.processes.length === 1 && fixture.fake.prompts.length === 1);
+    yield* fixture.drain();
+    expect(fixture.fake.processes).toHaveLength(1);
+    expect(fixture.fake.prompts).toHaveLength(1);
     const process = fixture.fake.latest;
     return { thread, process, hooks: hooksOf(process) };
   });
@@ -180,22 +213,24 @@ describe("a Headless Claude Thread", () => {
         const { thread, process, hooks } = yield* woken(fixture);
         yield* hooks.prompt("p1", "Say hello.");
         yield* process.exit(1);
-        yield* waitFor(
-          () => fixture.fake.processes.length === 2 && fixture.fake.latest.prompts.length === 1,
-        );
+        yield* process.released;
+        yield* fixture.drain();
+        expect(fixture.fake.processes).toHaveLength(2);
+        expect(fixture.fake.latest.prompts).toHaveLength(1);
         const relaunched = fixture.fake.latest;
         expect(relaunched.prompts[0]).toContain(CONTINUATION_TEXT);
         // The new process accepted the Continuation, but a background task's notice starts a
         // turn first, and the process dies in that turn.
         yield* hooksOf(relaunched).prompt("n1", "<task-notification>done</task-notification>");
         yield* relaunched.exit(1);
+        yield* relaunched.released;
 
         // That turn gets a Continuation of its own, though the first one waits unread: the check
         // for a waiting Continuation does not see one this exit requeues. This pins main's
         // behaviour through the staging migration (#283); #289 decides whether it is right.
-        yield* waitFor(
-          () => fixture.fake.processes.length === 3 && fixture.fake.latest.prompts.length === 1,
-        );
+        yield* fixture.drain();
+        expect(fixture.fake.processes).toHaveLength(3);
+        expect(fixture.fake.latest.prompts).toHaveLength(1);
         expect(fixture.fake.latest.prompts[0]).toContain(CONTINUATION_TEXT);
         const detail = yield* fixture.regent.show(thread.id);
         expect(detail.recentTurns.map((turn) => [turn.origin, turn.status])).toEqual([
@@ -214,15 +249,11 @@ describe("a Headless Claude Thread", () => {
     Effect.gen(function* () {
       const fixture = yield* setup;
       const { thread, hooks } = yield* woken(fixture);
-      const peek = yield* fixture.regent.peek(thread.id).pipe(
-        Stream.filter(
-          (event) => event.type.startsWith("subagent") || event.type.startsWith("turn"),
-        ),
-        Stream.take(4),
-        Stream.runCollect,
-        Effect.forkScoped,
+      const peek = yield* watchPeek(
+        fixture.regent.peek(thread.id),
+        (event) => event.type.startsWith("subagent") || event.type.startsWith("turn"),
+        4,
       );
-      yield* settle;
 
       yield* hooks.prompt("p1", "Say hello.");
       yield* hooks.prompt("p1", "Say hello.");
@@ -237,7 +268,7 @@ describe("a Headless Claude Thread", () => {
       const detail = yield* fixture.regent.show(thread.id);
       expect(detail.recentTurns).toMatchObject([{ status: "completed", finalText: "Hi." }]);
       expect(detail.recentTurns).toHaveLength(1);
-      const seen = yield* Fiber.join(peek);
+      const seen = yield* peek;
       const detailOf = (event: PeekEvent) =>
         "agentId" in event ? event.agentId : "outcome" in event ? event.outcome : undefined;
       expect([...seen].map((event) => [event.type, detailOf(event)])).toEqual([
@@ -264,10 +295,8 @@ describe("a Headless Claude Thread", () => {
         // A turn Claude started with no UserPromptSubmit, such as a scheduled wakeup's.
         yield* hooks.stop("p5", "Woke up.");
 
-        const detail = yield* eventually(
-          fixture.regent.show(thread.id),
-          (detail) => detail.recentTurns.length === 5,
-        );
+        const detail = yield* fixture.regent.show(thread.id);
+        expect(detail.recentTurns).toHaveLength(5);
         expect(detail.recentTurns.map((turn) => turn.origin).toReversed()).toEqual([
           "regent",
           "continuation",
@@ -291,19 +320,23 @@ describe("a Headless Claude Thread", () => {
         finalText: "Hello.",
         promptRefs: process.promptRefs,
       });
-      yield* eventually(show(), (d) => d.recentTurns[0]?.status === "completed");
+      yield* process.handled;
+      expect((yield* show()).recentTurns[0]?.status).toBe("completed");
 
       // Claude reported an API error as success: the turn counts as failed.
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
-      yield* waitFor(() => process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(process.prompts).toHaveLength(2);
       yield* hooks.prompt("p2", "Again.");
       yield* hooks.stop("p2", "API Error: 429");
       yield* process.result({ outcome: "failed", promptRefs: [process.promptRefs[1]!] });
-      yield* eventually(show(), (d) => d.recentTurns[0]?.status === "failed");
+      yield* process.handled;
+      expect((yield* show()).recentTurns[0]?.status).toBe("failed");
 
       // No hook arrived at all: the result records the turn and delivers its Messages.
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Third." });
-      yield* waitFor(() => process.prompts.length === 3);
+      yield* fixture.drain();
+      expect(process.prompts).toHaveLength(3);
       yield* process.result({
         outcome: "completed",
         finalText: "Done.",
@@ -329,11 +362,12 @@ describe("a Headless Claude Thread", () => {
       expect(
         (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Next." })).sent,
       ).toMatchObject({ outcome: "queued" });
-      yield* settle;
+      yield* fixture.drain();
       expect(process.prompts).toHaveLength(1);
 
       yield* hooks.stop("p1", "Hello.");
-      yield* waitFor(() => process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toBe("Next.");
       expect(fixture.fake.processes).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -373,23 +407,40 @@ describe("a Headless Claude Thread", () => {
   it.effect("stays warm while background work is pending, for up to 4 hours", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
+      // An idle timeout that divides the 4-hour cap: each step of the clock below brings exactly
+      // one idle check due, at exactly 1:20, 2:40 and 4:00. A shorter timeout lets one step run
+      // a load-dependent number of checks, as each re-arms only after a database read.
+      NodeFS.writeFileSync(
+        NodePath.join(NodePath.dirname(fixture.alpha), "config", "config.toml"),
+        "headless_idle_timeout_seconds = 4800\n",
+      );
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Start the build in the background.");
       yield* hooks.stop("p1", "Started.");
-      process.pendingWork = true;
+      // Each idle check asks the process for pending work: the answer marks that the check ran.
+      // It stops the process, or arms the timer again, before it next yields.
+      const checks = yield* Queue.unbounded<void>();
+      Object.defineProperty(process, "pendingWork", {
+        get: () => {
+          Queue.offerUnsafe(checks, undefined);
+          return true;
+        },
+      });
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
 
-      for (let hour = 0; hour < 3; hour++) {
-        yield* TestClock.adjust("1 hour");
-        yield* settle;
+      for (let step = 0; step < 2; step++) {
+        yield* TestClock.adjust("80 minutes");
+        yield* Queue.take(checks);
+        expect(process.stopRequested).toBe(false);
       }
-      yield* TestClock.adjust("59 minutes");
-      yield* settle;
-      expect(process.stopRequested).toBe(false);
-
-      yield* waitFor(() => process.stopRequested, { advance: "1 minute" });
-      yield* eventually(fixture.regent.show(thread.id), (d) => d.lease === null);
+      // The check at 4:00 finds the work pending for the whole cap, and stops the process.
+      yield* TestClock.adjust("80 minutes");
+      yield* Queue.take(checks);
+      expect(process.stopRequested).toBe(true);
+      yield* process.released;
+      yield* fixture.drain();
+      expect((yield* fixture.regent.show(thread.id)).lease).toBeNull();
     }).pipe(Effect.scoped),
   );
 
@@ -401,9 +452,10 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.stop("p1", "Hello.");
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
-      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
+      // `handled` means the turn's end armed the timer, so the whole timeout passes at once.
       yield* TestClock.adjust("120 seconds");
-      yield* waitFor(() => process.stopRequested, { advance: "1 second" });
+      yield* process.released;
+      expect(process.stopRequested).toBe(true);
     }).pipe(Effect.scoped),
   );
 
@@ -417,7 +469,8 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.stop("p1", "Hello.");
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
-      yield* waitFor(() => process.stopRequested);
+      yield* process.released;
+      expect(process.stopRequested).toBe(true);
     }).pipe(Effect.scoped),
   );
 
@@ -521,17 +574,15 @@ describe("a Headless Claude Thread", () => {
     Effect.gen(function* () {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
-      const peek = yield* fixture.regent.peek(thread.id).pipe(
-        Stream.filter((event) => ["turn-started", "activity", "turn-ended"].includes(event.type)),
-        Stream.take(3),
-        Stream.runCollect,
-        Effect.forkScoped,
+      const peek = yield* watchPeek(
+        fixture.regent.peek(thread.id),
+        (event) => ["turn-started", "activity", "turn-ended"].includes(event.type),
+        3,
       );
-      yield* settle;
       yield* hooks.prompt("p1", "Say hello.");
       yield* process.activity({ kind: "tool-started", tool: "Bash", summary: '{"command":"ls"}' });
       yield* hooks.stop("p1", "Hello.");
-      const seen = [...(yield* Fiber.join(peek))];
+      const seen = [...(yield* peek)];
       expect(seen.map((event) => event.type)).toEqual(["turn-started", "activity", "turn-ended"]);
       expect(seen[1]).toMatchObject({ kind: "tool-started", tool: "Bash" });
     }).pipe(Effect.scoped),
@@ -556,21 +607,21 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       ).toMatchObject({
         outcome: "steer-requested",
       });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* fixture.drain();
+      expect(process.steers).toHaveLength(1);
       // Claude fires UserPromptSubmit for a steer it reads, with the open turn's prompt_id
       // (spike for #8), and starts the command.
       yield* hooks.prompt("p1", "Also wave.");
       yield* process.readSteer(process.steers[0]!.ref);
-      yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => messageOf(detail, "Also wave.")?.outcome === "steered",
+      yield* process.handled;
+      expect(messageOf(yield* fixture.regent.show(thread.id), "Also wave.")?.outcome).toBe(
+        "steered",
       );
       yield* hooks.stop("p1", "Hello, waving.");
+      yield* fixture.drain();
       // The turn was open before the Stop hook, so idle comes from its end.
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => detail.turnState === "idle",
-      );
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.turnState).toBe("idle");
       expect(detail.recentTurns).toMatchObject([{ status: "completed" }]);
       expect(messageOf(detail, "Also wave.")).toMatchObject({ status: "delivered" });
     }).pipe(Effect.scoped),
@@ -591,16 +642,17 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       ).toMatchObject({
         outcome: "steer-requested",
       });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* fixture.drain();
+      expect(process.steers).toHaveLength(1);
       expect(process.prompts).toHaveLength(1);
       yield* process.startTurn;
       yield* process.readSteer(process.steers[0]!.ref);
       yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* process.handled;
       yield* hooks.stop("p1", "Hello, waving.");
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => detail.turnState === "idle",
-      );
+      yield* fixture.drain();
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(detail.turnState).toBe("idle");
       expect(messageOf(detail, "Also wave.")).toMatchObject({
         outcome: "steered",
         status: "delivered",
@@ -624,15 +676,16 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       ).toMatchObject({
         outcome: "interrupt-requested",
       });
-      yield* waitFor(() => process.interrupts === 1);
+      yield* fixture.drain();
+      expect(process.interrupts).toBe(1);
       yield* process.startTurn;
       yield* process.result({ outcome: "interrupted" });
-      yield* waitFor(() => process.prompts.length === 2);
+      yield* process.handled;
+      yield* fixture.drain();
+      expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toBe("Stop.");
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
-      );
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(messageOf(detail, "Stop.")?.outcome).toBe("interrupted");
       expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
   );
@@ -647,25 +700,23 @@ describe("Delivery modes for a Headless Claude Thread", () => {
         body: "One more thing.",
         mode: "steer",
       });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* fixture.drain();
+      expect(process.steers).toHaveLength(1);
 
       // The turn ends before Claude reads the steer.
       yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* process.handled;
       yield* hooks.stop("p1", "Hello.");
-      yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) =>
-          messageOf(detail, "One more thing.")?.outcome === "queued" &&
-          detail.recentTurns.length === 1 &&
-          detail.recentTurns[0]!.status === "completed",
-      );
+      yield* fixture.drain();
+      const ended = yield* fixture.regent.show(thread.id);
+      expect(messageOf(ended, "One more thing.")?.outcome).toBe("queued");
+      expect(ended.recentTurns).toMatchObject([{ status: "completed" }]);
 
       // Claude runs it as its next prompt; that turn delivers it.
       yield* hooks.prompt("p2", "One more thing.");
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => messageOf(detail, "One more thing.")?.status === "delivered",
-      );
+      yield* fixture.drain();
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(messageOf(detail, "One more thing.")?.status).toBe("delivered");
       expect(detail.recentTurns[0]).toMatchObject({ origin: "regent", status: "open" });
       expect(process.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -677,13 +728,13 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Late one.", mode: "steer" });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* fixture.drain();
+      expect(process.steers).toHaveLength(1);
       // The turn ends before Claude reads the steer: it now waits behind the turn as a prompt.
       yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
-      yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => messageOf(detail, "Late one.")?.outcome === "queued",
-      );
+      yield* process.handled;
+      yield* fixture.drain();
+      expect(messageOf(yield* fixture.regent.show(thread.id), "Late one.")?.outcome).toBe("queued");
       expect(
         (yield* fixture.verbs.ben.send({
           to: { ref: thread.id },
@@ -694,7 +745,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
         outcome: "queued",
         fallback: expect.any(String),
       });
-      yield* settle;
+      yield* fixture.drain();
       expect(process.steers).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -713,15 +764,16 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       ).toMatchObject({
         outcome: "interrupt-requested",
       });
-      yield* waitFor(() => process.interrupts === 1);
+      yield* fixture.drain();
+      expect(process.interrupts).toBe(1);
       // An interrupted Claude turn fires no Stop hook; the SDK result ends it.
       yield* process.result({ outcome: "interrupted" });
-      yield* waitFor(() => process.prompts.length === 2);
+      yield* process.handled;
+      yield* fixture.drain();
+      expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toBe("Stop.");
-      const detail = yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
-      );
+      const detail = yield* fixture.regent.show(thread.id);
+      expect(messageOf(detail, "Stop.")?.outcome).toBe("interrupted");
       expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
   );
@@ -739,17 +791,29 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
   const selfStarted = Effect.gen(function* () {
     const { fake, query } = makeFakeQuery();
     fake.interruptStyle = "result";
+    /** The Supervisor has recorded the Driver's account of the first turn's result. */
+    const resulted = yield* Deferred.make<void>();
     const world = yield* makeWorld({
       projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n` },
       drivers: () => ({
         claude: makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" }),
+      }),
+      instrument: (modules) => ({
+        ...modules,
+        headless: modules.headless.pipe(
+          Effect.updateService(
+            DaemonEngine,
+            afterCommit("turn.result", Deferred.succeed(resulted, undefined).pipe(Effect.asVoid)),
+          ),
+        ),
       }),
     });
     const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
       readonly id: string;
     };
     yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Say hello." });
-    yield* waitFor(() => fake.received.length === 1);
+    yield* world.drain();
+    yield* Effect.promise(() => fake.untilReceived(1));
     const sessionId = fake.options!.sessionId!;
     const hook = (event: string, input: Record<string, unknown>) =>
       runHook(
@@ -766,7 +830,9 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
       stop_hook_active: false,
       background_tasks: [],
     });
-    yield* eventually(world.regent.show(thread.id), (detail) => detail.turnState === "idle");
+    yield* Deferred.await(resulted);
+    yield* world.drain();
+    expect((yield* world.regent.show(thread.id)).turnState).toBe("idle");
 
     // As the CLI does: the notice, its UserPromptSubmit, then init; the first assistant message
     // comes later.
@@ -774,7 +840,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     yield* hook("UserPromptSubmit", { prompt_id: "p2", prompt: "<task-notification>done" });
     fake.push({ type: "system", subtype: "init", session_id: sessionId });
     // The hook alone already reads as working: wait for the Driver to have handled init.
-    yield* waitFor(fake.drained);
+    yield* Effect.promise(() => fake.untilDrained());
     return { fake, world, thread };
   });
 
@@ -787,14 +853,20 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
       ).toMatchObject({
         outcome: "steer-requested",
       });
-      yield* waitFor(() => fake.received.length === 2);
+      yield* world.drain();
+      yield* Effect.promise(() => fake.untilReceived(2));
       const steer = fake.received[1]!;
       expect(steer).toMatchObject({ priority: "next" });
-      fake.push({ type: "command_lifecycle", command_uuid: steer.uuid, state: "started" });
-      const detail = yield* eventually(
-        world.regent.show(thread.id),
-        (detail) => messageOf(detail, "Also this.")?.status === "delivered",
+      // The Driver reports the steer read, and the Supervisor records its delivery.
+      const delivered = yield* watchPeek(
+        world.regent.peek(thread.id),
+        (e) => e.type === "delivered",
       );
+      fake.push({ type: "command_lifecycle", command_uuid: steer.uuid, state: "started" });
+      yield* delivered;
+      yield* world.drain();
+      const detail = yield* world.regent.show(thread.id);
+      expect(messageOf(detail, "Also this.")?.status).toBe("delivered");
       expect(messageOf(detail, "Also this.")).toMatchObject({ outcome: "steered" });
       expect(fake.received).toHaveLength(2);
     }).pipe(Effect.scoped),
@@ -809,14 +881,13 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
       ).toMatchObject({
         outcome: "interrupt-requested",
       });
-      yield* waitFor(() => fake.interrupts === 1);
       // The interrupt ended the turn: the Message goes in as the next prompt.
-      yield* waitFor(() => fake.received.length === 2);
+      yield* Effect.promise(() => fake.untilReceived(2));
+      yield* world.drain();
+      expect(fake.interrupts).toBe(1);
       expect(fake.received[1]).toMatchObject({ message: { content: "Stop." } });
-      const detail = yield* eventually(
-        world.regent.show(thread.id),
-        (detail) => messageOf(detail, "Stop.")?.outcome === "interrupted",
-      );
+      const detail = yield* world.regent.show(thread.id);
+      expect(messageOf(detail, "Stop.")?.outcome).toBe("interrupted");
       expect(detail.recentTurns[0]).toMatchObject({ origin: "harness", status: "interrupted" });
     }).pipe(Effect.scoped),
   );
