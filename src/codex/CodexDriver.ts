@@ -232,9 +232,6 @@ export type AppServerFactory = (
   options: AppServerOptions,
 ) => Effect.Effect<AppServer, CodexError.CodexAppServerError, Scope.Scope>;
 
-const realAppServer: AppServerFactory = (options) =>
-  startAppServer(options).pipe(Effect.provide(NodeServices.layer));
-
 export interface CodexDriverOptions {
   /** The `codex` CLI. Defaults to `codex` on PATH. */
   readonly command?: string;
@@ -549,7 +546,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       }
     });
 
-    const server: AppServer = yield* (options.appServer ?? realAppServer)({
+    const server: AppServer = yield* (options.appServer ?? startAppServer)({
       command: options.command ?? "codex",
       args: buildAppServerArgs(spec.launchArgs),
       cwd: spec.cwd,
