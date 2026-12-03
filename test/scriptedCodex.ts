@@ -226,6 +226,12 @@ export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
           return { result: { queuedSubmission } };
         }
         case "thread/queue/list":
+          // As Codex 0.173.0 answers for a thread it has no rollout for.
+          if (!home.threads.has(params.threadId)) {
+            return rpcError(
+              `failed to read thread: invalid thread-store request: no rollout found for thread id ${params.threadId}`,
+            );
+          }
           return { result: { data: [...queueOf(params.threadId)], nextCursor: null } };
         case "thread/read":
           if (!home.threads.has(params.threadId)) {

@@ -86,20 +86,22 @@ const reclaimAndRead = Effect.fn("CodexEvidence.reclaimAndRead")(function* (
   });
   yield* initializeAppServer(server);
 
+  const list = (cursor: string | undefined) =>
+    server.request("thread/queue/list", { threadId, ...(cursor === undefined ? {} : { cursor }) });
+  // No rollout: the session is lost, which the next start replaces.
+  let page = yield* list(undefined).pipe(Effect.catchIf(isNoThread, () => Effect.undefined));
+  if (page === undefined) return verdicts(() => "lost");
   const queued: Array<{ readonly id: string; readonly ref: string }> = [];
-  let cursor: string | undefined;
-  do {
-    const page = yield* server.request("thread/queue/list", {
-      threadId,
-      ...(cursor === undefined ? {} : { cursor }),
-    });
+  while (true) {
     for (const entry of arrayField(page, "data")) {
       const id = stringField(entry, "id");
       const ref = stringField(entry, "clientUserMessageId");
       if (id !== undefined && ref !== undefined) queued.push({ id, ref });
     }
-    cursor = stringField(page, "nextCursor");
-  } while (cursor !== undefined);
+    const cursor = stringField(page, "nextCursor");
+    if (cursor === undefined) break;
+    page = yield* list(cursor);
+  }
 
   // Every regent prompt goes, not only those asked about: one sent before regent stored its
   // text settles unknown and is resent, so Codex must not run it too.
@@ -117,7 +119,6 @@ const reclaimAndRead = Effect.fn("CodexEvidence.reclaimAndRead")(function* (
   const read = yield* server
     .request("thread/read", { threadId, includeTurns: true })
     .pipe(Effect.catchIf(isNoThread, () => Effect.undefined));
-  // No rollout: the session is lost, which the next start replaces.
   if (read === undefined) return verdicts(() => "lost");
   const turns = turnRefs(read);
   return verdicts((ref) => {

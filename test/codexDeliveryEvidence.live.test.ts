@@ -266,7 +266,8 @@ describe.skipIf(!LIVE)("Codex delivery evidence, live (#408)", () => {
     SCENARIO_TIMEOUT,
   );
 
-  it.effect(
+  // Live, on the real clock: the transport's dial retry and the reader's timeout wait in real time.
+  it.live(
     "regent's reader settles the leftover unread and the killed turn's prompt read (#416)",
     () =>
       Effect.gen(function* () {
