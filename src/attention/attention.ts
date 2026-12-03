@@ -128,6 +128,11 @@ const AttentionKind = Schema.Literals([
    * archived.
    */
   "directory-missing",
+  /**
+   * An Account hit its usage limit, so its Threads' Inboxes wait until it resets (#421). One per
+   * Account, on the Thread whose failure paused it. Resolved when the pause lifts.
+   */
+  "usage-limit",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 

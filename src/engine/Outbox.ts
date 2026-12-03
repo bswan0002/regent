@@ -176,7 +176,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
               effect_id, command_id, thread_id, effect_type, payload_json,
               status, attempt_count, available_at, created_at, updated_at
             ) VALUES (
-              ${effect.id}, ${commandId}, ${effect.threadId ?? threadId ?? null}, ${effect.type},
+              ${effect.id}, ${commandId}, ${effect.threadId === undefined ? (threadId ?? null) : effect.threadId}, ${effect.type},
               ${JSON.stringify(effect.payload ?? null)}, 'pending', 0,
               ${now + (effect.delayMs ?? 0)}, ${now}, ${now}
             )
