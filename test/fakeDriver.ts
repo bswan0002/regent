@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { processStart } from "../src/headless/processIdentity.ts";
@@ -34,8 +35,18 @@ export interface FakeProcess {
   readonly prompts: Array<string>;
   /** Steers in order, with the ref each got. */
   readonly steers: Array<{ readonly text: string; readonly ref: string }>;
+  /**
+   * Waits until the process has been handed `count` steers. Under `echoSteersEarly` the last
+   * one's effect is then running and held, so a drain passes `held` to wait for the rest.
+   */
+  readonly steered: (count: number) => Effect.Effect<void>;
   /** How many interrupts the process got. */
   interrupts: number;
+  /**
+   * Waits until the process has had `count` interrupts. Under `holdInterrupts` the last one's
+   * effect is then running and held, so a drain passes `held` to wait for the rest.
+   */
+  readonly interrupted: (count: number) => Effect.Effect<void>;
   /** Acknowledges the interrupt waiting under `holdInterrupts`. */
   readonly ackInterrupt: Effect.Effect<void>;
   /** Lets the steer waiting under `echoSteersEarly` return. */
@@ -45,10 +56,7 @@ export interface FakeProcess {
   /** The Harness dropped a prompt or steer unread. */
   readonly dropInput: (ref: string) => Effect.Effect<void>;
   stopRequested: boolean;
-  /**
-   * Waits until regent asks the process to stop, and gives the Clock's time when it asked. An
-   * idle timer's stop is Supervisor work, which `drain` does not wait for.
-   */
+  /** Waits until regent asks the process to stop, and gives the clock's time when it asked. */
   readonly stopRequest: Effect.Effect<number>;
   exited: boolean;
   /**
@@ -92,8 +100,8 @@ export interface FakeProcess {
   readonly compact: Effect.Effect<void>;
   /**
    * The Harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
-   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`,
-   * and anyone else's question is cancelled and reported.
+   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`
+   * (unless `noAskRedirect`), and anyone else's question is cancelled and reported.
    */
   readonly ask: (question: string) => Effect.Effect<string>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
@@ -151,6 +159,16 @@ export interface FakeDriverOptions {
   readonly realProcesses?: boolean;
   /** As Codex's process: a TUI joins it at its `attachEndpoint` (#60). */
   readonly sharesProcess?: boolean;
+  /**
+   * As pi's process: a Child's own question is cancelled and reported, as anyone else's is.
+   * pi has no native question; its extension dialogs are never sent to `regent_ask`.
+   */
+  readonly noAskRedirect?: boolean;
+  /**
+   * As pi's and Codex's Drivers: a prompt delivered while a turn runs is `queued`, and an
+   * interrupt reports it `input-dropped`, as the Driver clears the Harness's queue.
+   */
+  readonly dropsQueuedPromptsOnInterrupt?: boolean;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -201,20 +219,53 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         }
         const events = yield* Queue.unbounded<Emitted, Cause.Done>();
         let lastHandled: Deferred.Deferred<void> | undefined;
+        let inTurn = false;
+        /** Under `dropsQueuedPromptsOnInterrupt`: prompts queued behind the running turn. */
+        const queued: Array<string> = [];
         const emit = (event: DriverEvent) =>
           Effect.gen(function* () {
+            if (event.type === "turn-started") {
+              inTurn = true;
+              // The new turn took what was queued.
+              queued.length = 0;
+            }
+            if (event.type === "turn-ended") inTurn = false;
             const handled = yield* Deferred.make<void>();
             lastHandled = handled;
             yield* Queue.offer(events, { event, handled });
           });
         const exitDeferred = yield* Deferred.make<ProcessExit>();
+        const stopAsked = yield* Deferred.make<number>();
         const releasedDeferred = yield* Deferred.make<void>();
-        const stopRequestDeferred = yield* Deferred.make<number>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
         /** Calls held for Ben. */
         const held = new Set<string>();
+        /** Waits until `current()` reaches a count, for `steered` and `interrupted`. */
+        const counter = (current: () => number) => {
+          const waiters: Array<{
+            readonly count: number;
+            readonly reached: Deferred.Deferred<void>;
+          }> = [];
+          return {
+            reached: (count: number) =>
+              Effect.suspend(() => {
+                if (current() >= count) return Effect.void;
+                const reached = Deferred.makeUnsafe<void>();
+                waiters.push({ count, reached });
+                return Deferred.await(reached);
+              }),
+            /** Resolves the waiters whose count has been reached. */
+            check: () => {
+              for (const waiter of waiters) {
+                if (current() >= waiter.count) Deferred.doneUnsafe(waiter.reached, Exit.void);
+              }
+            },
+          };
+        };
+        const steerCount = counter(() => fake.steers.length);
+        const interruptCount = counter(() => fake.interrupts);
         const exit = (code: number, resumeFailed?: SessionLost) =>
           Effect.gen(function* () {
             if (fake.exited) return;
@@ -232,7 +283,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           sessionRef,
           prompts: [],
           steers: [],
+          steered: steerCount.reached,
           interrupts: 0,
+          interrupted: interruptCount.reached,
           ackInterrupt: Effect.suspend(() => Deferred.succeed(interruptAck, undefined)),
           releaseSteer: Effect.suspend(() => Deferred.succeed(steerRelease, undefined)),
           readSteer: (ref) => emit({ type: "steer-read", ref }),
@@ -241,7 +294,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           pendingWork: false,
           handlesPrompts: false,
           stopRequested: false,
-          stopRequest: Deferred.await(stopRequestDeferred),
+          stopRequest: Deferred.await(stopAsked),
           exited: false,
           handled: Effect.suspend(() =>
             lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
@@ -270,7 +323,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           reportModel: (model) => emit({ type: "model-reported", model }),
           compact: emit({ type: "context-compacted" }),
           ask: (question) =>
-            spec.hasParent === true
+            spec.hasParent === true && options.noAskRedirect !== true
               ? Effect.succeed(ASK_REDIRECT)
               : emit({ type: "dialog-cancelled", method: "AskUserQuestion", title: question }).pipe(
                   Effect.as("No one is here to answer; the question went to the human."),
@@ -322,6 +375,10 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   const ref = `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
                   if (fake.handlesPrompts) return { disposition: "handled" as const, ref };
+                  if (options.dropsQueuedPromptsOnInterrupt === true && inTurn) {
+                    queued.push(ref);
+                    return { disposition: "queued" as const, ref };
+                  }
                   // As the Claude Driver does: a prompt starts the Harness working.
                   if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
                     yield* fake.startTurn;
@@ -336,13 +393,18 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   fake.steers.push({ text, ref });
                   if (options.echoSteersEarly === true) {
                     yield* fake.readSteer(ref);
+                    // After the echo, so `handled` after `steered` waits for it.
+                    steerCount.check();
                     yield* Deferred.await(steerRelease);
                     steerRelease = yield* Deferred.make<void>();
-                  }
+                  } else steerCount.check();
                   return { disposition: "queued" as const, ref };
                 }),
           interrupt: Effect.gen(function* () {
             fake.interrupts++;
+            for (const ref of queued.splice(0)) yield* emit({ type: "input-dropped", ref });
+            // After what the interrupt emits, so `handled` after `interrupted` waits for it.
+            interruptCount.check();
             if (options.holdInterrupts !== true) return;
             yield* Deferred.await(interruptAck);
             interruptAck = yield* Deferred.make<void>();
@@ -385,7 +447,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           exited: Deferred.await(exitDeferred),
           stop: Effect.gen(function* () {
             fake.stopRequested = true;
-            yield* Deferred.succeed(stopRequestDeferred, yield* Clock.currentTimeMillis);
+            yield* Deferred.succeed(stopAsked, yield* Clock.currentTimeMillis);
             if (options.holdStops !== true) yield* exit(0);
             return yield* Deferred.await(exitDeferred);
           }),
