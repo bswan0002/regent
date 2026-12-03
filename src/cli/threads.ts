@@ -15,6 +15,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -29,7 +30,6 @@ import type {
   WrongSpeaker,
 } from "../client/Verbs.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
-import { defaultStateDir, statePaths } from "../paths.ts";
 import {
   DeliveryMode,
   type PeekEvent,
@@ -67,13 +67,12 @@ import {
 } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
-import { jsonFlag, printJson } from "./output.ts";
+import { CliHost, type CliHostShape, daemonClient, requireBen } from "./CliHost.ts";
+import { ExitCode, jsonFlag, printJson } from "./output.ts";
 import {
   AgentShellRefused,
   benOnly,
-  cliConnectOptions,
   partyNamer,
-  refuseUnless,
   type ShellEnv,
   shellIdentity,
 } from "./shellIdentity.ts";
@@ -82,22 +81,22 @@ import {
  * A Thread or Project as typed, with the shell's `~` put back: unquoted, `~/name` and `~` reach
  * regent as `$HOME/name` and `$HOME`, which name no Thread or Project (ADR-0016).
  */
-const unexpandHome = (value: string): string => {
-  const home = process.env["HOME"];
+const unexpandHome = (env: ShellEnv, value: string): string => {
+  const home = env["HOME"];
   if (home === undefined || home === "") return value;
   if (value === home) return NO_PROJECT;
   const rest = value.startsWith(`${home}/`) ? value.slice(home.length + 1) : "";
   return rest !== "" && !rest.includes("/") ? `${NO_PROJECT}/${rest}` : value;
 };
 
+/** Read through `scopeOf` or `threadRef`, which put back the shell's `~`. */
 export const projectFlag = Flag.String("project").pipe(
-  Flag.map(unexpandHome),
   Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
   Flag.optional,
 );
 
+/** Read through `threadRef`, which puts back the shell's `~`. */
 export const threadArgument = Argument.String("thread").pipe(
-  Argument.map(unexpandHome),
   Argument.withDescription("Thread name, project/name, ~/name for one outside any Project, or id."),
 );
 
@@ -123,10 +122,11 @@ const dryRunFlag = Flag.Boolean("dry-run").pipe(
 );
 
 /** The Rex block this terminal is, when it is one. */
-const ownBlock = () => process.env["REX_BLOCK"] || undefined;
+const ownBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
 
 /** The Attach's Origin: `--rex-block`, else this terminal's own Rex block. */
-const originOf = (rexBlock: Option.Option<string>) => Option.getOrUndefined(rexBlock) ?? ownBlock();
+const originOf = (rexBlock: Option.Option<string>) =>
+  CliHost.useSync(({ env }) => Option.getOrUndefined(rexBlock) ?? ownBlock(env));
 
 /** `--here` without `--attach` on `regent new`. */
 class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAttach", {}) {
@@ -146,18 +146,18 @@ class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHer
 const checkDryRun = (
   here: boolean,
   dryRun: boolean,
-): Effect.Effect<void, DryRunWithHere | AgentShellRefused> =>
+): Effect.Effect<void, DryRunWithHere | AgentShellRefused, CliHost> =>
   here && dryRun ? Effect.fail(new DryRunWithHere()) : refuseHereInAgentShell(here);
 
 /** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
 const refuseHereInAgentShell = (here: boolean) =>
-  here ? refuseUnless(benOnly(process.env, "run a Thread's TUI with --here")) : Effect.void;
+  here ? requireBen("run a Thread's TUI with --here") : Effect.void;
 
 /** `regent new`'s `--here`: it needs `--attach`, and Ben's shell. */
 const checkHere = (
   here: boolean,
   attach: boolean,
-): Effect.Effect<void, HereNeedsAttach | AgentShellRefused> =>
+): Effect.Effect<void, HereNeedsAttach | AgentShellRefused, CliHost> =>
   here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInAgentShell(here);
 
 /**
@@ -175,29 +175,39 @@ const runHere = Effect.fn("cli/threads.runHere")(function* (
       `${attach.thread}'s Headless turn stops at its next tool boundary, then its TUI opens here and continues the turn.`,
     );
   }
-  const claimed = yield* claimAsked(daemon, threadId, attach, ownBlock());
+  const { env, paths } = yield* CliHost;
+  const claimed = yield* claimAsked(daemon, threadId, attach, ownBlock(env));
   if (claimed._tag === "Elsewhere") {
     return yield* json ? printJson(claimed.attach) : Console.log(describeAttach(claimed.attach));
   }
-  const exit = yield* runTui(statePaths(defaultStateDir()), claimed);
-  yield* Effect.sync(() => {
-    process.exitCode = exit.code ?? 1;
-  });
+  const exit = yield* runTui(paths, claimed);
+  if (exit.code !== 0) return yield* new ExitCode({ code: exit.code ?? 1 });
+});
+
+const scopeIn = ({ env, cwd }: CliHostShape, project: Option.Option<string>) => ({
+  cwd,
+  ...Option.match(project, {
+    onNone: () => ({}),
+    onSome: (name) => ({ project: unexpandHome(env, name) }),
+  }),
 });
 
 /** The cwd, and `--project` when given: where a command was run. */
-export const scopeOf = (project: Option.Option<string>) => ({
-  cwd: process.cwd(),
-  ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
-});
+export const scopeOf = (project: Option.Option<string>) =>
+  CliHost.useSync((host) => scopeIn(host, project));
 
-/** This shell's connection to the Daemon, starting it if none runs. */
-const daemonClient = Effect.suspend(() =>
-  connectOrStart(statePaths(defaultStateDir()), cliConnectOptions(process.env)),
-);
+/** A Thread as typed, and where the command was run, which a name is resolved in. */
+export const threadRef = (thread: string, project: Option.Option<string>) =>
+  CliHost.useSync((host) => ({
+    ref: unexpandHome(host.env, thread),
+    where: scopeIn(host, project),
+  }));
 
-export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E>(
-  use: (daemon: DaemonClient) => Effect.Effect<A, E>,
+/** `partyNamer` for this shell. */
+const partyHere = CliHost.useSync(({ env }) => partyNamer(env));
+
+export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E, R>(
+  use: (daemon: DaemonClient) => Effect.Effect<A, E, R>,
 ) {
   return yield* use(yield* daemonClient);
 }, Effect.scoped);
@@ -224,22 +234,27 @@ export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
     .join("\n");
 };
 
-/** Who this shell sends as, or why it may not send, checked before the Daemon is started. */
-const sender = Effect.suspend(() => {
-  const identity = shellIdentity(process.env);
-  return identity.kind === "refused"
-    ? Effect.fail(new AgentShellRefused({ reason: identity.reason }))
-    : Effect.succeed(identity);
-});
-
-/** The verbs module as this shell's speaker; each verb connects, or starts the Daemon, itself. */
-const verbsFor = (identity: Effect.Success<typeof sender>) =>
-  Verbs.make(
+/**
+ * The verbs module as this shell's speaker, or why this shell may not send, checked before the
+ * Daemon is started. Each verb connects, or starts the Daemon, itself.
+ */
+const shellVerbs = Effect.gen(function* () {
+  const host = yield* CliHost;
+  const identity = shellIdentity(host.env);
+  if (identity.kind === "refused") {
+    return yield* new AgentShellRefused({ reason: identity.reason });
+  }
+  return Verbs.make(
     identity.kind === "agent"
       ? { kind: "agent", threadId: identity.from.threadId, credentials: () => identity.from }
       : identity,
-    (hello) => connectOrStart(statePaths(defaultStateDir()), { client: "cli", ...hello }),
+    (hello) => connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
   );
+});
+
+/** `shellVerbs`, and the Thread a command names, as `threadRef` reads it. */
+const verbsOn = (thread: string, project: Option.Option<string>) =>
+  Effect.all([shellVerbs, threadRef(thread, project)]);
 
 /**
  * A reference that named no single Thread, as the Daemon rejected it, so the text and `--json`
@@ -348,21 +363,20 @@ const newCommand = Command.make("new", {
   ),
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
-    Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(sender)), (identity) =>
+    Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
       Effect.gen(function* () {
+        const origin = yield* originOf(flags.rexBlock);
         // Its connection closes before `--here` runs the TUI on one of its own.
         const { thread, sent, attached } = yield* Effect.scoped(
-          verbsFor(identity).create({
-            where: scopeOf(flags.project),
+          verbs.create({
+            where: yield* scopeOf(flags.project),
             name: Option.getOrUndefined(flags.name),
             harness: Option.getOrUndefined(flags.harness),
             model: Option.getOrUndefined(flags.model),
             permissionMode: Option.getOrUndefined(flags.permissionMode),
             role: Option.getOrUndefined(flags.role),
             message: Option.getOrUndefined(flags.message),
-            attach: flags.attach
-              ? { origin: originOf(flags.rexBlock), ...(flags.here ? { here: true } : {}) }
-              : undefined,
+            attach: flags.attach ? { origin, ...(flags.here ? { here: true } : {}) } : undefined,
           }),
         );
         if (flags.json) {
@@ -411,13 +425,13 @@ const listCommand = Command.make("list", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const list = yield* daemon.query(ThreadList, {
-          ...scopeOf(flags.project),
+          ...(yield* scopeOf(flags.project)),
           all: flags.all,
           archived: flags.archived,
         });
         if (flags.json) return yield* printJson(list);
         for (const problem of list.problems) {
-          yield* Effect.sync(() => process.stderr.write(`regent: Project disabled: ${problem}\n`));
+          yield* Console.error(`regent: Project disabled: ${problem}`);
         }
         if (list.threads.length === 0) {
           return yield* Console.log(
@@ -454,11 +468,9 @@ const showCommand = Command.make("show", {
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const party = partyNamer(process.env);
-        const thread = yield* daemon.query(ThreadShow, {
-          ...scopeOf(flags.project),
-          ref: flags.thread,
-        });
+        const party = yield* partyHere;
+        const { ref, where } = yield* threadRef(flags.thread, flags.project);
+        const thread = yield* daemon.query(ThreadShow, { ...where, ref });
         if (flags.json) return yield* printJson(thread);
         const none = "(none)";
         const firstLine = (text: string) => {
@@ -530,8 +542,10 @@ const showCommand = Command.make("show", {
   ),
 );
 
-const resolveThread = (daemon: DaemonClient, ref: string, project: Option.Option<string>) =>
-  daemon.query(ThreadResolve, { ...scopeOf(project), ref });
+const resolveThread = (daemon: DaemonClient, thread: string, project: Option.Option<string>) =>
+  Effect.flatMap(threadRef(thread, project), ({ ref, where }) =>
+    daemon.query(ThreadResolve, { ...where, ref }),
+  );
 
 const renameCommand = Command.make("rename", {
   thread: threadArgument,
@@ -543,19 +557,17 @@ const renameCommand = Command.make("rename", {
     "Rename a Thread. The old name stops resolving at once; no redirect is kept. Run from an agent's shell, it renames only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(sender, (identity) =>
-      verbsFor(identity)
-        .rename({ thread: { ref: flags.thread, where: scopeOf(flags.project) }, name: flags.name })
-        .pipe(
-          asCommand,
-          Effect.flatMap(({ renamed }) =>
-            flags.json
-              ? printJson(renamed)
-              : Console.log(
-                  `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
-                ),
-          ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.rename({ thread, name: flags.name }).pipe(
+        asCommand,
+        Effect.flatMap(({ renamed }) =>
+          flags.json
+            ? printJson(renamed)
+            : Console.log(
+                `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
+              ),
         ),
+      ),
     ),
   ),
 );
@@ -613,28 +625,23 @@ const archiveCommand = Command.make("archive", {
     "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Run from an agent's shell, it archives only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(sender, (identity) =>
-      verbsFor(identity)
-        .archive({
-          thread: { ref: flags.thread, where: scopeOf(flags.project) },
-          ifIdle: flags.ifIdle,
-        })
-        .pipe(
-          asCommand,
-          Effect.flatMap(({ thread: target, archived: result }) =>
-            Effect.gen(function* () {
-              if (result.outcome === "busy") {
-                yield* Effect.sync(() => {
-                  process.exitCode = ARCHIVE_BUSY_EXIT_CODE;
-                });
-              }
-              if (flags.json) return yield* printJson(result);
-              for (const line of formatArchive(result, target, partyNamer(process.env))) {
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.archive({ thread, ifIdle: flags.ifIdle }).pipe(
+        asCommand,
+        Effect.flatMap(({ thread: target, archived: result }) =>
+          Effect.gen(function* () {
+            if (flags.json) yield* printJson(result);
+            else {
+              for (const line of formatArchive(result, target, yield* partyHere)) {
                 yield* Console.log(line);
               }
-            }),
-          ),
+            }
+            if (result.outcome === "busy") {
+              return yield* new ExitCode({ code: ARCHIVE_BUSY_EXIT_CODE });
+            }
+          }),
         ),
+      ),
     ),
   ),
 );
@@ -653,28 +660,23 @@ const stopCommand = Command.make("stop", {
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, as that agent: it may stop only Threads below it.
-    Effect.flatMap(sender, (identity) =>
-      verbsFor(identity)
-        .stop({
-          thread: { ref: flags.thread, where: scopeOf(flags.project) },
-          reason: Option.getOrUndefined(flags.reason),
-        })
-        .pipe(
-          asCommand,
-          Effect.flatMap(({ stopped: result }) =>
-            Effect.gen(function* () {
-              if (flags.json) return yield* printJson(result);
-              for (const thread of result.stopped) {
-                yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
-              }
-              yield* Console.log(
-                result.cancelled.length === 0
-                  ? "No Requests were cancelled."
-                  : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
-              );
-            }),
-          ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.stop({ thread, reason: Option.getOrUndefined(flags.reason) }).pipe(
+        asCommand,
+        Effect.flatMap(({ stopped: result }) =>
+          Effect.gen(function* () {
+            if (flags.json) return yield* printJson(result);
+            for (const thread of result.stopped) {
+              yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
+            }
+            yield* Console.log(
+              result.cancelled.length === 0
+                ? "No Requests were cancelled."
+                : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
+            );
+          }),
         ),
+      ),
     ),
   ),
 );
@@ -694,7 +696,7 @@ const setCommand = Command.make("set", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      refuseUnless(benOnly(process.env, "change a Thread's settings")),
+      requireBen("change a Thread's settings"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
@@ -797,12 +799,11 @@ const attachCommand = Command.make("attach", {
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(
-      Effect.andThen(sender),
-      Effect.flatMap((identity) =>
+      Effect.andThen(shellVerbs),
+      Effect.flatMap((verbs) =>
         Effect.gen(function* () {
-          const verbs = verbsFor(identity);
-          const thread = { ref: flags.thread, where: scopeOf(flags.project) };
-          const origin = originOf(flags.rexBlock);
+          const thread = yield* threadRef(flags.thread, flags.project);
+          const origin = yield* originOf(flags.rexBlock);
           const focus = Option.getOrUndefined(flags.focus);
           if (flags.dryRun) {
             const { dryRun } = yield* asCommand(verbs.attachDryRun({ thread, origin, focus }));
@@ -855,26 +856,18 @@ const detachCommand = Command.make("detach", {
     "Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it Detaches only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(sender, (identity) =>
-      verbsFor(identity)
-        .detach({
-          thread: { ref: flags.thread, where: scopeOf(flags.project) },
-          force: flags.force,
-        })
-        .pipe(
-          asCommand,
-          Effect.flatMap(({ detached: result }) =>
-            Effect.gen(function* () {
-              if (result.outcome === "kept") {
-                yield* Effect.sync(() => {
-                  process.exitCode = DETACH_KEPT_EXIT_CODE;
-                });
-              }
-              if (flags.json) return yield* printJson(result);
-              yield* Console.log(describeDetach(result));
-            }),
-          ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.detach({ thread, force: flags.force }).pipe(
+        asCommand,
+        Effect.flatMap(({ detached: result }) =>
+          Effect.gen(function* () {
+            yield* flags.json ? printJson(result) : Console.log(describeDetach(result));
+            if (result.outcome === "kept") {
+              return yield* new ExitCode({ code: DETACH_KEPT_EXIT_CODE });
+            }
+          }),
         ),
+      ),
     ),
   ),
 );
@@ -895,10 +888,10 @@ const sendCommand = Command.make("send", {
     "Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(sender, (identity) =>
-      verbsFor(identity)
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, to]) =>
+      verbs
         .send({
-          to: { ref: flags.thread, where: scopeOf(flags.project) },
+          to,
           body: flags.text,
           mode: Option.getOrUndefined(flags.mode),
         })
@@ -999,7 +992,7 @@ const peekCommand = Command.make("peek", {
     withDaemon((daemon) =>
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
-        const party = partyNamer(process.env);
+        const party = yield* partyHere;
         yield* daemon.subscribe(ThreadPeek, { threadId: target.id }).pipe(
           Stream.runForEach((event) => {
             if (flags.json) return printJson(event);
@@ -1028,7 +1021,7 @@ const budgetCommand = Command.make("budget", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      refuseUnless(flags.reset ? benOnly(process.env, "reset a Wake budget") : undefined),
+      flags.reset ? requireBen("reset a Wake budget") : Effect.void,
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
@@ -1084,7 +1077,7 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const list = yield* daemon.query(RoleList, scopeOf(flags.project));
+        const list = yield* daemon.query(RoleList, yield* scopeOf(flags.project));
         if (flags.json) return yield* printJson(list);
         const lines: Array<string> = [
           list.project === null
@@ -1138,12 +1131,13 @@ class InvalidTargets extends Schema.TaggedError<InvalidTargets>()("InvalidTarget
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** The `--targets` file, or stdin for `-`, as JSON. */
+/** The `--targets` file, relative to the cwd, or stdin for `-`, as JSON. */
 const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string) {
+  const { cwd } = yield* CliHost;
   const text = yield* (
     path === "-"
       ? (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString)
-      : (yield* FileSystem.FileSystem).readFileString(path)
+      : (yield* FileSystem.FileSystem).readFileString((yield* Path.Path).resolve(cwd, path))
   ).pipe(
     Effect.catchTags({
       PlatformError: (error) =>
@@ -1186,7 +1180,6 @@ const delegateCommand = Command.make("delegate", {
     Flag.optional,
   ),
   parent: Flag.String("parent").pipe(
-    Flag.map(unexpandHome),
     Flag.withDescription(
       "A Thread to be the Child's Parent, in any Project or none (name, project/name, ~/name, or id): the Child is created in its Project, or outside any Project in its directory, and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent.",
     ),
@@ -1247,14 +1240,14 @@ const delegateCommand = Command.make("delegate", {
       const targets =
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
-      const identity = yield* sender;
+      const verbs = yield* shellVerbs;
       // From an agent's shell, the agent delegates as itself, capped: under itself, or under the
       // Thread --parent names in any Project, within that Parent's limits (#226).
-      const { delegated, parentId } = yield* verbsFor(identity)
+      const { delegated, parentId } = yield* verbs
         .delegate({
-          where: scopeOf(flags.project),
+          where: yield* scopeOf(flags.project),
           parent: Option.isSome(flags.parent)
-            ? { ref: flags.parent.value, where: scopeOf(flags.project) }
+            ? yield* threadRef(flags.parent.value, flags.project)
             : undefined,
           task: flags.tasks.length === 1 ? flags.tasks[0] : undefined,
           targets,
@@ -1370,10 +1363,9 @@ const requestsCommand = Command.make("requests", {
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, only that agent's own outgoing Requests.
-    Effect.flatMap(sender, (identity) =>
+    Effect.flatMap(shellVerbs, (verbs) =>
       Effect.gen(function* () {
-        const verbs = verbsFor(identity);
-        const party = partyNamer(process.env);
+        const party = yield* partyHere;
         if (Option.isSome(flags.id)) {
           const view = yield* verbs.showRequest(flags.id.value);
           if (flags.json) return yield* printJson(view);
@@ -1408,23 +1400,21 @@ const answerCommand = Command.make("answer", {
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, it answers as that agent, which must be the Parent asked.
-    Effect.flatMap(sender, (identity) =>
-      verbsFor(identity)
-        .answer({ questionId: flags.question, answer: flags.answer })
-        .pipe(
-          Effect.scoped,
-          Effect.catchTags({
-            WrongSpeaker: (error) => Effect.fail(answerRefusal(process.env, error)),
-            NoSuchQuestion: (error) => Effect.fail(answerRefusal(process.env, error)),
-          }),
-          Effect.flatMap((result) =>
-            flags.json
-              ? printJson(result)
-              : Console.log(
-                  `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
-                ),
-          ),
+    Effect.flatMap(Effect.all([shellVerbs, CliHost]), ([verbs, { env }]) =>
+      verbs.answer({ questionId: flags.question, answer: flags.answer }).pipe(
+        Effect.scoped,
+        Effect.catchTags({
+          WrongSpeaker: (error) => Effect.fail(answerRefusal(env, error)),
+          NoSuchQuestion: (error) => Effect.fail(answerRefusal(env, error)),
+        }),
+        Effect.flatMap((result) =>
+          flags.json
+            ? printJson(result)
+            : Console.log(
+                `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+              ),
         ),
+      ),
     ),
   ),
 );
@@ -1445,15 +1435,13 @@ const workspaceRmCommand = Command.make("rm", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      refuseUnless(benOnly(process.env, "remove a Workspace")),
+      requireBen("remove a Workspace"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
+          const { ref, where } = yield* threadRef(flags.thread, flags.project);
           const found = yield* daemon.query(WorkspaceFind, {
-            ref: flags.thread,
-            ...Option.match(flags.project, {
-              onNone: () => ({}),
-              onSome: (project) => ({ project }),
-            }),
+            ref,
+            ...(where.project === undefined ? {} : { project: where.project }),
           });
           yield* daemon.dispatch(
             WorkspaceRemove,
