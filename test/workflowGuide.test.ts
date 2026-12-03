@@ -433,52 +433,44 @@ describe("nudge-stalled.sh, against a fake regent", () => {
       depth: 0,
     }) + "\n";
 
-  /** Runs the script once per input, with one fake regent and one state directory. */
-  const runAll = (inputs: ReadonlyArray<string>) =>
+  /**
+   * Runs the script once per input, with one fake regent and one state directory, and `env`
+   * beside `HOME`. Returns each call's command and Thread.
+   */
+  const runAll = (inputs: ReadonlyArray<string>, env: Record<string, string> = {}) =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const regent = fakeRegent(dir);
-      const codes: Array<number | null> = [];
-      for (const each of inputs) {
+      for (const line of inputs) {
         const run = yield* runScript(
           example("hooks", "nudge-stalled.sh"),
           `${dir}:${SYSTEM_PATH}`,
           {
-            input: each,
-            env: { HOME: dir, XDG_STATE_HOME: NodePath.join(dir, "state") },
+            input: line,
+            env: { HOME: dir, ...env },
           },
         );
-        expect(run.stderr).toBe("");
-        codes.push(run.code);
+        expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
       }
-      return { codes, calls: regent.calls().map((call) => call.split(" ").slice(0, 2)) };
+      const calls = regent.calls();
+      return { dir, calls, targets: calls.map((call) => call.split(" ").slice(0, 2)) };
     });
 
   it.effect("nudges the responder, then tells its Parent, then does nothing more", () =>
     Effect.gen(function* () {
-      const { codes, calls } = yield* runAll([input("a-1"), input("a-2"), input("a-3")]);
-      expect(codes).toEqual([0, 0, 0]);
-      expect(calls).toEqual([
+      const { targets } = yield* runAll([input("a-1"), input("a-2"), input("a-3")]);
+      expect(targets).toEqual([
         ["send", "t-1"],
         ["send", "t-0"],
       ]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("never resends the task, and names the Request to both", () =>
+  it.effect("never resends the task, and keeps its record under HOME by default", () =>
     Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const regent = fakeRegent(dir);
-      for (const item of ["a-1", "a-2"]) {
-        yield* runScript(example("hooks", "nudge-stalled.sh"), `${dir}:${SYSTEM_PATH}`, {
-          input: input(item),
-          env: { HOME: dir },
-        });
-      }
-      const [nudge, escalation] = regent.calls();
-      expect(nudge).toMatch(/^send t-1 Request r-1 has stalled/);
-      expect(escalation).toMatch(/^send t-0 Your Child worker stalled again on Request r-1/);
-      // With no XDG_STATE_HOME, its record is under HOME.
+      const { dir, calls } = yield* runAll([input("a-1"), input("a-2")]);
+      expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled/);
+      expect(calls[1]).toMatch(/^send t-0 Your Child worker stalled again on Request r-1/);
       expect(
         NodeFS.readFileSync(
           NodePath.join(dir, ".local/state/regent-examples/nudge-stalled/r-1"),
@@ -488,13 +480,21 @@ describe("nudge-stalled.sh, against a fake regent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a second run for one item repeats that item's step, and no more", () =>
+  it.effect("keeps its record under XDG_STATE_HOME when it is set", () =>
     Effect.gen(function* () {
-      const { calls } = yield* runAll([input("a-1"), input("a-1"), input("a-2"), input("a-2")]);
-      expect(calls).toEqual([
+      const state = yield* tempStateDir;
+      yield* runAll([input("a-1")], { XDG_STATE_HOME: state });
+      expect(
+        NodeFS.readFileSync(NodePath.join(state, "regent-examples/nudge-stalled/r-1"), "utf8"),
+      ).toBe("nudge a-1\n");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a second run for one item sends nothing more", () =>
+    Effect.gen(function* () {
+      const { targets } = yield* runAll([input("a-1"), input("a-1"), input("a-2"), input("a-2")]);
+      expect(targets).toEqual([
         ["send", "t-1"],
-        ["send", "t-1"],
-        ["send", "t-0"],
         ["send", "t-0"],
       ]);
     }).pipe(Effect.scoped),
@@ -502,13 +502,35 @@ describe("nudge-stalled.sh, against a fake regent", () => {
 
   it.effect("ignores any other item, and tells no one when there is no Parent", () =>
     Effect.gen(function* () {
-      const { codes, calls } = yield* runAll([
+      const { targets } = yield* runAll([
         input("a-1", { kind: "wake-budget-spent" }),
         input("a-2", { parent: false }),
         input("a-3", { parent: false }),
       ]);
-      expect(codes).toEqual([0, 0, 0]);
-      expect(calls).toEqual([["send", "t-1"]]);
+      expect(targets).toEqual([["send", "t-1"]]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a nudge that fails to send isn't counted, so the next stall nudges again", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const failing = NodePath.join(dir, "failing");
+      NodeFS.mkdirSync(failing);
+      NodeFS.writeFileSync(NodePath.join(failing, "regent"), "#!/bin/sh\nexit 1\n", {
+        mode: 0o755,
+      });
+      const failed = yield* runScript(
+        example("hooks", "nudge-stalled.sh"),
+        `${failing}:${SYSTEM_PATH}`,
+        { input: input("a-1"), env: { HOME: dir } },
+      );
+      expect(failed.code).toBe(1);
+      const regent = fakeRegent(dir);
+      yield* runScript(example("hooks", "nudge-stalled.sh"), `${dir}:${SYSTEM_PATH}`, {
+        input: input("a-2"),
+        env: { HOME: dir },
+      });
+      expect(regent.calls().map((call) => call.split(" ").slice(0, 2))).toEqual([["send", "t-1"]]);
     }).pipe(Effect.scoped),
   );
 });

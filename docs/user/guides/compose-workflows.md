@@ -6,7 +6,7 @@ Build five workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex
 - a Claude Code implementor that hands UI checks to several Headless Codex Threads at once
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
 - an implementor that hands work in another Project to that Project's orchestrator
-- a Hook that nudges a stalled Child once, then tells its Parent
+- a Hook that nudges a stalled Thread once, then tells its Parent
 
 regent supplies the pieces and you own the result, so change any of it. The example files are in your regent clone, under `docs/user/examples`. They use `jq`.
 
@@ -108,7 +108,7 @@ nudge = "hooks/nudge-stalled.sh"
 
 <<< @/examples/hooks/nudge-stalled.sh{sh}
 
-It records what it did for each Request under `~/.local/state/regent-examples/`. Its Messages use up the receiving Thread's Wake budget.
+It records what it did for each Request under `~/.local/state/regent-examples/`, or under `$XDG_STATE_HOME` if you set it. Its Messages use up the receiving Thread's [Wake budget](../concepts/hooks.md#a-hook-acts-as-itself).
 
 ## Example Layouts
 
