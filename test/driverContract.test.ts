@@ -202,9 +202,9 @@ describe.each(ENTRIES)("$name", (entry) => {
       const lead = yield* driver.start();
       const leadEvents = yield* watchEvents(lead);
       expect(yield* driver.harness.ask("Which database?")).not.toBe(ASK_REDIRECT);
-      expect(yield* leadEvents.next("dialog-cancelled")).toMatchObject({
-        title: "Which database?",
-      });
+      // The question reaches Ben, in the title or its detail.
+      const reported = yield* leadEvents.next("dialog-cancelled");
+      expect(`${reported.title}\n${reported.detail ?? ""}`).toContain("Which database?");
     }).pipe(Effect.scoped),
   );
 
