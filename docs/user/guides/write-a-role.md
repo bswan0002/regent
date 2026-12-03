@@ -46,7 +46,7 @@ So a provider, a reasoning level, or an extension's switch reaches the Harness w
 
 ## 3. React to events with Hooks
 
-A `[hooks]` table runs [Hooks](../concepts/hooks.md) for this Role's Threads only. For example, this runs the `archive-when-closed.sh` script from [Compose workflows](./compose-workflows.md#_4-the-advisor) when you close a Thread's TUI, to archive the Thread unless it still has work:
+A `[hooks]` table runs [Hooks](../concepts/hooks.md) for this Role's Threads only. For example, this runs the `archive-when-closed.sh` script from [Compose workflows](./compose-workflows.md#_5-the-advisor) when you close a Thread's TUI, to archive the Thread unless it still has work:
 
 ```toml
 [hooks.post-detach]
