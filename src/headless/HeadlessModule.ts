@@ -748,7 +748,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ? "a process holding its Lease may still be running"
         : `its session file changed ${seconds} second${seconds === 1 ? "" : "s"} ago`;
       // regent cannot re-seed it on its own, so the Requests it serves end now (#44, story 35):
-      // Ben's word replaces the session later, but the requester should not wait for that.
+      // Ben's word replaces the session later, but the requester should not wait for that. The
+      // caller staged the requeue first, so a Request Message the lost delivery carried is
+      // pending here and fails with its Request (#326).
       const failed = yield* Requests.failServedRequests(
         sql,
         commandId,
