@@ -20,6 +20,8 @@
  *   end, and the protocol then interrupts its handler (`protocol.ts` `releaseResolvedRequest`),
  *   which reports it withdrawn.
  * - Background terminals are stopped through `thread/backgroundTerminals/*` (`:3222-3260`).
+ * - A request with no answer within `CODEX_APP_SERVER_REQUEST_DEADLINE` fails, and its outcome
+ *   is unknown (`:635`, `:2377-2389`). regent puts the deadline on every request.
  * Deviations:
  * - One app-server per Thread on a unix socket, not one over stdio for every thread, so a TUI
  *   can join it (ADR-0012).
@@ -142,12 +144,10 @@ const isRequestError = (error: unknown): error is CodexError.CodexAppServerReque
  */
 const toInputError =
   (operation: string) =>
-  (error: CodexFailure | InputRefused): DriverError | InputRefused =>
+  (error: CodexFailure): DriverError | InputRefused =>
     isRequestError(error)
       ? new InputRefused({ operation, detail: error.errorMessage })
-      : error._tag === "InputRefused"
-        ? error
-        : toDriverError(operation)(error);
+      : toDriverError(operation)(error);
 
 /** Codex cannot find the thread: no rollout for its id. */
 const isThreadMissing = (error: CodexFailure) =>

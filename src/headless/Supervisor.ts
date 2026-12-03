@@ -168,7 +168,7 @@ interface Live {
    * Why regent stopped the process after a write with no trustworthy answer (ADR-0017). Its exit
    * is still a fault, not a stop regent planned, so a turn it cut is continued as after a crash.
    */
-  unanswered: string | undefined;
+  unansweredCause: string | undefined;
   /** The Daemon is stopping: the exit report says so, and the next start continues the turn. */
   shuttingDown: boolean;
   /**
@@ -709,7 +709,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       idleArmCount: 0,
       idleArmed: undefined,
       stopping: false,
-      unanswered: undefined,
+      unansweredCause: undefined,
       shuttingDown: false,
       staleSettings: false,
       tuiAttached: false,
@@ -740,8 +740,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
               ? `stopped because the Daemon is stopping (${exit.detail})`
               : entry.stopping
                 ? `stopped by regent (${exit.detail})`
-                : entry.unanswered !== undefined
-                  ? `stopped by regent after a prompt got no answer (${entry.unanswered})`
+                : entry.unansweredCause !== undefined
+                  ? `stopped by regent after a prompt got no answer (${entry.unansweredCause})`
                   : exit.detail,
             // A process that exits by itself while the Daemon stops is still part of the stop.
             ...(entry.shuttingDown
@@ -850,7 +850,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
                   cause: error.message,
                 },
               );
-              entry.unanswered ??= error.message;
+              entry.unansweredCause ??= error.message;
               yield* entry.process.stop;
               yield* Deferred.await(entry.exitReported);
             }),
