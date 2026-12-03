@@ -155,9 +155,9 @@ import { scrubbedEnv } from "../env.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
+import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
@@ -195,6 +195,9 @@ import {
   ResumePlanned,
   ResumeTaken,
   SessionChanged,
+  SETTLE_EFFECT,
+  settleEffect,
+  SettlePlan,
   SessionEnding,
   SessionReleased,
   SubagentEnded,
@@ -268,8 +271,6 @@ const DELIVERY_FAIL = "delivery.fail";
 const DELIVERY_REFUSED = "delivery.refused";
 /** A settle's verdict on what a gone process was sent (#413, ADR-0017). */
 const DELIVERY_SETTLE = "delivery.settle";
-/** Replay-safe: a settle a crash cut runs again after the restart. */
-const SETTLE_EFFECT = "headless.settle";
 const HEADLESS_RECOVER = "headless.recover";
 // A paused Account's timer, and each of its Threads' resume (#421).
 const ACCOUNT_LIFT = "account.lift";
@@ -380,38 +381,10 @@ const dialogText = (payload: typeof Reports.DialogCancelledPayload.Type): string
 };
 const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
 
-/** What a settle's verdict does next, as the exit or the recovery that started it planned (#413). */
-const SettlePlan = Schema.Union([
-  Schema.Struct({
-    after: Schema.Literal("exit"),
-    /** Regent stopped the process, so nothing is continued. */
-    stoppedBy: Schema.optionalKey(Schema.Literal("regent")),
-    /** The turn the exit cut. */
-    turnId: Schema.optionalKey(Schema.String),
-    why: Schema.String,
-    detail: Schema.String,
-  }),
-  Schema.Struct({
-    after: Schema.Literal("recovery"),
-    /** A planned stop's: its Continuation is free. */
-    planned: Schema.Boolean,
-    turnId: Schema.optionalKey(Schema.String),
-    why: Schema.String,
-    detail: Schema.String,
-    /** Messages recovery put back, which go again with the settled ones. */
-    resend: Schema.Array(Schema.String),
-  }),
-]);
-type SettlePlan = typeof SettlePlan.Type;
 const SettleEffectPayload = Schema.Struct({ plan: SettlePlan });
 const DeliverySettlePayload = Schema.Struct({
   verdicts: Schema.Array(Schema.Struct({ deliveryId: Schema.String, verdict: DeliveryVerdict })),
   plan: SettlePlan,
-});
-const settleEffect = (commandId: string, plan: SettlePlan): NewEffect => ({
-  id: `effect:settle:${commandId}`,
-  type: SETTLE_EFFECT,
-  payload: { plan },
 });
 /** A plan carried out with nothing settled: an exit or recovery that had nothing sent. */
 const NOTHING_SETTLED = { requeued: new Set<string>(), cutTurnId: undefined };
@@ -1093,7 +1066,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // What the process was sent is settled on the Harness's record, and the verdict resumes the
     // Thread (ADR-0017). A delivery scheduled behind it waits too, so it keeps its order and
     // writes nothing the settle would read.
-    const waiting = yield* holdScheduled(threadId);
+    const waiting = yield* inbox.holdScheduled(threadId);
     yield* stage(waiting);
     return {
       effects: [...effects, settleEffect(commandId, plan)],
@@ -1110,38 +1083,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
-   * Puts the Thread's scheduled deliveries whose effects have not started back in the Inbox, for
-   * the settle's verdict to deliver in arrival order (#413). One already running goes on.
-   */
-  const holdScheduled = Effect.fn("HeadlessModule.holdScheduled")(function* (threadId: string) {
-    const pending = yield* sql<{ readonly delivery_id: string }>`
-      SELECT d.delivery_id FROM deliveries d
-      JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
-      WHERE d.thread_id = ${threadId} AND d.status = 'scheduled' AND e.status = 'pending'
-      ORDER BY d.rowid
-    `;
-    const events: Array<NewEvent> = [];
-    for (const { delivery_id } of pending) {
-      const found = yield* inbox.movable(delivery_id, "settling");
-      if (found === undefined) continue;
-      const requeue = found.messages.map((message) => message.message_id);
-      events.push(
-        newEvent(DeliveryCancelled, { deliveryId: delivery_id, requeue, unclaimedOnly: true }),
-      );
-      const steered = found.messages
-        .filter((message) => message.outcome === "steer-requested")
-        .map((message) => message.message_id);
-      if (steered.length > 0) {
-        events.push(newEvent(MessageOutcomeChanged, { messageIds: steered, outcome: "queued" }));
-      }
-    }
-    return events;
-  });
-
-  /**
-   * Resumes the Thread after an exit or recovery, once what was sent is settled (#413). After an
-   * exit, what the settle put back waits for the next delivery, so a Harness that dies on every
-   * prompt cannot loop, unless other Messages wait: then all go, in arrival order.
+   * Resumes the Thread after an exit, recovery, or Detach, once what was sent is settled (#413,
+   * #414). After an exit, what the settle put back waits for the next delivery, so a Harness that
+   * dies on every prompt cannot loop, unless other Messages wait: then all go, in arrival order.
    */
   const afterSettle = Effect.fn("HeadlessModule.afterSettle")(function* (
     commandId: string,
@@ -1154,6 +1098,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       readonly cutTurnId: string | undefined;
     },
   ) {
+    if (plan.after === "detach") {
+      const resumed = yield* resumeDetached(
+        { decisions, inbox, continuations },
+        commandId,
+        now,
+        threadId,
+        plan,
+        settled,
+      );
+      return { effects: resumed.effects ?? [] };
+    }
     const turnId = settled.cutTurnId ?? plan.turnId;
     if (plan.after === "recovery") {
       const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
@@ -1201,6 +1156,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const settleVerdicts = Effect.fn("HeadlessModule.settleVerdicts")(function* (
     thread: ThreadRow,
     deliveries: ReadonlyArray<ReadModel.DeliveryRow>,
+    mode: EvidenceSpec["mode"],
     lastAttempt: boolean,
   ) {
     const asked = deliveries.flatMap((delivery) =>
@@ -1228,7 +1184,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             sessionRef: thread.session_ref,
             env: scrubbedEnv(process.env, settings.env),
             launchArgs: settings.args,
-            mode: "headless",
+            mode,
             deliveries: asked,
           }).pipe(Effect.catch((error) => (lastAttempt ? Effect.succeed({}) : Effect.fail(error))));
     return deliveries.map((delivery) => ({
@@ -1588,7 +1544,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             events.push(...read.events);
             cutTurnId = read.turnId;
           }
-          if (events.length === 0) return {};
+          // The effect's report has its id, so only a Detach's, which settles once, resumes
+          // with nothing moved.
+          if (events.length === 0 && payload.plan.after !== "detach") return {};
           yield* stage(events);
           return yield* afterSettle(commandId, threadId, now, payload.plan, {
             requeued,
@@ -2461,9 +2419,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (threadId === undefined) return;
           const thread = yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return;
-          const unsettled = yield* readModel.unsettledDeliveries(threadId);
-          if (unsettled.length === 0) return;
-          const verdicts = yield* settleVerdicts(thread, unsettled, attempt >= MAX_EFFECT_ATTEMPTS);
+          const { plan } = payload;
+          const unsettled = (yield* readModel.unsettledDeliveries(threadId)).filter(
+            (delivery) => plan.after !== "detach" || Decisions.handedTo(plan.generation, delivery),
+          );
+          // A Detach's verdict resumes the Thread even when a late report left nothing to settle.
+          if (unsettled.length === 0 && plan.after !== "detach") return;
+          const verdicts = yield* settleVerdicts(
+            thread,
+            unsettled,
+            plan.after === "detach" ? "attached" : "headless",
+            attempt >= MAX_EFFECT_ATTEMPTS,
+          );
           return { type: DELIVERY_SETTLE, threadId, payload: { verdicts, plan: payload.plan } };
         }),
       }),

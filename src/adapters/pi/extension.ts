@@ -41,6 +41,7 @@ import * as Fiber from "effect/Fiber";
 import type { AdapterEvent } from "../adapterEvent.ts";
 import type { AdapterFrame } from "../AdapterHub.ts";
 import * as AgentLink from "../AgentLink.ts";
+import { DELIVERY_MESSAGE_TYPE } from "../../pi/evidence.ts";
 import { PI_HARNESS } from "../../pi/harness.ts";
 
 export type PiEventName =
@@ -119,8 +120,6 @@ export interface PiExtensionEnv {
   readonly REGENT_HEADLESS?: string | undefined;
 }
 
-/** The custom message type regent's deliveries carry. */
-export const DELIVERY_MESSAGE_TYPE = "regent";
 /** The custom message type of the context reminder, which is no delivery. */
 export const CONTEXT_MESSAGE_TYPE = "regent-context";
 

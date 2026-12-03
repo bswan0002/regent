@@ -48,6 +48,7 @@ import { claudeFailure } from "./failure.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
 import { recordModel } from "../threads/modelRecorded.ts";
 import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
+import { channelDeliveryId } from "./channelWrapper.ts";
 
 /**
  * Claude raises Approvals it never withdraws, so a pending one expires with its turn
@@ -443,27 +444,6 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       threadId === undefined ? Effect.succeed({}) : decideResult(commandId, threadId, payload, now),
     ),
   };
-};
-
-/**
- * The `delivery_id` of the `<channel source="regent" …>` wrapper opening a prompt, which Claude
- * Code writes from the channel server's meta (`channelServer.ts`). Ben's prompts carry no regent
- * token; one he pastes can name only a delivery already sent to his own Thread.
- */
-const channelDeliveryId = (prompt: string) => {
-  const attributes = /^<channel\s([^>]*)>/.exec(prompt.trimStart())?.[1];
-  if (attributes === undefined || !/(^|\s)source="regent"/.test(attributes)) return undefined;
-  const value = /(^|\s)delivery_id="([^"]+)"/.exec(attributes)?.[2];
-  // An id holds an agent's client_request_id, whose `&` or `"` Claude Code may escape.
-  return value?.replace(/&(quot|apos|lt|gt|amp);/g, (_, name: string) => XML_ENTITIES[name]!);
-};
-
-const XML_ENTITIES: Record<string, string> = {
-  quot: '"',
-  apos: "'",
-  lt: "<",
-  gt: ">",
-  amp: "&",
 };
 
 const withTypedBy = (payload: typeof HookPayload.Type) => {

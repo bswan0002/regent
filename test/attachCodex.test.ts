@@ -226,6 +226,38 @@ describe("Detach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "settles nothing when the TUI leaves: the app-server keeps what it was sent (#414)",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, verbs, thread, process, wrapper, settleWith, drain } =
+          yield* attachedThread;
+        const asked: Array<string> = [];
+        settleWith((delivery) => {
+          asked.push(delivery.deliveryId);
+          return "unread";
+        });
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Still on the app-server." });
+        yield* drain();
+        expect(process.prompts).toHaveLength(2);
+
+        expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "shared" } });
+        yield* drain();
+        expect(asked).toEqual([]);
+        yield* process.startTurn;
+        yield* process.endTurn("completed", "Done.");
+        yield* process.handled;
+        yield* drain();
+        expect(yield* regent.messages(thread.id)).toContainEqual([
+          "Still on the app-server.",
+          expect.any(String),
+          "delivered",
+        ]);
+        expect(fake.processes).toHaveLength(1);
+        expect(process.prompts).toHaveLength(2);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves a turn running in the app-server when the TUI closes mid-turn", () =>
     Effect.gen(function* () {
       const { regent, thread, process, wrapper, drain } = yield* attachedThread;

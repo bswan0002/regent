@@ -23,6 +23,7 @@ import type { PeekEvent } from "../src/headless/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
+import { readOutsideDaemon } from "./realWait.ts";
 import { makeCodexHome } from "./scriptedCodex.ts";
 import type { SettleScript } from "./world.ts";
 
@@ -561,6 +562,62 @@ describe("settling a Headless Claude Thread on its transcript (#415)", () => {
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain("Open a PR.");
       expect(next.fake.prompts[0]).not.toContain(REPEAT);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("settling what an Attached TUI was handed, at a Detach after a crash (#414)", () => {
+  it.effect("settles a sent delivery, and puts back one still scheduled for the TUI", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = [];
+      const daemons = yield* restartable({
+        settle: (delivery) => {
+          asked.push(delivery.text);
+          return "unread";
+        },
+      });
+      const { first } = daemons;
+      const { thread } = yield* first.idleThread;
+      yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* first.layout.opened(1);
+      const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
+      const tui = yield* wrapper.ready();
+      // A pid with another start time: to the next Daemon, the TUI is gone.
+      yield* wrapper.startedAs(process.pid, "Thu Jan  1 00:00:00 1970");
+      const pi = first.loadExtension(wrapper.env, tui.args[1]!);
+      yield* pi.emit("session_start", { reason: "startup" });
+      yield* readOutsideDaemon(
+        "the pi extension's Adapter registers with the Daemon over its own socket",
+        first.regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
+      yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Handed to the TUI." });
+      yield* pi.received(1);
+      yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Scheduled for the TUI." });
+      yield* first.drain();
+
+      // The crash came after the second delivery was scheduled, before its effect pushed it.
+      const next = yield* daemons.crash({}, (database) => {
+        const { message_id } = database
+          .prepare("SELECT message_id FROM messages WHERE body = ?")
+          .get("Scheduled for the TUI.") as { message_id: string };
+        database
+          .prepare(
+            "INSERT INTO deliveries (delivery_id, thread_id, status, kind, created_at, updated_at) VALUES ('delivery:crash', ?, 'scheduled', 'prompt', 0, 0)",
+          )
+          .run(thread.id);
+        database
+          .prepare(
+            "UPDATE messages SET status = 'delivering', delivery_id = 'delivery:crash' WHERE message_id = ?",
+          )
+          .run(message_id);
+      });
+
+      yield* next.drain();
+      expect(asked).toEqual(["Handed to the TUI."]);
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toMatch(/Handed to the TUI\.[\s\S]*Scheduled for the TUI\./);
+      expect((yield* next.regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
   );
 });

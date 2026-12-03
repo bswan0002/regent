@@ -17,11 +17,26 @@ import { rejected, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
-const setupClaude = (options: Parameters<typeof setupAttach>[0] = {}) =>
+const setupClaude = (
+  options: Parameters<typeof setupAttach>[0] & {
+    /** The Daemon reads the transcripts the test writes, as it reads Claude Code's. */
+    readonly readsTranscripts?: boolean;
+  } = {},
+) =>
   Effect.gen(function* () {
-    const fixture = yield* setupAttach({ harness: "claude", ...options });
-    const { fake, regent, verbs, layout, wrapperFor, drain } = fixture;
+    const { readsTranscripts, ...attachOptions } = options;
     const transcripts = yield* tempStateDir;
+    const fixture = yield* setupAttach({
+      harness: "claude",
+      ...(readsTranscripts === true
+        ? {
+            transcriptOf: (sessionRef: string) =>
+              claudeSession({ env: {}, sessionId: sessionRef, dir: transcripts }).transcriptPath(),
+          }
+        : {}),
+      ...attachOptions,
+    });
+    const { fake, regent, verbs, layout, wrapperFor, drain } = fixture;
 
     /** The Headless process's Claude session, seen through its hooks. */
     const headlessSession = (process: (typeof fake.processes)[number]) =>
@@ -146,9 +161,9 @@ const awaitingToolBoundary = (events: Queue.Queue<PeekEvent>) =>
     }
   });
 
-/** The prompt Claude Code makes of a channel push. */
+/** The prompt Claude Code makes of a channel push: its source is the plugin's server name. */
 const channelPrompt = (push: { readonly content: string; readonly meta: Record<string, string> }) =>
-  `<channel source="regent"${Object.entries(push.meta)
+  `<channel source="plugin:regent:regent"${Object.entries(push.meta)
     .map(([key, value]) => ` ${key}="${value}"`)
     .join("")}>\n${push.content}\n</channel>`;
 
@@ -948,6 +963,66 @@ describe("Detach for Claude", () => {
         expect(fake.processes).toHaveLength(2);
         expect(fake.latest.prompts).toHaveLength(1);
         expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("Detach of an Attached Claude Thread settles what its channel pushed (#414)", () => {
+  /**
+   * An Attached Claude Thread whose channel pushed Claude Code `body`. The Daemon reads the
+   * session's transcript for the verdict, with the real reader.
+   */
+  const pushedTo = (body: string) =>
+    Effect.gen(function* () {
+      const setup = yield* setupClaude({ readsTranscripts: true, settle: () => undefined });
+      const { thread } = yield* setup.idleThread;
+      const tui = yield* setup.attachRunning(thread.id);
+      yield* setup.verbs.ben.send({ to: { ref: thread.id }, body });
+      yield* setup.pushed(tui.channel);
+      return { ...setup, thread, ...tui };
+    });
+
+  it.effect("delivers once, Headless, a Message no transcript row shows", () =>
+    Effect.gen(function* () {
+      const { fake, regent, thread, wrapper, session, drain } =
+        yield* pushedTo("Pushed, never shown.");
+      // Ben typed while it waited; his rows say nothing of it.
+      yield* session.queued("p2", "Something of my own.");
+
+      yield* wrapper.exited(0);
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+      expect(
+        fake.latest.prompts.filter((prompt) => prompt.includes("Pushed, never shown.")),
+      ).toHaveLength(1);
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "does not deliver again a Message a transcript row shows, though its hook was lost",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, thread, wrapper, channel, session, drain } =
+          yield* pushedTo("Shown in the TUI.");
+        // Claude Code wrote the channel prompt's row, but the TUI closed before its hook reported.
+        const push = channel.pushes[0]!;
+        yield* session.queued(
+          "p2",
+          `<channel source="plugin:regent:regent" delivery_id="${push.meta["delivery_id"]}">\n${push.content}\n</channel>`,
+          "peer",
+        );
+
+        yield* wrapper.exited(0);
+        yield* drain();
+        expect(fake.prompts.filter((prompt) => prompt.includes("Shown in the TUI."))).toEqual([]);
+        expect(fake.latest.prompts).toHaveLength(1);
+        expect(fake.latest.prompts[0]).toMatch(/TUI the human had open on this session closed/);
+        expect(yield* regent.messages(thread.id)).toContainEqual([
+          "Shown in the TUI.",
+          expect.any(String),
+          "delivered",
+        ]);
       }).pipe(Effect.scoped),
   );
 });

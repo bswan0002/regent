@@ -4,8 +4,9 @@ import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { transcriptTip } from "../headless/transcriptTip.ts";
 import { DriverError } from "../headless/Driver.ts";
-import { claudeEvidence } from "./evidence.ts";
+import { claudeAttachedEvidence } from "./attachedEvidence.ts";
 import { claudeChecks, claudeTrustChecks } from "./doctor.ts";
+import { claudeEvidence } from "./evidence.ts";
 import { attachArgv } from "./launch.ts";
 import { CLAUDE_ROLE_LAUNCH } from "./launchArgs.ts";
 import { claudeTranscriptPath, isClaudePrompt, transcriptFacts } from "./transcript.ts";
@@ -43,12 +44,14 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
         ),
     },
     // Headless prompts carry the uuid regent derives from the delivery (#415). Attached Claude's
-    // are channel pushes, which carry no such uuid; Detach settles those (#414).
+    // are channel pushes, which carry none, so their stored text is the match (#414).
     evidence: (spec) =>
       Effect.suspend(() => {
-        if (spec.mode !== "headless") return Effect.succeed({});
         const path = transcriptPath(spec.env, spec.cwd, spec.sessionRef);
-        const verdicts = claudeEvidence(path, spec.deliveries);
+        const verdicts = (spec.mode === "headless" ? claudeEvidence : claudeAttachedEvidence)(
+          path,
+          spec.deliveries,
+        );
         return verdicts === undefined
           ? Effect.fail(new DriverError({ operation: "read the transcript", detail: path }))
           : Effect.succeed(verdicts);
