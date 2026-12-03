@@ -241,7 +241,11 @@ describe("the Claude Driver", () => {
       reads: "a rate limit as failed",
       fields: { api_error_status: 429 },
       interrupted: false,
-      ended: { outcome: "failed", detail: "Claude API rate limit reached." },
+      ended: {
+        outcome: "failed",
+        detail: "Claude API rate limit reached.",
+        failure: { class: "usage-limit" },
+      },
     },
     {
       reads: "an error during execution as failed",
@@ -421,6 +425,143 @@ const askToUse = (
       decisionReason: "outside the mode",
     }),
   );
+
+/** A top-level assistant message, as the CLI builds one for an API error. */
+const apiError = (error: string) => ({
+  type: "assistant",
+  parent_tool_use_id: null,
+  error,
+  message: { content: [{ type: "text", text: `API Error: ${error}` }] },
+});
+
+/** A `rate_limit_event` for a claude.ai subscription; `resetsAt` is in epoch seconds (#419). */
+const rateLimit = (status: string, resetsAt: number) => ({
+  type: "rate_limit_event",
+  rate_limit_info: { status, resetsAt, rateLimitType: "five_hour" },
+});
+
+/** 2026-12-03T16:00:00Z and 21:00:00Z, in epoch seconds. */
+const RESET = 1_796_313_600;
+const LATER_RESET = RESET + 5 * 3600;
+
+describe("the Claude Driver's failures (#424)", () => {
+  it.effect("ends a turn its subscription's limit rejected with the last reset, in epoch ms", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(rateLimit("allowed_warning", RESET));
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(rateLimit("rejected", LATER_RESET));
+      sdk.push(rateLimit("allowed", RESET));
+      sdk.push(apiError("rate_limit"));
+      sdk.push(result({ is_error: true, api_error_status: 429, result: "limit reached" }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: "usage-limit", resetsAt: LATER_RESET * 1000, label: "rate_limit" },
+      });
+
+      // The next turn starts with nothing left of this one's.
+      yield* process.prompt(delivering("Again."));
+      sdk.push(result({ is_error: true, result: "API Error: 500" }));
+      const next = yield* events.next("turn-ended");
+      expect(next).toMatchObject({ outcome: "failed" });
+      expect(next).not.toHaveProperty("failure");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["rate_limit", "usage-limit"],
+    ["authentication_failed", "credentials"],
+    ["oauth_org_not_allowed", "credentials"],
+    ["account_on_hold", "credentials"],
+    ["verification_required", "credentials"],
+    ["cloud_credential_error", "credentials"],
+    ["billing_error", "billing"],
+    ["model_not_found", "thread"],
+    ["invalid_request", "thread"],
+    ["max_output_tokens", "thread"],
+    ["server_error", "transient"],
+    ["overloaded", "transient"],
+    ["unknown", "unknown"],
+  ])("classes an assistant error %s as %s", ([error, failureClass]) =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(apiError(error!));
+      sdk.push(result({ is_error: true, result: `API Error: ${error}` }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: failureClass, label: error },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes the reset for a bare 429 too, and the 429 over an unknown error", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        failure: { class: "usage-limit", resetsAt: RESET * 1000 },
+      });
+      yield* process.prompt(delivering("Again."));
+      sdk.push(apiError("unknown"));
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        failure: { class: "usage-limit", label: "unknown" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { with: "no assistant error", messages: [] },
+    { with: "a rate_limit assistant error", messages: [apiError("rate_limit")] },
+  ])("ends an API key's 429 with $with as a usage limit with no reset", ({ messages }) =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      for (const message of messages) sdk.push(message);
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      const ended = yield* events.next("turn-ended");
+      expect(ended).toMatchObject({ outcome: "failed", failure: { class: "usage-limit" } });
+      expect(ended.type === "turn-ended" && ended.failure).not.toHaveProperty("resetsAt");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("classes a 529 with no assistant error as transient", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(result({ is_error: true, api_error_status: 529 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: "transient" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a completed turn no failure, even after a rejected rate_limit_event", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(result({ result: "Done on overage." }));
+      const ended = yield* events.next("turn-ended");
+      expect(ended).toMatchObject({ outcome: "completed" });
+      expect(ended).not.toHaveProperty("failure");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves Claude's own auto-continue alone: Headless never continues at the reset", () =>
+    Effect.gen(function* () {
+      // #419: stream-json never arms `autoContinueAtUsageLimit`.
+      const { sdk } = yield* start();
+      expect(sdk.options?.settings).toBeUndefined();
+      expect(sdk.options?.env).not.toHaveProperty("CLAUDE_CODE_RESUME_INTERRUPTED_TURN");
+    }).pipe(Effect.scoped),
+  );
+});
 
 describe("the Claude Driver's Approvals", () => {
   it.effect("holds a tool call outside the mode until Ben's answer reaches it", () =>

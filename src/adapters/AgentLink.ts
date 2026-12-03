@@ -3,6 +3,9 @@
  * pi extension, and the Codex MCP server share, and the tools it serves (`agentTools`).
  * `regent_cancel` and `regent_stop` (#50) follow t3code's `task_cancel`
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:121-135`), with a client request id.
+ * `regent_fail` (#389) has no t3code counterpart, since t3code fails a task only when its run
+ * fails; Orchestmux's `done --failed` is the precedent (ADR-0006, "Amendment: a responder can
+ * fail its Request").
  *
  * The connection opens with a `hello` that carries the Adapter's protocol and build versions and
  * its identity. A Daemon that refuses the versions makes the link inert for good: every tool
@@ -44,6 +47,7 @@ import {
   QuestionAsk,
   RequestCancel,
   RequestContext,
+  RequestFail,
   type BatchCancelResult,
   type BatchView,
   type RequestView,
@@ -62,6 +66,7 @@ const ASK_TOOL = "regent_ask";
 const ANSWER_TOOL = "regent_answer";
 const CANCEL_TOOL = "regent_cancel";
 const STOP_TOOL = "regent_stop";
+const FAIL_TOOL = "regent_fail";
 
 const HUMAN_ADDRESS = "human";
 /** `ben` was the address before #140; agents and Roles that learned it keep working. */
@@ -242,6 +247,18 @@ const STOP_INPUT_SCHEMA = {
   required: ["thread"],
 } as const;
 
+const FAIL_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    reason: {
+      type: "string",
+      description:
+        "Why you can't do the task, with what your requester needs to act on it. It is sent back as the Request's outcome.",
+    },
+  },
+  required: ["reason"],
+} as const;
+
 /** A regent tool as both Adapters register it. */
 export interface AgentTool {
   readonly name: string;
@@ -353,6 +370,16 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     readOnly: false,
     run: (link, args) => link.stop(args),
   },
+  {
+    name: FAIL_TOOL,
+    label: "regent fail",
+    description:
+      "End the Request you serve as failed, with why, when you can't do its task. It ends now, and your final message is not sent as a Reply. Refused while Requests you sent are open: cancel them with regent_cancel, or wait for them, first.",
+    promptSnippet: "Fail the Request you serve, with why, when you can't do it",
+    inputSchema: FAIL_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.fail(args),
+  },
 ];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
@@ -426,6 +453,8 @@ export interface AgentLink {
   readonly cancel: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_stop`. */
   readonly stop: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_fail`: takes the tool call's arguments as the Harness passed them. */
+  readonly fail: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -917,6 +946,25 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
+  const fail = Effect.fn("AgentLink.fail")(function* (args: Readonly<Record<string, unknown>>) {
+    // The Daemon refuses an empty reason, with what the agent should do.
+    const reason = typeof args["reason"] === "string" ? args["reason"] : "";
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        RequestFail,
+        { reason, from },
+        {
+          commandId: `agent:${options.threadId}:fail:${SecureRandom.uuidV4Unsafe()}`,
+          threadId: options.threadId,
+        },
+      ),
+    );
+    if (!sent.ok) return failed(sent.text);
+    return ok(`Request ${sent.value.requestId} failed. Your final message will not be sent.`);
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -1015,6 +1063,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     contextReminder,
     cancel,
     stop,
+    fail,
     report: (event, session) => Effect.asVoid(report(event, session)),
     turnStarting,
     listen,

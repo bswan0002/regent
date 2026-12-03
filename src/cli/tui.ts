@@ -4,8 +4,6 @@
  * prints the scope's part of the `fleet` stream's first snapshot instead, as every command
  * supports `--json`.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script for Peek's command.
-import * as NodePath from "node:path";
 import { Command, Flag } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,7 +12,7 @@ import { makeRexLayout } from "../attach/Layout.ts";
 import { ThreadAttach } from "../attach/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
-import { REGENT_ROOT } from "../paths.ts";
+import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
@@ -34,7 +32,7 @@ const regentCommand = (env: ShellEnv, stateDir: string) => [
   `REGENT_STATE_DIR=${stateDir}`,
   `REGENT_CONFIG_DIR=${defaultConfigDir(env)}`,
   process.execPath,
-  NodePath.join(REGENT_ROOT, "bin", "regent.ts"),
+  entryFile("cli"),
 ];
 
 /** The Rex block this shell runs in: the Origin of its Attaches and of Peek. */

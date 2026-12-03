@@ -102,7 +102,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
       : `${request.task.slice(0, COMPACT_TASK_CHARS)} […] (the rest is in regent_request ${request.request_id})`;
     parts.push(
       [
-        `You are ${input.kind === "compact" ? "" : "still "}serving Request ${request.request_id} from ${who(request.requester)}. When you end your turn with nothing outstanding, your final message is sent back as your Reply, so make it your answer; do not send it with regent_send. ${whole ? "Its task:" : "Its task begins:"}`,
+        `You are ${input.kind === "compact" ? "" : "still "}serving Request ${request.request_id} from ${who(request.requester)}. When you end your turn with nothing outstanding, your final message is sent back as your Reply, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying. ${whole ? "Its task:" : "Its task begins:"}`,
         `<regent-task request="${request.request_id}">`,
         task,
         "</regent-task>",
