@@ -18,7 +18,7 @@ import type { ThreadDelegate } from "../src/threads/operations.ts";
 import { type DelegateFixture, gitIn, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
-import { waitFor } from "./probe.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 
 const real = (path: string) => NodeFS.realpathSync(path);
 
@@ -123,7 +123,7 @@ describe("git-worktree", () => {
           state: "ready",
         });
         const childProcess = yield* fixture.processOf(fixture.pi, child.id);
-        yield* waitFor(() => childProcess.prompts.length === 1);
+        expect(childProcess.prompts).toHaveLength(1);
         expect(childProcess.spec.cwd).toBe(path);
         expect(childProcess.prompts[0]).toContain("Fix it.");
 
@@ -235,7 +235,10 @@ describe("cleanup on archive", () => {
           summary: kept.reason,
           resolvedAt: null,
         });
-        yield* waitFor(() => fixture.notifier.items.some((item) => item.kind === "workspace-kept"));
+        yield* fixture.drain();
+        expect(
+          fixture.notifier.items.filter((item) => item.kind === "workspace-kept"),
+        ).toHaveLength(1);
 
         // Without --force, regent refuses the dirty checkout and it stays kept.
         yield* fixture.regent.removeWorkspace(settled.threadId);
@@ -386,7 +389,7 @@ describe("the command provider", () => {
         expect(env).toContain(`REGENT_WORKSPACE_THREAD=impl\n`);
         expect(env).toContain(`REGENT_WORKSPACE_SUGGESTED_PATH=${suggested}\n`);
         const childProcess = yield* fixture.processOf(fixture.pi, settled.threadId);
-        yield* waitFor(() => childProcess.prompts.length === 1);
+        expect(childProcess.prompts).toHaveLength(1);
         expect(childProcess.spec.cwd).toBe(`${suggested}-custom`);
 
         yield* fixture.regent.archive(settled.threadId);
@@ -504,7 +507,10 @@ describe("cleanup races and checks", () => {
         name: "impl",
         isolation: "isolated",
       });
-      yield* waitFor(() => NodeFS.existsSync(made));
+      // The create script holds the Workspace's effect until `release`, so a drain would hang.
+      yield* waitOutsideDaemon("the create script has made the worktree", () =>
+        NodeFS.existsSync(made),
+      );
       yield* fixture.regent.archive(started.thread.id);
       NodeFS.writeFileSync(release, "");
       const settled = yield* fixture.regent.settled(started.thread.id);
@@ -707,7 +713,10 @@ describe("Workspaces across a Daemon crash", () => {
           name: "impl",
           isolation: "isolated",
         });
-        yield* waitFor(() => NodeFS.existsSync(marker));
+        // The create script never exits, so its effect never finishes: drain would wait on it.
+        yield* waitOutsideDaemon("the create script has made the worktree", () =>
+          NodeFS.existsSync(marker),
+        );
         const image = yield* crashImage(dirs.stateDir);
         yield* Scope.close(scope, Exit.void);
         yield* image.restore;
@@ -717,7 +726,7 @@ describe("Workspaces across a Daemon crash", () => {
         const path = NodePath.join(real(dirs.root), "alpha.regent-impl");
         expect(settled).toMatchObject({ state: "ready", path });
         const child = yield* next.processOf(next.pi, started.thread.id);
-        yield* waitFor(() => child.prompts.length === 1);
+        expect(child.prompts).toHaveLength(1);
         expect(child.spec.cwd).toBe(path);
         expect(child.prompts[0]).toContain(`delegated this Request (${started.requestId})`);
         yield* piTurn(child, "Survived.");
