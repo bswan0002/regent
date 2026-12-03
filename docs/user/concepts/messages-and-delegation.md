@@ -12,11 +12,15 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 - `steer` adds it to the running turn.
 - `interrupt` stops the running turn, then delivers it.
 
+## A Message can wait for its time
+
+`regent send --after 30m` holds a Message in the Inbox until then, and sends it as if sent then. An agent can send itself one, to Wake later.
+
 ## A Request expects a Reply
 
 A Request is a Message that asks for an answer, called a Reply. When the Thread that gets it has nothing outstanding, its final message becomes the Reply, and regent delivers it to whoever asked.
 
-A Request always ends: replied, failed, or cancelled, even if the Thread serving it dies. A Request left open with nothing working on it raises an [Attention item](./attention-and-inbox.md).
+A Request always ends: replied, failed, or cancelled, even if the Thread serving it dies. A Thread that can't do its task fails the Request itself with the `regent_fail` tool, and says why. A Request left open with nothing working on it raises an [Attention item](./attention-and-inbox.md).
 
 ## Delegate creates a Child Thread
 
@@ -55,13 +59,14 @@ When the budget runs out, new Messages wait in the Thread's Inbox, and you get a
 
 ## What you'll see
 
-`regent send` prints a Message's first outcome: woke, queued, or held. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches.
+`regent send` prints a Message's first outcome: woke, queued, held, or delayed. `regent show` lists delayed Messages with their times. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches.
 
 ## What you can do
 
 | To                                | Run                                        |
 | --------------------------------- | ------------------------------------------ |
 | Message a Thread                  | `regent send <thread> <text>`              |
+| Message it later                  | `regent send --after 2h <thread> <text>`   |
 | Hand off a task                   | `regent delegate <task>`                   |
 | Give any Thread a Child           | `regent delegate --parent <thread> <task>` |
 | Hand off several tasks as a Batch | `regent delegate <task> <task>…`           |

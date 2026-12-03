@@ -87,6 +87,7 @@ import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
 import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
 import * as ReadModel from "../headless/readModel.ts";
+import { failureView } from "../headless/turnFailure.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
   GENERAL_ROLE,
@@ -128,6 +129,7 @@ import {
   type DelegateResult,
   type ListResult,
   type RoleListResult,
+  type MessageView,
   type ServedRequest,
   THREAD_ARCHIVE,
   THREAD_CREATE,
@@ -532,11 +534,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `;
     const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
     const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
+    const delayed = (yield* readModel.inbox(row.thread_id))
+      .filter((message) => message.not_before !== null)
+      .sort((a, b) => a.not_before! - b.not_before!);
     const hookRuns = yield* recentHookRuns(sql, row.thread_id, RECENT_HOOK_RUNS);
     // Stored by id, shown by name (#1, story 21).
-    const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
-      (sender) => sender !== "ben",
-    );
+    const senderIds = [
+      ...new Set([...messages, ...delayed].map((message) => message.sender)),
+    ].filter((sender) => sender !== "ben");
     const senders = new Map(
       (senderIds.length === 0
         ? []
@@ -549,6 +554,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           `
       ).map((sender) => [sender.thread_id, `${sender.project}/${sender.name}`] as const),
     );
+    const messageView = (message: ReadModel.MessageRow): MessageView => ({
+      id: message.message_id,
+      sender: senders.get(message.sender) ?? message.sender,
+      senderThreadId: message.sender === "ben" ? null : message.sender,
+      body: message.body,
+      deliveryMode: message.requested_mode,
+      outcome: message.outcome,
+      status: message.status,
+      createdAt: iso(message.created_at)!,
+      deliveredAt: iso(message.delivered_at),
+      failure: message.failure,
+      ...(message.not_before === null ? {} : { dueAt: iso(message.not_before)! }),
+    });
     return {
       ...(yield* viewOf(row, settings)),
       approvals: (yield* pendingApprovals(sql, row.thread_id)).map(toApprovalView),
@@ -585,19 +603,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         startedAt: iso(turn.started_at)!,
         endedAt: iso(turn.ended_at),
         finalText: turn.final_text,
+        failure:
+          turn.failure_class === null
+            ? null
+            : failureView({
+                class: turn.failure_class,
+                resetsAt: turn.failure_resets_at,
+                label: turn.failure_label,
+              }),
       })),
-      recentMessages: messages.map((message) => ({
-        id: message.message_id,
-        sender: senders.get(message.sender) ?? message.sender,
-        senderThreadId: message.sender === "ben" ? null : message.sender,
-        body: message.body,
-        deliveryMode: message.requested_mode,
-        outcome: message.outcome,
-        status: message.status,
-        createdAt: iso(message.created_at)!,
-        deliveredAt: iso(message.delivered_at),
-        failure: message.failure,
-      })),
+      recentMessages: messages.map(messageView),
+      delayed: delayed.map(messageView),
       recentHookRuns: hookRuns,
     } satisfies ThreadDetail;
   });

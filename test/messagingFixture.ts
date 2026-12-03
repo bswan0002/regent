@@ -10,9 +10,14 @@ import { makeWorld } from "./world.ts";
 const MODEL = "openai-codex/gpt-6.2-sol";
 const PROJECT = `[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`;
 
-export const setupMessagingWith = (piOptions: FakeDriverOptions = {}) =>
+export const setupMessagingWith = (
+  piOptions: FakeDriverOptions = {},
+  /** Reuse a root and state directory, to boot a second Daemon on them. */
+  dirs?: { readonly root: string; readonly stateDir: string },
+) =>
   Effect.gen(function* () {
     const world = yield* makeWorld({
+      ...dirs,
       projects: { alpha: PROJECT, beta: PROJECT },
       pi: piOptions,
       drivers: ({ pi }) => ({ pi: pi.driver, claude: pi.driver, codex: pi.driver }),
@@ -24,6 +29,7 @@ export const setupMessagingWith = (piOptions: FakeDriverOptions = {}) =>
     const regent = {
       archive: world.regent.archive,
       show: world.regent.show,
+      peek: world.regent.peek,
       attention: world.regent.attention,
       inbox: (all = false) => query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages)),
       readInbox: (messageIds: ReadonlyArray<string>) => dispatch("ben.inbox.read", { messageIds }),

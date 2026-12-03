@@ -26,9 +26,11 @@
  * - regent's prompts go as `turn/start` when idle and `thread/queue/add` while a turn runs, so
  *   Codex's persistent queue implements the `queue` Delivery mode. t3code queues in its own
  *   orchestrator. Every regent prompt is tagged `turnTrigger: "regent"` and
- *   `clientUserMessageId: "regent:<id>"`. A turn that starts while regent has nothing waiting
- *   is reported once its first item shows whose it is: Ben's (`byBen`) when it opens with
- *   input from another client (an attached TUI), Codex's own otherwise.
+ *   `clientUserMessageId: "regent:<delivery id>"` (`codexPromptId`), which a restarted Daemon
+ *   can rebuild to find the prompt in the thread's turns or queue (ADR-0017). A turn that
+ *   starts while regent has nothing waiting is reported once its first item shows whose it is:
+ *   Ben's (`byBen`) when it opens with input from another client (an attached TUI), Codex's
+ *   own otherwise.
  * - An interrupt also removes regent's queued prompts first (reported `input-dropped`) and then
  *   stops the turn's background terminals with `thread/backgroundTerminals/clean`, the method
  *   behind the TUI's `/stop`: Codex leaves an interrupted command running (Codex spike, Q1 #1d).
@@ -46,10 +48,7 @@
  * - regent's instructions go as `developerInstructions`, which persist with the thread, in
  *   place of t3code's per-turn `additionalContext`.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins the Adapter's path once, at module load.
-import * as NodePath from "node:path";
 import type * as Cause from "effect/Cause";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -71,7 +70,7 @@ import {
   type StartSpec,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import { REGENT_ROOT } from "../paths.ts";
+import { entryFile } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import * as CodexError from "./appServer/errors.ts";
 import type {
@@ -79,7 +78,6 @@ import type {
   CodexAppServerIncomingRequest,
 } from "./appServer/protocol.ts";
 import { type AppServer, type AppServerOptions, startAppServer } from "./appServer/transport.ts";
-import { CODEX_ADAPTER } from "./doctor.ts";
 import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
 import { codexPolicy, parseCodexModel } from "./policy.ts";
@@ -88,10 +86,13 @@ import { codexPolicy, parseCodexModel } from "./policy.ts";
 export const CODEX_MCP_SERVER = "regent";
 
 /** regent's Codex Adapter, a stdio MCP server, run by the Daemon's own Node. */
-const CODEX_ADAPTER_SERVER = NodePath.join(REGENT_ROOT, CODEX_ADAPTER);
+const CODEX_ADAPTER_SERVER = entryFile("codexAdapter");
 
 /** The `clientUserMessageId` prefix that marks regent's own prompts. */
 const REGENT_INPUT_PREFIX = "regent:";
+
+/** The `clientUserMessageId` regent gives the prompt or steer that carries this delivery. */
+export const codexPromptId = (deliveryId: string): string => `${REGENT_INPUT_PREFIX}${deliveryId}`;
 /** How long an interrupt waits for a turn regent just started to report `turn/started`. */
 const TURN_START_WAIT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
@@ -655,8 +656,6 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       });
     }
 
-    const ref = () => `${REGENT_INPUT_PREFIX}${SecureRandom.uuidV4Unsafe()}`;
-
     /** `turn/start` when idle, `thread/queue/add` while a turn runs or starts. */
     const deliverInput = Effect.fn("CodexDriver.deliverInput")(function* (
       text: string,
@@ -728,10 +727,12 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       processStart: started,
       sessionRef: codexThread,
       attachEndpoint: `unix://${server.socketPath}`,
-      prompt: (text) =>
-        deliverInput(text, ref()).pipe(Effect.mapError(toDriverError("deliver a prompt"))),
-      steer: (text) => {
-        const steerRef = ref();
+      prompt: ({ deliveryId, text }) =>
+        deliverInput(text, codexPromptId(deliveryId)).pipe(
+          Effect.mapError(toDriverError("deliver a prompt")),
+        ),
+      steer: ({ deliveryId, text }) => {
+        const steerRef = codexPromptId(deliveryId);
         if (activeTurnId === undefined) {
           return deliverInput(text, steerRef).pipe(Effect.mapError(toDriverError("steer")));
         }

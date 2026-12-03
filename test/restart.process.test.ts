@@ -12,6 +12,7 @@ import * as NodePath from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 import { describeBuild } from "../src/buildIdentity.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
+import { entryFile } from "../src/regentFiles.ts";
 import { daemonsFor, isAlive, killDaemonsIn, runCli } from "./cliProcess.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
@@ -55,7 +56,7 @@ const olderCheckout = (parent: string) => {
     GIT_COMMITTER_DATE: date,
   });
   NodeFS.symlinkSync(NodePath.join(REPO, "node_modules"), NodePath.join(dir, "node_modules"));
-  return NodePath.join(dir, "bin", "regent.ts");
+  return entryFile("cli", dir);
 };
 
 /** A state directory whose Daemons are killed after the test. */

@@ -27,9 +27,13 @@
  *   reasons are interruptions, and a `success` result carrying `is_error`, a 429, or a 529 is a
  *   failure (amendment 7). The extra mid-turn result a steer produces is ignored
  *   (`:13122-13145`): an `aborted_*` result regent did not ask for can only come from one.
+ * - A failed turn's class comes from its last assistant `error`, else the result's
+ *   `api_error_status`, and a usage limit's reset time from its last rejected `rate_limit_event`
+ *   (#424). Claude never continues a Headless session at the reset (#419): regent's
+ *   Continuation is the only one.
  * - After `interrupt()`, the stream's exception is a normal cut-off (`finalizeActiveTurnAfterQueryExit`,
  *   `:10832-10887`): the turn is `interrupted`, never `failed`.
- * - A steer is a user message with `priority: "next"` and a fresh uuid (`:15312-15472`); `"now"`
+ * - A steer is a user message with `priority: "next"` (`:15312-15472`); `"now"`
  *   would cancel the tool calls in flight. It is read once Claude starts it (`command_lifecycle`
  *   `started`) or echoes its uuid, and dropped if Claude cancels, discards, or refuses it
  *   (`markSteersAccepted`, `:10279-10328`).
@@ -62,12 +66,15 @@
  *   with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
  *   child's exit (prior-art comment on #1, section 6). t3code closes the query and moves on.
+ *   A stop cut short kills the CLI, so the Daemon's stop budget bounds it (#435).
  * - Interrupt keeps the process (#1, "Interrupt keeps the process"); t3code always closes the
  *   query after `interrupt()` (`:15205`). A spike against Claude Code 2.x with the SDK at
  *   0.3.332 confirmed the query takes more input after `interrupt()` and runs it as a new turn.
  * - A steer still unread when its turn ends is late: Claude runs it as its next prompt, as
  *   t3code notes (`:10360-10364`). It is not reported here; the Supervisor settles it at the
  *   turn's end.
+ * - A prompt's or steer's `uuid` is derived from its delivery id (`promptUuid.ts`), not fresh as
+ *   t3code's is, so a restarted Daemon can find it in the transcript (ADR-0017).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The transcript and PATH checks are synchronous.
 import * as NodeFS from "node:fs";
@@ -102,13 +109,17 @@ import {
   type HeadlessDriver,
   SessionLost,
   type HeadlessProcess,
+  type PromptInput,
   type ProcessExit,
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import type { TurnFailure } from "../headless/turnFailure.ts";
 import { launchWatched, type WatchedProcess } from "../headless/watchedProcess.ts";
+import { type SdkTurnErrors, sdkTurnFailure } from "./failure.ts";
 import { ADAPTER_PLUGIN_DIR, findClaude, noClaude } from "./launch.ts";
 import { sdkLaunchOptions } from "./launchArgs.ts";
+import { claudePromptUuid } from "./promptUuid.ts";
 import { claudeTranscriptPath } from "./transcript.ts";
 
 const SPAWN_TIMEOUT = Duration.seconds(30);
@@ -168,12 +179,25 @@ type ResultReading =
       readonly outcome: TurnOutcome;
       readonly finalText: string | undefined;
       readonly detail: string | undefined;
+      readonly failure?: TurnFailure | undefined;
     };
 
 /**
  * What a `result` means for the turn. `interruptRequested`: regent asked this turn to stop.
+ * `turnErrors`: what the turn's messages said about its failure, which classes a failed turn.
  */
-const readResult = (result: SDKResultMessage, interruptRequested: boolean): ResultReading => {
+const readResult = (
+  result: SDKResultMessage,
+  interruptRequested: boolean,
+  turnErrors: SdkTurnErrors,
+): ResultReading => {
+  const failed = (detail: string, apiErrorStatus?: number | null): ResultReading => ({
+    kind: "turn-ended",
+    outcome: "failed",
+    finalText: undefined,
+    detail,
+    failure: sdkTurnFailure({ ...turnErrors, apiErrorStatus }),
+  });
   const aborted =
     result.terminal_reason === "aborted_streaming" || result.terminal_reason === "aborted_tools";
   if (aborted && !interruptRequested) return { kind: "ignore" };
@@ -183,17 +207,14 @@ const readResult = (result: SDKResultMessage, interruptRequested: boolean): Resu
   if (result.subtype === "success") {
     const status = result.api_error_status;
     if (result.is_error || status === 429 || status === 529) {
-      return {
-        kind: "turn-ended",
-        outcome: "failed",
-        finalText: undefined,
-        detail:
-          status === 429
-            ? "Claude API rate limit reached."
-            : result.result.length > 0
-              ? result.result
-              : "Claude reported an error.",
-      };
+      return failed(
+        status === 429
+          ? "Claude API rate limit reached."
+          : result.result.length > 0
+            ? result.result
+            : "Claude reported an error.",
+        status,
+      );
     }
     return {
       kind: "turn-ended",
@@ -206,12 +227,7 @@ const readResult = (result: SDKResultMessage, interruptRequested: boolean): Resu
   if (interruptRequested || errors.toLowerCase().includes("interrupt")) {
     return { kind: "turn-ended", outcome: "interrupted", finalText: undefined, detail: undefined };
   }
-  return {
-    kind: "turn-ended",
-    outcome: "failed",
-    finalText: undefined,
-    detail: errors.length > 0 ? errors : result.subtype,
-  };
+  return failed(errors.length > 0 ? errors : result.subtype);
 };
 
 /**
@@ -606,6 +622,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const wakeupCalls = new Set<string>();
     let wakeupAt: number | undefined;
     let backgroundTasks = 0;
+    /** What this turn's messages said about a failure, for its result to class (#424). */
+    let turnErrors: Omit<SdkTurnErrors, "apiErrorStatus"> = {};
 
     const startTurn = Effect.gen(function* () {
       if (inTurn) return;
@@ -629,12 +647,14 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         // Whatever ended it, the turn an interrupt was asked for is over: a later steer's
         // stray `aborted_*` result must not read as an interruption.
         interruptRequested = false;
+        turnErrors = {};
         return emit({
           type: "turn-ended",
           outcome: reading.outcome,
           finalText: reading.finalText,
           promptRefs: refs,
           ...(reading.detail === undefined ? {} : { detail: reading.detail }),
+          ...(reading.failure === undefined ? {} : { failure: reading.failure }),
         });
       });
 
@@ -701,6 +721,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         case "assistant": {
           if (message.parent_tool_use_id !== null) return;
           yield* startTurn;
+          if (message.error !== undefined) turnErrors = { ...turnErrors, error: message.error };
           for (const block of contentBlocks(message.message)) {
             const type = stringField(block, "type");
             if (type === "text") {
@@ -721,6 +742,14 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
                 },
               });
             }
+          }
+          return;
+        }
+        case "rate_limit_event": {
+          // The last rejection in a turn says when its limit resets (#424).
+          const info = message.rate_limit_info;
+          if (info.status === "rejected" && info.resetsAt !== undefined) {
+            turnErrors = { ...turnErrors, rejectedResetsAt: info.resetsAt };
           }
           return;
         }
@@ -755,7 +784,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           ) {
             resumeFailed ??= "Claude found no conversation to resume";
           }
-          const reading = readResult(message, interruptRequested);
+          const reading = readResult(message, interruptRequested, turnErrors);
           if (reading.kind === "ignore") return;
           return yield* endTurn(reading, message.user_message_uuids ?? []);
         }
@@ -820,14 +849,14 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
      * `next` goes into it at the next tool boundary (a steer).
      */
     const offer = Effect.fn("ClaudeDriver.offer")(function* (
-      text: string,
+      { deliveryId, text }: PromptInput,
       priority: "later" | "next",
     ) {
       const operation = priority === "next" ? "steer" : "deliver a prompt";
       if (stopping || (yield* Deferred.isDone(exitDeferred))) {
         return yield* new DriverError({ operation, detail: "claude has exited" });
       }
-      const ref = SecureRandom.uuidV4Unsafe() as NonNullable<SDKUserMessage["uuid"]>;
+      const ref = claudePromptUuid(deliveryId) as NonNullable<SDKUserMessage["uuid"]>;
       const disposition = inTurn ? ("queued" as const) : ("started" as const);
       // Registered before the offer: Claude can start the steer before the offer returns.
       if (priority === "next" && inTurn) pendingSteers.add(ref);
@@ -847,10 +876,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       return { disposition, ref };
     });
 
-    const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
-      if (yield* Deferred.isDone(exitDeferred)) return yield* exited;
-      stopping = true;
-      if (inTurn) {
+    const stopInOrder = Effect.gen(function* () {
+      // An interrupt already asked for this turn is not asked again: on a Daemon stop, the
+      // Supervisor has waited for it already (#435).
+      if (inTurn && !interruptRequested) {
         interruptRequested = true;
         yield* Effect.tryPromise({
           try: () => running.interrupt(),
@@ -865,6 +894,16 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       yield* watched.terminate;
       return yield* exited;
     });
+    /**
+     * Runs once: a second stop, such as the scope's after the Supervisor's, waits for the exit
+     * rather than starting the waits again. Cutting a stop short kills claude, so a caller's
+     * timeout bounds it: the Supervisor's shutdown, within the Daemon's stop grace (#435).
+     */
+    const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
+      if (stopping || (yield* Deferred.isDone(exitDeferred))) return yield* exited;
+      stopping = true;
+      return yield* stopInOrder.pipe(Effect.onInterrupt(() => watched.terminate));
+    });
     yield* Effect.addFinalizer(() => stop);
 
     return {
@@ -873,8 +912,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       get sessionRef() {
         return currentSession;
       },
-      prompt: (text: string) => offer(text, "later"),
-      steer: (text: string) => offer(text, "next"),
+      prompt: (input) => offer(input, "later"),
+      steer: (input) => offer(input, "next"),
       interrupt: Effect.suspend(() => {
         if (!inTurn) return Effect.void;
         interruptRequested = true;

@@ -21,6 +21,7 @@ import {
 } from "../doctor/probe.ts";
 import type { DoctorProject } from "../harness/HarnessDefinition.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../protocol.ts";
+import { entryFile } from "../regentFiles.ts";
 
 const PLUGIN = "regent";
 
@@ -316,7 +317,7 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
       fix: `Install ${command} and put it on PATH.`,
     };
   }
-  const channelServer = NodePath.join(host.repoRoot, "src", "adapters", "claude", "main.ts");
+  const channelServer = entryFile("claudeChannel", host.repoRoot);
   const missing = [
     ...[command, ...args]
       .map(expand)

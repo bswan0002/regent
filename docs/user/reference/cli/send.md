@@ -13,13 +13,14 @@ regent send [flags] <thread> <text>
 | Argument | Value | Description |
 | --- | --- | --- |
 | `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
-| `text` | `string` | The Message. |
+| `text` | `string` | The Message, or - to read it from stdin. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--mode` | `queue \| steer \| interrupt` | Delivery mode for a busy Thread. queue (the default) delivers at its next turn; steer delivers into the running turn; interrupt stops the running turn, then delivers. |
+| `--after` | `string` | Hold the Message in the Thread's Inbox this long, then send it, such as 30m, 2h or 1h30m. From an agent's shell, it may go to the agent's own Thread, to Wake it later. Stopping the Thread holds it with the rest of its Inbox; archiving the Thread fails it. |
 | `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

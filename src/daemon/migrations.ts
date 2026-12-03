@@ -743,6 +743,26 @@ const attachAwaitsSession = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN awaiting_session INTEGER NOT NULL DEFAULT 0`;
 });
 
+/**
+ * A failed turn keeps why it failed (#420): its class, the reset time its Harness gave, and the
+ * Harness's own label. Turns that failed before this have no class, so they are `unknown`.
+ */
+const turnFailures = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE turns ADD COLUMN failure_class TEXT`;
+  yield* sql`ALTER TABLE turns ADD COLUMN failure_resets_at INTEGER`;
+  yield* sql`ALTER TABLE turns ADD COLUMN failure_label TEXT`;
+  yield* sql`UPDATE turns SET failure_class = 'unknown' WHERE status = 'failed'`;
+});
+
+/**
+ * A delayed Message (#388) waits in the Inbox until `not_before`, which its release clears.
+ */
+const sendAfter = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE messages ADD COLUMN not_before INTEGER`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -768,4 +788,6 @@ export const migrations = {
   "22_retire_born": retireBorn,
   "23_harness_model": harnessModel,
   "24_attach_awaits_session": attachAwaitsSession,
+  "25_turn_failures": turnFailures,
+  "26_send_after": sendAfter,
 };

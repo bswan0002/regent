@@ -13,9 +13,9 @@ import type { DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { PI_ADAPTER_EXTENSION } from "../src/pi/launch.ts";
 import { makePiDriver } from "../src/pi/PiDriver.ts";
-import { watchEvents } from "./driverContract.ts";
+import { delivering, watchEvents } from "./driverContract.ts";
 import { tempStateDir } from "./harness.ts";
-import { type PiState, scriptPiWith, settled } from "./scriptedPi.ts";
+import { type PiState, replyEnded, retried, scriptPiWith, settled } from "./scriptedPi.ts";
 
 const start = (spec: Partial<StartSpec> = {}, initial: Partial<PiState> = {}) =>
   Effect.gen(function* () {
@@ -87,9 +87,9 @@ describe("the pi Driver", () => {
   it.effect("sends a prompt to follow the running run, and a steer into it", () =>
     Effect.gen(function* () {
       const { scripted, process, pi } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       yield* scripted.harness.beginTurn;
-      yield* process.steer("Change course.");
+      yield* process.steer(delivering("Change course."));
       expect(pi.commands.filter((command) => command["type"] === "prompt")).toEqual([
         { type: "prompt", message: "Work.", streamingBehavior: "followUp" },
         { type: "prompt", message: "Change course.", streamingBehavior: "steer" },
@@ -100,7 +100,7 @@ describe("the pi Driver", () => {
   it.effect("reports pi's tool calls and text as activity, and its last text as the result", () =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt("hello");
+      yield* process.prompt(delivering("hello"));
       yield* scripted.harness.beginTurn;
       pi.state.isStreaming = false;
       yield* pi.write(
@@ -133,7 +133,7 @@ describe("the pi Driver", () => {
   it.effect("keeps the turn open across a settle that leaves work pending", () =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt("follow-up");
+      yield* process.prompt(delivering("follow-up"));
       yield* scripted.harness.beginTurn;
       // agent_settled means "won't continue on its own", not idle: pi still holds a message.
       pi.state.isStreaming = false;
@@ -157,7 +157,7 @@ describe("the pi Driver", () => {
   ])("reads the turn's outcome from the assistant's stop reason $stopReason", (row) =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       yield* scripted.harness.beginTurn;
       pi.state.isStreaming = false;
       // pi sometimes omits agent_settled's `aborted`.
@@ -166,15 +166,119 @@ describe("the pi Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    {
+      errorMessage: "You have hit your ChatGPT usage limit (plus plan). Try again in ~118 min.",
+      class: "usage-limit",
+    },
+    {
+      errorMessage: "429 You exceeded your current quota (insufficient_quota)",
+      class: "billing",
+    },
+    { errorMessage: "400 model not supported", class: "unknown" },
+  ])("ends a turn pi will not retry failed, its message classed $class", (row) =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      yield* scripted.harness.beginTurn;
+      pi.state.isStreaming = false;
+      yield* pi.write(
+        ...settled("", { stopReason: "error", errorMessage: row.errorMessage, willRetry: false }),
+      );
+      expect(yield* events.next("turn-ended")).toEqual({
+        type: "turn-ended",
+        outcome: "failed",
+        finalText: undefined,
+        // pi gives no reset time: the label is its message.
+        failure: { class: row.class, label: row.errorMessage },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends a turn failed with pi's final error after its retries run out", () =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      yield* scripted.harness.beginTurn;
+      pi.state.isStreaming = false;
+      const final = settled("", {
+        stopReason: "error",
+        errorMessage: "Monthly usage limit reached",
+        willRetry: false,
+      });
+      // pi reports the retries over once the run's last reply failed, just before it settles.
+      yield* pi.write(
+        ...retried("503 overloaded"),
+        { type: "agent_start" },
+        ...final.slice(0, -1),
+        {
+          type: "auto_retry_end",
+          success: false,
+          attempt: 1,
+          finalError: "Monthly usage limit reached",
+        },
+        ...final.slice(-1),
+      );
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: "usage-limit" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    {
+      why: "an error pi retries",
+      records: retried('429 {"error":{"type":"rate_limit"}}'),
+      probed: false,
+    },
+    {
+      why: "a full context pi compacts and retries",
+      // The Driver probes pi after any compaction, and finds it still streaming.
+      probed: true,
+      records: [
+        ...retried("prompt is too long", { willRetry: false }).slice(0, -1),
+        { type: "compaction_start", reason: "overflow" },
+        { type: "compaction_end", reason: "overflow", aborted: false, willRetry: true },
+      ],
+    },
+    {
+      // pi goes on to a follow-up it holds after a reply it will not retry, within the run.
+      why: "a usage limit, when a follow-up in the same run",
+      records: replyEnded("", {
+        stopReason: "error",
+        errorMessage: "Monthly usage limit reached",
+        willRetry: false,
+      }),
+      probed: false,
+    },
+  ])("leaves a turn completed after $why, then succeeds", (row) =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      yield* scripted.harness.beginTurn;
+      // pi is busy until the run settles: a probe on the way would find it streaming.
+      yield* pi.write(...row.records, { type: "agent_start" });
+      if (row.probed) yield* pi.next("get_state");
+      pi.state.isStreaming = false;
+      yield* pi.write(...settled("Done."));
+      yield* process.stop;
+      expect(turnEvents(yield* events.all)).toEqual([
+        { type: "turn-started" },
+        { type: "turn-ended", outcome: "completed", finalText: "Done." },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "interrupts with clear_queue before abort, drops the unread steer, and ends the turn interrupted",
     () =>
       Effect.gen(function* () {
         const { scripted, process, pi, events } = yield* start();
-        yield* process.prompt("hang");
+        yield* process.prompt(delivering("hang"));
         yield* scripted.harness.beginTurn;
         yield* events.next("turn-started");
-        const steered = yield* process.steer("Never read.");
+        const steered = yield* process.steer(delivering("Never read."));
         // The abort's own tool_execution_end, and an agent_settled with no `aborted`: the
         // abort regent sent decides the outcome.
         pi.state.abortedRun = [
@@ -198,7 +302,7 @@ describe("the pi Driver", () => {
         });
 
         // The process is kept, and its next turn is not taken for an aborted one.
-        yield* process.prompt("after");
+        yield* process.prompt(delivering("after"));
         yield* scripted.harness.beginTurn;
         yield* scripted.harness.endTurn("Done.");
         expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
@@ -231,7 +335,7 @@ describe("the pi Driver", () => {
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
       expect(process.sessionRef).toBe(pi.state.sessionFile);
-      yield* process.prompt("/new");
+      yield* process.prompt(delivering("/new"));
       yield* scripted.harness.beginTurn;
       pi.state.sessionFile = NodePath.join(scripted.dir, "sessions", "switched.jsonl");
       yield* scripted.harness.endTurn("Switched.");
@@ -323,7 +427,7 @@ describe("the pi RPC transport, against fake-pi", () => {
         model: "openai-codex/gpt-6.2-sol",
       });
 
-      expect(yield* pi.prompt("hello")).toMatchObject({ disposition: "started" });
+      expect(yield* pi.prompt(delivering("hello"))).toMatchObject({ disposition: "started" });
       expect(yield* events.next("turn-ended")).toEqual({
         type: "turn-ended",
         outcome: "completed",

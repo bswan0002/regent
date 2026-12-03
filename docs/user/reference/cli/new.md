@@ -12,7 +12,7 @@ regent new [flags] [<message>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `message` | `string, optional` | A first Message, from you. The Thread runs its first turn on it. |
+| `message` | `string, optional` | A first Message, from you, or - to read it from stdin. The Thread runs its first turn on it. |
 
 ## Flags
 

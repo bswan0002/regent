@@ -11,6 +11,7 @@ import {
   NoResult,
   type PayloadOf,
 } from "../engine/Operation.ts";
+import { TurnFailure } from "./turnFailure.ts";
 
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
@@ -24,6 +25,15 @@ export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
 export const HEADLESS_STOPPING = "headless.stopping";
 /** The process went quiet: its idle timer starts, as an outbox timer (#343). */
 export const HEADLESS_IDLE_ARMED = "headless.idle-armed";
+/**
+ * A watched turn's silence clock starts again (#385): at the turn's start, or at the first event
+ * after a `turn-silent` item, which it resolves. Its watch is an outbox timer.
+ */
+export const TURN_WATCH_ARMED = "turn.watch-armed";
+/** A watched turn has been silent past its threshold: opens its `turn-silent` item. */
+export const TURN_SILENT = "turn.silent";
+/** The turn whose silence opened an item ended, or its process: resolves the item. */
+export const TURN_SILENCE_OVER = "turn.silence-over";
 /** A tool call waits for Ben's answer (#12). */
 export const APPROVAL_REQUEST = "approval.request";
 /** The Harness withdrew a pending Approval's request. */
@@ -77,6 +87,7 @@ export const TurnResultPayload = Schema.Struct({
   deliveryIds: Schema.Array(Schema.String),
   finalText: Schema.optionalKey(Schema.String),
   detail: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(TurnFailure),
 });
 const DeliveryPayload = Schema.Struct({ deliveryId: Schema.String });
 
@@ -115,6 +126,31 @@ export const HeadlessIdleArmed = commandOperation(HEADLESS_IDLE_ARMED, {
   payload: IdleArmedPayload,
   result: NoResult,
 });
+/** `watch` numbers the process's silence watches: only a turn's latest one may open its item. */
+export const TurnWatchPayload = Schema.Struct({
+  generation: Schema.String,
+  turnId: Schema.String,
+  watch: Schema.Number,
+  /** When the watch is next due: its delay, then when the silence would reach its threshold. */
+  dueAt: Schema.Number,
+});
+export type TurnWatchPayload = typeof TurnWatchPayload.Type;
+export const TurnWatchArmed = commandOperation(TURN_WATCH_ARMED, {
+  payload: TurnWatchPayload,
+  result: NoResult,
+});
+export const TurnSilent = commandOperation(TURN_SILENT, {
+  payload: Schema.Struct({
+    silentForMs: Schema.Number,
+    /** The tool running, if one is. */
+    tool: Schema.optionalKey(Schema.String),
+  }),
+  result: NoResult,
+});
+export const TurnSilenceOver = commandOperation(TURN_SILENCE_OVER, {
+  payload: Schema.Struct({ resolution: Schema.String }),
+  result: NoResult,
+});
 /** The Supervisor records a held tool call. */
 export const ApprovalRequest = commandOperation(APPROVAL_REQUEST, {
   payload: Schema.Struct({
@@ -149,6 +185,7 @@ export const TurnEnded = commandOperation(TURN_ENDED, {
     finalText: Schema.optionalKey(Schema.String),
     /** Ben stopped it in a TUI that shares the process (Codex, #60). */
     byBen: Schema.optionalKey(Schema.Boolean),
+    failure: Schema.optionalKey(TurnFailure),
   }),
   result: NoResult,
 });

@@ -88,6 +88,12 @@ const AttentionKind = Schema.Literals([
    */
   "request-stalled",
   /**
+   * A turn regent watches (Headless, or an Attached Codex turn Ben did not start) has had no
+   * Driver event for `turn_silent_after_seconds`, or `turn_silent_tool_after_seconds` while a tool
+   * runs (#385). Nothing is stopped. Resolved by the turn's next event, or its end.
+   */
+  "turn-silent",
+  /**
    * A Child's Question (#51) is unanswered after `question_attention_after_seconds`, or at once
    * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
    * or a parentless Thread asked Ben. Resolved when the Question ends.
@@ -133,6 +139,11 @@ export const AttentionOpened = eventDefinition("attention.opened", {
     causeKey: Schema.String,
     summary: Schema.String,
     hint: Schema.String,
+    /**
+     * The Request the item is about, which `post-attention` gives its Hooks (#404). Absent for an
+     * item about none, and in an event an earlier build stored.
+     */
+    requestId: Schema.optionalKey(Schema.String),
   }),
 });
 export const AttentionResolved = eventDefinition("attention.resolved", {
@@ -206,6 +217,7 @@ export interface OpenAttention {
   readonly causeKey: string;
   readonly summary: string;
   readonly hint: string;
+  readonly requestId?: string;
 }
 
 export interface AttentionContribution {
@@ -248,6 +260,7 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
         causeKey: spec.causeKey,
         summary: spec.summary,
         hint: spec.hint,
+        ...(spec.requestId === undefined ? {} : { requestId: spec.requestId }),
       }),
     ],
   } satisfies AttentionContribution;

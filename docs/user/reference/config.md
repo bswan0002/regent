@@ -15,15 +15,17 @@ A [Thread outside any Project](../concepts/projects-and-workspaces.md#threads-ou
 
 ## `config.toml`
 
-| Key                                | Default | What it sets                                                                                             |
-| ---------------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `wake_budget`                      | `20`    | How many times other Threads' Messages can Wake a Thread before you next speak to it                     |
-| `headless_idle_timeout_seconds`    | `120`   | How long a Headless Thread's Harness process stays running after a turn. `0` stops it when the turn ends |
-| `max_delegate_depth`               | `4`     | How many levels of Children can sit below a Thread with no Parent                                        |
-| `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                               |
-| `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                              |
-| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle      |
-| `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                       |
+| Key                                | Default | What it sets                                                                                                 |
+| ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `wake_budget`                      | `20`    | How many times other Threads' Messages can Wake a Thread before you next speak to it                         |
+| `headless_idle_timeout_seconds`    | `120`   | How long a Headless Thread's Harness process stays running after a turn. `0` stops it when the turn ends     |
+| `max_delegate_depth`               | `4`     | How many levels of Children can sit below a Thread with no Parent                                            |
+| `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                                   |
+| `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                                  |
+| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle          |
+| `turn_silent_after_seconds`        | `300`   | How long a turn regent runs can go without a sign of its Harness working before it becomes an Attention item |
+| `turn_silent_tool_after_seconds`   | `1800`  | The same, while a tool runs                                                                                  |
+| `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                           |
 
 The two delegation limits apply to agents' Delegates only. Your own Delegates aren't limited.
 
@@ -41,7 +43,7 @@ A [Hook](../concepts/hooks.md) is a command regent runs when something happens t
 | `post-create`        | after a Thread is created                               | none                     |
 | `post-archive`       | after a Thread is archived                              | none                     |
 | `post-request-end`   | after a Request the Thread serves ends                  | `request`                |
-| `post-attention`     | after an Attention item opens, for its Thread if any    | `attention`              |
+| `post-attention`     | after an Attention item opens, for its Thread if any    | `attention`, `request`   |
 | `post-attach`        | after the Thread's TUI starts                           | `attach`                 |
 | `post-detach`        | after the Thread's TUI closes, and it is Headless again | `attach`                 |
 | `post-parent-attach` | after its Parent's TUI starts, for each of its Children | `attach` (the Parent's)  |
@@ -59,7 +61,7 @@ notify = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs y
 log = "hooks/log-attention.sh"
 ```
 
-A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
+A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `request` is the Request as `regent requests <id> --json` gives it. `attention` is the item as `regent attention --json` lists it. When the item is about a Request, such as a stalled Request, an unanswered Question, or a silent turn serving one, `post-attention` also gives that Request as `request`; for any other item it leaves `request` out. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
 
 What to expect, beyond what [Hooks](../concepts/hooks.md) explains:
 

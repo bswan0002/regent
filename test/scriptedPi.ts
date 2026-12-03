@@ -59,26 +59,56 @@ export interface ScriptedPi {
   readonly forget: Effect.Effect<void>;
 }
 
+/** How the run's last reply ended. */
+interface ReplyEnd {
+  readonly stopReason?: string;
+  readonly errorMessage?: string;
+  /** `agent_end`'s answer to whether pi will retry the reply. */
+  readonly willRetry?: boolean;
+}
+
 /** The records pi writes as a run ends and it settles, its last reply carrying `text`. */
 export const settled = (
   text: string,
-  options: { readonly stopReason?: string; readonly aborted?: boolean } = {},
-): ReadonlyArray<PiRpcRecord> => {
+  options: ReplyEnd & { readonly aborted?: boolean } = {},
+): ReadonlyArray<PiRpcRecord> => [
+  ...replyEnded(text, options),
+  {
+    type: "agent_settled",
+    ...(options.aborted === undefined ? {} : { aborted: options.aborted }),
+  },
+];
+
+/** The records pi writes as a run's reply ends, before pi settles, retries, or goes on. */
+export const replyEnded = (text: string, options: ReplyEnd = {}): ReadonlyArray<PiRpcRecord> => {
   const reply = {
     role: "assistant",
     content: [{ type: "text", text }],
     stopReason: options.stopReason ?? "stop",
+    ...(options.errorMessage === undefined ? {} : { errorMessage: options.errorMessage }),
   };
   return [
     { type: "message_end", message: reply },
     { type: "turn_end", message: reply, toolResults: [] },
-    { type: "agent_end", messages: [] },
     {
-      type: "agent_settled",
-      ...(options.aborted === undefined ? {} : { aborted: options.aborted }),
+      type: "agent_end",
+      messages: [reply],
+      ...(options.willRetry === undefined ? {} : { willRetry: options.willRetry }),
     },
   ];
 };
+
+/**
+ * The records pi writes as a reply fails with `errorMessage` and pi schedules a retry, within
+ * the same run: no `agent_settled`, and the retry's `agent_start` is the test's to write.
+ */
+export const retried = (
+  errorMessage: string,
+  options: { readonly willRetry?: boolean } = {},
+): ReadonlyArray<PiRpcRecord> => [
+  ...replyEnded("", { stopReason: "error", errorMessage, willRetry: options.willRetry ?? true }),
+  { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage },
+];
 
 /**
  * A scripted connection for one launch. It answers `get_state`, `prompt`, `clear_queue`, and
@@ -323,6 +353,8 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
               .map((command) => String(command["message"]));
           return { prompts: text("followUp"), steers: text("steer") };
         }),
+      // pi's prompt command carries no id.
+      promptIds: Effect.succeed([]),
       interrupts: Effect.sync(
         () => latest().commands.filter((command) => command["type"] === "abort").length,
       ),

@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { batchAwaits } from "../requests/requests.ts";
 import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
+import type { FailureClass } from "./turnFailure.ts";
 
 /** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
 export type TurnState = "idle" | "waiting" | "working" | "cut-off" | "blocked-on-approval";
@@ -35,6 +36,8 @@ export interface MessageRow {
   readonly request_id: string | null;
   /** `request` to the responder, or `ending` to the requester. */
   readonly request_part: "request" | "ending" | null;
+  /** A delayed Message's time, until its release (#388); null for any other. */
+  readonly not_before: number | null;
 }
 
 export interface TurnRow {
@@ -51,6 +54,12 @@ export interface TurnRow {
   readonly result_checked: number;
   /** 1 when a Claude Stop hook listed background work that holds a Reply (#48). */
   readonly background_pending: number;
+  /** Why the turn failed; null unless it did. */
+  readonly failure_class: FailureClass | null;
+  /** When the limit that failed it resets, in epoch milliseconds, if the Harness said. */
+  readonly failure_resets_at: number | null;
+  /** The Harness's own name for the error. */
+  readonly failure_label: string | null;
 }
 
 export interface LeaseRow {
@@ -94,6 +103,11 @@ export const make = (sql: SqlClient.SqlClient) => {
       WHERE m.thread_id = ${threadId} AND m.status IN ('pending', 'held', 'delivering')
       ORDER BY m.rowid
     `;
+
+  const message = (messageId: string) =>
+    sql<MessageRow>`SELECT * FROM messages WHERE message_id = ${messageId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
 
   const turn = (turnId: string) =>
     sql<TurnRow>`SELECT * FROM turns WHERE turn_id = ${turnId}`.pipe(Effect.map((rows) => rows[0]));
@@ -147,6 +161,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   return {
     inbox,
+    message,
     turn,
     openTurn,
     unfinishedDeliveries,

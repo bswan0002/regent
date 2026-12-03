@@ -11,7 +11,7 @@ import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import type { HeadlessProcess, StartSpec } from "../src/headless/Driver.ts";
 import type { ScriptedDriver } from "./driverContract.ts";
-import { type FakeQuery, makeFakeQuery, result } from "./fakeClaudeQuery.ts";
+import { type FakeCli, type FakeQuery, makeFakeQuery, result } from "./fakeClaudeQuery.ts";
 import { tempStateDir } from "./harness.ts";
 
 /** A transcript line that is part of the conversation. */
@@ -28,6 +28,7 @@ export const scriptClaude = Effect.gen(function* () {
   };
   let current: { readonly fake: FakeQuery; readonly process: HeadlessProcess } | undefined;
   let defaultModel: string | undefined;
+  let cli: FakeCli = "exits-on-input-end";
   const latest = () => {
     if (current === undefined) throw new Error("The Claude Driver has not started");
     return current;
@@ -66,7 +67,7 @@ export const scriptClaude = Effect.gen(function* () {
     writeTranscript,
     start: (spec: Partial<StartSpec> = {}) =>
       Effect.gen(function* () {
-        const { fake, query } = makeFakeQuery();
+        const { fake, query } = makeFakeQuery({ cli });
         // The script ends an interrupted turn itself (`endInterruptedTurn`).
         fake.interruptStyle = "ignored";
         const started = yield* makeClaudeDriver({
@@ -95,6 +96,11 @@ export const scriptClaude = Effect.gen(function* () {
         }
         return started;
       }),
+    /** How the CLI of the next start stops. */
+    fakeCli: (next: FakeCli) =>
+      Effect.sync(() => {
+        cli = next;
+      }),
     seedSession: (sessionRef: string) => writeTranscript(sessionRef, CONVERSATION),
     loseSession: () => Effect.void,
     defaultModel: (model: string) =>
@@ -122,6 +128,7 @@ export const scriptClaude = Effect.gen(function* () {
           return { prompts: text("later"), steers: text("next") };
         }),
       ),
+    promptIds: Effect.sync(() => latest().fake.received.map((message) => String(message.uuid))),
     interrupts: Effect.sync(() => latest().fake.interrupts),
     harness: {
       // Any message of the turn opens it; Claude's first is its init.

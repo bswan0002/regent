@@ -11,9 +11,10 @@ import * as Fiber from "effect/Fiber";
 import { ASK_DENIED, PLAN_DENIED } from "../src/claude/ClaudeDriver.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { ADAPTER_PLUGIN_DIR } from "../src/claude/launch.ts";
+import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import type { DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import { watchEvents } from "./driverContract.ts";
+import { delivering, watchEvents } from "./driverContract.ts";
 import { type FakeQuery, result } from "./fakeClaudeQuery.ts";
 import { CONVERSATION, scriptClaude } from "./scriptedClaude.ts";
 
@@ -107,12 +108,25 @@ describe("the Claude Driver", () => {
     expect(attach.args.slice(-2)).toEqual(["--effort", "high"]);
   });
 
+  it.effect("gives each prompt a UUIDv5 of its delivery id, as its message uuid", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      yield* process.prompt({ deliveryId: "delivery:a", text: "One." });
+      yield* process.prompt({ deliveryId: "delivery:b", text: "Two." });
+      yield* claude.received(2);
+      const [one, two] = sdk.received.map((message) => message.uuid);
+      expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(one).toBe(claudePromptUuid("delivery:a"));
+      expect(two).not.toBe(one);
+    }).pipe(Effect.scoped),
+  );
+
   // #65: the hook opens that turn at once, so the Driver must not wait for its first message.
   it.effect("queues a prompt behind the running turn, and starts its turn when Claude does", () =>
     Effect.gen(function* () {
       const { claude, sdk, process, events } = yield* start();
-      const first = yield* process.prompt("Say hello.");
-      const second = yield* process.prompt("Then this.");
+      const first = yield* process.prompt(delivering("Say hello."));
+      const second = yield* process.prompt(delivering("Then this."));
       expect(second.disposition).toBe("queued");
       yield* claude.received(2);
       expect(sdk.received[1]).toMatchObject({
@@ -127,15 +141,15 @@ describe("the Claude Driver", () => {
       sdk.push({ type: "command_lifecycle", command_uuid: second.ref, state: "started" });
       yield* events.next("turn-started");
       // Started, the turn is running: a steer goes into it.
-      expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+      expect((yield* process.steer(delivering("Also this."))).disposition).toBe("queued");
     }).pipe(Effect.scoped),
   );
 
   it.effect("reads a steer once Claude starts it, not when Claude queues it", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
-      const steered = yield* process.steer("Change course.");
+      yield* process.prompt(delivering("Work."));
+      const steered = yield* process.steer(delivering("Change course."));
       sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "queued" });
       sdk.push(result());
       yield* events.next("turn-ended");
@@ -150,8 +164,8 @@ describe("the Claude Driver", () => {
     (state) =>
       Effect.gen(function* () {
         const { claude, sdk, process, events } = yield* start();
-        yield* process.prompt("Work.");
-        const steered = yield* process.steer("Change course.");
+        yield* process.prompt(delivering("Work."));
+        const steered = yield* process.steer(delivering("Change course."));
         yield* claude.received(2);
         sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state });
         expect(yield* events.next("input-dropped")).toEqual({
@@ -164,7 +178,7 @@ describe("the Claude Driver", () => {
   it.effect("does not report the started prompt of a turn Claude cancels as dropped", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      const first = yield* process.prompt("Work.");
+      const first = yield* process.prompt(delivering("Work."));
       sdk.push({ type: "command_lifecycle", command_uuid: first.ref, state: "started" });
       sdk.push({ type: "command_lifecycle", command_uuid: first.ref, state: "cancelled" });
       sdk.push(result());
@@ -177,13 +191,13 @@ describe("the Claude Driver", () => {
   it.effect("forgets an interrupt once its turn ends normally", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      const first = yield* process.prompt("Nearly done.");
+      const first = yield* process.prompt(delivering("Nearly done."));
       yield* process.interrupt;
       // The turn finished before the interrupt reached it.
       sdk.push(result({ result: "Done.", user_message_uuids: [first.ref] }));
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
 
-      yield* process.prompt("Next.");
+      yield* process.prompt(delivering("Next."));
       // A later steer's extra mid-turn result is not an interruption.
       sdk.push(result({ terminal_reason: "aborted_streaming" }));
       sdk.push(result({ result: "Next done." }));
@@ -205,7 +219,7 @@ describe("the Claude Driver", () => {
   it.effect("ignores the extra mid-turn result a steer produces", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(result({ terminal_reason: "aborted_streaming" }));
       sdk.push(result({ terminal_reason: "aborted_tools" }));
       sdk.push(result({ result: "Worked." }));
@@ -227,7 +241,11 @@ describe("the Claude Driver", () => {
       reads: "a rate limit as failed",
       fields: { api_error_status: 429 },
       interrupted: false,
-      ended: { outcome: "failed", detail: "Claude API rate limit reached." },
+      ended: {
+        outcome: "failed",
+        detail: "Claude API rate limit reached.",
+        failure: { class: "usage-limit" },
+      },
     },
     {
       reads: "an error during execution as failed",
@@ -244,7 +262,7 @@ describe("the Claude Driver", () => {
   ])("reads $reads", ({ fields, interrupted, ended }) =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       if (interrupted) yield* process.interrupt;
       sdk.push(result(fields));
       expect(yield* events.next("turn-ended")).toMatchObject(ended);
@@ -288,7 +306,7 @@ describe("the Claude Driver", () => {
       sdk.push({ type: "system", subtype: "task_notification", task_id: "b1" });
       sdk.push({ type: "system", subtype: "init", session_id: process.sessionRef });
       yield* events.next("turn-started");
-      expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+      expect((yield* process.steer(delivering("Also this."))).disposition).toBe("queued");
       yield* process.interrupt;
       expect(sdk.interrupts).toBe(1);
     }).pipe(Effect.scoped),
@@ -298,12 +316,39 @@ describe("the Claude Driver", () => {
     Effect.gen(function* () {
       const { claude, sdk, process, events } = yield* start();
       sdk.interruptStyle = "throws";
-      yield* process.prompt("A long task.");
+      yield* process.prompt(delivering("A long task."));
       yield* claude.received(1);
       const exit = yield* process.stop;
       expect(sdk.interrupts).toBe(1);
       expect(exit.code).toBe(0);
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
+      expect(processStart(process.pid)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not ask again on stop for an interrupt already asked of the turn", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      yield* process.prompt(delivering("A long task."));
+      yield* claude.received(1);
+      yield* process.interrupt;
+      yield* process.stop;
+      expect(sdk.interrupts).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("kills claude when its stop is cut short, and another stop waits for that exit", () =>
+    Effect.gen(function* () {
+      const claude = yield* scriptClaude;
+      yield* claude.fakeCli("ignores-stop");
+      const process = yield* claude.start();
+      yield* Effect.promise(() => claude.sdk.untilIgnoringStop());
+      // Each stop runs until it waits for claude to exit after its input ends.
+      const first = yield* Effect.forkChild(process.stop, { startImmediately: true });
+      const second = yield* Effect.forkChild(process.stop, { startImmediately: true });
+      yield* Fiber.interrupt(first);
+      expect(yield* Fiber.join(second)).toMatchObject({ detail: "claude exited on SIGKILL" });
+      expect(claude.sdk.closed).toBe(false);
       expect(processStart(process.pid)).toBeUndefined();
     }).pipe(Effect.scoped),
   );
@@ -407,6 +452,143 @@ const askToUse = (
       decisionReason: "outside the mode",
     }),
   );
+
+/** A top-level assistant message, as the CLI builds one for an API error. */
+const apiError = (error: string) => ({
+  type: "assistant",
+  parent_tool_use_id: null,
+  error,
+  message: { content: [{ type: "text", text: `API Error: ${error}` }] },
+});
+
+/** A `rate_limit_event` for a claude.ai subscription; `resetsAt` is in epoch seconds (#419). */
+const rateLimit = (status: string, resetsAt: number) => ({
+  type: "rate_limit_event",
+  rate_limit_info: { status, resetsAt, rateLimitType: "five_hour" },
+});
+
+/** 2026-12-03T16:00:00Z and 21:00:00Z, in epoch seconds. */
+const RESET = 1_796_313_600;
+const LATER_RESET = RESET + 5 * 3600;
+
+describe("the Claude Driver's failures (#424)", () => {
+  it.effect("ends a turn its subscription's limit rejected with the last reset, in epoch ms", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(rateLimit("allowed_warning", RESET));
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(rateLimit("rejected", LATER_RESET));
+      sdk.push(rateLimit("allowed", RESET));
+      sdk.push(apiError("rate_limit"));
+      sdk.push(result({ is_error: true, api_error_status: 429, result: "limit reached" }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: "usage-limit", resetsAt: LATER_RESET * 1000, label: "rate_limit" },
+      });
+
+      // The next turn starts with nothing left of this one's.
+      yield* process.prompt(delivering("Again."));
+      sdk.push(result({ is_error: true, result: "API Error: 500" }));
+      const next = yield* events.next("turn-ended");
+      expect(next).toMatchObject({ outcome: "failed" });
+      expect(next).not.toHaveProperty("failure");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["rate_limit", "usage-limit"],
+    ["authentication_failed", "credentials"],
+    ["oauth_org_not_allowed", "credentials"],
+    ["account_on_hold", "credentials"],
+    ["verification_required", "credentials"],
+    ["cloud_credential_error", "credentials"],
+    ["billing_error", "billing"],
+    ["model_not_found", "thread"],
+    ["invalid_request", "thread"],
+    ["max_output_tokens", "thread"],
+    ["server_error", "transient"],
+    ["overloaded", "transient"],
+    ["unknown", "unknown"],
+  ])("classes an assistant error %s as %s", ([error, failureClass]) =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(apiError(error!));
+      sdk.push(result({ is_error: true, result: `API Error: ${error}` }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: failureClass, label: error },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes the reset for a bare 429 too, and the 429 over an unknown error", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        failure: { class: "usage-limit", resetsAt: RESET * 1000 },
+      });
+      yield* process.prompt(delivering("Again."));
+      sdk.push(apiError("unknown"));
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        failure: { class: "usage-limit", label: "unknown" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { with: "no assistant error", messages: [] },
+    { with: "a rate_limit assistant error", messages: [apiError("rate_limit")] },
+  ])("ends an API key's 429 with $with as a usage limit with no reset", ({ messages }) =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      for (const message of messages) sdk.push(message);
+      sdk.push(result({ is_error: true, api_error_status: 429 }));
+      const ended = yield* events.next("turn-ended");
+      expect(ended).toMatchObject({ outcome: "failed", failure: { class: "usage-limit" } });
+      expect(ended.type === "turn-ended" && ended.failure).not.toHaveProperty("resetsAt");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("classes a 529 with no assistant error as transient", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(result({ is_error: true, api_error_status: 529 }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        failure: { class: "transient" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a completed turn no failure, even after a rejected rate_limit_event", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt(delivering("Work."));
+      sdk.push(rateLimit("rejected", RESET));
+      sdk.push(result({ result: "Done on overage." }));
+      const ended = yield* events.next("turn-ended");
+      expect(ended).toMatchObject({ outcome: "completed" });
+      expect(ended).not.toHaveProperty("failure");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves Claude's own auto-continue alone: Headless never continues at the reset", () =>
+    Effect.gen(function* () {
+      // #419: stream-json never arms `autoContinueAtUsageLimit`.
+      const { sdk } = yield* start();
+      expect(sdk.options?.settings).toBeUndefined();
+      expect(sdk.options?.env).not.toHaveProperty("CLAUDE_CODE_RESUME_INTERRUPTED_TURN");
+    }).pipe(Effect.scoped),
+  );
+});
 
 describe("the Claude Driver's Approvals", () => {
   it.effect("holds a tool call outside the mode until Ben's answer reaches it", () =>
@@ -641,7 +823,7 @@ describe("the Claude Driver and lost sessions (#14)", () => {
       expect(sdk.options).toMatchObject({ resume: SESSION });
       // Reusing `sessionId` on a session with turns fails "already in use".
       expect(sdk.options?.sessionId).toBeUndefined();
-      yield* process.prompt("Hello.");
+      yield* process.prompt(delivering("Hello."));
       sdk.push(
         result({
           subtype: "error_during_execution",
