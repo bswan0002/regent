@@ -24,6 +24,7 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { expect } from "@effect/vitest";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
+import { resolveLaunchCommand } from "../src/harness/executable.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { BIN, runCli } from "./cliProcess.ts";
 import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
@@ -255,6 +256,26 @@ export interface LiveFixture {
   readonly cleanup: () => Promise<void>;
 }
 
+/**
+ * A PATH whose `pi` loads regent's Adapter and none of Ben's pi extensions (#396). pi awaits each
+ * extension's `agent_end` handler before it reports `agent_end` (`AgentSession._handleAgentEvent`,
+ * pi 1.8.0), so an extension's slow handler holds every turn open: Ben's `sounds` extension runs
+ * `afplay` with no timeout, in RPC mode too. It put a 2 s gap between `turn_end` and `agent_end`
+ * in every turn, the window where #396 saw gaps of 6 s to 175 s.
+ *
+ * The shim is first on the Daemon's PATH, where both a Headless launch and Attach find `pi`
+ * (`resolveLaunchCommand`). `--no-extensions` stops discovery only, so the `-e` regent adds still
+ * loads. A Role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
+ */
+const piWithRegentOnly = (dir: string): string => {
+  const pi = resolveLaunchCommand("pi", {});
+  if (NodePath.isAbsolute(pi)) {
+    const shim = NodePath.join(dir, "pi");
+    NodeFS.writeFileSync(shim, `#!/bin/sh\nexec '${pi}' --no-extensions "$@"\n`, { mode: 0o755 });
+  }
+  return [dir, process.env["PATH"] ?? ""].join(NodePath.delimiter);
+};
+
 export const makeLiveFixture = (label: string): LiveFixture => {
   const made: Array<string> = [];
   const mkdir = (parent: string, prefix: string) => {
@@ -271,6 +292,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
+    PATH: piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-")),
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
   /** The scratch Rex session, once it is started. It closes when this process exits (#358). */
