@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { KILL_AFTER } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
+import { isDaemonCommand } from "../regentFiles.ts";
 import type * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 
@@ -62,9 +63,11 @@ const isAlive = (pid: number) => {
 /** Whether `pid` is a regent Daemon, so a stale `daemon.json` never gets another process signalled. */
 const isRegentDaemon = (pid: number) => {
   try {
-    return NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
-      encoding: "utf8",
-    }).includes("daemon/main.ts");
+    return isDaemonCommand(
+      NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+        encoding: "utf8",
+      }),
+    );
   } catch {
     return false;
   }

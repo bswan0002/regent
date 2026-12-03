@@ -3,14 +3,15 @@
  * TUI's command line. The Driver and the registry entry (`./harness.ts`) read these, so this
  * file imports no Harness SDK and the CLI can load it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Resolves the Adapter plugin's path once, at module load, and checks PATH synchronously.
+// @effect-diagnostics nodeBuiltinImport:off -- Joins the Adapter plugin's path once, at module load, and checks PATH synchronously.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { DriverError } from "../headless/Driver.ts";
 import type { AttachSpec } from "../harness/HarnessDefinition.ts";
+import { REGENT_ROOT } from "../regentFiles.ts";
 
 /** The Adapter plugin, loaded into every session regent starts. */
-export const ADAPTER_PLUGIN_DIR = NodePath.resolve(import.meta.dirname, "../../plugins/regent");
+export const ADAPTER_PLUGIN_DIR = NodePath.join(REGENT_ROOT, "plugins", "regent");
 
 /** The `claude` on the launch's PATH, the installed CLI. */
 export const findClaude = (env: Readonly<Record<string, string>>): string | undefined => {
