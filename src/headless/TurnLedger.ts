@@ -455,6 +455,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
       if (input.outcome === "failed") {
         effects.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
       } else if (input.outcome === "completed" && !source.endCheckedLater) {
+        // A source that checks later may yet fail this turn, so `turnChecked` resolves then.
         yield* turnCompleted(threadId);
       }
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);

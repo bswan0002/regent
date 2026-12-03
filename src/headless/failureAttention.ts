@@ -19,23 +19,29 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { type NewEvent, planners } from "../engine/Module.ts";
 import type { Accounts } from "./accounts.ts";
-import type { TurnFailure } from "./turnFailure.ts";
+import type { FailureClass, TurnFailure } from "./turnFailure.ts";
 
-const accountKey = (failureClass: "credentials" | "billing", account: string) =>
+/** The classes that block an Account until Ben fixes it. */
+type AccountClass = Extract<FailureClass, "credentials" | "billing">;
+
+const accountKey = (failureClass: AccountClass, account: string) =>
   `account-blocked:${failureClass}:${account}`;
 
 const threadKey = (threadId: string) => `turn-failed:${threadId}`;
 
-const ACCOUNT_TEXT = {
+const RESOLVES =
+  "This resolves when a turn on the Account next completes; send a Thread on it a Message to check.";
+
+const ACCOUNT_TEXT: Record<AccountClass, { readonly what: string; readonly hint: string }> = {
   credentials: {
     what: "a credentials failure",
-    hint: "Fix the Account's login or credentials. This resolves when a turn on the Account next completes; send a Thread on it a Message to check.",
+    hint: `Fix the Account's login or credentials. ${RESOLVES}`,
   },
   billing: {
     what: "a billing or spend failure",
-    hint: "Add credits or raise the Account's spend limit. This resolves when a turn on the Account next completes; send a Thread on it a Message to check.",
+    hint: `Add credits or raise the Account's spend limit. ${RESOLVES}`,
   },
-} as const;
+};
 
 const labelled = (failure: TurnFailure) =>
   failure.label === undefined ? "" : ` (${failure.label})`;

@@ -145,6 +145,20 @@ describe("Attention for a failure waiting won't fix", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("resolves a Thread's turn-failed item when it is archived", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      yield* turn(daemon, a.thread.id, a.process, "failed", { class: "thread" });
+      expect((yield* open(daemon)).map((item) => item.kind)).toEqual(["turn-failed"]);
+
+      yield* daemon.verbs.ben.archive({ thread: { ref: a.thread.id } });
+      yield* daemon.drain();
+
+      expect(yield* open(daemon)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("raises nothing for a transient or unclassed failure", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();
