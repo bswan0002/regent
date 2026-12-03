@@ -36,22 +36,22 @@ const envWith = (scripts: Record<string, string>) => ({
 });
 
 /**
- * Starts `regent wait`, whose command runs `script` and then loops. When the test ends, regent and
+ * Starts `regent sleeper`, whose command runs `script` and then loops. When the test ends, regent and
  * that command are killed by their pids if they may still run, so a failure ends at the test's
  * timeout and nothing holds the worker's pipes (#200). The loop also ends once regent is gone, for
  * a command killed before it wrote its pid.
  */
-const startRegentWait = (script: string, nodeOptions?: string) => {
+const startRegentSleeper = (script: string, nodeOptions?: string) => {
   const pidFile = NodePath.join(tempDir(), "pid");
   const env = envWith({
-    "regent-wait": [
+    "regent-sleeper": [
       `echo $$ > '${pidFile}'`,
       script,
       "while kill -0 $PPID 2>/dev/null; do sleep 1 </dev/null >/dev/null 2>&1; done",
     ].join("\n"),
   });
   const regent = spawnCli(
-    ["wait"],
+    ["sleeper"],
     nodeOptions === undefined
       ? env
       : { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${nodeOptions}` },
@@ -111,7 +111,7 @@ describe("regent <name> with regent-<name> on PATH", () => {
   });
 
   it("passes a SIGTERM sent to regent on to it, and waits for it", async () => {
-    const run = startRegentWait(`trap 'echo terminated; exit 5' TERM; echo ready`);
+    const run = startRegentSleeper(`trap 'echo terminated; exit 5' TERM; echo ready`);
     await run.ready;
 
     run.regent.kill("SIGTERM");
@@ -124,7 +124,7 @@ describe("regent <name> with regent-<name> on PATH", () => {
   // #200: the preload sends it after the spawn returns and before the next line runs.
   it("passes on a SIGTERM that reaches regent as the spawn returns", async () => {
     const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
-    const run = startRegentWait(":", `--import="${preload}"`);
+    const run = startRegentSleeper(":", `--import="${preload}"`);
 
     expect(await run.exited).toEqual({
       code: 128 + NodeOS.constants.signals.SIGTERM,
