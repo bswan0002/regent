@@ -31,7 +31,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The Daemon must outlive this CLI, and Effect's ChildProcess kills a child when its Scope closes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -44,11 +43,12 @@ import { daemonEnv } from "../env.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { compareBuilds, describeBuild } from "../buildIdentity.ts";
 import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
+import { entryFile } from "../regentFiles.ts";
 import * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 import { stopDaemon } from "./stopDaemon.ts";
 
-const DAEMON_ENTRY = NodePath.resolve(import.meta.dirname, "../daemon/main.ts");
+const DAEMON_ENTRY = entryFile("daemon");
 
 /** Generous, because migrations run before the Daemon is ready. */
 const READY_TIMEOUT = Duration.seconds(30);

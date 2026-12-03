@@ -5,9 +5,9 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Checks that one file exists.
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { type Check, type DoctorHost, probeVersion } from "../doctor/probe.ts";
+import { entryFile, entryPath } from "../regentFiles.ts";
 import { compareVersions } from "../version.ts";
 
 /**
@@ -15,9 +15,6 @@ import { compareVersions } from "../version.ts";
  * methods the Driver uses, `thread/queue/*` and `thread/backgroundTerminals/*` among them.
  */
 const MIN_CODEX_VERSION = "0.171.0";
-
-/** The Adapter's MCP server, relative to the checkout. The Codex Driver runs it from there. */
-export const CODEX_ADAPTER = "src/adapters/codex/main.ts";
 
 const codexCheck = Effect.fn("doctor.codexCheck")(function* (host: DoctorHost) {
   const version = yield* probeVersion(host, "codex", {
@@ -36,16 +33,16 @@ const codexCheck = Effect.fn("doctor.codexCheck")(function* (host: DoctorHost) {
   return { id: "codex", status: "ok", summary: `Codex ${version}.` } satisfies Check;
 });
 
-/** The Driver runs the Adapter from this checkout, so existence is the whole check. */
+/** The Driver runs the Adapter from this regent, so existence is the whole check. */
 const codexAdapterCheck = (host: DoctorHost): Check => {
-  const adapter = NodePath.join(host.repoRoot, CODEX_ADAPTER);
+  const adapter = entryFile("codexAdapter", host.repoRoot);
   return NodeFS.existsSync(adapter)
     ? { id: "codex-adapter", status: "ok", summary: `Codex Adapter at ${adapter}.` }
     : {
         id: "codex-adapter",
         status: "fail",
         summary: `The Codex Adapter is missing from ${adapter}, so Codex Threads get no regent tools.`,
-        fix: `Restore it from git: \`git -C ${JSON.stringify(host.repoRoot)} checkout -- ${JSON.stringify(CODEX_ADAPTER)}\`.`,
+        fix: `Restore it from git: \`git -C ${JSON.stringify(host.repoRoot)} checkout -- ${JSON.stringify(entryPath("codexAdapter"))}\`.`,
       };
 };
 
