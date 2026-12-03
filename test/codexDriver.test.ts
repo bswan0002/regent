@@ -9,6 +9,7 @@
  * through the fake Driver in `approvals.test.ts`.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { CODEX_MCP_SERVER } from "../src/codex/CodexDriver.ts";
@@ -42,6 +43,16 @@ const withRef = <A extends { readonly ref?: string }, E>(sent: Effect.Effect<A, 
 
 const turnEvents = (events: ReadonlyArray<DriverEvent>) =>
   events.filter((event) => event.type !== "activity" && event.type !== "model-reported");
+
+/** Rate-limit resets, in epoch seconds as Codex sends them. */
+const SOON = 1_900_000_000;
+const LATER = SOON + 3600;
+const LATEST = LATER + 3600;
+
+const USAGE_LIMIT = {
+  message: "You've hit your usage limit.",
+  codexErrorInfo: "usageLimitExceeded",
+};
 
 const COMMAND_APPROVAL = {
   itemId: "cmd-1",
@@ -445,6 +456,173 @@ describe("the Codex Driver", () => {
         outcome: "failed",
         detail: "model overloaded",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends a usage-limited turn with the exhausted windows' latest reset (#422)", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      const first = yield* withRef(process.prompt(delivering("work")));
+      yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.notify("account/rateLimits/updated", {
+        rateLimits: {
+          limitId: "codex",
+          primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: SOON },
+          secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: LATER },
+        },
+      });
+      // Sparse: the primary window stays as it was. A model's own limit is not the Account's.
+      yield* server.notify("account/rateLimits/updated", {
+        rateLimits: { secondary: { usedPercent: 100, resetsAt: LATER } },
+      });
+      yield* server.notify("account/rateLimits/updated", {
+        rateLimits: { limitId: "codex_other", primary: { usedPercent: 100, resetsAt: LATEST } },
+      });
+      yield* server.endTurn("failed", { error: USAGE_LIMIT });
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        detail: USAGE_LIMIT.message,
+        failure: { class: "usage-limit", resetsAt: LATER * 1000, label: "usageLimitExceeded" },
+      });
+      expect(server.requests("account/rateLimits/read")).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks account/rateLimits/read for the reset when no window is exhausted", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      server.answer("account/rateLimits/read", () => ({
+        result: {
+          rateLimits: { limitId: "codex_other", primary: { usedPercent: 100, resetsAt: LATEST } },
+          rateLimitsByLimitId: {
+            codex: { limitId: "codex", primary: { usedPercent: 100, resetsAt: SOON } },
+          },
+        },
+      }));
+      const first = yield* withRef(process.prompt(delivering("work")));
+      yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.notify("account/rateLimits/updated", {
+        rateLimits: { limitId: "codex", primary: { usedPercent: 90, resetsAt: LATER } },
+      });
+      yield* server.endTurn("failed", { error: USAGE_LIMIT });
+      expect((yield* events.next("turn-ended")).failure).toEqual({
+        class: "usage-limit",
+        resetsAt: SOON * 1000,
+        label: "usageLimitExceeded",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives no reset when account/rateLimits/read has none either", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      // The scripted app-server answers the read with method not found.
+      const first = yield* withRef(process.prompt(delivering("work")));
+      yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.endTurn("failed", {
+        error: {
+          message: "exceeded retry limit, last status: 429 Too Many Requests",
+          codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+        },
+      });
+      expect((yield* events.next("turn-ended")).failure).toEqual({
+        class: "usage-limit",
+        label: "responseTooManyFailedAttempts",
+      });
+      expect(server.requests("account/rateLimits/read")).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the turn's end before what Codex does while the read is out", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      const answered = yield* Deferred.make<void>();
+      server.answer("account/rateLimits/read", () =>
+        Deferred.await(answered).pipe(Effect.as({ result: { rateLimits: {} } })),
+      );
+      const first = yield* withRef(process.prompt(delivering("work")));
+      yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.endTurn("failed", { error: USAGE_LIMIT });
+      yield* server.untilSent("account/rateLimits/read");
+      yield* server.startTurn();
+      yield* server.endTurn("completed", { text: "done" });
+      yield* Deferred.succeed(answered, undefined);
+      yield* events.next("turn-ended");
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      expect(
+        turnEvents(yield* events.all).map((event) =>
+          event.type === "turn-ended" ? event.outcome : event.type,
+        ),
+      ).toEqual(["turn-started", "failed", "turn-started", "completed"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("classes a usage limit from depleted workspace credits as billing", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      const first = yield* withRef(process.prompt(delivering("work")));
+      yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.notify("account/rateLimits/updated", {
+        rateLimits: {
+          primary: { usedPercent: 100, resetsAt: SOON },
+          rateLimitReachedType: "workspace_member_credits_depleted",
+        },
+      });
+      yield* server.endTurn("failed", { error: USAGE_LIMIT });
+      expect((yield* events.next("turn-ended")).failure).toEqual({
+        class: "billing",
+        label: "workspace_member_credits_depleted",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("classes a failure that is not a limit without asking for a reset", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      const first = yield* withRef(process.prompt(delivering("work")));
+      yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.endTurn("failed", {
+        error: { message: "401 Unauthorized", codexErrorInfo: "unauthorized" },
+      });
+      expect((yield* events.next("turn-ended")).failure).toEqual({
+        class: "credentials",
+        label: "unauthorized",
+      });
+      expect(server.requests("account/rateLimits/read")).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ignores an error Codex will retry, and classes one it gave up on (#422)", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      const first = yield* withRef(process.prompt(delivering("work")));
+      const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* server.notify("error", {
+        turnId,
+        willRetry: true,
+        error: { message: "Reconnecting... 1/5", codexErrorInfo: "usageLimitExceeded" },
+      });
+      yield* server.endTurn("completed", { text: "done" });
+      const completed = yield* events.next("turn-ended");
+      expect(completed.outcome).toBe("completed");
+      expect(completed.failure).toBeUndefined();
+
+      // A turn whose own error names no class takes it from the error Codex gave up on.
+      const second = yield* withRef(process.prompt(delivering("more")));
+      const secondTurn = yield* server.startTurn({ text: "more", clientId: second.ref });
+      yield* server.notify("error", {
+        turnId: secondTurn,
+        willRetry: false,
+        error: { message: "context window exceeded", codexErrorInfo: "contextWindowExceeded" },
+      });
+      yield* server.endTurn("failed");
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "failed",
+        detail: "context window exceeded",
+        failure: { class: "thread", label: "contextWindowExceeded" },
+      });
+      expect(server.requests("account/rateLimits/read")).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 

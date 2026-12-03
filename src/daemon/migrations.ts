@@ -785,6 +785,20 @@ const pausedAccounts = Effect.gen(function* () {
   `;
 });
 
+/**
+ * A delivery records its send (#412, ADR-0017): the exact text, the Lease generation it went to,
+ * and when. `sent` now means sent, not accepted, so acceptance gets its own time; a delivery that
+ * was `sent` before this was accepted.
+ */
+const deliverySend = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN sent_text TEXT`;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN sent_generation TEXT`;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN sent_at INTEGER`;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN accepted_at INTEGER`;
+  yield* sql`UPDATE deliveries SET accepted_at = updated_at WHERE status = 'sent'`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -813,4 +827,5 @@ export const migrations = {
   "25_turn_failures": turnFailures,
   "26_send_after": sendAfter,
   "27_paused_accounts": pausedAccounts,
+  "28_delivery_send": deliverySend,
 };

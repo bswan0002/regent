@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Database from "../src/daemon/Database.ts";
+import { migrations } from "../src/daemon/migrations.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
@@ -113,6 +114,43 @@ describe("Daemon", () => {
       const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
       expect(error._tag).toBe("DatabaseTooNew");
       expect(error.message).toContain("9999");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to start on a database that ran a later migration but not this one", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      yield* Effect.scoped(bootDaemon({ stateDir }));
+      // The Migrator would never run it: it runs only ids above the highest one recorded.
+      const [skipped] = Object.keys(migrations).slice(-2);
+      const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
+      db.prepare("DELETE FROM regent_migrations WHERE migration_id = ?").run(
+        Number(skipped?.split("_")[0]),
+      );
+      db.close();
+
+      const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
+      expect(error._tag).toBe("DatabaseSkipsMigrations");
+      expect(error.message).toContain(statePaths(stateDir).database);
+      expect(error.message).toContain(`but not ${skipped}`);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to start on a database that ran another migration under one's number", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      yield* Effect.scoped(bootDaemon({ stateDir }));
+      const [taken] = Object.keys(migrations).slice(-2);
+      const id = Number(taken?.split("_")[0]);
+      const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
+      db.prepare("UPDATE regent_migrations SET name = 'other_branch' WHERE migration_id = ?").run(
+        id,
+      );
+      db.close();
+
+      const error = yield* Effect.flip(Effect.scoped(bootDaemon({ stateDir })));
+      expect(error._tag).toBe("DatabaseSkipsMigrations");
+      expect(error.message).toContain(`${taken} (it ran ${id}_other_branch in its place)`);
     }).pipe(Effect.scoped),
   );
 
