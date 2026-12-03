@@ -1,19 +1,19 @@
-import { assert, describe } from "@effect/vitest";
+import { ruleTester } from "../test/ruleTester.ts";
+import rule from "./no-real-time-wait-in-tests.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const TEST_FILE = "fixture.test.ts";
+// Anchored at both ends, so a real-clock message with the mixed-clock sentence appended does not match.
+const REAL_CLOCK = /^Real-clock wait in a test\. .* not for sleeping\.$/;
+const MIXED =
+  /^Real-clock wait in a test\. .* not for sleeping\. `setTimeout` is wall-clock .* they never meet\.$/;
+const UNDRIVEN = /^Sleeps on the TestClock never fire without `TestClock\.adjust`/;
 
-const rule = createOxlintRuleHarness("regent/no-real-time-wait-in-tests", {
-  filename: "fixture.test.ts",
-});
-
-const REAL_CLOCK = /Real-clock wait in a test/;
-const UNDRIVEN = /never fire without `TestClock.adjust`/;
-const MIXED = /they never meet/;
-
-describe("regent/no-real-time-wait-in-tests", () => {
-  rule.valid(
-    "allows TestClock-driven sleeps and timeout safety nets",
-    `
+ruleTester.run("no-real-time-wait-in-tests", rule, {
+  valid: [
+    {
+      name: "allows TestClock-driven sleeps and timeout safety nets",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
       import * as TestClock from "effect/testing/TestClock";
@@ -28,11 +28,11 @@ describe("regent/no-real-time-wait-in-tests", () => {
 
       it.live("spawns a fixture", () => Effect.void.pipe(Effect.timeout("5 seconds")));
     `,
-  );
-
-  rule.valid(
-    "ignores sleeps inside strings and child-process script templates",
-    `
+    },
+    {
+      name: "ignores sleeps inside strings and child-process script templates",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
@@ -43,11 +43,11 @@ describe("regent/no-real-time-wait-in-tests", () => {
         ]),
       );
     `,
-  );
-
-  rule.valid(
-    "ignores shared helpers in files that drive the TestClock",
-    `
+    },
+    {
+      name: "ignores shared helpers in files that drive the TestClock",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
       import * as TestClock from "effect/testing/TestClock";
@@ -59,11 +59,11 @@ describe("regent/no-real-time-wait-in-tests", () => {
 
       it.effect("advances", () => slowStep(5).pipe(Effect.andThen(TestClock.adjust(5))));
     `,
-  );
-
-  rule.valid(
-    "ignores bare setTimeout callbacks outside promise executors",
-    `
+    },
+    {
+      name: "ignores bare setTimeout callbacks outside promise executors",
+      filename: TEST_FILE,
+      code: `
       import { it } from "vitest";
 
       it("schedules work", () => {
@@ -71,24 +71,34 @@ describe("regent/no-real-time-wait-in-tests", () => {
         clearTimeout(handle);
       });
     `,
-  );
+    },
+    {
+      name: "ignores non-test files",
+      filename: "src/fixture.ts",
+      code: `
+    import * as Effect from "effect/Effect";
 
-  rule.invalid(
-    "reports Effect.sleep under it.live",
-    `
+    const it = { live: (_name: string, run: () => unknown) => run() };
+    it.live("waits", () => Effect.sleep("1 second"));
+  `,
+    },
+  ],
+  invalid: [
+    {
+      name: "reports Effect.sleep under it.live",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
       it.live("waits", () => Effect.sleep("50 millis"));
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
+      errors: [{ message: REAL_CLOCK, line: 5, column: 29 }],
     },
-  );
-
-  rule.invalid(
-    "reports retry schedules under curried testers",
-    `
+    {
+      name: "reports retry schedules under curried testers",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
       import * as Schedule from "effect/Schedule";
@@ -97,14 +107,12 @@ describe("regent/no-real-time-wait-in-tests", () => {
         Effect.void.pipe(Effect.retry(Schedule.spaced("10 millis"))),
       );
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
+      errors: [{ message: REAL_CLOCK }],
     },
-  );
-
-  rule.invalid(
-    "reports Effect.delay under plain it",
-    `
+    {
+      name: "reports Effect.delay under plain it",
+      filename: TEST_FILE,
+      code: `
       import { it } from "vitest";
       import * as Effect from "effect/Effect";
 
@@ -112,14 +120,12 @@ describe("regent/no-real-time-wait-in-tests", () => {
         await Effect.runPromise(Effect.void.pipe(Effect.delay("10 millis")));
       });
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
+      errors: [{ message: REAL_CLOCK }],
     },
-  );
-
-  rule.invalid(
-    "reports it.effect inside an excludeTestServices layer as a real-clock wait",
-    `
+    {
+      name: "reports it.effect inside an excludeTestServices layer as a real-clock wait",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
       import * as Layer from "effect/Layer";
@@ -131,27 +137,23 @@ describe("regent/no-real-time-wait-in-tests", () => {
 
       it.effect("advances", () => TestClock.adjust(1));
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
+      errors: [{ message: REAL_CLOCK }],
     },
-  );
-
-  rule.invalid(
-    "reports it.effect sleeps in files that never adjust the TestClock",
-    `
+    {
+      name: "reports it.effect sleeps in files that never adjust the TestClock",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
       it.effect("hangs", () => Effect.sleep("200 millis"));
     `,
-    (output) => {
-      assert.match(output, UNDRIVEN);
+      errors: [{ message: UNDRIVEN }],
     },
-  );
-
-  rule.invalid(
-    "reports polling helpers even when the file drives the TestClock",
-    `
+    {
+      name: "reports polling helpers even when the file drives the TestClock",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
       import * as TestClock from "effect/testing/TestClock";
@@ -166,29 +168,24 @@ describe("regent/no-real-time-wait-in-tests", () => {
       it.effect("advances", () => TestClock.adjust(1));
       it.live("waits", () => waitUntilReady);
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
+      errors: [{ message: REAL_CLOCK }],
     },
-  );
-
-  rule.invalid(
-    "reports promise-wrapped setTimeout in vitest tests",
-    `
+    {
+      name: "reports promise-wrapped setTimeout in vitest tests",
+      filename: TEST_FILE,
+      code: `
       import { it } from "vitest";
 
       it.each([1])("waits %s", async () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       });
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
-      assert.notMatch(output, MIXED);
+      errors: [{ message: REAL_CLOCK }],
     },
-  );
-
-  rule.invalid(
-    "reports promise-wrapped setTimeout under it.effect as a mixed clock",
-    `
+    {
+      name: "reports promise-wrapped setTimeout under it.effect as a mixed clock",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
@@ -196,15 +193,12 @@ describe("regent/no-real-time-wait-in-tests", () => {
         Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 10))),
       );
     `,
-    (output) => {
-      assert.match(output, REAL_CLOCK);
-      assert.match(output, MIXED);
+      errors: [{ message: MIXED }],
     },
-  );
-
-  rule.invalid(
-    "reports TestClock sleeps when TestClock.adjust appears only in a comment",
-    `
+    {
+      name: "reports TestClock sleeps when TestClock.adjust appears only in a comment",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
@@ -212,14 +206,12 @@ describe("regent/no-real-time-wait-in-tests", () => {
       const note = "TestClock.setTime";
       it.effect("hangs", () => Effect.sleep("1 minute"));
     `,
-    (output) => {
-      assert.match(output, UNDRIVEN);
+      errors: [{ message: UNDRIVEN }],
     },
-  );
-
-  rule.invalid(
-    "reports timers hidden in module-level helpers",
-    `
+    {
+      name: "reports timers hidden in module-level helpers",
+      filename: TEST_FILE,
+      code: `
       import { setTimeout as delay } from "node:timers/promises";
       import { it } from "vitest";
 
@@ -231,15 +223,15 @@ describe("regent/no-real-time-wait-in-tests", () => {
         await pause();
       });
     `,
-    (output) => {
-      assert.equal(output.match(/Real-clock wait in a test/g)?.length, 2);
-      assert.notMatch(output, MIXED);
+      errors: [
+        { message: REAL_CLOCK, line: 5 },
+        { message: REAL_CLOCK, line: 6 },
+      ],
     },
-  );
-
-  rule.invalid(
-    "reports awaited timers/promises sleeps",
-    `
+    {
+      name: "reports awaited timers/promises sleeps",
+      filename: TEST_FILE,
+      code: `
       import * as NodeTimers from "node:timers/promises";
       import { setTimeout as sleep } from "node:timers/promises";
       import { it } from "vitest";
@@ -249,20 +241,10 @@ describe("regent/no-real-time-wait-in-tests", () => {
         await sleep(10);
       });
     `,
-    (output) => {
-      assert.equal(output.match(/Real-clock wait in a test/g)?.length, 2);
+      errors: [
+        { message: REAL_CLOCK, line: 7 },
+        { message: REAL_CLOCK, line: 8 },
+      ],
     },
-  );
+  ],
 });
-
-const productionRule = createOxlintRuleHarness("regent/no-real-time-wait-in-tests");
-
-productionRule.valid(
-  "ignores non-test files",
-  `
-    import * as Effect from "effect/Effect";
-
-    const it = { live: (_name: string, run: () => unknown) => run() };
-    it.live("waits", () => Effect.sleep("1 second"));
-  `,
-);

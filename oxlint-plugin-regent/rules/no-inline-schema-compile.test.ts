@@ -1,13 +1,11 @@
-import { assert, describe } from "@effect/vitest";
+import { ruleTester } from "../test/ruleTester.ts";
+import rule from "./no-inline-schema-compile.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
-
-const rule = createOxlintRuleHarness("regent/no-inline-schema-compile");
-
-describe("regent/no-inline-schema-compile", () => {
-  rule.valid(
-    "allows schema compilers hoisted to module scope",
-    `
+ruleTester.run("no-inline-schema-compile", rule, {
+  valid: [
+    {
+      name: "allows schema compilers hoisted to module scope",
+      code: `
       import { Schema } from "effect";
 
       const User = Schema.Struct({ name: Schema.String });
@@ -15,11 +13,10 @@ describe("regent/no-inline-schema-compile", () => {
 
       export const parseUser = (input: unknown) => decodeUser(input);
     `,
-  );
-
-  rule.valid(
-    "allows factory helpers that return a precompiled decoder",
-    `
+    },
+    {
+      name: "allows factory helpers that return a precompiled decoder",
+      code: `
       import { Schema } from "effect";
 
       export const makeParser = <A, I>(schema: Schema.Codec<A, I>) => {
@@ -27,11 +24,10 @@ describe("regent/no-inline-schema-compile", () => {
         return (input: unknown) => decode(input);
       };
     `,
-  );
-
-  rule.valid(
-    "allows schema construction helpers that use encode transformations",
-    `
+    },
+    {
+      name: "allows schema construction helpers that use encode transformations",
+      code: `
       import { Schema } from "effect";
 
       export const makePrettyJson = <S extends Schema.Top>(schema: S) =>
@@ -42,42 +38,48 @@ describe("regent/no-inline-schema-compile", () => {
           }),
         );
     `,
-  );
-
-  rule.valid(
-    "allows dynamic schema parameters that cannot be hoisted to module scope",
-    `
+    },
+    {
+      name: "allows dynamic schema parameters that cannot be hoisted to module scope",
+      code: `
       import { Schema } from "effect";
 
       export const parseWith = <A, I>(schema: Schema.Codec<A, I>, input: unknown) =>
         Schema.decodeUnknownEffect(schema)(input);
     `,
-  );
-
-  rule.invalid(
-    "reports schema compilers inside function bodies",
-    `
+    },
+  ],
+  invalid: [
+    {
+      name: "reports schema compilers inside function bodies",
+      code: `
       import { Schema } from "effect";
 
       const User = Schema.Struct({ name: Schema.String });
 
       export const parseUser = (input: unknown) => Schema.decodeUnknownEffect(User)(input);
     `,
-    (output) => {
-      assert.match(output, /Hoist Schema\.decodeUnknownEffect/);
+      errors: [
+        {
+          message:
+            "Hoist Schema.decodeUnknownEffect(...) to module scope: the compiled function is rebuilt on every call. Move it to a module-level const.",
+        },
+      ],
     },
-  );
-
-  rule.invalid(
-    "reports inline schema literals as high confidence findings",
-    `
+    {
+      name: "reports inline schema literals as high confidence findings",
+      code: `
       import { Schema } from "effect";
 
       export const parseUser = (input: unknown) =>
         Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String }))(input);
     `,
-    (output) => {
-      assert.match(output, /inline schema literal and the compiled function/);
+      errors: [
+        {
+          message:
+            "Hoist Schema.decodeUnknownEffect(...) to module scope: both the inline schema literal and the compiled function are rebuilt on every call. Move the compiled function to a module-level const.",
+        },
+      ],
     },
-  );
+  ],
 });

@@ -1,9 +1,8 @@
 /**
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
- * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts`, `test/utils.ts`, and every file
- * in `rules/` but regent's own `no-ben-in-copy` are copied verbatim, except that the tests name
- * the plugin `regent` and `test/utils.ts` loads it from this folder with a `regent-oxlint-` temp
- * prefix.
+ * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
+ * regent's own `no-ben-in-copy` are copied verbatim. The rules' tests keep t3code's cases but not
+ * its harness (see below).
  *
  * Deviations from t3code, each with its reason:
  * - The plugin is named `regent`, so its rules are `regent/<rule>`. The ticket (#23) asks for a
@@ -12,6 +11,13 @@
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
  * - It adds one rule of its own, `no-ben-in-copy` (#140): copy never names Ben.
+ * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
+ *   `test/utils.ts` spawns oxlint once per case: here that was about 65 s of CI time, and it checked
+ *   only the exit code and a regex over oxlint's text output. RuleTester checks each case's error
+ *   count and messages, and locations where a case gives them, with no other rules enabled. Each
+ *   t3code case is converted one for one, though `no-em-dash-copy`'s fixture path is now a regent
+ *   one. `index.test.ts` is the one test that spawns oxlint, to check that the plugin loads and
+ *   registers every rule under `regent/`.
  * - It ports 13 of t3code's 37 rules. The rest are left out. Most check code regent lacks:
  *   - React: `no-hookless-use-function`, `no-manual-memo`, `no-unreasoned-state-sync`,
  *     `require-disposable-render`.
