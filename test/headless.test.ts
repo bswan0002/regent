@@ -556,6 +556,10 @@ describe("regent peek", () => {
       yield* process.activity({ kind: "tool-started", tool: "bash", summary: '{"command":"ls"}' });
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.activity({ kind: "text", text: "Two files." });
+      // Live activity and recorded events are separate streams that Peek merges unordered, so
+      // the turn ends only once its activity has been seen.
+      const isText = (event: PeekEvent) => event.type === "activity" && event.kind === "text";
+      while (!isText(seen.at(-1)!)) seen.push(yield* Queue.take(events));
       yield* process.endTurn("completed", "Two files.");
       while (seen.at(-1)!.type !== "turn-ended") seen.push(yield* Queue.take(events));
 
@@ -568,6 +572,7 @@ describe("regent peek", () => {
         "delivering",
         "process-started",
         "session-changed",
+        "sent",
         "accepted",
         "turn-started",
         "activity:tool-started",
@@ -578,9 +583,12 @@ describe("regent peek", () => {
       expect(seen[1]).toMatchObject({ sender: "ben", body: "Look around.", outcome: "woke" });
       expect(seen[3]).toMatchObject({ pid: process.pid });
       expect(seen[4]).toMatchObject({ sessionRef: process.sessionRef });
-      expect(seen[6]).toMatchObject({ origin: "regent" });
-      expect(seen[7]).toMatchObject({ tool: "bash", summary: '{"command":"ls"}' });
-      expect(seen[10]).toMatchObject({ outcome: "completed", finalText: "Two files." });
+      expect(seen[5]).toMatchObject({
+        messageIds: [seen[1]!.type === "message" && seen[1]!.messageId],
+      });
+      expect(seen[7]).toMatchObject({ origin: "regent" });
+      expect(seen[8]).toMatchObject({ tool: "bash", summary: '{"command":"ls"}' });
+      expect(seen[11]).toMatchObject({ outcome: "completed", finalText: "Two files." });
     }).pipe(Effect.scoped),
   );
 

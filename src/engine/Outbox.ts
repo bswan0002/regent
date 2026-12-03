@@ -32,6 +32,12 @@ export interface OutboxRow {
   readonly last_error: string | null;
 }
 
+/** Rows a drain passes over while they are not yet due: its quiet watches. */
+export interface Skip {
+  readonly effectIds: ReadonlyArray<string>;
+  readonly now: number;
+}
+
 export interface Outbox {
   /** Inside the command's transaction. */
   readonly enqueue: (input: {
@@ -66,12 +72,10 @@ export interface Outbox {
   ) => Effect.Effect<OutboxRow | undefined, SqlError>;
   /**
    * When the next effect becomes claimable. `skip` leaves out the named rows while they are not
-   * yet due: `drain`'s quiet watches.
+   * yet due, and lets them hold back none of their Thread's later rows: `drain`'s quiet watches.
+   * Once the clock reaches a later row, a skipped row is due first, so it still runs first.
    */
-  readonly nextClaimableAt: (skip?: {
-    readonly effectIds: ReadonlyArray<string>;
-    readonly now: number;
-  }) => Effect.Effect<number | undefined, SqlError>;
+  readonly nextClaimableAt: (skip?: Skip) => Effect.Effect<number | undefined, SqlError>;
   /** The types of the effects running, or pending and due at `now`, for a drain's error. */
   readonly dueEffectTypes: (now: number) => Effect.Effect<ReadonlyArray<string>, SqlError>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
@@ -126,8 +130,17 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
     // A row is claimable only when no earlier pending row and no running row exist for its
     // Thread, so retry backoff holds back the Thread's later effects. A timer (an effect enqueued
     // with `delayMs` and not yet tried) holds back only effects due after it, so a Question's
-    // timer never delays the Thread's deliveries (#51).
-    const claimable = (availableBefore: number | undefined) => sql`
+    // timer never delays the Thread's deliveries (#51). `skip` names rows that hold back nothing
+    // while they are not yet due: `drain`'s quiet watches (#443).
+    const notSkipped = (skip: Skip | undefined, row: "active" | "candidate") => {
+      if (skip === undefined || skip.effectIds.length === 0) return sql`1 = 1`;
+      const ids = sql.in(skip.effectIds);
+      return row === "active"
+        ? sql`NOT (active.available_at > ${skip.now} AND active.effect_id IN ${ids})`
+        : sql`NOT (candidate.available_at > ${skip.now} AND candidate.effect_id IN ${ids})`;
+    };
+
+    const claimable = (availableBefore: number | undefined, skip?: Skip) => sql`
       ${availableBefore === undefined ? sql`1 = 1` : sql`candidate.available_at <= ${availableBefore}`}
       AND candidate.status = 'pending'
       AND NOT EXISTS (
@@ -138,6 +151,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
             OR (
               active.status = 'pending' AND active.rowid < candidate.rowid
               AND NOT (active.attempt_count = 0 AND active.available_at > candidate.available_at)
+              AND ${notSkipped(skip, "active")}
             )
           )
       )
@@ -176,7 +190,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
               effect_id, command_id, thread_id, effect_type, payload_json,
               status, attempt_count, available_at, created_at, updated_at
             ) VALUES (
-              ${effect.id}, ${commandId}, ${effect.threadId ?? threadId ?? null}, ${effect.type},
+              ${effect.id}, ${commandId}, ${effect.threadId === undefined ? (threadId ?? null) : effect.threadId}, ${effect.type},
               ${JSON.stringify(effect.payload ?? null)}, 'pending', 0,
               ${now + (effect.delayMs ?? 0)}, ${now}, ${now}
             )
@@ -252,12 +266,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         sql<{ readonly available_at: number | null }>`
         SELECT MIN(candidate.available_at) AS available_at
         FROM effect_outbox AS candidate
-        WHERE ${claimable(undefined)}
-          AND ${
-            skip === undefined || skip.effectIds.length === 0
-              ? sql`1 = 1`
-              : sql`(candidate.available_at <= ${skip.now} OR candidate.effect_id NOT IN ${sql.in(skip.effectIds)})`
-          }
+        WHERE ${claimable(undefined, skip)} AND ${notSkipped(skip, "candidate")}
       `.pipe(
           NodeSqliteClient.readOnly,
           Effect.map((rows) => rows[0]?.available_at ?? undefined),

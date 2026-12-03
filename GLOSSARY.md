@@ -165,7 +165,7 @@ _Avoid_: Hand-off, handing over (an **Attach**'s handoff passes the **Lease**, n
 How a **Message** reaches a **Thread** that is mid-turn: queued for its next turn, steered into the running one, or delivered after interrupting it. **Requests** are always queued. A _quiet_ Message, which only regent composes, never **Wakes** a Thread, even an idle one, and spends no **Wake budget**: it waits in the **Inbox** and goes with the next prompt regent delivers, or with any turn of a Claude Thread or an Attached pi Thread.
 
 **Message outcome**:
-How a **Message** was actually delivered, as recorded on it. A send returns the first outcome: woke, queued, steer-requested, interrupt-requested, or held. A steer becomes steered only when the **Harness** reads it into the running turn; one it drops, or that arrives after the turn ends, is queued again. An interrupt-requested Message becomes interrupted once the turn stops for it.
+How a **Message** was actually delivered, as recorded on it. A send returns the first outcome: woke, queued, steer-requested, interrupt-requested, held, or delayed. A delayed Message waits in the **Inbox** until its time, then goes as a send then would; a **Thread** may send itself one, to **Wake** later. A steer becomes steered only when the **Harness** reads it into the running turn; one it drops, or that arrives after the turn ends, is queued again. An interrupt-requested Message becomes interrupted once the turn stops for it.
 
 **Permission mode**:
 The set of actions a **Thread** may take without asking. A new Thread's is never broader than its **Creator**'s.
@@ -176,7 +176,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a **paused account**, an **Account** whose credentials or billing failed, a turn the **Harness** refused, a Thread outside any Project whose directory is missing, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a **paused account**, an **Account** whose credentials or billing failed, a turn the **Harness** refused, a turn the **Harness** has gone quiet in for too long, a Thread outside any Project whose directory is missing, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
 _Avoid_: Notification, alert
 
 **Hook**:

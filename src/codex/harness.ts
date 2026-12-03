@@ -1,4 +1,5 @@
 /** Codex's entry in the Harness registry (ADR-0010, ADR-0012). */
+import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { codexChecks } from "./doctor.ts";
 import { buildAttachArgs, CODEX_ROLE_LAUNCH } from "./launch.ts";
@@ -35,6 +36,8 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     // Codex sets the calling thread in every model shell (and its root session beside it).
     shellSession: { proof: "CODEX_THREAD_ID", marks: ["CODEX_THREAD_ID", "CODEX_SESSION_ID"] },
     roleLaunch: CODEX_ROLE_LAUNCH,
+    // Attached and Headless share one app-server, so one login (#418, story 33).
+    account: configDirAccount("codex", "CODEX_HOME", ".codex"),
     doctor: { checks: codexChecks },
   };
 };

@@ -213,6 +213,12 @@ export interface ProcessExit {
 export interface PromptInput {
   readonly deliveryId: string;
   readonly text: string;
+  /**
+   * Records the delivery's send (ADR-0017). The Driver runs it, and waits for it, immediately
+   * before the write that may put bytes in the process. When it fails, the Driver writes nothing
+   * and fails with its error.
+   */
+  readonly handOver: Effect.Effect<void, DriverError>;
 }
 
 export interface HeadlessProcess {
@@ -257,7 +263,10 @@ export interface HeadlessProcess {
   readonly events: Stream.Stream<DriverEvent>;
   /** Resolves when the process has exited. */
   readonly exited: Effect.Effect<ProcessExit>;
-  /** Asks the process to stop and resolves only once it has exited. */
+  /**
+   * Asks the process to stop and resolves only once it has exited. Interrupting it leaves no
+   * process behind for long: the Supervisor's shutdown cuts a slow stop short (#435).
+   */
   readonly stop: Effect.Effect<ProcessExit>;
   /**
    * Hands Ben's answer to a pending Approval to the Harness. `false`: the request is no longer
