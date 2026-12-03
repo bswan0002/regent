@@ -45,7 +45,6 @@
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins the Adapter's path once, at module load.
 import * as NodePath from "node:path";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
