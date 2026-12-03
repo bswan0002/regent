@@ -3,13 +3,13 @@
  * Parent's Project, from that Project's Roles and Workspace provider; the Parent is its requester,
  * so the Reply Wakes the Parent and the caller gets nothing. The Parent's limits apply, the
  * caller is the recorded Creator. Driven over the Daemon socket as the Adapters drive it,
- * and through the real CLI from a Claude agent's shell.
+ * and through the CLI, in-process, from a Claude agent's shell.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Makes the other Project a real git repo.
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { runCli } from "./cliProcess.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, gitIn, initRepo, piTurn, setupDelegate } from "./delegateFixture.ts";
 
 const BETA_MODEL = "openai-codex/gpt-6.2-beta";
@@ -274,16 +274,16 @@ describe("regent delegate --parent from an agent's shell", () => {
         model: "claude-haiku-5-5",
       });
       const process = yield* fixture.wake(fixture.claude, thread.id);
+      const cli = makeCli(fixture);
       const env = {
-        REGENT_STATE_DIR: fixture.stateDir,
-        REGENT_CONFIG_DIR: fixture.configDir,
         REGENT_THREAD: process.spec.env["REGENT_THREAD"]!,
         REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,
         CLAUDE_CODE_SESSION_ID: process.sessionRef,
       };
-      const run = yield* Effect.promise(() =>
-        runCli(["delegate", "--parent", "beta/lead", "Fix the bug.", "--json"], env, fixture.alpha),
-      );
+      const run = yield* cli.run(["delegate", "--parent", "beta/lead", "Fix the bug.", "--json"], {
+        env,
+        cwd: fixture.alpha,
+      });
       expect(run.stderr).toBe("");
       expect(JSON.parse(run.stdout)).toMatchObject({
         status: "started",
@@ -293,13 +293,10 @@ describe("regent delegate --parent from an agent's shell", () => {
       // another Project has a Thread of that name too.
       const peer = yield* agent(fixture, "alpha", "peer");
       yield* agent(fixture, "beta", "peer");
-      const bare = yield* Effect.promise(() =>
-        runCli(
-          ["delegate", "--parent", "peer", "Help.", "--json"],
-          env,
-          NodePath.dirname(fixture.alpha),
-        ),
-      );
+      const bare = yield* cli.run(["delegate", "--parent", "peer", "Help.", "--json"], {
+        env,
+        cwd: NodePath.dirname(fixture.alpha),
+      });
       expect(bare.stderr).toBe("");
       expect(JSON.parse(bare.stdout)).toMatchObject({
         status: "started",

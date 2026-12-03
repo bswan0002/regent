@@ -47,7 +47,8 @@ export const doctorCommand = Command.make("doctor", { json: jsonFlag }).pipe(
       const { env, paths } = yield* CliHost;
       const host = yield* currentHost({
         env,
-        home: NodeOS.homedir(),
+        // As `NodeOS.homedir()` reads it, but from the host's environment.
+        home: env["HOME"] ?? NodeOS.homedir(),
         nodeVersion: process.versions.node,
         stateDir: paths.stateDir,
         configDir: defaultConfigDir(env),

@@ -1,10 +1,10 @@
 /**
  * A Batch id on `regent_request`, `regent_cancel`, and `regent requests` (#148), driven over the
- * Daemon socket as the Adapters drive it, and through the real CLI, with fake pi Drivers.
+ * Daemon socket as the Adapters drive it, and through the CLI in-process, with fake pi Drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { runCli } from "./cliProcess.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 
 /** A pi agent with a live process and Adapter, idle after its first turn. */
@@ -264,9 +264,8 @@ describe("regent requests", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId, requestIds } = yield* batchOfThree(fixture);
-      const env = { REGENT_STATE_DIR: fixture.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
-      const cli = (...args: ReadonlyArray<string>) =>
-        Effect.promise(() => runCli(args, env, fixture.alpha));
+      const { run } = makeCli(fixture);
+      const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
 
       const table = yield* cli("requests");
       expect(table.stderr).toBe("");

@@ -9,7 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { runCli } from "./cliProcess.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 
 const argvsOf = (fixture: DelegateFixture, threadId: string, event: string) =>
@@ -26,9 +26,10 @@ const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
     return thread;
   });
 
+/** `regent <args>`, run in-process from alpha's directory. */
 const cliOf = (fixture: DelegateFixture) => {
-  const env = { REGENT_STATE_DIR: fixture.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
-  return (...args: ReadonlyArray<string>) => Effect.promise(() => runCli(args, env, fixture.alpha));
+  const { run } = makeCli(fixture);
+  return (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
 };
 
 describe("Hook layers", () => {
