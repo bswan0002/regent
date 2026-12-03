@@ -142,6 +142,34 @@ class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHer
   }
 }
 
+/** A text given as `-` found stdin empty or unreadable, or `-` came with other text. */
+class StdinText extends Schema.TaggedError<StdinText>()("StdinText", { reason: Schema.String }) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+/** A command's text given as this is read from stdin, in full (#390). */
+const STDIN = "-";
+
+/** `text`, or stdin in full when it is `-`. `what` names the text in a refusal. */
+const textOrStdin = Effect.fn("cli/threads.textOrStdin")(function* (text: string, what: string) {
+  if (text !== STDIN) return text;
+  const read = yield* (yield* Stdio.Stdio).stdin.pipe(
+    Stream.decodeText,
+    Stream.mkString,
+    Effect.mapError(
+      (error) => new StdinText({ reason: `Cannot read ${what} from stdin: ${error.message}` }),
+    ),
+  );
+  if (read.trim() === "") {
+    return yield* new StdinText({
+      reason: `${what} is -, which reads it from stdin, but stdin is empty.`,
+    });
+  }
+  return read;
+});
+
 /** `regent attach`'s `--dry-run` and `--here`: not both, and `--here` only in Ben's shell. */
 const checkDryRun = (
   here: boolean,
@@ -314,7 +342,9 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
 
 const newCommand = Command.make("new", {
   message: Argument.String("message").pipe(
-    Argument.withDescription("A first Message, from you. The Thread runs its first turn on it."),
+    Argument.withDescription(
+      "A first Message, from you, or - to read it from stdin. The Thread runs its first turn on it.",
+    ),
     Argument.optional,
   ),
   project: projectFlag,
@@ -365,6 +395,9 @@ const newCommand = Command.make("new", {
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
       Effect.gen(function* () {
+        const message = Option.isSome(flags.message)
+          ? yield* textOrStdin(flags.message.value, "The Message")
+          : undefined;
         const origin = yield* originOf(flags.rexBlock);
         // Its connection closes before `--here` runs the TUI on one of its own.
         const { thread, sent, attached } = yield* Effect.scoped(
@@ -375,7 +408,7 @@ const newCommand = Command.make("new", {
             model: Option.getOrUndefined(flags.model),
             permissionMode: Option.getOrUndefined(flags.permissionMode),
             role: Option.getOrUndefined(flags.role),
-            message: Option.getOrUndefined(flags.message),
+            message,
             attach: flags.attach ? { origin, ...(flags.here ? { here: true } : {}) } : undefined,
           }),
         );
@@ -874,7 +907,9 @@ const detachCommand = Command.make("detach", {
 
 const sendCommand = Command.make("send", {
   thread: threadArgument,
-  text: Argument.String("text").pipe(Argument.withDescription("The Message.")),
+  text: Argument.String("text").pipe(
+    Argument.withDescription("The Message, or - to read it from stdin."),
+  ),
   mode: Flag.Literals("mode", DeliveryMode.literals).pipe(
     Flag.withDescription(
       "Delivery mode for a busy Thread. queue (the default) delivers at its next turn; steer delivers into the running turn; interrupt stops the running turn, then delivers.",
@@ -888,21 +923,23 @@ const sendCommand = Command.make("send", {
     "Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, to]) =>
-      verbs
-        .send({
-          to,
-          body: flags.text,
-          mode: Option.getOrUndefined(flags.mode),
-        })
-        .pipe(
-          asCommand,
-          Effect.flatMap(({ thread, sent }) =>
-            flags.json
-              ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
-              : Console.log(describeSend(thread, sent)),
+    Effect.flatMap(
+      Effect.all([textOrStdin(flags.text, "The Message"), verbsOn(flags.thread, flags.project)]),
+      ([body, [verbs, to]]) =>
+        verbs
+          .send({
+            to,
+            body,
+            mode: Option.getOrUndefined(flags.mode),
+          })
+          .pipe(
+            asCommand,
+            Effect.flatMap(({ thread, sent }) =>
+              flags.json
+                ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
+                : Console.log(describeSend(thread, sent)),
+            ),
           ),
-        ),
     ),
   ),
 );
@@ -1156,7 +1193,7 @@ const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string
 const delegateCommand = Command.make("delegate", {
   tasks: Argument.String("task").pipe(
     Argument.withDescription(
-      "The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch.",
+      "The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. A single task of - is read from stdin.",
     ),
     Argument.variadic(),
   ),
@@ -1222,6 +1259,20 @@ const delegateCommand = Command.make("delegate", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      // stdin can be read once, for one text.
+      if (flags.tasks.includes(STDIN)) {
+        if (flags.tasks.length > 1) {
+          return yield* new StdinText({
+            reason: "A task of - is read from stdin, so it must be the only task.",
+          });
+        }
+        if (Option.isSome(flags.targets) && flags.targets.value === STDIN) {
+          return yield* new StdinText({
+            reason:
+              "--targets - and a task of - both read stdin, which holds one. Give the targets in a file, or the task as text.",
+          });
+        }
+      }
       const listed = Option.isSome(flags.targets)
         ? parseDelegateArgs({ targets: yield* readTargets(flags.targets.value) }, "--targets")
         : undefined;
@@ -1237,6 +1288,8 @@ const delegateCommand = Command.make("delegate", {
       if (listed === undefined && flags.tasks.length === 0) {
         return yield* new InvalidTargets({ reason: "Give a task, or --targets." });
       }
+      const task =
+        flags.tasks.length === 1 ? yield* textOrStdin(flags.tasks[0]!, "The task") : undefined;
       const targets =
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
@@ -1249,7 +1302,7 @@ const delegateCommand = Command.make("delegate", {
           parent: Option.isSome(flags.parent)
             ? yield* threadRef(flags.parent.value, flags.project)
             : undefined,
-          task: flags.tasks.length === 1 ? flags.tasks[0] : undefined,
+          task,
           targets,
           wake: Option.getOrUndefined(flags.wake),
           role: Option.getOrUndefined(flags.role),
@@ -1391,7 +1444,7 @@ const answerCommand = Command.make("answer", {
     ),
   ),
   answer: Argument.String("answer").pipe(
-    Argument.withDescription("The answer, sent to the Child."),
+    Argument.withDescription("The answer, sent to the Child, or - to read it from stdin."),
   ),
   json: jsonFlag,
 }).pipe(
@@ -1400,21 +1453,23 @@ const answerCommand = Command.make("answer", {
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, it answers as that agent, which must be the Parent asked.
-    Effect.flatMap(Effect.all([shellVerbs, CliHost]), ([verbs, { env }]) =>
-      verbs.answer({ questionId: flags.question, answer: flags.answer }).pipe(
-        Effect.scoped,
-        Effect.catchTags({
-          WrongSpeaker: (error) => Effect.fail(answerRefusal(env, error)),
-          NoSuchQuestion: (error) => Effect.fail(answerRefusal(env, error)),
-        }),
-        Effect.flatMap((result) =>
-          flags.json
-            ? printJson(result)
-            : Console.log(
-                `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
-              ),
+    Effect.flatMap(
+      Effect.all([textOrStdin(flags.answer, "The answer"), shellVerbs, CliHost]),
+      ([answer, verbs, { env }]) =>
+        verbs.answer({ questionId: flags.question, answer }).pipe(
+          Effect.scoped,
+          Effect.catchTags({
+            WrongSpeaker: (error) => Effect.fail(answerRefusal(env, error)),
+            NoSuchQuestion: (error) => Effect.fail(answerRefusal(env, error)),
+          }),
+          Effect.flatMap((result) =>
+            flags.json
+              ? printJson(result)
+              : Console.log(
+                  `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+                ),
+          ),
         ),
-      ),
     ),
   ),
 );
