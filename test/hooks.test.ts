@@ -20,7 +20,6 @@ import { ThreadArchive, ThreadCreate } from "../src/threads/operations.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection, tempStateDir } from "./harness.ts";
-import { settle } from "./probe.ts";
 
 const OK: HookOutcome = { ok: true };
 
@@ -343,7 +342,8 @@ describe("lifecycle Hooks", () => {
       yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "quick" });
       const quick = yield* fixture.hooks.next;
       expect(quick.payload).toMatchObject({ event: "post-create", thread: { name: "quick" } });
-      yield* settle;
+      // The slow Thread's post-create runs, held on the gate, so its post-archive waits behind it.
+      yield* fixture.drain({ held: 1 });
       expect(runsOf(fixture, "post-archive")).toEqual([]);
       yield* Deferred.succeed(gate, undefined);
       expect((yield* fixture.hooks.next).payload).toMatchObject({

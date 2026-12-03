@@ -17,7 +17,7 @@ const argvsOf = (fixture: DelegateFixture, threadId: string, event: string) =>
     .filter((run) => run.payload.thread?.id === threadId && run.payload.event === event)
     .map((run) => run.argv.join(" "));
 
-/** Drains, then checks that the Thread's Hooks have each finished, as `regent show` records them. */
+/** Drains, then checks that the Thread's Hooks have finished, as `regent show` records them. */
 const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
   Effect.gen(function* () {
     yield* fixture.drain();

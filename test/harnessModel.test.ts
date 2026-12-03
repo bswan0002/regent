@@ -115,7 +115,6 @@ describe("Attach of a Thread with no model named", () => {
       yield* process.reportModel("anthropic/default-model");
       yield* process.handled;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      // The Attach's open effect runs until its wrapper reports the TUI running: no drain here.
       yield* process.released;
       expect(process.stopRequested).toBe(true);
       yield* process.exit(0);

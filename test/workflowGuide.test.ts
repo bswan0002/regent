@@ -22,7 +22,6 @@ import { BIN, runCli } from "./cliProcess.ts";
 import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
-import { waitFor } from "./probe.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 
 const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
@@ -357,7 +356,7 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         yield* attachRunning(lead.id);
         yield* Fiber.join(awaitingBoundary);
         yield* reviewProcess.activity({ kind: "tool-ended", tool: "bash", isError: false });
-        yield* waitFor(() => reviewProcess.interrupts === 1);
+        yield* reviewProcess.interrupted(1);
         yield* reviewProcess.endTurn("interrupted", "Halfway through.");
         yield* reviewProcess.ackInterrupt;
         yield* layout.opened(2);

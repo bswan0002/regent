@@ -280,7 +280,6 @@ describe("The create verb", () => {
       expect(dispatched).toEqual(["thread.create", "thread.attach", "message.send"]);
       expect(attached).toMatchObject({ outcome: "attaching", midTurn: false });
       expect(sent).toBeDefined();
-      // The open effect runs until the TUI's wrapper reports, so this awaits the open, not a drain.
       yield* layout.opened(1);
       expect(layout.opens).toHaveLength(1);
       expect(layout.opens[0]!.request).toMatchObject({

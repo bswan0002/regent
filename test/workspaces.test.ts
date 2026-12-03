@@ -507,7 +507,7 @@ describe("cleanup races and checks", () => {
         name: "impl",
         isolation: "isolated",
       });
-      // The create script runs inside the Workspace's effect, which waits for `release`: drain would too.
+      // The create script holds the Workspace's effect until `release`, so a drain would hang.
       yield* waitOutsideDaemon("the create script has made the worktree", () =>
         NodeFS.existsSync(made),
       );
