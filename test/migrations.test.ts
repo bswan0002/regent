@@ -133,3 +133,47 @@ describe("23_harness_model", () => {
     ),
   );
 });
+
+describe("25_turn_failures", () => {
+  it.live("classes the turns that failed before it unknown, and leaves the others unclassed", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(24));
+        yield* sql`
+          INSERT INTO threads (thread_id, project, name, harness, permission_mode, cwd, created_at)
+          VALUES ('a', 'p', 'a', 'claude', 'auto', '/w', 0)
+        `;
+        for (const [id, status] of [
+          ["failed", "failed"],
+          ["done", "completed"],
+        ]) {
+          yield* sql`
+            INSERT INTO turns (turn_id, thread_id, origin, status, started_at)
+            VALUES (${id}, 'a', 'regent', ${status}, 0)
+          `;
+        }
+
+        yield* run(migrations);
+
+        expect(
+          yield* sql`
+            SELECT turn_id, failure_class, failure_resets_at, failure_label FROM turns
+            ORDER BY turn_id
+          `,
+        ).toEqual([
+          { turn_id: "done", failure_class: null, failure_resets_at: null, failure_label: null },
+          {
+            turn_id: "failed",
+            failure_class: "unknown",
+            failure_resets_at: null,
+            failure_label: null,
+          },
+        ]);
+      }),
+    ),
+  );
+});

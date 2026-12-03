@@ -604,6 +604,7 @@ export const questionUnanswered = Effect.fn("requests.questionUnanswered")(funct
     kind: "question-unanswered",
     threadId: question.requester,
     causeKey: questionCause(question.request_id),
+    requestId: question.request_id,
     summary: `${label(question.requester)} asked ${label(question.responder)} a Question (${question.request_id}) that is still unanswered, because ${why}: ${firstLine(question.task)}`,
     hint: `Read it with \`regent requests\`, and answer it with \`regent answer ${question.request_id} "..."\`.`,
   });
@@ -751,6 +752,7 @@ export const openStalled = Effect.fn("requests.openStalled")(function* (
       kind: "request-stalled",
       threadId: request.responder,
       causeKey: stalledCause(request.request_id),
+      requestId: request.request_id,
       summary: `${requester} Request ${request.request_id} ("${firstLine(request.task)}") to ${responder} has been open ${minutes} minutes, and ${responder} is idle with nothing holding its Reply.`,
       hint: `See where it stopped with \`regent show ${responder}\`, then nudge it with \`regent send ${responder} "..."\`. This clears when it starts a turn or the Request ends.`,
     });

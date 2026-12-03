@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { PermissionMode } from "../threads/vocabulary.ts";
+import type { TurnFailure } from "./turnFailure.ts";
 
 export class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
   operation: Schema.String,
@@ -110,6 +111,8 @@ export type DriverEvent =
       readonly promptRefs?: ReadonlyArray<string>;
       /** Why a turn failed, when it did. */
       readonly detail?: string;
+      /** A failed turn's failure, as the Driver classed it. A failed turn with none is `unknown`. */
+      readonly failure?: TurnFailure;
       /**
        * Ben stopped the turn (Esc) in a TUI that shares the process (Codex, ADR-0012): it ended
        * interrupted, and regent did not ask. Holds the Inbox until he next speaks (amendment 11).

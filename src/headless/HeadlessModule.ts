@@ -220,6 +220,7 @@ import {
   WakeBudgetReset,
 } from "./operations.ts";
 import * as TurnLedger from "./TurnLedger.ts";
+import { failureView } from "./turnFailure.ts";
 import { cutOpenTurn, type TurnSource } from "./TurnLedger.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
@@ -415,13 +416,14 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
     return { type: "turn-started", at, turnId, origin };
   }
   if (isEvent(TurnEndedEvent, event)) {
-    const { turnId, outcome, finalText } = event.payload;
+    const { turnId, outcome, finalText, failure } = event.payload;
     return {
       type: "turn-ended",
       at,
       turnId,
       outcome,
       ...(finalText === undefined ? {} : { finalText }),
+      ...(outcome === "failed" ? { failure: failureView(failure ?? {}) } : {}),
     };
   }
   if (isEvent(SessionReplaced, event)) {
@@ -1390,6 +1392,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
               benStopped: payload.byBen === true && payload.outcome === "interrupted",
               dropped: [],
+              ...(payload.failure === undefined ? {} : { failure: payload.failure }),
             }),
       ),
       // Ben resets the Wake budget by hand; what it held goes out if the Thread is idle. His
@@ -1823,9 +1826,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       projector(TurnEndedEvent, (event) => {
         const p = event.payload;
+        // A failed turn always has a class; a later end with no failure keeps the first one's.
+        const failure =
+          p.outcome !== "failed"
+            ? sql`failure_class = NULL, failure_resets_at = NULL, failure_label = NULL`
+            : p.failure === undefined
+              ? sql`failure_class = COALESCE(failure_class, 'unknown')`
+              : sql`failure_class = ${p.failure.class},
+                  failure_resets_at = ${p.failure.resetsAt ?? null},
+                  failure_label = ${p.failure.label ?? null}`;
         return sql`
             UPDATE turns SET status = ${p.outcome}, ended_at = COALESCE(ended_at, ${event.occurredAt}),
-              final_text = COALESCE(final_text, ${p.finalText ?? null}),
+              final_text = COALESCE(final_text, ${p.finalText ?? null}), ${failure},
               background_pending = ${
                 p.backgroundPending === undefined
                   ? sql`background_pending`
