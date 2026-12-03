@@ -448,7 +448,7 @@ describe("the Claude Driver's failures (#424)", () => {
   it.effect("ends a turn its subscription's limit rejected with the last reset, in epoch ms", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(rateLimit("allowed_warning", RESET));
       sdk.push(rateLimit("rejected", RESET));
       sdk.push(rateLimit("rejected", LATER_RESET));
@@ -461,7 +461,7 @@ describe("the Claude Driver's failures (#424)", () => {
       });
 
       // The next turn starts with nothing left of this one's.
-      yield* process.prompt("Again.");
+      yield* process.prompt(delivering("Again."));
       sdk.push(result({ is_error: true, result: "API Error: 500" }));
       const next = yield* events.next("turn-ended");
       expect(next).toMatchObject({ outcome: "failed" });
@@ -486,7 +486,7 @@ describe("the Claude Driver's failures (#424)", () => {
   ])("classes an assistant error %s as %s", ([error, failureClass]) =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(apiError(error!));
       sdk.push(result({ is_error: true, result: `API Error: ${error}` }));
       expect(yield* events.next("turn-ended")).toMatchObject({
@@ -499,13 +499,13 @@ describe("the Claude Driver's failures (#424)", () => {
   it.effect("takes the reset for a bare 429 too, and the 429 over an unknown error", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(rateLimit("rejected", RESET));
       sdk.push(result({ is_error: true, api_error_status: 429 }));
       expect(yield* events.next("turn-ended")).toMatchObject({
         failure: { class: "usage-limit", resetsAt: RESET * 1000 },
       });
-      yield* process.prompt("Again.");
+      yield* process.prompt(delivering("Again."));
       sdk.push(apiError("unknown"));
       sdk.push(result({ is_error: true, api_error_status: 429 }));
       expect(yield* events.next("turn-ended")).toMatchObject({
@@ -520,7 +520,7 @@ describe("the Claude Driver's failures (#424)", () => {
   ])("ends an API key's 429 with $with as a usage limit with no reset", ({ messages }) =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       for (const message of messages) sdk.push(message);
       sdk.push(result({ is_error: true, api_error_status: 429 }));
       const ended = yield* events.next("turn-ended");
@@ -532,7 +532,7 @@ describe("the Claude Driver's failures (#424)", () => {
   it.effect("classes a 529 with no assistant error as transient", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(result({ is_error: true, api_error_status: 529 }));
       expect(yield* events.next("turn-ended")).toMatchObject({
         outcome: "failed",
@@ -544,7 +544,7 @@ describe("the Claude Driver's failures (#424)", () => {
   it.effect("gives a completed turn no failure, even after a rejected rate_limit_event", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(rateLimit("rejected", RESET));
       sdk.push(result({ result: "Done on overage." }));
       const ended = yield* events.next("turn-ended");
