@@ -7,8 +7,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- `realProcesses` spawns a real child per start.
 import * as NodeChildProcess from "node:child_process";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { processStart } from "../src/headless/processIdentity.ts";
@@ -33,8 +35,18 @@ export interface FakeProcess {
   readonly prompts: Array<string>;
   /** Steers in order, with the ref each got. */
   readonly steers: Array<{ readonly text: string; readonly ref: string }>;
+  /**
+   * Waits until the process has been handed `count` steers. Under `echoSteersEarly` the last
+   * one's effect is then running and held, so a drain passes `held` to wait for the rest.
+   */
+  readonly steered: (count: number) => Effect.Effect<void>;
   /** How many interrupts the process got. */
   interrupts: number;
+  /**
+   * Waits until the process has had `count` interrupts. Under `holdInterrupts` the last one's
+   * effect is then running and held, so a drain passes `held` to wait for the rest.
+   */
+  readonly interrupted: (count: number) => Effect.Effect<void>;
   /** Acknowledges the interrupt waiting under `holdInterrupts`. */
   readonly ackInterrupt: Effect.Effect<void>;
   /** Lets the steer waiting under `echoSteersEarly` return. */
@@ -44,6 +56,8 @@ export interface FakeProcess {
   /** The Harness dropped a prompt or steer unread. */
   readonly dropInput: (ref: string) => Effect.Effect<void>;
   stopRequested: boolean;
+  /** Waits until regent asks the process to stop, and gives the clock's time when it asked. */
+  readonly stopRequest: Effect.Effect<number>;
   exited: boolean;
   /**
    * Waits until the Supervisor has handled every event this process emitted so far, reports
@@ -174,6 +188,12 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
   const startGate = Deferred.makeUnsafe<void>();
+  /** Tests waiting in `started` for a Thread's first process. */
+  const startWaiters: Array<{
+    readonly threadId: string;
+    readonly done: Deferred.Deferred<FakeProcess>;
+  }> = [];
+  const startHeld = Deferred.makeUnsafe<void>();
   const survivors: Array<number> = [];
   const realPid = () => {
     const child = NodeChildProcess.spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
@@ -187,6 +207,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
       Effect.gen(function* () {
         if (options.holdStarts === true) {
           startsWaiting++;
+          yield* Deferred.succeed(startHeld, undefined);
           yield* Deferred.await(startGate);
         }
         if (failStarts > 0) {
@@ -219,12 +240,37 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             yield* Queue.offer(events, { event, handled });
           });
         const exitDeferred = yield* Deferred.make<ProcessExit>();
+        const stopAsked = yield* Deferred.make<number>();
         const releasedDeferred = yield* Deferred.make<void>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
         /** Calls held for Ben. */
         const held = new Set<string>();
+        /** Waits until `current()` reaches a count, for `steered` and `interrupted`. */
+        const counter = (current: () => number) => {
+          const waiters: Array<{
+            readonly count: number;
+            readonly reached: Deferred.Deferred<void>;
+          }> = [];
+          return {
+            reached: (count: number) =>
+              Effect.suspend(() => {
+                if (current() >= count) return Effect.void;
+                const reached = Deferred.makeUnsafe<void>();
+                waiters.push({ count, reached });
+                return Deferred.await(reached);
+              }),
+            /** Resolves the waiters whose count has been reached. */
+            check: () => {
+              for (const waiter of waiters) {
+                if (current() >= waiter.count) Deferred.doneUnsafe(waiter.reached, Exit.void);
+              }
+            },
+          };
+        };
+        const steerCount = counter(() => fake.steers.length);
+        const interruptCount = counter(() => fake.interrupts);
         const exit = (code: number, resumeFailed?: SessionLost) =>
           Effect.gen(function* () {
             if (fake.exited) return;
@@ -242,7 +288,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           sessionRef,
           prompts: [],
           steers: [],
+          steered: steerCount.reached,
           interrupts: 0,
+          interrupted: interruptCount.reached,
           ackInterrupt: Effect.suspend(() => Deferred.succeed(interruptAck, undefined)),
           releaseSteer: Effect.suspend(() => Deferred.succeed(steerRelease, undefined)),
           readSteer: (ref) => emit({ type: "steer-read", ref }),
@@ -251,6 +299,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           pendingWork: false,
           handlesPrompts: false,
           stopRequested: false,
+          stopRequest: Deferred.await(stopAsked),
           exited: false,
           handled: Effect.suspend(() =>
             lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
@@ -313,6 +362,10 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
         processes.push(fake);
+        for (const waiter of startWaiters.filter((w) => w.threadId === spec.threadId)) {
+          startWaiters.splice(startWaiters.indexOf(waiter), 1);
+          Deferred.doneUnsafe(waiter.done, Effect.succeed(fake));
+        }
         yield* Effect.addFinalizer(() =>
           exit(0).pipe(Effect.andThen(Deferred.succeed(releasedDeferred, undefined))),
         );
@@ -349,14 +402,18 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   fake.steers.push({ text, ref });
                   if (options.echoSteersEarly === true) {
                     yield* fake.readSteer(ref);
+                    // After the echo, so `handled` after `steered` waits for it.
+                    steerCount.check();
                     yield* Deferred.await(steerRelease);
                     steerRelease = yield* Deferred.make<void>();
-                  }
+                  } else steerCount.check();
                   return { disposition: "queued" as const, ref };
                 }),
           interrupt: Effect.gen(function* () {
             fake.interrupts++;
             for (const ref of queued.splice(0)) yield* emit({ type: "input-dropped", ref });
+            // After what the interrupt emits, so `handled` after `interrupted` waits for it.
+            interruptCount.check();
             if (options.holdInterrupts !== true) return;
             yield* Deferred.await(interruptAck);
             interruptAck = yield* Deferred.make<void>();
@@ -399,6 +456,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           exited: Deferred.await(exitDeferred),
           stop: Effect.gen(function* () {
             fake.stopRequested = true;
+            yield* Deferred.succeed(stopAsked, yield* Clock.currentTimeMillis);
             if (options.holdStops !== true) yield* exit(0);
             return yield* Deferred.await(exitDeferred);
           }),
@@ -418,6 +476,18 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     get prompts(): Array<string> {
       return processes.flatMap((process) => process.prompts);
     },
+    /**
+     * The Thread's newest process, once one has started. It waits on the start alone, not on
+     * `drain`, so it works while the test holds other effects running, such as a Hook.
+     */
+    started: (threadId: string): Effect.Effect<FakeProcess> =>
+      Effect.suspend(() => {
+        const existing = processes.findLast((p) => p.spec.threadId === threadId);
+        if (existing !== undefined) return Effect.succeed(existing);
+        const done = Deferred.makeUnsafe<FakeProcess>();
+        startWaiters.push({ threadId, done });
+        return Deferred.await(done);
+      }),
     failNextStarts: (count: number) => {
       failStarts = count;
     },
@@ -437,6 +507,11 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     get startsWaiting(): number {
       return startsWaiting;
     },
+    /**
+     * Waits until the first start waits under `holdStarts`: the effect that started it is
+     * running, so `drain` would wait on it.
+     */
+    startHeld: Deferred.await(startHeld),
     /** Lets every start waiting under `holdStarts` go on. */
     releaseStarts: Deferred.succeed(startGate, undefined).pipe(Effect.asVoid),
     /** The session's transcript is gone; `modifiedAt` says its file is still there. */

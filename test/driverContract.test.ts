@@ -14,11 +14,13 @@ import {
   CLAUDE_FACTS,
   CODEX_FACTS,
   type DriverEntry,
+  PI_FACTS,
   type HarnessFacts,
   scriptFake,
   watchEvents,
 } from "./driverContract.ts";
 import { scriptClaude } from "./scriptedClaude.ts";
+import { scriptPi } from "./scriptedPi.ts";
 import { scriptCodex } from "./scriptedCodex.ts";
 
 /** The fake Driver with none of a Harness's traits, as the Daemon tests make it by default. */
@@ -54,6 +56,18 @@ const ENTRIES: ReadonlyArray<DriverEntry> = [
     facts: CODEX_FACTS,
     roleArgs: ["-c", "model_verbosity=low"],
     script: scriptFake(CODEX_FACTS),
+  },
+  {
+    name: "the pi Driver",
+    facts: PI_FACTS,
+    roleArgs: ["--thinking", "high"],
+    script: scriptPi,
+  },
+  {
+    name: "the fake Driver as pi",
+    facts: PI_FACTS,
+    roleArgs: ["--thinking", "high"],
+    script: scriptFake(PI_FACTS),
   },
   {
     name: "the fake Driver with no traits",
@@ -109,13 +123,14 @@ describe.each(ENTRIES)("$name", (entry) => {
     () =>
       Effect.gen(function* () {
         const driver = yield* entry.script;
-        yield* driver.defaultModel("model-9");
+        // pi reports its model as `provider/id`.
+        yield* driver.defaultModel("openai/model-9");
         const process = yield* driver.start({ model: undefined });
         const events = yield* watchEvents(process);
         expect((yield* driver.launched).model).toBeUndefined();
         expect(yield* events.next("model-reported")).toEqual({
           type: "model-reported",
-          model: "model-9",
+          model: "openai/model-9",
         });
       }).pipe(Effect.scoped),
   );

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { fleetStream } from "../src/fleet/fleetStream.ts";
@@ -15,7 +16,6 @@ import {
   type FleetThread,
 } from "../src/tui/fleetModel.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
-import { eventually, waitFor } from "./probe.ts";
 
 const field = (text: string, key: string) =>
   text
@@ -23,31 +23,44 @@ const field = (text: string, key: string) =>
     .find((line) => line.startsWith(`${key}: `))
     ?.slice(key.length + 2);
 
-/** Reads the `fleet` stream in the background, applying each event as `regent tui` does. */
+/**
+ * Reads the `fleet` stream in the background onto a queue, and applies each event as `regent tui`
+ * does when the test takes it.
+ */
 const watchFleet = (fixture: DelegateFixture, input: { readonly archived?: boolean } = {}) =>
   Effect.gen(function* () {
     let state: FleetState = emptyFleet;
+    const events = yield* Queue.unbounded<FleetEvent<FleetThread>>();
     yield* fixture.subscribe("fleet", input).pipe(
-      Stream.runForEach((event) =>
-        Effect.sync(() => {
-          state = applyFleetEvent(state, event as FleetEvent<FleetThread>);
-        }),
-      ),
+      Stream.runForEach((event) => Queue.offer(events, event as FleetEvent<FleetThread>)),
       Effect.forkScoped,
     );
-    yield* waitFor(() => state.loaded);
+    /** Applies the stream's events, waiting on each, until `check` holds. */
+    const until = (check: (state: FleetState) => boolean) =>
+      Effect.gen(function* () {
+        while (!check(state)) state = applyFleetEvent(state, yield* Queue.take(events));
+      });
+    yield* until((loaded) => loaded.loaded);
     return {
       state: () => state,
       thread: (name: string) => state.threads.find((thread) => thread.name === name),
+      until,
     };
   });
 
 /**
- * Waits for the stream to catch up with what `regent list` reads now: the Daemon can commit a
- * change the stream has not delivered yet.
+ * Drains the Daemon, then applies the stream's events until they match what `regent list` reads:
+ * the Daemon can commit a change the stream has not delivered yet.
  */
-const listMatches = (fixture: DelegateFixture, fleet: { readonly state: () => FleetState }) =>
-  eventually(fixture.regent.list(), (listed) => Equal.equals(fleet.state().threads, listed));
+const listMatches = (
+  fixture: DelegateFixture,
+  fleet: Effect.Success<ReturnType<typeof watchFleet>>,
+) =>
+  Effect.gen(function* () {
+    yield* fixture.drain();
+    const listed = yield* fixture.regent.list();
+    yield* fleet.until(() => Equal.equals(fleet.state().threads, listed));
+  });
 
 describe("the fleet stream", () => {
   it.effect(
@@ -68,33 +81,27 @@ describe("the fleet stream", () => {
         yield* piTurn(leadProcess, "Delegated.");
         const child = yield* regent.show("general-1");
         const childProcess = yield* fixture.processOf(pi, child.id);
-        yield* waitFor(() => childProcess.prompts.length === 1);
+        expect(childProcess.prompts).toHaveLength(1);
+        // What the stream built matches what `regent list` reads.
+        yield* listMatches(fixture, fleet);
         // The Child sits under its Parent and serves the Request; the idle Parent waits on it.
-        yield* waitFor(
-          () =>
-            fleet.thread("general-1")?.servedRequest?.id === requestId &&
-            fleet.thread("lead")?.turnState === "waiting",
-        );
         expect(fleet.thread("general-1")).toMatchObject({
           parent: lead.id,
           role: "general",
           mode: "headless",
-          servedRequest: { requester: "lead", firstLine: "Count the files." },
+          servedRequest: { id: requestId, requester: "lead", firstLine: "Count the files." },
         });
-        // What the stream built matches what `regent list` reads.
-        yield* listMatches(fixture, fleet);
+        expect(fleet.thread("lead")?.turnState).toBe("waiting");
 
         yield* piTurn(childProcess, "There are 42.");
-        yield* waitFor(() => leadProcess.prompts.length === 2);
-        yield* waitFor(
-          () =>
-            fleet.thread("general-1")?.servedRequest === null &&
-            fleet.thread("lead")?.turnState !== "waiting",
-        );
+        yield* listMatches(fixture, fleet);
+        expect(leadProcess.prompts).toHaveLength(2);
+        expect(fleet.thread("general-1")?.servedRequest).toBeNull();
+        expect(fleet.thread("lead")?.turnState).not.toBe("waiting");
 
         yield* regent.archive(child.id);
-        yield* waitFor(() => fleet.thread("general-1") === undefined);
         yield* listMatches(fixture, fleet);
+        expect(fleet.thread("general-1")).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 
@@ -108,13 +115,16 @@ describe("the fleet stream", () => {
         (yield* verbs.ben.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
       const childProcess = yield* fixture.processOf(pi, started.thread.id);
-      yield* waitFor(() => childProcess.prompts.length === 1);
+      expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "hi");
-      yield* waitFor(() => fleet.state().attention.length === 1);
+      yield* fixture.drain();
+      yield* fleet.until((state) => state.attention.length > 0);
+      expect(fleet.state().attention).toHaveLength(1);
       expect(fleet.state().attention[0]).toMatchObject({ kind: "message-to-ben" });
 
       yield* regent.archive(started.thread.id);
-      yield* waitFor(() => fleet.thread("general-1")?.archivedAt !== null);
+      yield* listMatches(fixture, fleet);
+      expect(fleet.thread("general-1")?.archivedAt).not.toBeNull();
       expect(fleet.thread("general-1")).toBeDefined();
     }).pipe(Effect.scoped),
   );
@@ -130,7 +140,7 @@ describe("the fleet stream", () => {
       const requestId = field(sent.text, "request_id")!;
       const child = yield* regent.show("general-1");
       const childProcess = yield* fixture.processOf(pi, child.id);
-      yield* waitFor(() => childProcess.prompts.length === 1);
+      expect(childProcess.prompts).toHaveLength(1);
       const childLink = yield* fixture.linkOf(childProcess);
       const listed = yield* childLink.threads;
       const line = listed.text.split("\n").find((text) => text.startsWith("- general-1"));

@@ -15,7 +15,6 @@ import { processHookRunner } from "../src/hooks/HookRunner.ts";
 import { BIN, daemonsFor, runCli } from "./cliProcess.ts";
 import { setupDelegate } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
-import { waitFor } from "./probe.ts";
 
 /**
  * A Hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send`,
@@ -74,7 +73,9 @@ describe("a Hook process", () => {
         name: "target",
       })).thread;
       yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
-      yield* waitFor(() => NodeFS.existsSync(out), { timeoutMs: 25_000 });
+      // The Hook's process runs inside the Hook run's effect, so the drain waits for it to exit.
+      yield* fixture.drain();
+      expect(NodeFS.existsSync(out)).toBe(true);
       const results = JSON.parse(NodeFS.readFileSync(out, "utf8")) as ScriptResults;
 
       expect(results.payload).toMatchObject({ event: "post-create", thread: { name: "trigger" } });

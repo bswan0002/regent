@@ -16,7 +16,6 @@ import type { HarnessDefinition } from "../src/harness/HarnessDefinition.ts";
 import { makeRoleLaunch } from "../src/harness/roleLaunch.ts";
 import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { NAME_PATTERN } from "../src/threads/vocabulary.ts";
-import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 import { rejected } from "./harness.ts";
 
@@ -139,6 +138,7 @@ const setup = Effect.gen(function* () {
     fixture: { alpha, configDir: world.configDir },
     fake: world.pi,
     dispatch: world.dispatch,
+    drain: world.drain,
     create,
     list,
   };
@@ -147,7 +147,7 @@ const setup = Effect.gen(function* () {
 describe("a Harness only the registry knows", () => {
   it.effect("can be created, listed, and run, with no other change", () =>
     Effect.gen(function* () {
-      const { fake, dispatch, create, list } = yield* setup;
+      const { fake, dispatch, drain, create, list } = yield* setup;
 
       const thread = (yield* create({ harness: "fake" })) as { id: string; name: string };
       expect(thread).toMatchObject({ name: "fake-1", harness: "fake" });
@@ -157,7 +157,8 @@ describe("a Harness only the registry knows", () => {
 
       const sent = yield* dispatch("message.send", { body: "Say hello." }, thread.id);
       expect(sent).toMatchObject({ outcome: "woke" });
-      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      yield* drain();
+      expect(fake.processes).toHaveLength(1);
       expect(fake.latest.prompts).toEqual(["Say hello."]);
     }).pipe(Effect.scoped),
   );
