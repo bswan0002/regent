@@ -30,6 +30,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import { scrubbedEnv } from "../src/env.ts";
 import { CLEANUP_TIMEOUT, LIVE, POLL, SCENARIO_TIMEOUT } from "./liveFixture.ts";
@@ -159,7 +160,7 @@ const leaveQueuedPrompt = async () => {
 /** Real time passing with nothing to wait on: the window a self-started turn would show in. */
 const watchIdle = (ms: number) =>
   // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a live test watches a real app-server for a turn it may start by itself; no signal marks its absence.
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
+  NodeTimersPromises.setTimeout(ms);
 
 const turnStarted = (server: AppServer) =>
   server.notifications.some((note) => note.method === "turn/started");
