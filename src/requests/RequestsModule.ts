@@ -615,8 +615,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           }
           const reason = payload.reason.trim();
           if (reason === "") return yield* reject("regent_fail needs a `reason`: why you can't.");
-          const served = yield* servedRequests(sql, threadId);
-          if (served.length === 0) return yield* reject("You aren't serving a Request.");
+          // A Thread serves at most one Request: every Delegate creates a new Child.
+          const request = (yield* servedRequests(sql, threadId))[0];
+          if (request === undefined) return yield* reject("You aren't serving a Request.");
           const outgoing = yield* openOutgoing(sql, threadId);
           if (outgoing.length > 0) {
             return yield* reject(
@@ -624,24 +625,15 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             );
           }
           const turn = yield* readModel.openTurn(threadId);
-          const events = [];
-          const effects = [];
-          for (const request of served) {
-            const ended = yield* endRequest(sql, commandId, now, {
-              request,
-              state: "failed",
-              outcome: reason,
-              endedBy: threadId,
-              ...(turn === undefined ? {} : { turnId: turn.turn_id }),
-            });
-            events.push(...ended.events);
-            effects.push(...ended.effects);
-          }
-          yield* stage(events);
-          return {
-            effects,
-            result: { requestIds: served.map((request) => request.request_id) },
-          };
+          const ended = yield* endRequest(sql, commandId, now, {
+            request,
+            state: "failed",
+            outcome: reason,
+            endedBy: threadId,
+            ...(turn === undefined ? {} : { turnId: turn.turn_id }),
+          });
+          yield* stage(ended.events);
+          return { effects: ended.effects, result: { requestId: request.request_id } };
         }),
       ),
       /**

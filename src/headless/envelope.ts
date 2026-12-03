@@ -167,7 +167,6 @@ const requestNote = (
     case "replied":
       return `[regent: ${who} replied to your Request ${request.request_id} ("${task}"). Its Reply follows.]`;
     case "failed":
-      // Its responder failed it with regent_fail (#389): its reason alone follows.
       return request.ended_by === message.sender
         ? `[regent: ${who} could not do your Request ${request.request_id} ("${task}") and failed it. Why follows.]`
         : `[regent: Your Request ${request.request_id} to ${who} ("${task}") failed. Why, and its last message, follow.]`;

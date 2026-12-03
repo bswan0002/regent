@@ -194,7 +194,10 @@ describe("regent_fail", () => {
         text: "You aren't serving a Request.",
         isError: true,
       });
-      expect((yield* lead.link.fail({})).isError).toBe(true);
+      expect(yield* lead.link.fail({})).toEqual({
+        text: "regent_fail needs a `reason`: why you can't.",
+        isError: true,
+      });
 
       const worker = yield* childOf(fixture, lead, "worker", "Count the files.");
       yield* worker.process.startTurn;

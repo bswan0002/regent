@@ -92,8 +92,7 @@ export const RequestFail = commandOperation(REQUEST_FAIL, {
     reason: Schema.String,
     from: AgentCredentials,
   }),
-  /** The Requests it failed: the one the Thread serves. */
-  result: Schema.Struct({ requestIds: Schema.Array(Schema.String) }),
+  result: Schema.Struct({ requestId: Schema.String }),
 });
 
 /** What `regent_ask` returns at once. */

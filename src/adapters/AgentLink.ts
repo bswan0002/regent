@@ -947,8 +947,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   });
 
   const fail = Effect.fn("AgentLink.fail")(function* (args: Readonly<Record<string, unknown>>) {
-    const reason = nonEmpty(args["reason"]);
-    if (reason === undefined) return failed("regent_fail needs a `reason` string: why you can't.");
+    // The Daemon refuses an empty reason, with what the agent should do.
+    const reason = typeof args["reason"] === "string" ? args["reason"] : "";
     const from = credentials();
     if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const sent = yield* call((daemon) =>
@@ -962,10 +962,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       ),
     );
     if (!sent.ok) return failed(sent.text);
-    const ids = sent.value.requestIds;
-    return ok(
-      `Request${ids.length === 1 ? "" : "s"} ${ids.join(", ")} failed. Your final message will not be sent.`,
-    );
+    return ok(`Request ${sent.value.requestId} failed. Your final message will not be sent.`);
   });
 
   const threads = Effect.gen(function* () {
