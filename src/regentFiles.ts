@@ -1,0 +1,47 @@
+/**
+ * Where regent's own files are, in the layout this process runs from. A checkout runs its `.ts`
+ * source; the built package (`vp run build:package`) keeps the checkout's layout with `.js` in
+ * its place (#397). So a file found relative to the root resolves the same way in both, and the
+ * extension of a file regent runs comes from here alone.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Plain path helpers, resolved once at module load.
+import * as NodePath from "node:path";
+
+/** The root regent runs from: its checkout, or its installed package. */
+export const REGENT_ROOT: string = NodePath.resolve(import.meta.dirname, "..");
+
+/** This layout's extension, read off this module's own file. */
+const EXTENSION = NodePath.extname(import.meta.filename);
+
+/**
+ * The files regent runs as processes of their own or hands to a Harness, from the root, without
+ * an extension. They are the build's entries: the build emits these and what they import.
+ */
+export const ENTRIES = {
+  /** The CLI, which Attach's wrapper and Peek run. */
+  cli: "bin/regent",
+  daemon: "src/daemon/main",
+  /** The Claude channel server, which the Adapter plugin's launcher runs. */
+  claudeChannel: "src/adapters/claude/main",
+  /** A stdio MCP server, which Codex runs. */
+  codexAdapter: "src/adapters/codex/main",
+  /** pi loads its default export. */
+  piExtension: "src/adapters/pi/extension",
+} as const;
+
+export type Entry = keyof typeof ENTRIES;
+
+/** The entry's path from the root, in this layout. */
+export const entryPath = (entry: Entry): string => `${ENTRIES[entry]}${EXTENSION}`;
+
+/** The entry's absolute path under `root`, this regent's own by default. */
+export const entryFile = (entry: Entry, root: string = REGENT_ROOT): string =>
+  NodePath.join(root, entryPath(entry));
+
+/**
+ * Whether a process's command line runs a regent Daemon (`daemon/main` in `ENTRIES`), from either
+ * layout: a checkout's CLI and an install share the default state directory, so either may stop
+ * the other's Daemon.
+ */
+export const isDaemonCommand = (command: string): boolean =>
+  /\/daemon\/main\.[jt]s(\s|$)/.test(command);

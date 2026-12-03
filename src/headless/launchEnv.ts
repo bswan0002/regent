@@ -22,7 +22,7 @@
  * found Headless.
  */
 import { mergePathEntries, scrubbedEnv } from "../env.ts";
-import { REGENT_ROOT } from "../paths.ts";
+import { REGENT_ROOT } from "../regentFiles.ts";
 
 /** The PATH of a Headless launch with the Role's `[launch] env`: the Daemon's, or the Role's own. */
 export const launchPath = (roleEnv: Readonly<Record<string, string>>): string | undefined =>
