@@ -24,6 +24,7 @@ import {
   type HeadlessDriver,
   type LiveSettings,
   type ProcessExit,
+  type PromptInput,
   SessionLost,
   type StartSpec,
   type TurnOutcome,
@@ -177,6 +178,11 @@ export interface FakeDriverOptions {
    * interrupt reports it `input-dropped`, as the Driver clears the Harness's queue.
    */
   readonly dropsQueuedPromptsOnInterrupt?: boolean;
+  /**
+   * As Claude's and Codex's Drivers: the ref of a prompt or steer is the id the Harness records
+   * with it, derived from its delivery id.
+   */
+  readonly promptId?: (deliveryId: string) => string;
 }
 
 /** An event, and what resolves once the Supervisor has handled it. */
@@ -390,12 +396,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               ? (processStart(fake.pid) ?? "")
               : `fake-start-${fake.pid}`,
           sessionRef,
-          prompt: (text: string) =>
+          prompt: ({ deliveryId, text }: PromptInput) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "deliver a prompt", detail: "exited" }))
               : Effect.gen(function* () {
                   fake.prompts.push(text);
-                  const ref = `ref-${fake.pid}-${fake.prompts.length}`;
+                  const ref =
+                    options.promptId?.(deliveryId) ?? `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
                   if (fake.handlesPrompts) return { disposition: "handled" as const, ref };
                   if (options.dropsQueuedPromptsOnInterrupt === true && inTurn) {
@@ -408,11 +415,12 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   }
                   return { disposition: "started" as const, ref };
                 }),
-          steer: (text: string) =>
+          steer: ({ deliveryId, text }: PromptInput) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "steer", detail: "exited" }))
               : Effect.gen(function* () {
-                  const ref = `steer-${fake.pid}-${fake.steers.length + 1}`;
+                  const ref =
+                    options.promptId?.(deliveryId) ?? `steer-${fake.pid}-${fake.steers.length + 1}`;
                   fake.steers.push({ text, ref });
                   if (options.echoSteersEarly === true) {
                     yield* fake.readSteer(ref);
