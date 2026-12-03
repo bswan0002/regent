@@ -26,6 +26,11 @@
  * even one nobody is told of, arrives there after its own commit, so the last to arrive sees the
  * Batch complete, whichever commands ended its Requests, and across a restart.
  *
+ * `regent_fail` (#389; ADR-0006, "Amendment: a responder can fail its Request") ends the Request
+ * its caller serves as failed, by that responder, under the caller's lock. It is refused while the
+ * caller's own Requests are open, so no Child goes on working for a Request that has failed. The
+ * turn's end then finds nothing served, so the implicit Reply does nothing.
+ *
  * Questions (#51) are Requests of kind `question`, from a Thread to its Parent, or to Ben without
  * one. `question.ask` opens one under the asker's lock, with a timer effect that opens its
  * `question-unanswered` Attention item if it is still open after
@@ -99,8 +104,10 @@ import {
   endRequest,
   firstLine,
   openRequest,
+  openOutgoing,
   openStalled,
   questionUnanswered,
+  servedRequests,
   stalledRequests,
   REQUEST_DELIVER,
   RequestEnded,
@@ -119,10 +126,12 @@ import {
   QuestionAsk,
   REQUEST_CANCEL,
   REQUEST_CONTEXT,
+  REQUEST_FAIL,
   REQUEST_GET,
   REQUEST_LIST,
   RequestCancel,
   RequestContext,
+  RequestFail,
   RequestGet,
   RequestList,
   THREAD_STOP,
@@ -597,6 +606,43 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         {
           lockThreads: ({ payload }) => cancelLocks(payload.requestId),
         },
+      ),
+      [REQUEST_FAIL]: command(RequestFail, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const responder = yield* authenticateAgent(sql, payload.from);
+          if (responder.thread_id !== threadId) {
+            return yield* reject("An agent fails a Request from its own Thread.");
+          }
+          const reason = payload.reason.trim();
+          if (reason === "") return yield* reject("regent_fail needs a `reason`: why you can't.");
+          const served = yield* servedRequests(sql, threadId);
+          if (served.length === 0) return yield* reject("You aren't serving a Request.");
+          const outgoing = yield* openOutgoing(sql, threadId);
+          if (outgoing.length > 0) {
+            return yield* reject(
+              `You have open Requests (${outgoing.map((request) => request.request_id).join(", ")}). Cancel them with regent_cancel, or wait for them, first.`,
+            );
+          }
+          const turn = yield* readModel.openTurn(threadId);
+          const events = [];
+          const effects = [];
+          for (const request of served) {
+            const ended = yield* endRequest(sql, commandId, now, {
+              request,
+              state: "failed",
+              outcome: reason,
+              endedBy: threadId,
+              ...(turn === undefined ? {} : { turnId: turn.turn_id }),
+            });
+            events.push(...ended.events);
+            effects.push(...ended.effects);
+          }
+          yield* stage(events);
+          return {
+            effects,
+            result: { requestIds: served.map((request) => request.request_id) },
+          };
+        }),
       ),
       /**
        * Queues a Request at its responder, or its ending at its requester, whichever Thread this
