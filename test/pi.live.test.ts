@@ -22,6 +22,7 @@ import {
   makeLiveFixture,
   piChain,
   piDefaultModel,
+  piTurnInput,
   POLL,
   SCENARIO_TIMEOUT,
   typeInto,
@@ -135,17 +136,22 @@ describe.skipIf(!LIVE)("pi, live", () => {
       await expect.poll(async () => (await live.show("noticeto/lead")).inboxCount, POLL).toBe(1);
       expect(await live.mark("noticeto/lead")).toBe(mark);
 
-      // pi puts the notice into the turn Ben typed (#231).
-      typeInto(
-        block,
-        "If a regent message in this turn says a Thread created your Child, reply with just: noticed. Otherwise reply with just: nothing",
-      );
+      // pi puts the notice into the turn Ben typed (#231). The check reads the turn's input from
+      // pi's session file, not the model's reply: a reply that judged whether the notice came
+      // depended on the model (#369).
+      const typed = "Reply with just: typed";
+      typeInto(block, typed);
       expect(await live.turnEnded("noticeto/lead", mark)).toMatchObject({
         status: "completed",
         origin: "ben",
-        finalText: "noticed",
       });
       const lead = await live.show("noticeto/lead");
+      const input = piTurnInput(lead.session.current, typed);
+      // Ben's other pi extensions may add messages of their own.
+      expect(input[0], JSON.stringify(input)).toBe(`user: ${typed}`);
+      expect(input, JSON.stringify(input)).toContainEqual(
+        expect.stringMatching(/^custom:regent: .*created your Child/s),
+      );
       expect(lead.inboxCount).toBe(0);
       expect(lead.recentMessages).toContainEqual(
         expect.objectContaining({
