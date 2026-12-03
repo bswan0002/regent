@@ -1,13 +1,14 @@
 /**
- * `regent archive --if-idle` (#174), driven over the Daemon socket as the CLI drives it. Fake pi
- * Drivers play every Thread. A Hook may run it more than once (ADR-0015), so it never archives a
- * Thread with work outstanding and is a no-op on one already archived.
+ * `regent archive --if-idle` (#174), driven over the Daemon socket as the CLI drives it, and the
+ * CLI itself run in-process (`cliInProcess.ts`). Fake pi Drivers play every Thread. A Hook may run
+ * it more than once (ADR-0015), so it never archives a Thread with work outstanding and is a no-op
+ * on one already archived.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { ArchiveResult } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { runCli } from "./cliProcess.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 
 const ifIdle = (fixture: DelegateFixture, threadId: string) =>
@@ -203,9 +204,8 @@ describe("archive --if-idle", () => {
   it.effect("the CLI says why and exits 2 when busy, and 0 once archived or already archived", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const env = { REGENT_STATE_DIR: fixture.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
-      const cli = (...args: ReadonlyArray<string>) =>
-        Effect.promise(() => runCli(args, env, fixture.alpha));
+      const { run } = makeCli(fixture);
+      const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
       const advisor = yield* agent(fixture, "advisor");
       yield* fixture.verbs.ben.send({ to: { ref: advisor.thread.id }, body: "One more thing." });
       yield* fixture.drain();
