@@ -366,7 +366,6 @@ export const makeWorld = (options: WorldOptions = {}) =>
       stateDir,
       configDir,
       socketPath: daemon.socketPath,
-      /** Waits for the Daemon's effect worker to go idle (`Drain` in harness.ts). */
       drain: daemon.drain,
       dir,
       writeProject,

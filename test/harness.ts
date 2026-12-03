@@ -33,7 +33,7 @@ export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.ac
   (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
 );
 
-export interface DrainOptions {
+export interface TestDrainOptions {
   /**
    * Steps the TestClock to each waiting effect's claimable time and keeps draining, so retries
    * and timers run. The clock is left at the last one's time.
@@ -48,7 +48,7 @@ export interface DrainOptions {
  * many effects ran since the last drain. It does not wait for work outside the outbox, such as
  * a Driver event the Supervisor is still handling: await the fake Driver's `handled` first.
  */
-export type Drain = (options?: DrainOptions) => Effect.Effect<number, DrainCeilingReached>;
+export type Drain = (options?: TestDrainOptions) => Effect.Effect<number, DrainCeilingReached>;
 
 export interface TestDaemon {
   readonly socketPath: string;

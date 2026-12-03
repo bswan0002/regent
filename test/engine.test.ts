@@ -15,12 +15,13 @@ import { AttentionList } from "../src/attention/operations.ts";
 const bootWithProbe = Effect.gen(function* () {
   const probe = makeProbe();
   const notifier = makeFakeNotifier();
+  const stateDir = yield* tempStateDir;
   const daemon = yield* bootDaemon({
-    stateDir: yield* tempStateDir,
+    stateDir,
     modules: [probe.module, attentionModule, notifier.module],
   });
   const client = yield* connect(daemon.socketPath);
-  return { probe, client, notifier, drain: daemon.drain };
+  return { probe, client, notifier, drain: daemon.drain, stateDir };
 });
 
 describe("engine drain", () => {
@@ -87,20 +88,27 @@ describe("engine drain", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts only the effects run since the last drain, so none for a command without", () =>
-    Effect.gen(function* () {
-      const { client, drain } = yield* bootWithProbe;
-      yield* client.send({
-        commandId: "c-1",
-        type: "probe.start",
-        threadId: "t-1",
-        payload: { key: "a" },
-      });
-      expect(yield* drain()).toBe(1);
+  it.effect(
+    "counts the effects run since the last drain: none for a command that enqueues none",
+    () =>
+      Effect.gen(function* () {
+        const { client, drain } = yield* bootWithProbe;
+        yield* client.send({
+          commandId: "c-1",
+          type: "probe.start",
+          threadId: "t-1",
+          payload: { key: "a" },
+        });
+        expect(yield* drain()).toBe(1);
 
-      yield* client.send({ commandId: "c-2", type: "probe.cancel", threadId: "t-1", payload: {} });
-      expect(yield* drain()).toBe(0);
-    }).pipe(Effect.scoped),
+        yield* client.send({
+          commandId: "c-2",
+          type: "probe.cancel",
+          threadId: "t-1",
+          payload: {},
+        });
+        expect(yield* drain()).toBe(0);
+      }).pipe(Effect.scoped),
   );
 });
 
@@ -411,7 +419,7 @@ describe("engine storage", () => {
     "decides from one snapshot, even when another Thread's command commits between its reads",
     () =>
       Effect.gen(function* () {
-        const { probe, client } = yield* bootWithProbe;
+        const { probe, client, stateDir } = yield* bootWithProbe;
         const decide = yield* Effect.forkChild(
           client.send({
             commandId: "c-1",
@@ -430,7 +438,10 @@ describe("engine storage", () => {
             payload: { key: "a" },
           }),
         );
-        yield* TestClock.withLive(Effect.sleep("50 millis"));
+        // The decision holds the write lock between its reads, so no other writer can commit.
+        const outside = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
+        expect(() => outside.exec("BEGIN IMMEDIATE")).toThrow(/locked/);
+        outside.close();
         yield* Deferred.succeed(probe.deciding.resume, undefined);
         expect(yield* Fiber.join(decide)).toEqual({
           result: { first: 0, second: 0 },

@@ -1,7 +1,8 @@
 /**
- * The one wait on real time, for work that no Daemon signal marks: an Ink frame rendering, or a
+ * A wait on real time, for work that no Daemon signal marks: an Ink frame rendering, or a
  * subprocess writing its output or exiting. Work the Daemon does after a command is awaited with
- * `drain` (harness.ts), never with this.
+ * `drain` (harness.ts), never with this. Once probe.ts's polling helpers are gone (#316), it is
+ * the only real-time wait.
  */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

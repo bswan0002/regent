@@ -7,7 +7,9 @@
  * raced against cancellation, backoff `min(30 s, 100 ms · 2^(n-1))` up to 5 attempts, and
  * slots that wake on notify or at the next claimable time. regent adds the final-failure
  * command `effect.failed` with id `<effect id>:failed`; t3code only marks the row failed.
- * `drain` keeps t3code's name, but waits on the slots instead of claiming work itself.
+ * `drain` keeps t3code's name, but waits on the slots instead of claiming work itself. It wakes
+ * when a slot's claim starts or ends, not on the outbox's notification: that is a queue the slots
+ * take from, so a drain waiting on it would take their wakeups.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -212,29 +214,31 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     return true;
   });
 
-  const runOnce = Effect.suspend(() => {
-    inFlight += 1;
-    return signalChange;
-  }).pipe(
-    Effect.andThen(claimAndRun),
-    Effect.tap((worked) =>
-      Effect.sync(() => {
-        if (worked) ran += 1;
-      }),
-    ),
-    Effect.ensuring(
+  const runOnce = Effect.acquireUseRelease(
+    Effect.suspend(() => {
+      inFlight += 1;
+      return signalChange;
+    }),
+    () =>
+      claimAndRun.pipe(
+        Effect.tap((worked) =>
+          Effect.sync(() => {
+            if (worked) ran += 1;
+          }),
+        ),
+      ),
+    () =>
       Effect.suspend(() => {
         inFlight -= 1;
         return signalChange;
       }),
-    ),
   );
 
   /**
    * Waits until no effect is running in this worker and none is due, and returns how many ran
    * since the last drain. It never claims work itself; the `run` loop does. Effects a running
    * effect's report enqueues are waited for too. An effect enqueued by a command that commits
-   * after the drain found the worker idle is not.
+   * after the drain found the worker idle is not. Run one drain at a time: each resets the count.
    */
   const drain: (options?: DrainOptions) => Effect.Effect<number, DrainCeilingReached> = Effect.fn(
     "Worker.drain",
@@ -257,10 +261,11 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         const now = yield* Clock.currentTimeMillis;
         // A claim began or ended during the read, so the read may be stale.
         if (changed !== seen) continue;
-        if (next === undefined || (next > now && options.advance === undefined)) {
-          return ran - drained;
+        if (next === undefined) return ran - drained;
+        if (next > now) {
+          if (options.advance === undefined) return ran - drained;
+          yield* options.advance(next);
         }
-        if (next > now) yield* options.advance!(next);
         // Wakes a slot whose sleep was set before the clock moved, or that missed the commit's notification.
         yield* outbox.notifyAvailable;
         yield* Deferred.await(seen);
