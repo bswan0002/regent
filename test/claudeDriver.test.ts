@@ -144,6 +144,23 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  // pi and Codex drop input only when regent clears it at an interrupt, the contract's row.
+  it.effect.each(["discarded", "cancelled", "refused"])(
+    "reports a steer Claude drops unread by itself, %s",
+    (state) =>
+      Effect.gen(function* () {
+        const { claude, sdk, process, events } = yield* start();
+        yield* process.prompt("Work.");
+        const steered = yield* process.steer("Change course.");
+        yield* claude.received(2);
+        sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state });
+        expect(yield* events.next("input-dropped")).toEqual({
+          type: "input-dropped",
+          ref: steered.ref,
+        });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("does not report the started prompt of a turn Claude cancels as dropped", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
