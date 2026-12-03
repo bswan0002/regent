@@ -16,7 +16,8 @@ import * as ReadModel from "./readModel.ts";
 
 /**
  * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
- * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50).
+ * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50), as `inbox_holds` records. A
+ * missing directory outside any Project (#242) also holds it, unrecorded (`inbox.ts`).
  */
 export const InboxHoldReason = Schema.Literals(["ben-stopped", "crash-loop", "stopped"]);
 export type InboxHoldReason = typeof InboxHoldReason.Type;
@@ -221,6 +222,8 @@ export interface ThreadRow {
   readonly name: string;
   readonly harness: HarnessName;
   readonly model: string | null;
+  /** Where the Thread runs: its Workspace, or the directory of one outside any Project. */
+  readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
   readonly session_ending: string | null;
@@ -286,9 +289,9 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, model, session_ref, archived_at, session_ending,
-          session_ending_generation, session_held, session_released, session_seed, session_left_at,
-          role, role_instructions, layout, pending_note
+        SELECT thread_id, project, name, harness, model, cwd, session_ref, archived_at,
+          session_ending, session_ending_generation, session_held, session_released, session_seed,
+          session_left_at, role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 

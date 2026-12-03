@@ -146,7 +146,8 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { scrubbedEnv } from "../env.ts";
-import { PermissionMode } from "../threads/vocabulary.ts";
+import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
+import { realDirectory } from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
@@ -244,6 +245,8 @@ const HEADLESS_STOP_EFFECT = "headless.stop";
 const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
 /** A delivery's start found the Thread's session lost (#14). */
 const SESSION_LOST = "session.lost";
+/** A delivery's start found the directory of a Thread outside any Project missing (#242). */
+const DIRECTORY_MISSING = "directory.missing";
 /**
  * Hands the Thread over for an Attach: interrupts a running turn at its next tool boundary,
  * then stops the process and waits for its exit, and reports `attach.handed-off` (#9).
@@ -294,6 +297,7 @@ const SessionLostPayload = Schema.Struct({
   /** Whether a process holding the Thread's Lease may still be running. */
   holderAlive: Schema.Boolean,
 });
+const DirectoryMissingPayload = Schema.Struct({ deliveryId: Schema.String, cwd: Schema.String });
 const DeliverySentPayload = Schema.Struct({
   deliveryId: Schema.String,
   disposition: Schema.Literals(["started", "queued", "handled"]),
@@ -348,6 +352,10 @@ const InterruptSettled = commandOperation(INTERRUPT_SETTLED, {
 });
 const SessionLost = commandOperation(SESSION_LOST, {
   payload: SessionLostPayload,
+  result: NoResult,
+});
+const DirectoryMissing = commandOperation(DIRECTORY_MISSING, {
+  payload: DirectoryMissingPayload,
   result: NoResult,
 });
 const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
@@ -1004,6 +1012,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 payload: { deliveryId: payload.deliveryId },
               };
         }
+        // Only a Workspace has a provider to make it again; a Thread outside any Project runs in
+        // a directory Ben made, which regent never recreates. A running turn is left to finish.
+        if (
+          thread?.project === NO_PROJECT &&
+          realDirectory(thread.cwd) === undefined &&
+          (yield* readModel.openTurn(threadId)) === undefined
+        ) {
+          return {
+            type: DIRECTORY_MISSING,
+            threadId,
+            payload: { deliveryId: payload.deliveryId, cwd: thread.cwd },
+          };
+        }
         const sent = yield* Effect.result(
           kind === "steer"
             ? supervisor.steer(threadId, payload.deliveryId, prompt)
@@ -1147,12 +1168,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           if (threadId !== undefined) {
-            // A delivery reached the Harness, so an earlier failed one no longer blocks the
-            // Thread.
+            // A delivery reached the Harness, so neither an earlier failed one nor a missing
+            // directory blocks the Thread.
             events.push(
               ...(yield* resolveAttention(
                 sql,
-                { threadId, kinds: ["headless-failure"] },
+                { threadId, kinds: ["headless-failure", "directory-missing"] },
                 "A later delivery reached the Thread.",
               )),
             );
@@ -1309,6 +1330,32 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             lost: payload.lost,
             holderAlive: payload.holderAlive,
           });
+        }),
+      ),
+      // A delivery's start found the Thread's directory missing (#242). Its Messages go back to
+      // the Inbox, which holds them while the item is open and the directory is still gone
+      // (`inbox.ts`); the idle process that ran in the old directory stops, so the next turn
+      // starts in whatever is there then.
+      [DIRECTORY_MISSING]: command(DirectoryMissing, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const requeued = yield* inbox.requeue([payload.deliveryId]);
+          if (requeued.deliveryIds.size === 0) return {};
+          yield* stage(requeued.events);
+          const thread = yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          const label = describe(thread);
+          const raised = yield* openAttention(sql, commandId, now, {
+            kind: "directory-missing",
+            threadId,
+            causeKey: `directory-missing:${threadId}`,
+            summary: `${label} is outside any Project, and its directory ${payload.cwd} is missing, so no turn can start. Its Messages wait in its Inbox.`,
+            hint: `Put the directory back (regent never recreates it): the next Message to the Thread then runs it. A Message from you (\`regent send ${label} "..."\`) always tries again. If it is gone for good, archive the Thread with \`regent archive ${label}\`.`,
+          });
+          yield* stage(raised.events);
+          return {
+            effects: [{ id: `effect:stop:${commandId}`, type: HEADLESS_STOP_EFFECT, payload: {} }],
+          };
         }),
       ),
       // Driver events pass straight to the Turn ledger: the Supervisor already named the turn
