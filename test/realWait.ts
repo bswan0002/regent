@@ -29,3 +29,26 @@ export const waitOutsideDaemon = (
       yield* realPause;
     }
   });
+
+/**
+ * Reads until the value passes `check`, as `waitOutsideDaemon` does for a plain condition, and
+ * returns it. For Daemon state that another process's work sets, such as a channel server
+ * registering as the Thread's Adapter: the drain does not see work in another process.
+ */
+export const readOutsideDaemon = <A, E, R>(
+  reason: string,
+  read: Effect.Effect<A, E, R>,
+  check: (value: A) => boolean,
+  options: { readonly timeoutMs?: number } = {},
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
+    while (true) {
+      const value = yield* read;
+      if (check(value)) return value;
+      if ((yield* realNow) > deadline) {
+        return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
+      }
+      yield* realPause;
+    }
+  });
