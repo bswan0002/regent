@@ -7,7 +7,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,6 +16,7 @@ import { vi } from "vite-plus/test";
 import { spawnWatched, type WatchedProcess } from "../src/headless/watchedProcess.ts";
 import { isAlive } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
 
@@ -30,17 +30,9 @@ const groupAlive = (pid: number) => {
   }
 };
 
-/** Waits up to 10 s for a real process outside this test to be gone. */
-const awaitGone = (alive: () => boolean) =>
-  Effect.gen(function* () {
-    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- the processes are real and outside this test's reach; nothing signals their exit.
-    while (alive() && (yield* Clock.currentTimeMillis) < deadline) {
-      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
-      yield* Effect.sleep("20 millis");
-    }
-    return !alive();
-  });
+/** Waits up to 10 s for something a real process outside this test holds to be gone. */
+const awaitGone = (what: string, alive: () => boolean) =>
+  waitOutsideDaemon(`${what} is gone`, () => !alive(), { timeoutMs: 10_000 });
 
 /** Starts `script` under `sh`, and waits for its first line of output, which says it is ready. */
 const start = (script: string, grace: Duration.Input, cleanupDirectory?: string) =>
@@ -77,7 +69,7 @@ describe("a watched process", () => {
       );
       expect(yield* terminateWithin(watched, "5 seconds")).toBe(true);
       expect(yield* watched.exited).toEqual({ code: 0, signal: null });
-      expect(yield* awaitGone(() => groupAlive(watched.pid))).toBe(true);
+      yield* awaitGone("the process group", () => groupAlive(watched.pid));
     }).pipe(Effect.scoped),
   );
 
@@ -89,7 +81,7 @@ describe("a watched process", () => {
       );
       yield* watched.terminate;
       expect(yield* watched.exited).toEqual({ code: null, signal: "SIGKILL" });
-      expect(yield* awaitGone(() => groupAlive(watched.pid))).toBe(true);
+      yield* awaitGone("the process group", () => groupAlive(watched.pid));
     }).pipe(Effect.scoped),
   );
 
@@ -101,7 +93,7 @@ describe("a watched process", () => {
       watched.child.stdin?.end();
       expect(yield* watched.exited).toEqual({ code: 0, signal: null });
       expect(NodeFS.existsSync(directory)).toBe(false);
-      expect(yield* awaitGone(() => groupAlive(watched.pid))).toBe(true);
+      yield* awaitGone("the process group", () => groupAlive(watched.pid));
 
       const kill = vi.spyOn(process, "kill");
       const childKill = vi.spyOn(watched.child, "kill");
@@ -146,8 +138,8 @@ describe("a watched process", () => {
 
       holder.kill("SIGKILL");
 
-      expect(yield* awaitGone(() => isAlive(pid))).toBe(true);
-      expect(yield* awaitGone(() => NodeFS.existsSync(directory))).toBe(true);
+      yield* awaitGone("the watched process", () => isAlive(pid));
+      yield* awaitGone("its cleanup directory", () => NodeFS.existsSync(directory));
     }).pipe(Effect.scoped),
   );
 });

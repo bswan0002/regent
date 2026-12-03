@@ -118,6 +118,7 @@ export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void
         // Exited between the checks.
       }
     }
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- cleanup after a test, of Daemon processes that signal nothing to it (see above).
     await NodeTimersPromises.setTimeout(100);
   }
 };

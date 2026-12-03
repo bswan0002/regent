@@ -157,9 +157,10 @@ export default defineConfig({
       "regent/no-global-process-runtime": "error",
       "regent/no-inline-schema-compile": "error",
       "regent/no-manual-effect-runtime-in-tests": "error",
-      // Test files only (the rule checks the filename).
+      // Test files and the helpers directly in a test/ directory (the rules check the filename).
       "regent/no-polling-loop-in-tests": "error",
       "regent/no-real-time-wait-in-tests": "error",
+      // Test files only.
       "regent/no-test-in-loop": "error",
       "regent/no-test-timeout-or-unreasoned-skip": "error",
       "regent/no-wall-clock-in-tests": "error",

@@ -5,10 +5,8 @@
  */
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition, newEvent } from "../src/engine/Event.ts";
@@ -265,23 +263,3 @@ export const makeProbe = () => {
 
   return { module, calls, between, deciding, hung, hanging };
 };
-
-const realPause = TestClock.withLive(Effect.sleep("5 millis"));
-const realNow = TestClock.withLive(Clock.currentTimeMillis);
-
-/**
- * Waits for a condition the Daemon reaches asynchronously. With `advance`, also moves the
- * TestClock forward that much on each poll, so retries and timers come due.
- */
-export const waitFor = (
-  check: () => boolean,
-  options: { readonly advance?: Duration.Input; readonly timeoutMs?: number } = {},
-): Effect.Effect<void> =>
-  Effect.gen(function* () {
-    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
-    while (!check()) {
-      if ((yield* realNow) > deadline) return yield* Effect.die(new Error("waitFor timed out"));
-      yield* realPause;
-      if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
-    }
-  });

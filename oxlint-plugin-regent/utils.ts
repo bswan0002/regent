@@ -56,3 +56,12 @@ export function isIdentifier(node: Option.Option<AstNode>, name?: string): boole
     (name === undefined || expression.name === name)
   );
 }
+
+const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+// A module directly in a `test/` directory, such as regent's test/harness.ts. test/fixtures/
+// holds programs the tests spawn as fake Harnesses, which run on real time by design.
+const TEST_HELPER_PATTERN = /(?:^|[\\/])test[\\/][^\\/]+\.[cm]?[jt]sx?$/u;
+
+/** A test file, or a helper module that tests share: what the test-timing rules check. */
+export const isTestCode = (filename: string): boolean =>
+  TEST_FILE_PATTERN.test(filename) || TEST_HELPER_PATTERN.test(filename);

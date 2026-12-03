@@ -1,16 +1,28 @@
 /**
- * A wait on real time, for work that no Daemon signal marks: an Ink frame rendering, or a
- * subprocess writing its output or exiting. Work the Daemon does after a command is awaited with
- * `drain` (harness.ts), never with this. Once probe.ts's polling helpers are gone (#316), it is
- * the only real-time wait.
+ * The polling waits on real time, for work that no Daemon signal marks: an Ink frame rendering, or
+ * another process writing, registering, or exiting. Await the Daemon's own work with `drain`
+ * (harness.ts), never with these. Lint bars polling loops in tests and test/ helpers; only this
+ * file suppresses that rule. Each call's `reason` names the outside work it waits for.
  */
 import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
-const realPause = TestClock.withLive(Effect.sleep("5 millis"));
-const realNow = TestClock.withLive(Clock.currentTimeMillis);
+/** The TestClock `it.effect` installs, or undefined under `it.live`, which runs on the real clock. */
+const testClock = Effect.withFiber((fiber) => {
+  const clock = fiber.getRef(Clock.Clock);
+  return Effect.succeed("withLive" in clock ? (clock as TestClock.TestClock) : undefined);
+});
+
+const realPause = Effect.flatMap(testClock, (test) => {
+  if (test === undefined) return Effect.sleep("5 millis");
+  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for work outside the Daemon (see the header).
+  return test.withLive(Effect.sleep("5 millis"));
+});
+const realNow = Effect.flatMap(testClock, (test) =>
+  test === undefined ? Clock.currentTimeMillis : test.withLive(Clock.currentTimeMillis),
+);
 
 /**
  * Polls `check` on real time until it holds, and dies naming `reason` after `timeoutMs`.

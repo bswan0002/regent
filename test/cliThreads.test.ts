@@ -8,7 +8,6 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeCli } from "./cliInProcess.ts";
-import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const OPUS = `[defaults]\nmodel = "opus"\n`;
@@ -68,7 +67,9 @@ describe("regent exit codes", () => {
       const created = yield* json(["new", "--name", "busy", "Start."], at);
       // Claude's fake process starts a turn on its prompt, and the turn runs until told to end.
       const process = yield* world.processOf(world.claude, created.id);
-      yield* waitFor(() => process.prompts.length > 0);
+      expect(process.prompts).toHaveLength(1);
+      yield* process.handled;
+      yield* world.drain();
 
       const asJson = yield* run(["archive", "busy", "--if-idle", "--json"], at);
       expect(asJson).toMatchObject({ code: 2, stderr: "" });
