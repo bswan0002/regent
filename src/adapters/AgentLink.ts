@@ -32,7 +32,7 @@ import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
 import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
-import { DeliveryMode, type SendResult } from "../headless/operations.ts";
+import { DeliveryMode, parseAfter, type SendResult } from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
   type DelegatedChild,
@@ -96,6 +96,11 @@ const SEND_INPUT_SCHEMA = {
       enum: DeliveryMode.literals,
       description:
         "How to deliver to a Thread that is mid-turn. queue (the default) delivers at its next turn.",
+    },
+    after: {
+      type: "string",
+      description:
+        "Optional. Hold the Message this long, then send it, such as 30m, 2h or 1h30m. With it you may send to yourself, to Wake yourself later; end your turn after.",
     },
     client_request_id: {
       type: "string",
@@ -362,11 +367,13 @@ const parseSendInput = (args: Readonly<Record<string, unknown>>): SendInput | un
   const body = text(args["body"]);
   if (to === undefined || body === undefined) return undefined;
   const mode = text(args["mode"]);
+  const after = text(args["after"]);
   const clientRequestId = text(args["client_request_id"]);
   return {
     to,
     body,
     ...(mode === undefined ? {} : { mode }),
+    ...(after === undefined ? {} : { after }),
     ...(clientRequestId === undefined ? {} : { client_request_id: clientRequestId }),
   };
 };
@@ -375,6 +382,7 @@ interface SendInput {
   readonly to: string;
   readonly body: string;
   readonly mode?: string;
+  readonly after?: string;
   readonly client_request_id?: string;
 }
 
@@ -480,6 +488,8 @@ const describeOutcome = (target: string, sent: SendResult): string => {
       return `Steering: your Message (${sent.messageId}) is going into ${target}'s running turn. It counts as steered only once ${target} reads it; if not, ${target} gets it when the turn ends.`;
     case "interrupt-requested":
       return `Interrupting: ${target}'s running turn is being stopped, and your Message (${sent.messageId}) is delivered as soon as it stops.`;
+    case "delayed":
+      return `Delayed: your Message (${sent.messageId}) waits in ${target}'s Inbox until ${sent.dueAt}, then goes as if sent then.`;
   }
 };
 
@@ -599,8 +609,14 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (mode !== undefined && !isDeliveryMode(mode)) {
       return failed(`mode must be one of ${DeliveryMode.literals.join(", ")}.`);
     }
+    const afterMs = input.after === undefined ? undefined : parseAfter(input.after);
+    if (input.after !== undefined && afterMs === undefined) {
+      return failed("after must be a duration such as 30s, 10m, 2h or 1h30m.");
+    }
     const commandId = `agent:${options.threadId}:${input.client_request_id ?? SecureRandom.uuidV4Unsafe()}`;
     if (isHumanAddress(input.to)) {
+      if (afterMs !== undefined)
+        return failed("after is for Threads: the human gets Messages now.");
       const sent = yield* verbs.messageHuman({ body: input.body, commandId }).pipe(Effect.result);
       if (sent._tag === "Failure") return yield* failure(sent.failure);
       return ok(
@@ -608,7 +624,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       );
     }
     const sent = yield* verbs
-      .send({ to: { ref: input.to }, body: input.body, mode, commandId })
+      .send({ to: { ref: input.to }, body: input.body, mode, afterMs, commandId })
       .pipe(Effect.result);
     if (sent._tag === "Failure") return yield* failure(sent.failure);
     const scope = yield* ownProject;

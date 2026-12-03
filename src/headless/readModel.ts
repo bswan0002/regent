@@ -35,6 +35,8 @@ export interface MessageRow {
   readonly request_id: string | null;
   /** `request` to the responder, or `ending` to the requester. */
   readonly request_part: "request" | "ending" | null;
+  /** A delayed Message's time, until its release (#388); null for any other. */
+  readonly not_before: number | null;
 }
 
 export interface TurnRow {

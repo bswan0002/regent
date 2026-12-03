@@ -199,6 +199,8 @@ const answerWith = (reply: string | undefined) =>
 export interface SenderLabel {
   readonly project: string;
   readonly name: string;
+  /** The recipient itself: a delayed Message it sent itself (#388). */
+  readonly self?: boolean;
 }
 
 /** How the recipient addresses the sender: its name within one Project, else `project/name`. */
@@ -221,6 +223,7 @@ const describeSender = (
     return { who: `the human's Hook "${name}"`, reply: undefined };
   }
   const sender = senders.get(message.sender);
+  if (sender?.self === true) return { self: true as const };
   const mode =
     message.requested_mode === undefined || message.requested_mode === "queue"
       ? ""
@@ -254,6 +257,9 @@ export const formatPrompt = (
     }
     const sender = describeSender(message, senders, recipientProject);
     if (sender === undefined || LEADING_COMMAND.test(message.body)) return message.body;
+    if ("self" in sender) {
+      return `[regent: You sent yourself this Message earlier, to read now. It is not from the human.]\n\n${message.body}`;
+    }
     return `[regent: ${sender.who} sent this Message, not the human. ${answerWith(sender.reply)}]\n\n${message.body}`;
   }
   return [
@@ -266,9 +272,11 @@ export const formatPrompt = (
       const from =
         sender === undefined
           ? `From ${fromRegent(message) ? "regent" : "the human"}`
-          : sender.reply === undefined
-            ? `From ${sender.who} (not the human; it reads no answer)`
-            : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;
+          : "self" in sender
+            ? "From yourself, sent earlier to read now"
+            : sender.reply === undefined
+              ? `From ${sender.who} (not the human; it reads no answer)`
+              : `From ${sender.who} (an agent, not the human; answer with regent_send to "${sender.reply}")`;
       return `[${index + 1}] ${from}:\n${message.body}`;
     }),
   ].join("\n\n");

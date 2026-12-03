@@ -29,8 +29,9 @@ export type ResumeCause = typeof ResumeCause.Type;
 /**
  * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
  * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
- * Message waits in its Inbox until Ben speaks to it (ticket #7). Changes after that are recorded
- * on the Message as a `MessageOutcome`.
+ * Message waits in its Inbox until Ben speaks to it (ticket #7). `delayed`: sent with `after`, it
+ * waits in the Inbox until its time (#388). Changes after that are recorded on the Message as a
+ * `MessageOutcome`.
  */
 export const SendOutcome = Schema.Literals([
   "woke",
@@ -38,6 +39,7 @@ export const SendOutcome = Schema.Literals([
   "held",
   "steer-requested",
   "interrupt-requested",
+  "delayed",
 ]);
 export type SendOutcome = typeof SendOutcome.Type;
 
@@ -71,7 +73,13 @@ export const MessageQueued = eventDefinition("message.queued", {
     /** The Request it carries (#48). */
     requestId: Schema.optionalKey(Schema.String),
     requestPart: Schema.optionalKey(Schema.Literals(["request", "ending"])),
+    /** A delayed Message's time, in epoch milliseconds: it waits until `MessageReleased` (#388). */
+    notBefore: Schema.optionalKey(Schema.Number),
   }),
+});
+/** A delayed Message's time came: it was sent then, with `outcome` (#388). */
+export const MessageReleased = eventDefinition("message.released", {
+  payload: Schema.Struct({ messageId: Schema.String, outcome: SendOutcome }),
 });
 /** The Messages will never be delivered (the Requests module fails a Request's waiting ones). */
 export const MessageFailed = eventDefinition("message.failed", {
@@ -212,6 +220,8 @@ export const HEADLESS_TUI_LEFT_EFFECT = "headless.tui-left";
 export const HEADLESS_DELIVER_EFFECT = "headless.deliver";
 export const HEADLESS_STEER_EFFECT = "headless.steer";
 export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
+/** A delayed Message's timer (#388): due at its time, it sends the Message. */
+export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
 /** The sender of a Continuation: regent itself, neither Ben nor a Thread. */
 export const REGENT_SENDER = "regent";

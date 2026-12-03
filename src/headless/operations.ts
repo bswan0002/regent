@@ -34,17 +34,41 @@ export const TurnState = Schema.Literals([
   "blocked-on-approval",
 ]);
 
+/** `delayed`: sent with `after`, it waits in the Inbox until its time (#388). */
 const SendOutcome = Schema.Literals([
   "woke",
   "queued",
   "held",
   "steer-requested",
   "interrupt-requested",
+  "delayed",
 ]);
+
+const AFTER_UNITS: Record<string, number> = {
+  d: 86_400_000,
+  h: 3_600_000,
+  m: 60_000,
+  s: 1_000,
+};
+
+/**
+ * A send's `--after` (#388) in milliseconds: whole numbers of days, hours, minutes and seconds,
+ * largest first, such as `30m`, `2h` or `1h30m`. Undefined for anything else, or no time at all.
+ */
+export const parseAfter = (text: string): number | undefined => {
+  if (!/^(\d+d)?(\d+h)?(\d+m)?(\d+s)?$/u.test(text) || text === "") return undefined;
+  let ms = 0;
+  for (const [, amount, unit] of text.matchAll(/(\d+)([dhms])/gu)) {
+    ms += Number(amount) * AFTER_UNITS[unit!]!;
+  }
+  return ms > 0 ? ms : undefined;
+};
 
 const SendPayload = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
   deliveryMode: Schema.optionalKey(DeliveryMode),
+  /** Hold the Message in the Inbox this long, then send it (#388). */
+  afterMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   /** An agent sender's credentials. Absent, the sender is `ben`. */
   from: Schema.optionalKey(AgentCredentials),
 });
@@ -53,10 +77,12 @@ const SendPayload = Schema.Struct({
 export const messagePayload = (input: {
   readonly body: string;
   readonly mode?: DeliveryMode | undefined;
+  readonly afterMs?: number | undefined;
   readonly from?: AgentCredentials | undefined;
 }): typeof SendPayload.Encoded => ({
   body: input.body,
   ...(input.mode === undefined ? {} : { deliveryMode: input.mode }),
+  ...(input.afterMs === undefined ? {} : { afterMs: input.afterMs }),
   ...(input.from === undefined ? {} : { from: input.from }),
 });
 
@@ -65,6 +91,8 @@ export const SendResult = Schema.Struct({
   outcome: SendOutcome,
   /** Why the requested Delivery mode fell back to `queue`, when it did (story 73 of #1). */
   fallback: Schema.optionalKey(Schema.String),
+  /** A `delayed` Message's time, as ISO 8601. */
+  dueAt: Schema.optionalKey(Schema.String),
 });
 export type SendResult = typeof SendResult.Type;
 
@@ -104,7 +132,13 @@ export const PeekEvent = Schema.Union([
     turnState: TurnState,
     pid: Schema.NullOr(Schema.Number),
     inbox: Schema.Array(
-      Schema.Struct({ messageId: Schema.String, sender: Schema.String, body: Schema.String }),
+      Schema.Struct({
+        messageId: Schema.String,
+        sender: Schema.String,
+        body: Schema.String,
+        /** A delayed Message's time, as ISO 8601, until it is released (#388). */
+        dueAt: Schema.optionalKey(Schema.String),
+      }),
     ),
   }),
   Schema.Struct({

@@ -32,6 +32,7 @@ import type {
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import {
   DeliveryMode,
+  parseAfter,
   type PeekEvent,
   type SendResult,
   ThreadPeek,
@@ -309,6 +310,8 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
       return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the Harness reads it; otherwise it goes back to the Inbox. ${later}`;
     case "interrupt-requested":
       return `Message ${sent.messageId} is interrupting ${name}'s running turn; it is delivered once the turn stops. ${later}`;
+    case "delayed":
+      return `Message ${sent.messageId} waits in ${name}'s Inbox until ${sent.dueAt}, then goes as if sent then. ${later}`;
   }
 };
 
@@ -495,6 +498,10 @@ const showCommand = Command.make("show", {
                 `    Approval ${approval.id} waits: ${approval.tool}${approval.title === null ? "" : ` (${approval.title})`}. \`regent approve ${approval.id}\` or \`regent deny ${approval.id}\`.`,
             ),
             `  Inbox            ${thread.inboxCount}${thread.heldCount === 0 ? "" : ` (${thread.heldCount} held by the Wake budget)`}`,
+            ...thread.delayed.map(
+              (message) =>
+                `    due ${message.dueAt}  from ${party(message.sender)}: ${firstLine(message.body)}`,
+            ),
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
             `  created          ${thread.createdAt}`,
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
@@ -881,6 +888,16 @@ const sendCommand = Command.make("send", {
     ),
     Flag.optional,
   ),
+  after: Flag.String("after").pipe(
+    Flag.withDescription(
+      "Hold the Message in the Thread's Inbox this long, then send it, such as 30m, 2h or 1h30m. From an agent's shell, it may go to the agent's own Thread, to Wake it later. Stopping the Thread holds it with the rest of its Inbox; archiving the Thread fails it.",
+    ),
+    Flag.filterMap(
+      (text) => Option.fromUndefinedOr(parseAfter(text)),
+      (text) => `--after takes a duration such as 30s, 10m, 2h or 1h30m, not ${text}.`,
+    ),
+    Flag.optional,
+  ),
   project: projectFlag,
   json: jsonFlag,
 }).pipe(
@@ -894,6 +911,7 @@ const sendCommand = Command.make("send", {
           to,
           body: flags.text,
           mode: Option.getOrUndefined(flags.mode),
+          afterMs: Option.getOrUndefined(flags.after),
         })
         .pipe(
           asCommand,

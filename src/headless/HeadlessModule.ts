@@ -168,6 +168,7 @@ import {
   DeliverySent,
   HEADLESS_DELIVER_EFFECT,
   HEADLESS_INTERRUPT_EFFECT,
+  HEADLESS_RELEASE_EFFECT,
   HEADLESS_STEER_EFFECT,
   InboxHeld,
   InboxReleased,
@@ -176,6 +177,7 @@ import {
   MessageFailed,
   MessageOutcomeChanged,
   MessageQueued,
+  MessageReleased,
   ResumePlanned,
   ResumeTaken,
   SessionChanged,
@@ -244,6 +246,8 @@ const DELIVERY_CONFIRM = "delivery.confirm";
 const DELIVERY_FAIL = "delivery.fail";
 const HEADLESS_RECOVER = "headless.recover";
 const INTERRUPT_SETTLED = "interrupt.settled";
+/** A delayed Message's timer is due: it is sent now (#388). */
+const MESSAGE_RELEASE = "message.release";
 const HEADLESS_STOP_EFFECT = "headless.stop";
 const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
 /** A process's idle timer: it stops the process if it is still quiet (`Supervisor.ts`). */
@@ -350,6 +354,11 @@ const DeliveryConfirm = commandOperation(DELIVERY_CONFIRM, {
   payload: DeliverySentPayload,
   result: NoResult,
 });
+const ReleasePayload = Schema.Struct({ messageId: Schema.String });
+const MessageRelease = commandOperation(MESSAGE_RELEASE, {
+  payload: ReleasePayload,
+  result: NoResult,
+});
 const DeliveryFail = commandOperation(DELIVERY_FAIL, {
   payload: DeliveryFailedPayload,
   result: NoResult,
@@ -401,6 +410,10 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
   if (isEvent(MessageOutcomeChanged, event)) {
     const { messageIds, outcome } = event.payload;
     return { type: "outcome", at, messageIds, outcome };
+  }
+  if (isEvent(MessageReleased, event)) {
+    const { messageId, outcome } = event.payload;
+    return { type: "outcome", at, messageIds: [messageId], outcome };
   }
   if (isEvent(DeliveryScheduled, event)) {
     const { kind, messageIds } = event.payload;
@@ -656,6 +669,41 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
 
   const budgetSize = () => WakeBudget.budgetSize(options.configDir);
+
+  /**
+   * Ben's Message reaches the Thread: it answers the dialogs the Thread could not ask him (its
+   * Messages to him stay open until he reads them, so `attention` and `inbox` agree), read before
+   * anything is staged. It also resets the Wake budget, releases what the budget and his stop
+   * held, and replaces a session held as lost (#7, #14, amendment 11 of #1): staged now, so the
+   * send routes past them. The caller stages `answered` with its send.
+   */
+  const benSpeaks = Effect.fn("HeadlessModule.benSpeaks")(function* (thread: ThreadRow) {
+    const threadId = thread.thread_id;
+    const why = "You sent the Thread a Message.";
+    const answered = [
+      ...(yield* resolveAttention(
+        sql,
+        {
+          threadId,
+          kinds: [
+            "dialog-cancelled",
+            // No longer raised (#208), but items from before still clear.
+            "birth-fallback",
+            "lost-session",
+            "session-held",
+            "crash-loop",
+            "session-diverged",
+          ],
+        },
+        why,
+      )),
+      // Ben has seen the expired Approval, so Continuation may run again.
+      ...(yield* acknowledgeExpired(sql, threadId, why)),
+    ];
+    const ben = yield* inbox.benSends(thread);
+    yield* stage(ben.events);
+    return { answered, effects: ben.effects };
+  });
 
   /**
    * The summary a replacement session's first prompt opens with: the Thread's Messages and the
@@ -1078,7 +1126,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     name: "headless",
     commands: {
       ...approvals.commands,
-      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }) =>
+      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
           // An agent proves which Thread it speaks for, and a Hook is itself (ADR-0015); anything
@@ -1087,8 +1135,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
           const hookSender =
             sender === undefined && hook !== undefined ? hookSenderOf(hook.name) : undefined;
-          if (sender?.thread_id === threadId) {
-            return yield* reject("A Thread cannot send a Message to itself.");
+          const { afterMs } = payload;
+          // Only a delayed Message to itself is a Thread's own later Wake (#388).
+          if (sender?.thread_id === threadId && afterMs === undefined) {
+            return yield* reject(
+              "A Thread cannot send a Message to itself, except one delayed with `after` to Wake itself later.",
+            );
           }
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
@@ -1105,36 +1157,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           const messageId = SecureRandom.uuidV4Unsafe();
           const fromBen = sender === undefined && hookSender === undefined;
-          // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
-          // him stay open until he reads them, so `attention` and `inbox` always agree. Read as
-          // the command found them, before anything is staged.
-          const answered = fromBen
-            ? [
-                ...(yield* resolveAttention(
-                  sql,
-                  {
-                    threadId,
-                    kinds: [
-                      "dialog-cancelled",
-                      // No longer raised (#208), but items from before still clear.
-                      "birth-fallback",
-                      "lost-session",
-                      "session-held",
-                      "crash-loop",
-                      "session-diverged",
-                    ],
-                  },
-                  "You sent the Thread a Message.",
-                )),
-                // Ben has seen the expired Approval, so Continuation may run again.
-                ...(yield* acknowledgeExpired(sql, threadId, "You sent the Thread a Message.")),
-              ]
-            : [];
-          // Ben's Message also resets the Wake budget, releases what it and his stop held, and
-          // replaces a session held as lost (#7, #14, amendment 11 of #1): staged first, so the
-          // send routes past them.
-          const ben = fromBen ? yield* inbox.benSends(thread) : { events: [], effects: [] };
-          yield* stage(ben.events);
+          // A delayed Message of Ben's speaks to the Thread when it is released, not now.
+          const ben = fromBen && afterMs === undefined ? yield* benSpeaks(thread) : undefined;
+          const delayed = afterMs === undefined ? undefined : { ms: afterMs, dueAt: now + afterMs };
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
             sender: sender?.thread_id ?? hookSender ?? "ben",
@@ -1142,16 +1167,36 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               sender === undefined ? (hookSender ?? "ben") : `${sender.project}/${sender.name}`,
             body: payload.body,
             deliveryMode,
+            ...(delayed === undefined ? {} : { delayed }),
           });
-          yield* stage([...sent.events, ...answered]);
+          yield* stage([...sent.events, ...(ben?.answered ?? [])]);
           return {
-            effects: [...sent.effects, ...ben.effects],
+            effects: [...sent.effects, ...(ben?.effects ?? [])],
             result: {
               messageId,
               outcome: sent.outcome,
               ...(sent.fallback === undefined ? {} : { fallback: sent.fallback }),
+              ...(delayed === undefined
+                ? {}
+                : { dueAt: DateTime.formatIso(DateTime.makeUnsafe(delayed.dueAt)) }),
             },
           };
+        }),
+      ),
+      [MESSAGE_RELEASE]: command(MessageRelease, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const message = (yield* sql<ReadModel.MessageRow>`
+            SELECT * FROM messages WHERE message_id = ${payload.messageId}
+          `)[0];
+          // Archive failed it, or a replay already released it.
+          if (message?.status !== "pending" || message.not_before === null) return {};
+          const thread = yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          const ben = message.sender === "ben" ? yield* benSpeaks(thread) : undefined;
+          const sent = yield* inbox.release(commandId, thread, message);
+          yield* stage([...sent.events, ...(ben?.answered ?? [])]);
+          return { effects: [...sent.effects, ...(ben?.effects ?? [])] };
         }),
       ),
       [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>
@@ -1595,12 +1640,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         return sql`
             INSERT INTO messages (
               message_id, thread_id, sender, body, requested_mode, outcome, status, created_at,
-              budget_spent, request_id, request_part
+              budget_spent, request_id, request_part, not_before
             ) VALUES (
               ${p.messageId}, ${event.threadId!}, ${p.sender}, ${p.body}, ${p.deliveryMode}, ${p.outcome},
               'pending', ${event.occurredAt}, ${p.free === true ? 1 : 0}, ${p.requestId ?? null},
-              ${p.requestPart ?? null}
+              ${p.requestPart ?? null}, ${p.notBefore ?? null}
             )
+          `.pipe(Effect.asVoid);
+      }),
+      projector(MessageReleased, (event) => {
+        const p = event.payload;
+        return sql`
+            UPDATE messages SET not_before = NULL, outcome = ${p.outcome}
+            WHERE message_id = ${p.messageId}
           `.pipe(Effect.asVoid);
       }),
       projector(
@@ -1858,6 +1910,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     effects: {
       ...approvals.effects,
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
+      [HEADLESS_RELEASE_EFFECT]: effect(ReleasePayload, {
+        processBound: false,
+        execute: ({ threadId, payload }) =>
+          Effect.succeed(
+            threadId === undefined ? undefined : { type: MESSAGE_RELEASE, threadId, payload },
+          ),
+      }),
       [HEADLESS_STEER_EFFECT]: deliveryEffect("steer"),
       // Stops the running turn for an interrupt-mode Message, then reports how it went. A
       // Harness that never acknowledges is killed (amendment 14 of #1).
@@ -1972,6 +2031,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               messageId: message.message_id,
               sender: message.sender,
               body: message.body,
+              ...(message.not_before === null
+                ? {}
+                : { dueAt: DateTime.formatIso(DateTime.makeUnsafe(message.not_before)) }),
             })),
           };
           const recorded = committed.pipe(
