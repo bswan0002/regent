@@ -4,8 +4,13 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeTimersPromises from "node:timers/promises";
+import * as RuntimeRecord from "../src/daemon/RuntimeRecord.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
+import { statePaths } from "../src/paths.ts";
 
 /** This checkout's `regent` CLI. */
 export const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
@@ -80,9 +85,48 @@ export const isAlive = (pid: number) => {
   }
 };
 
+/** Whether a Daemon holds `stateDir`'s lock: one that is starting, running, or shutting down. */
+const lockHeld = (stateDir: string) => {
+  const { lock } = statePaths(stateDir);
+  if (!NodeFS.existsSync(lock)) return false;
+  const db = new NodeSqlite.DatabaseSync(lock);
+  try {
+    db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK;");
+    return false;
+  } catch {
+    return true;
+  } finally {
+    db.close();
+  }
+};
+
+/**
+ * SIGKILLs `stateDir`'s Daemons until none holds its lock: each pid from `daemon.json`, if it still
+ * runs a regent Daemon (as `src/client/stopDaemon.ts` checks). A starting Daemon has no record yet,
+ * so this polls every 100ms, `checks` times at most, inside an afterEach hook's 10s limit.
+ */
+export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void> => {
+  for (let left = checks; left > 0 && lockHeld(stateDir); left--) {
+    const pid = RuntimeRecord.read(statePaths(stateDir).runtime)?.pid;
+    if (pid !== undefined && isAlive(pid)) {
+      try {
+        const command = NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+          encoding: "utf8",
+        });
+        if (command.includes("daemon/main.ts")) process.kill(pid, "SIGKILL");
+      } catch {
+        // Exited between the checks.
+      }
+    }
+    await NodeTimersPromises.setTimeout(100);
+  }
+};
+
 /**
  * Pids of Daemon processes started for this state directory, from any checkout. BSD-style `axeww`:
  * on macOS, `-axeww` omits the environment of some processes, so it can find nothing.
+ * For assertions only: these pids come from matching `ps` output, so never signal them (AGENTS.md
+ * rule 1). To kill a test's Daemons, use `killDaemonsIn`.
  */
 export const daemonsFor = (stateDir: string): Array<number> =>
   NodeChildProcess.execFileSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8" })
