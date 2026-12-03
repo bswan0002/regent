@@ -182,12 +182,22 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     "counts a prompt typed just after a channel turn as Ben's",
     async () => {
       live.project("typed", CLAUDE);
+      // The first Message opens with the Role's block, markup and quotes included, and the hook's
+      // prompt must hold that stored text verbatim for the turn to be regent's (#411).
+      live.appendProject(
+        "typed",
+        `[roles.general]\ninstructions = """\nKeep every reply short & plain.\nNever wrap a reply in <tags> or "quotes".\n"""\n`,
+      );
       const created = await live.regent("new", "--project", "typed", "--name", "typed", "--attach");
       const ref = `typed/${created.name}`;
       const block: string = (await live.attached(ref)).attach.block;
       let mark = await live.mark(ref);
       await live.regent("send", ref, "Reply with just: pong");
-      await live.turnEnded(ref, mark);
+      expect(await live.turnEnded(ref, mark)).toMatchObject({
+        status: "completed",
+        origin: "regent",
+      });
+      expect((await live.show(ref)).recentMessages[0]).toMatchObject({ status: "delivered" });
       mark = await live.mark(ref);
       typeInto(block, "Reply with just: typed");
       expect(await live.turnEnded(ref, mark)).toMatchObject({ status: "completed", origin: "ben" });

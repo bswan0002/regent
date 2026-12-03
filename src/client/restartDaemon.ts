@@ -11,7 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { compareBuilds, describeBuild } from "../buildIdentity.ts";
+import { describeBuild, orderBuilds } from "../buildIdentity.ts";
 import * as Database from "../daemon/Database.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { StatePaths } from "../paths.ts";
@@ -78,10 +78,10 @@ const attachEnds = (attach: NonNullable<ThreadDetail["attach"]>) => {
  * `connectOrStart` never does.
  */
 const refuseNewer = (daemon: Versions, client: Versions) =>
-  daemon.protocol > client.protocol || compareBuilds(daemon.build, client.build) > 0
+  daemon.protocol > client.protocol || orderBuilds(daemon.build, client.build) === "newer"
     ? Effect.fail(
         new DaemonRestartRefused({
-          reason: `it runs a newer version (protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}) than this CLI (protocol ${client.protocol}, build ${describeBuild(client.build)}). Run \`regent daemon restart\` from its checkout`,
+          reason: `it runs a newer version (protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}) than this CLI (protocol ${client.protocol}, build ${describeBuild(client.build)}). Run \`regent daemon restart\` from the checkout or install that runs it`,
         }),
       )
     : Effect.void;

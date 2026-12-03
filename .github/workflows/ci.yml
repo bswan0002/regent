@@ -36,8 +36,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      # Two commits deep, so the migration order check can read the parent.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
 
       # Vite+ from the pnpm-workspace.yaml catalog, Node.js from .node-version
       # (the pin `vp` also gives local shells), and pnpm from `packageManager`.
@@ -65,6 +68,12 @@ jobs:
       # an export unused.
       - name: Check unused code
         run: vp run knip:check
+
+      # The Migrator skips a migration numbered at or below one a database already ran (#455).
+      # On a pull request, HEAD^1 is main: the run is on its merge commit, whose first parent is
+      # main. Branch protection requires an up-to-date branch, so main is current at merge.
+      - name: Check migration order
+        run: vp run migrations:check HEAD^1
 
       # Like fmt and knip: fails when the committed CLI reference differs from what
       # the CLI's --help prints, and names the command that regenerates it.
@@ -105,7 +114,8 @@ jobs:
         run: vp run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The npm tarball (#397), installed into a scratch npm prefix and run there with no
-  # checkout on PATH: the CLI, doctor, and a Daemon started from the installed copy.
+  # checkout on PATH: the CLI, doctor, a Daemon started from the installed copy, which an
+  # upgrade to a newer version restarts, and each Harness's Adapter launched from it (#398).
   package:
     name: Package
     runs-on: ubuntu-24.04
@@ -124,11 +134,16 @@ jobs:
           cache: true
           run-install: true
 
-      - name: Build the tarball
-        run: vp run build:package
+      # A local build, then the same code stamped with a release's version (#399), which the
+      # smoke test installs over the first: the next command must move the Daemon to it.
+      - name: Build the tarballs
+        run: |
+          vp run build:package
+          mv dist/regent-*.tgz "$RUNNER_TEMP/"
+          vp run build:package --version 0.0.1
 
-      - name: Install and run it
-        run: vp run smoke:package
+      - name: Install, run, and upgrade it
+        run: vp run smoke:package "$RUNNER_TEMP"/regent-0.0.0-local*.tgz dist/regent-0.0.1.tgz
 
   check:
     name: Check

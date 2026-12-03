@@ -54,6 +54,7 @@ const setupWith = (
     const regent = {
       show: world.regent.show,
       peek: world.regent.peek,
+      attention: world.regent.attention(),
     };
     return {
       alpha,
@@ -386,6 +387,46 @@ describe("a Headless Claude Thread", () => {
         },
       });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "raises account-blocked when the SDK result fails a turn its Stop hook completed, and resolves it only on a checked completion (#427)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { thread, process, hooks } = yield* woken(fixture);
+        yield* hooks.prompt("p1", "Say hello.");
+        yield* hooks.stop("p1", "Invalid API key · Please run /login");
+        yield* process.result({
+          outcome: "failed",
+          promptRefs: process.promptRefs,
+          failure: { class: "credentials", label: "authentication_failed" },
+        });
+        yield* process.handled;
+        yield* fixture.drain();
+        expect(yield* fixture.regent.attention).toMatchObject([
+          { kind: "account-blocked", threadId: thread.id },
+        ]);
+
+        yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
+        yield* fixture.drain();
+        yield* hooks.prompt("p2", "Again.");
+        yield* hooks.stop("p2", "Hello.");
+        yield* fixture.drain();
+        // The Stop hook may yet be failed by the result, so the item waits for it.
+        expect((yield* fixture.regent.attention).map((item) => item.kind)).toEqual([
+          "account-blocked",
+        ]);
+
+        yield* process.result({
+          outcome: "completed",
+          finalText: "Hello.",
+          promptRefs: [process.promptRefs[1]!],
+        });
+        yield* process.handled;
+        yield* fixture.drain();
+        expect(yield* fixture.regent.attention).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("delivers Messages that queued during a turn when its Stop arrives", () =>

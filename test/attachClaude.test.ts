@@ -592,6 +592,76 @@ describe("turns in an Attached Claude TUI", () => {
   );
 });
 
+// #383 (#411): a turn is matched to its delivery by the text the send stored, so what the prompt
+// was rendered from may change between the send and the hook.
+describe("a delivery's turn in an Attached Claude TUI", () => {
+  it.effect("is matched after its sender is renamed, and reads the delivery when it starts", () =>
+    Effect.gen(function* () {
+      const { pushed, regent, verbs, drain, idleThread, attachRunning, linkOf } =
+        yield* setupClaude();
+      const sender = yield* idleThread;
+      const { thread } = yield* idleThread;
+      const { channel, session } = yield* attachRunning(thread.id);
+      const link = yield* linkOf(sender.process, { harness: "claude" });
+
+      yield* link.send({ to: thread.id, body: "Check the build." });
+      yield* pushed(channel);
+      expect(channel.pushes[0]!.content).toContain(`"${sender.thread.name}"`);
+      yield* verbs.ben.rename({ thread: { ref: sender.thread.id }, name: "renamed" });
+      const before = yield* regent.show(thread.id);
+      expect(before.recentMessages[0]).toMatchObject({
+        body: "Check the build.",
+        status: "delivering",
+      });
+
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "regent", status: "open" });
+      expect(detail.recentMessages[0]).toMatchObject({
+        body: "Check the build.",
+        status: "delivered",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is matched after the Question it carries ends", () =>
+    Effect.gen(function* () {
+      const { pushed, fake, regent, verbs, drain, idleThread, attachRunning, linkOf, processOf } =
+        yield* setupClaude();
+      const { thread, process } = yield* idleThread;
+      const parentLink = yield* linkOf(process, { harness: "claude" });
+      yield* parentLink.delegate({ task: "Work.", name: "kid" });
+      const kid = yield* regent.show("kid");
+      const kidProcess = yield* processOf(fake, kid.id);
+      yield* kidProcess.startTurn;
+      const { channel, session } = yield* attachRunning(thread.id);
+      const kidLink = yield* linkOf(kidProcess, { harness: "claude" });
+
+      // The Child's Question goes to the Attached Parent, and the Child is archived, which
+      // cancels the Question, before the Parent's TUI starts its turn.
+      const asked = yield* kidLink.ask({ question: "Which branch?" });
+      const questionId = /^question_id: (.+)$/m.exec(asked.text)![1]!;
+      yield* pushed(channel);
+      const question = channel.pushes[0]!;
+      expect(question.content).toContain("Which branch?");
+      yield* verbs.ben.archive({ thread: { ref: kid.id } });
+      yield* drain();
+      expect(yield* regent.query("request.get", { requestId: questionId })).toMatchObject({
+        state: "cancelled",
+      });
+
+      yield* session.prompt("p2", channelPrompt(question), "peer");
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "regent", status: "open" });
+      expect(detail.recentMessages.find((m) => m.body === "Which branch?")).toMatchObject({
+        status: "delivered",
+      });
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("Detach for Claude", () => {
   /** An Attached Thread whose TUI is running a turn Ben typed. */
   const attachedMidTurn = Effect.gen(function* () {

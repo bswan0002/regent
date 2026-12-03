@@ -24,14 +24,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import packageJson from "../../package.json" with { type: "json" };
-import { compareBuilds, describeBuild } from "../buildIdentity.ts";
+import { describeBuild, orderBuilds } from "../buildIdentity.ts";
 import * as Connection from "../client/Connection.ts";
 import * as Config from "../config/Config.ts";
 import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { statePaths } from "../paths.ts";
-import { REGENT_ROOT } from "../regentFiles.ts";
+import { LAYOUT, REGENT_ROOT } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { compareVersions, parseVersion } from "../version.ts";
 import { describeWtGitProblem, usesWtPreset, WT_GIT_FIX } from "../workspaces/wtGit.ts";
@@ -40,6 +40,7 @@ import {
   describeRunFailure,
   type DoctorHost,
   findOnPath,
+  REINSTALL_FIX,
   runCommand,
 } from "./probe.ts";
 
@@ -58,13 +59,14 @@ export interface Report {
 
 /** The host this process runs on. */
 export const currentHost = Effect.fn("doctor.currentHost")(function* (
-  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot">,
+  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot" | "layout">,
 ) {
   return {
     ...input,
     platform: yield* HostProcess.Platform,
     systemRoot: "/",
     repoRoot: REGENT_ROOT,
+    layout: LAYOUT,
   } satisfies DoctorHost;
 });
 
@@ -218,24 +220,35 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
   }
   const daemon = welcome.success.value;
   const running = `Daemon pid ${daemon.pid} on ${socket}, protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}`;
-  const order = compareBuilds(daemon.build, BUILD_VERSION);
-  if (order < 0) {
-    return {
-      id: "daemon",
-      status: "warn",
-      summary: `${running}, older than this CLI's ${describeBuild(BUILD_VERSION)}. The next regent command restarts it if it is idle; while it is busy, commands use it as is.`,
-      fix: "regent daemon restart",
-    } satisfies Check;
+  const cli = describeBuild(BUILD_VERSION);
+  switch (orderBuilds(daemon.build, BUILD_VERSION)) {
+    case "older":
+      return {
+        id: "daemon",
+        status: "warn",
+        summary: `${running}, older than this CLI's ${cli}. The next regent command restarts it if it is idle; while it is busy, commands use it as is.`,
+        fix: "regent daemon restart",
+      } satisfies Check;
+    case "newer":
+      return {
+        id: "daemon",
+        status: "warn",
+        summary: `${running}, newer than this CLI's ${cli}.`,
+        fix:
+          host.layout === "checkout"
+            ? "Run regent from the checkout or install that runs the Daemon, or update this one."
+            : REINSTALL_FIX,
+      } satisfies Check;
+    case "unordered":
+      return {
+        id: "daemon",
+        status: "warn",
+        summary: `${running}, which differs from this CLI's ${cli}, and the two builds cannot be ordered, so no regent command restarts it.`,
+        fix: "Run `regent daemon restart` to move the Daemon to this CLI's build, or run regent from the checkout or install that runs it.",
+      } satisfies Check;
+    case "same":
+      return { id: "daemon", status: "ok", summary: `${running}.` } satisfies Check;
   }
-  if (order > 0) {
-    return {
-      id: "daemon",
-      status: "warn",
-      summary: `${running}, newer than this CLI's ${describeBuild(BUILD_VERSION)}.`,
-      fix: "Run regent from the Daemon's checkout, or update this one.",
-    } satisfies Check;
-  }
-  return { id: "daemon", status: "ok", summary: `${running}.` } satisfies Check;
 });
 
 /**

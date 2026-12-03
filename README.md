@@ -47,6 +47,8 @@ Before you run them, set up your machine:
 
 Each live test file uses its own temp state and config directories, so it doesn't touch your Daemon. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
 
+To run the live tests against the package instead of the checkout, run `vp run build:package`, then `vp run test:live:package`. The script installs the tarball into a temp npm prefix, and the tests run that install's CLI, Daemon, and Adapters. To run one file, run `scripts/live-package.sh test/pi.live.test.ts`. Claude Code still runs the regent plugin from the marketplace you added, which may be your checkout.
+
 ### Run the Daemon
 
 ```sh

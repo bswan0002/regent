@@ -59,7 +59,7 @@ When the budget runs out, new Messages wait in the Thread's Inbox, and you get a
 
 ## What you'll see
 
-`regent send` prints a Message's first outcome: woke, queued, held, or delayed. `regent show` lists delayed Messages with their times. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches.
+`regent send` prints a Message's first outcome: woke, queued, held, or delayed. `regent show` lists delayed Messages with their times. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches. `regent wait` blocks a script until a Request or Batch ends.
 
 ## What you can do
 
