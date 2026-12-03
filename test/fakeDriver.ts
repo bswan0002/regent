@@ -188,6 +188,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
   const startGate = Deferred.makeUnsafe<void>();
+  const startHeld = Deferred.makeUnsafe<void>();
   const survivors: Array<number> = [];
   const realPid = () => {
     const child = NodeChildProcess.spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
@@ -201,6 +202,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
       Effect.gen(function* () {
         if (options.holdStarts === true) {
           startsWaiting++;
+          yield* Deferred.succeed(startHeld, undefined);
           yield* Deferred.await(startGate);
         }
         if (failStarts > 0) {
@@ -484,6 +486,11 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     get startsWaiting(): number {
       return startsWaiting;
     },
+    /**
+     * Waits until the first start waits under `holdStarts`: the effect that started it is
+     * running, so `drain` would wait on it.
+     */
+    startHeld: Deferred.await(startHeld),
     /** Lets every start waiting under `holdStarts` go on. */
     releaseStarts: Deferred.succeed(startGate, undefined).pipe(Effect.asVoid),
     /** The session's transcript is gone; `modifiedAt` says its file is still there. */
