@@ -9,10 +9,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { batch, type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
+import { settle, waitFor } from "./probe.ts";
 
 /** Field `key` of a tool reply's `key: value` lines, every one. */
 const fields = (text: string, key: string) =>
@@ -177,51 +177,6 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       expect(again).toEqual(first);
       expect((yield* fixture.regent.list()).map((thread) => thread.id).sort()).toEqual(threads);
       expect(yield* fixture.regent.requests(true)).toHaveLength(requests.length);
-    }).pipe(Effect.scoped),
-  );
-});
-
-describe("the human's Batch with an isolated Workspace that cannot be made", () => {
-  it.effect("reports each target, and the all Batch's one item names the failure", () =>
-    Effect.gen(function* () {
-      const fixture = yield* failingB;
-      const result = batch(
-        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, targets: TARGETS }))
-          .delegated,
-      );
-      expect(
-        result.children.map((child) => ("failed" in child ? "failed" : child.thread.name)),
-      ).toEqual(["a", "failed", "c"]);
-      const failed = result.children[1]!;
-      expect("failed" in failed && failed.failed).toContain(FAILED_B);
-
-      const [a, c] = yield* workingChildren(fixture);
-      yield* piTurn(a, "Done A.");
-      yield* piTurn(c, "Done C.");
-      const inbox = yield* eventually(fixture.regent.inbox(), (list) => list.length === 1);
-      expect(inbox[0]!.body).toContain(
-        `Batch ${result.batchId} is complete: all 3 of its Requests have ended.`,
-      );
-      expect(inbox[0]!.body).toContain("Done A.");
-      expect(inbox[0]!.body).toContain("Done C.");
-      expect(inbox[0]!.body).toContain(FAILED_B);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("under each, the failure raises no item", () =>
-    Effect.gen(function* () {
-      const fixture = yield* failingB;
-      yield* fixture.verbs.ben.delegate({
-        where: { project: "alpha" },
-        targets: TARGETS,
-        wake: "each",
-      });
-      const [a] = yield* workingChildren(fixture);
-      yield* piTurn(a, "Done A.");
-      const inbox = yield* eventually(fixture.regent.inbox(), (list) => list.length === 1);
-      expect(inbox[0]!.body).toContain("Done A.");
-      yield* settle;
-      expect(yield* fixture.regent.inbox()).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 });

@@ -83,7 +83,7 @@ export const single = <R extends AnyDelegate>(result: R): Exclude<R, { children:
 };
 
 /** A Delegate's result, the Daemon's or the verb's, known to be a Batch. */
-export const batch = <R extends AnyDelegate>(result: R): Extract<R, { children: unknown }> => {
+const batch = <R extends AnyDelegate>(result: R): Extract<R, { children: unknown }> => {
   if (!("children" in result)) throw new Error("Expected a Batch, got a single Child.");
   return result as Extract<R, { children: unknown }>;
 };
