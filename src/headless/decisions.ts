@@ -13,6 +13,7 @@ import type { RequestedBy } from "../attach/operations.ts";
 import { eventDefinition } from "../engine/Event.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
+import { TurnFailure } from "./turnFailure.ts";
 
 /**
  * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
@@ -167,6 +168,8 @@ export const TurnEndedEvent = eventDefinition("turn.ended", {
     outcome: Schema.Literals(["completed", "interrupted", "failed"]),
     finalText: Schema.optionalKey(Schema.NullOr(Schema.String)),
     detail: Schema.optionalKey(Schema.String),
+    /** Why a failed turn failed. A failed turn without one is recorded `unknown`. */
+    failure: Schema.optionalKey(TurnFailure),
     /** A Claude Stop hook listed background work that holds a Reply (#48). */
     backgroundPending: Schema.optionalKey(Schema.Boolean),
   }),
