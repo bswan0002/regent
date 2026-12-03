@@ -60,14 +60,14 @@ By default, the Daemon keeps its state in `~/.local/state/regent`, and regent re
 
 ### Cut a release
 
-A tag `vX.Y.Z` on main cuts a release. Rehearse it first with a dry run, which builds and smoke-tests the tarball with that version and stops before it creates a Release:
+A `v*` tag cuts a release with `.github/workflows/release.yml`. Rehearse it first: a manual run builds and smoke-tests the tarball with the version you give it, and stops before it creates a Release.
 
 ```sh
-gh workflow run release.yml -f version=0.1.0   # dry run
-git tag v0.1.0 && git push origin v0.1.0       # cuts the release
+gh workflow run release.yml -f version=0.1.0           # dry run
+git tag v0.1.0 origin/main && git push origin v0.1.0   # cuts the release
 ```
 
-The tag runs `.github/workflows/release.yml`. It builds the tarball with the tag's version, runs `scripts/smoke-package.sh` against it, and creates a GitHub Release with the tarball as `regent-0.1.0.tgz` and as `regent.tgz`. A version with a prerelease part, such as `0.1.0-rc.1`, makes a prerelease, which the `latest/download` URL skips. A tag that isn't a semver version fails the build and creates no Release.
+A version with a prerelease part, such as `0.1.0-rc.1`, makes a prerelease, which `releases/latest/download/regent.tgz` skips. A tag that isn't a semver version fails the build and creates no Release.
 
 ## Acknowledgements
 

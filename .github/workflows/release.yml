@@ -1,14 +1,19 @@
-# Cuts a GitHub Release from a `v*` tag (#400). Follows the shape of Worktrunk's
-# .github/workflows/release.yaml (cargo-dist): a build job with read-only permissions, then a
-# release job, the only one that can write, which runs `gh release create` with the build's files.
+# Cuts a GitHub Release from a `v*` tag (#400). Follows Worktrunk's
+# .github/workflows/release.yaml (cargo-dist, commit 00913fa): build the artifacts, then
+# `gh release create` with them. Not t3code's release.yml: it serves nightly, preview, and stable
+# channels across desktop, mobile, and npm, where regent ships one tarball from a tag.
 # Deviations from Worktrunk, each with its reason:
 # - The dry run is a manual dispatch, plus a pull request that changes this file. Worktrunk runs
-#   its release workflow on every pull request; regent's CI Package job already builds and
-#   smoke-tests the tarball on every push.
+#   on every pull request; regent's CI Package job already builds and smoke-tests every push.
+# - Only the release job can write. Worktrunk grants `contents: write` to the whole workflow.
 # - No cargo-dist plan, installers, checksums, signing, or packslip: the Release carries one npm
-#   tarball, under its versioned name and the fixed name `regent.tgz`, so that
-#   `releases/latest/download/regent.tgz` installs the newest release.
-# - Notes come from GitHub's generated notes, after the install commands, in place of a changelog.
+#   tarball, under its versioned name and as `regent.tgz`, the name `latest/download` serves.
+# - The tag filter is `v*`, and build:package rejects a tag that is not a semver version, so the
+#   check lives in one place (src/buildIdentity.ts) and a bad tag fails visibly.
+# - `--verify-tag` in place of `--target`: the Release is cut from the pushed tag, never a branch.
+# - Concurrency is one group per ref that never cancels, so a second push of a tag waits.
+# - Notes are the install command and GitHub's generated notes, in place of a changelog.
+# - `ubuntu-24.04` and job timeouts, as in ci.yml.
 # As in Worktrunk, nothing here reads a cache another run wrote: setup-vp's cache is off.
 name: Release
 
@@ -41,6 +46,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.build.outputs.version }}
+      tarball: ${{ steps.build.outputs.tarball }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -65,11 +71,12 @@ jobs:
           REQUESTED: ${{ github.event_name == 'push' && github.ref_name || inputs.version || '0.0.1' }}
         run: |
           vp run build:package --version "$REQUESTED"
-          version=$(node -p 'require("./dist/package/package.json").version')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tarball=$(ls dist/regent-*.tgz)
+          echo "version=$(node -p 'require("./dist/package/package.json").version')" >> "$GITHUB_OUTPUT"
+          echo "tarball=$(basename "$tarball")" >> "$GITHUB_OUTPUT"
           mkdir release-assets
-          cp "dist/regent-$version.tgz" release-assets/
-          cp "dist/regent-$version.tgz" release-assets/regent.tgz
+          cp "$tarball" release-assets/
+          cp "$tarball" release-assets/regent.tgz
 
       - name: Install and run it
         run: vp run smoke:package release-assets/regent.tgz
@@ -103,17 +110,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.build.outputs.version }}
+          TARBALL: ${{ needs.build.outputs.tarball }}
         run: |
           prerelease=()
           if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
-          download="https://github.com/$GH_REPO/releases/download/$TAG"
-          cat > notes.md <<EOF
+          notes=$RUNNER_TEMP/notes.md
+          cat > "$notes" <<EOF
           Install or upgrade to this version:
 
           \`\`\`sh
-          npm i -g $download/regent-$VERSION.tgz
+          npm i -g https://github.com/$GH_REPO/releases/download/$TAG/$TARBALL
           \`\`\`
           EOF
           gh release create "$TAG" --verify-tag "${prerelease[@]}" \
-            --title "regent $TAG" --notes-file notes.md --generate-notes \
-            "release-assets/regent-$VERSION.tgz" release-assets/regent.tgz
+            --title "regent $TAG" --notes-file "$notes" --generate-notes \
+            "release-assets/$TARBALL" release-assets/regent.tgz
