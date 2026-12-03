@@ -3,10 +3,9 @@
 #
 # Usage: perl regent-channel.pl
 #
-# An installed plugin runs from Claude Code's cache copy of this directory, which holds none of
-# regent's source. So this launcher is self-contained, like the hook: in a session regent
-# launched (REGENT_THREAD and REGENT_ROOT set) it execs the channel server from the checkout
-# regent runs from, REGENT_ROOT/src/adapters/claude/main.ts, on REGENT_NODE (the Daemon's Node).
+# The folder Claude Code reads the plugin from may hold none of regent's files, so this launcher
+# assumes no layout: in a session regent launched (REGENT_THREAD set) it execs the file regent
+# names in REGENT_CHANNEL_SERVER, on REGENT_NODE (the Daemon's Node).
 #
 # In any other session (Ben's own) it serves a quiet MCP server with no tools, so the plugin
 # never shows as failed in /mcp and costs the session nothing. It answers `initialize`,
@@ -18,9 +17,12 @@ use IO::Select;
 use JSON::PP;
 
 my $thread = $ENV{REGENT_THREAD} // '';
+my $server = $ENV{REGENT_CHANNEL_SERVER} // '';
+# A Daemon from before #398 names its checkout instead. A busy one outlives a `git pull`, and
+# Claude reads a local plugin in place, so this launcher can meet it. Remove once none can run.
 my $root = $ENV{REGENT_ROOT} // '';
-my $server = "$root/src/adapters/claude/main.ts";
-if ($thread ne '' && $root ne '' && -f $server) {
+$server = "$root/src/adapters/claude/main.ts" if $server eq '' && $root ne '';
+if ($thread ne '' && $server ne '' && -f $server) {
   my $node = $ENV{REGENT_NODE} // '';
   $node = 'node' if $node eq '';
   {
@@ -30,7 +32,7 @@ if ($thread ne '' && $root ne '' && -f $server) {
   }
   print STDERR "regent channel: cannot run $node: $!\n";
 }
-print STDERR "regent channel: regent tools are off: REGENT_ROOT does not name a regent checkout ($root)\n"
+print STDERR "regent channel: regent tools are off: REGENT_CHANNEL_SERVER names no file ($server)\n"
   if $thread ne '';
 
 my $json = JSON::PP->new->canonical;

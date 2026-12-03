@@ -13,6 +13,11 @@ export const REGENT_ROOT: string = NodePath.resolve(import.meta.dirname, "..");
 /** This layout's extension, read off this module's own file. */
 const EXTENSION = NodePath.extname(import.meta.filename);
 
+/** A checkout of regent's source, or the built package installed with npm. */
+export type Layout = "checkout" | "package";
+
+export const LAYOUT: Layout = EXTENSION === ".js" ? "package" : "checkout";
+
 /**
  * The files regent runs as processes of their own or hands to a Harness, from the root, without
  * an extension. They are the build's entries: the build emits these and what they import.

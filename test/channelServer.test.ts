@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as Effect from "effect/Effect";
+import { entryFile } from "../src/regentFiles.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { HOOK_TEST_ENV } from "./hookScript.ts";
@@ -158,7 +159,6 @@ describe("the Claude channel server", () => {
 
 /** The plugin as Claude Code's cache holds it: a copy of the directory, away from the repo. */
 const PLUGIN = NodePath.resolve(import.meta.dirname, "../plugins/regent");
-const REPO = NodePath.resolve(import.meta.dirname, "..");
 
 const cachedPlugin = Effect.gen(function* () {
   const dir = NodePath.join(yield* tempStateDir, "cache", "regent", "0.0.0");
@@ -191,7 +191,7 @@ const startFromPlugin = (pluginRoot: string, env: Record<string, string>) => {
 };
 
 describe("the Claude plugin from Claude Code's cache copy", () => {
-  it.effect("starts the channel server from REGENT_ROOT in a session regent launched", () =>
+  it.effect("starts the channel server regent names in a session regent launched", () =>
     Effect.gen(function* () {
       const { verbs, wake, socketPath } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -200,7 +200,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
       const plugin = yield* cachedPlugin;
       const { client } = yield* startFromPlugin(plugin, {
         ...sessionEnv(socketPath, processA),
-        REGENT_ROOT: REPO,
+        REGENT_CHANNEL_SERVER: entryFile("claudeChannel"),
         REGENT_NODE: process.execPath,
       });
       const { tools } = yield* Effect.promise(() => client.listTools());
@@ -223,6 +223,22 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("still runs a checkout's channel server for a Daemon from before #398", () =>
+    Effect.gen(function* () {
+      const { wake, verbs, socketPath } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const processA = yield* wake(a.id);
+      const plugin = yield* cachedPlugin;
+      const { client } = yield* startFromPlugin(plugin, {
+        ...sessionEnv(socketPath, processA),
+        REGENT_ROOT: NodePath.resolve(import.meta.dirname, ".."),
+        REGENT_NODE: process.execPath,
+      });
+      const { tools } = yield* Effect.promise(() => client.listTools());
+      expect(tools.map((tool) => tool.name)).toContain("regent_send");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is a quiet MCP server with no tools in Ben's own sessions", () =>
     Effect.gen(function* () {
       const plugin = yield* cachedPlugin;
@@ -234,16 +250,16 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stays quiet and says why when REGENT_ROOT names no checkout", () =>
+  it.effect("stays quiet and says why when REGENT_CHANNEL_SERVER names no file", () =>
     Effect.gen(function* () {
       const plugin = yield* cachedPlugin;
       const { client, stderr } = yield* startFromPlugin(plugin, {
         ...baseEnv(),
         REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
-        REGENT_ROOT: plugin,
+        REGENT_CHANNEL_SERVER: NodePath.join(plugin, "src/adapters/claude/main.ts"),
       });
       expect((yield* Effect.promise(() => client.listTools())).tools).toEqual([]);
-      expect(stderr()).toContain("REGENT_ROOT does not name a regent checkout");
+      expect(stderr()).toContain("REGENT_CHANNEL_SERVER names no file");
     }).pipe(Effect.scoped),
   );
 

@@ -51,3 +51,10 @@ export const failureView = (failure: {
     failure.resetsAt == null ? null : DateTime.formatIso(DateTime.makeUnsafe(failure.resetsAt)),
   label: failure.label ?? null,
 });
+
+/** How far ahead a reported reset may be and still be trusted (#418's 8-day rule). */
+const RESET_HORIZON_MS = 8 * 24 * 60 * 60_000;
+
+/** Whether a reset the Harness reported at `at` is ahead of it, and within the horizon. */
+export const isKnownReset = (resetsAt: number, at: number): boolean =>
+  resetsAt > at && resetsAt - at <= RESET_HORIZON_MS;

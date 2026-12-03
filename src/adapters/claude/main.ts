@@ -1,7 +1,7 @@
 /**
  * The channel server's process entry. The plugin's launcher
- * (`plugins/regent/channel/regent-channel.pl`, which `.mcp.json` runs) execs it from
- * `REGENT_ROOT` in a session regent launched.
+ * (`plugins/regent/channel/regent-channel.pl`, which `.mcp.json` runs) execs it, as
+ * `REGENT_CHANNEL_SERVER` names it, in a session regent launched.
  *
  * It exits when Claude Code goes away. The transport closing (stdin reaching its end) is the
  * usual signal; a parent-pid watchdog covers a parent that died without closing the pipe, the

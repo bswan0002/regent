@@ -693,7 +693,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   const approvals = makeApprovalCommands({ sql, supervisor });
-  const ledger = TurnLedger.make(sql, inbox, accounts);
+  const ledger = TurnLedger.make(sql, inbox, accounts, continuations);
   const translated: Record<string, CommandHandler> = {};
   for (const translate of options.turnTranslators) {
     const commands = translate({ sql, decisions, inbox, ledger, harnesses: options.harnesses });
@@ -1207,6 +1207,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                       "lost-session",
                       "session-held",
                       "crash-loop",
+                      "usage-limit-loop",
                       "session-diverged",
                     ],
                   },
