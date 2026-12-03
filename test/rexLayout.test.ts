@@ -54,11 +54,10 @@ const windowNew = (focus: boolean) =>
   `window new -s session:alpha-rex worker -c /tmp/alpha --focus=${focus} --json -- ${request.command.join(" ")}`;
 
 describe("the Rex Layout", () => {
-  // The default Layout's table, which defaultLayout.live.test.ts runs against real Rex.
   it.effect.each(DEFAULT_LAYOUT_CASES)("$name", (row) =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
-      const firstTab = `window:${row.project?.[0]}`;
+      const firstTab = row.project === null ? "" : `window:${row.project[0]}`;
       const rex = fakeRex(
         dir,
         [

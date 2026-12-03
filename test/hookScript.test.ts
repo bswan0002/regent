@@ -24,10 +24,7 @@ const SESSION_START_RESULT = `${JSON.stringify({
   result: { result: { hookOutput: { answered: true } } },
 })}\n`;
 
-/**
- * A socket that plays the Daemon to one hook run, so a test can choose when and in what order
- * the frames come. `asked` resolves with the hook's socket once its hello and call are in.
- */
+/** `asked` resolves with the hook's socket once its hello and call are in. */
 const fakeHookDaemon = Effect.gen(function* () {
   const socketPath = NodePath.join(yield* tempStateDir, "daemon.sock");
   const asked = yield* Deferred.make<NodeNet.Socket>();
@@ -46,7 +43,6 @@ const fakeHookDaemon = Effect.gen(function* () {
   );
   return {
     asked: Deferred.await(asked),
-    /** Runs the hook for SessionStart against this socket, with `timeout` as its budget. */
     sessionStart: (timeout?: string) =>
       runHookScript("SessionStart", "{}", {
         PATH: TEST_PATH,

@@ -74,7 +74,6 @@ const request = (rexSession: string, origin: string | null, focus: boolean): Lay
 });
 
 describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
-  // The table rexLayout.test.ts runs against the fake rex.
   it.effect.each(DEFAULT_LAYOUT_CASES)("$name", (row) =>
     Effect.gen(function* () {
       const project =

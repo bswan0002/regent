@@ -1,8 +1,8 @@
 /**
  * The default Layout's cases, as one table that `rexLayout.test.ts` runs against `fakeRex` and
- * `defaultLayout.live.test.ts` against real Rex, so that the fake cannot drift from Rex (#304).
- * Each case places the Origin, then says the `rex` calls the fake records and the tabs real Rex
- * ends with.
+ * `defaultLayout.live.test.ts` against real Rex (#304). Each case says the `rex` calls the fake
+ * records and the tabs real Rex ends with, so a case changed for one changes for both, and the
+ * live run shows the calls the fake expects do what the case says in real Rex.
  */
 export interface DefaultLayoutCase {
   readonly name: string;

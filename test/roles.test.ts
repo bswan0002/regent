@@ -385,17 +385,28 @@ describe("the Permission cap from an agent's shell", () => {
     }),
   );
 
-  it.effect("in another Project, takes that Project's defaults, not the agent's", () =>
+  it.effect("in another Project, takes that Project's defaults, capped by the agent's mode", () =>
     Effect.gen(function* () {
       const { create, agent, world } = yield* setup;
-      world.writeProject("beta", `[defaults]\nharness = "claude"\nmodel = "beta-model"\n`);
-      const { thread, from } = yield* agent({ name: "parent", model: "parent-model" });
+      world.writeProject(
+        "beta",
+        `[defaults]\nharness = "claude"\nmodel = "beta-model"\npermission_mode = "bypassPermissions"\n`,
+      );
+      const { thread, from } = yield* agent({
+        name: "parent",
+        model: "parent-model",
+        permissionMode: "acceptEdits",
+      });
       const created = yield* create({ project: "beta", from });
+      // beta's Harness and model, not the agent's; beta's mode, stepped down to the agent's: the
+      // cap ThreadsModule computes for a caller elsewhere.
       expect(created).toMatchObject({
         project: "beta",
         name: "claude-1",
         harness: "claude",
         model: "beta-model",
+        permissionMode: "acceptEdits",
+        steppedDownFrom: "bypassPermissions",
         creator: thread.id,
       });
     }),
