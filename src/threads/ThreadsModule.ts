@@ -1003,6 +1003,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           "lost-session",
           "approval-expired",
           "directory-missing",
+          "turn-failed",
         ],
       },
       "The Thread was archived.",

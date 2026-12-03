@@ -178,6 +178,24 @@ describe("Database.preflight", () => {
     }),
   );
 
+  it.effect("refuses a database that ran a later migration but not an earlier one", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const databasePath = NodePath.join(dir, "regent.sqlite");
+      yield* Effect.scoped(Database.open(databasePath, () => {}, "crash"));
+      const db = new NodeSqlite.DatabaseSync(databasePath);
+      db.exec("DELETE FROM regent_migrations WHERE migration_id = 2");
+      db.close();
+
+      const refused = yield* Effect.flip(
+        Database.preflight(databasePath, NodePath.join(dir, "scratch.sqlite")),
+      );
+
+      expect(refused._tag).toBe("DatabaseSkipsMigrations");
+      expect(refused.message).toContain("but not 2_thread_identity");
+    }),
+  );
+
   it.effect("fails when the migrations do not apply", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
