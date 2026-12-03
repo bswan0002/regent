@@ -156,7 +156,6 @@ describe("regent tui", () => {
       }).pipe(Effect.scoped),
   );
 
-  // Its refusal without --json is in `cliFailures.test.ts`.
   it.effect("prints --json in an agent's shell", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld();

@@ -8,6 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { makeCli, type CliOptions } from "./cliInProcess.ts";
 import { tempStateDir } from "./harness.ts";
 import { makeWorld } from "./world.ts";
@@ -122,8 +123,8 @@ describe("regent --json failures", () => {
 
 const AGENT_SHELL =
   "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
-const HOOK_SHELL =
-  "This shell belongs to a regent Hook (REGENT_HOOK_CREDENTIAL is set), so regent acts for the Hook, not the human.";
+const HOOK_SHELL = `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human.`;
+const UNPROVEN = `${AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`;
 
 /** The shells that are not Ben's, as `shellIdentity` tells them apart. */
 const SHELLS = {
@@ -132,69 +133,48 @@ const SHELLS = {
   /** An agent's variables and no session, so it cannot prove which Thread it is. */
   unproven: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" },
   /** A Hook's, with a credential from a run whose Daemon is gone. */
-  hook: { REGENT_HOOK_CREDENTIAL: "stale" },
+  hook: { [HOOK_CREDENTIAL_VARIABLE]: "stale" },
 } as const;
 
 type Shell = keyof typeof SHELLS;
 
-/** What only Ben may do: refused in every other shell, worded for whose shell it is. */
-const benOnly = (what: string): Record<Shell, string> => {
-  const only = `Only the human can ${what}, from their own shell.`;
-  return {
-    agent: `${AGENT_SHELL} ${only}`,
-    unproven: `${AGENT_SHELL} ${only}`,
-    hook: `${HOOK_SHELL} ${only}`,
-  };
-};
+const onlyTheHuman = (what: string) => `Only the human can ${what}, from their own shell.`;
+
+/** The refusals of something only Ben may do, in every shell but his, worded for whose it is. */
+const inEveryOtherShell = (what: string): Record<Shell, string> => ({
+  agent: `${AGENT_SHELL} ${onlyTheHuman(what)}`,
+  unproven: `${AGENT_SHELL} ${onlyTheHuman(what)}`,
+  hook: `${HOOK_SHELL} ${onlyTheHuman(what)}`,
+});
 
 /**
- * Each refusal rule once, as `regent <args>` in each shell it refuses: its message, or a pattern
- * for its whole stderr.
- * A shell a row leaves out is not refused by the CLI.
+ * Every refusal the CLI makes before it reaches for a Daemon: `regent <args>`, and its message
+ * in each shell that refuses it. A shell a row leaves out is not refused by the CLI.
  */
-const REFUSALS: ReadonlyArray<
-  readonly [ReadonlyArray<string>, Partial<Record<Shell, string | RegExp>>]
-> = [
+const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Shell, string>>]> = [
   // #188: an agent must not take down the Daemon every Thread runs in.
-  [["daemon", "stop"], benOnly("stop the Daemon")],
-  [["daemon", "restart"], benOnly("restart the Daemon")],
+  [["daemon", "stop"], inEveryOtherShell("stop the Daemon")],
+  [["daemon", "restart"], inEveryOtherShell("restart the Daemon")],
   // Ben speaking resets the Wake budget, so an agent could reset its own.
-  [["budget", "lead", "--reset"], benOnly("reset a Wake budget")],
+  [["budget", "lead", "--reset"], inEveryOtherShell("reset a Wake budget")],
   // A Hook never answers a Question (ADR-0015); an agent answers its own through the Daemon.
-  [["answer", "q-1", "yes"], { hook: benOnly("answer a Question").hook }],
-  [["approve", "abcd1234"], benOnly("answer an Approval")],
-  [["deny", "abcd1234", "no"], benOnly("answer an Approval")],
+  [["answer", "q-1", "yes"], { hook: `${HOOK_SHELL} ${onlyTheHuman("answer a Question")}` }],
+  [["approve", "abcd1234"], inEveryOtherShell("answer an Approval")],
+  [["deny", "abcd1234", "no"], inEveryOtherShell("answer an Approval")],
   [
     ["set", "lead", "--permission-mode", "bypassPermissions"],
-    benOnly("change a Thread's settings"),
+    inEveryOtherShell("change a Thread's settings"),
   ],
-  [["workspace", "rm", "impl", "--force"], benOnly("remove a Workspace")],
-  [["tui"], benOnly("open Threads from regent tui")],
+  [["workspace", "rm", "impl", "--force"], inEveryOtherShell("remove a Workspace")],
+  [["tui"], inEveryOtherShell("open Threads from regent tui")],
   // `--here` runs a TUI in this terminal, which must not be an agent's tool call.
-  [["attach", "worker", "--here"], benOnly("run a Thread's TUI with --here")],
-  [["new", "--attach", "--here"], benOnly("run a Thread's TUI with --here")],
+  [["attach", "worker", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
+  [["new", "--attach", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
   // A shell that cannot prove its Thread sends nothing, rather than send as Ben.
-  ...[
-    ["send", "lead", "hi"],
-    // An agent may rename or archive only its descendants (#272), so it must prove which it is.
-    ["rename", "lead", "boss"],
-    ["archive", "lead"],
-  ].map(
-    (args) =>
-      [
-        args,
-        {
-          unproven: `${AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`,
-        },
-      ] as const,
-  ),
-  // A Hook runs inside the Daemon that issued its credential: it never starts one.
-  [
-    ["send", "lead", "hi"],
-    {
-      hook: /^regent: This Hook's Daemon is not running \(.+\), so its run has ended\.\n$/,
-    },
-  ],
+  [["send", "lead", "hi"], { unproven: UNPROVEN }],
+  // An agent may rename or archive only its descendants (#272), so it must prove which it is.
+  [["rename", "lead", "boss"], { unproven: UNPROVEN }],
+  [["archive", "lead"], { unproven: UNPROVEN }],
 ];
 
 describe("regent outside Ben's own shell", () => {
@@ -209,11 +189,22 @@ describe("regent outside Ben's own shell", () => {
   )("refuses `$args` in a $shell shell, and starts no Daemon", ({ args, shell, message }) =>
     Effect.gen(function* () {
       const { run, starts } = yield* noDaemon;
-      const refused = yield* run(args, { env: SHELLS[shell] });
-      expect(refused.code).toBe(1);
-      expect(refused.stdout).toBe("");
-      expect(refused.stderr).toMatch(
-        typeof message === "string" ? new RegExp(`^regent: ${RegExp.escape(message)}\n$`) : message,
+      expect(yield* run(args, { env: SHELLS[shell] })).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `regent: ${message}\n`,
+      });
+      expect(starts).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never starts a Hook's Daemon, which ran its Hook and is gone", () =>
+    Effect.gen(function* () {
+      const { run, starts } = yield* noDaemon;
+      const sent = yield* run(["send", "lead", "hi"], { env: SHELLS.hook });
+      expect(sent.code).toBe(1);
+      expect(sent.stderr).toMatch(
+        /^regent: This Hook's Daemon is not running \(.+\), so its run has ended\.\n$/,
       );
       expect(starts).toEqual([]);
     }).pipe(Effect.scoped),
@@ -224,7 +215,7 @@ describe("regent outside Ben's own shell", () => {
       const { run } = yield* noDaemon;
       const refused = yield* failure(run, ["daemon", "stop"], { env: SHELLS.agent });
       expect(refused.json).toEqual({
-        error: { tag: "AgentShellRefused", message: benOnly("stop the Daemon").agent },
+        error: { tag: "AgentShellRefused", message: inEveryOtherShell("stop the Daemon").agent },
       });
       expect(refused.stderr).toBe("");
     }).pipe(Effect.scoped),

@@ -17,7 +17,7 @@ import { tempStateDir } from "./harness.ts";
 
 /**
  * A Hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send` as the
- * Hook. What the CLI refuses a Hook's shell is in `cliFailures.test.ts`, in-process.
+ * Hook.
  */
 const hookScript = (out: string) => `
 import * as fs from "node:fs";

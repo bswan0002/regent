@@ -85,6 +85,16 @@ describe("regent daemon", () => {
     expect(run.stderr).not.toMatch(/\n\s+at /);
   });
 
+  it("reports a Daemon that exits at start, with its log", async () => {
+    // A database the Daemon cannot open, so the real process exits before it listens.
+    const env = { REGENT_STATE_DIR: newStateDir() };
+    NodeFS.writeFileSync(NodePath.join(env.REGENT_STATE_DIR, "regent.sqlite"), "not a database");
+    const run = await runCli(["list"], env);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("The regent Daemon did not start: it exited with code");
+    expect(run.stderr).toContain(NodePath.join(env.REGENT_STATE_DIR, "daemon.log"));
+  });
+
   it("starts exactly one Daemon when two CLIs race with none running", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
 
