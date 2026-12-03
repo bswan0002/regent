@@ -556,6 +556,10 @@ describe("regent peek", () => {
       yield* process.activity({ kind: "tool-started", tool: "bash", summary: '{"command":"ls"}' });
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.activity({ kind: "text", text: "Two files." });
+      // Live activity and recorded events are separate streams that Peek merges unordered, so
+      // the turn ends only once its activity has been seen.
+      const isText = (event: PeekEvent) => event.type === "activity" && event.kind === "text";
+      while (!isText(seen.at(-1)!)) seen.push(yield* Queue.take(events));
       yield* process.endTurn("completed", "Two files.");
       while (seen.at(-1)!.type !== "turn-ended") seen.push(yield* Queue.take(events));
 

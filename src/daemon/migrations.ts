@@ -756,6 +756,14 @@ const turnFailures = Effect.gen(function* () {
 });
 
 /**
+ * A delayed Message (#388) waits in the Inbox until `not_before`, which its release clears.
+ */
+const sendAfter = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE messages ADD COLUMN not_before INTEGER`;
+});
+
+/**
  * A delivery records its send (#412, ADR-0017): the exact text, the Lease generation it went to,
  * and when. `sent` now means sent, not accepted, so acceptance gets its own time; a delivery that
  * was `sent` before this was accepted.
@@ -795,5 +803,6 @@ export const migrations = {
   "23_harness_model": harnessModel,
   "24_attach_awaits_session": attachAwaitsSession,
   "25_turn_failures": turnFailures,
-  "26_delivery_send": deliverySend,
+  "26_send_after": sendAfter,
+  "28_delivery_send": deliverySend,
 };

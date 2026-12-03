@@ -21,7 +21,10 @@ export const TurnFailure = Schema.Struct({
   class: FailureClass,
   /** When the limit resets, in epoch milliseconds, if the Harness said. */
   resetsAt: Schema.optionalKey(Schema.Number),
-  /** The Harness's own name for the error, such as Claude's `rate_limit`, for display. */
+  /**
+   * The Harness's own name for the error, for display: Claude's `rate_limit`, or the first line
+   * of pi's message, which names no type.
+   */
   label: Schema.optionalKey(Schema.String),
 });
 export type TurnFailure = typeof TurnFailure.Type;

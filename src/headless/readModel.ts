@@ -36,6 +36,8 @@ export interface MessageRow {
   readonly request_id: string | null;
   /** `request` to the responder, or `ending` to the requester. */
   readonly request_part: "request" | "ending" | null;
+  /** A delayed Message's time, until its release (#388); null for any other. */
+  readonly not_before: number | null;
 }
 
 export interface TurnRow {
@@ -113,6 +115,11 @@ export const make = (sql: SqlClient.SqlClient) => {
       ORDER BY m.rowid
     `;
 
+  const message = (messageId: string) =>
+    sql<MessageRow>`SELECT * FROM messages WHERE message_id = ${messageId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
   const turn = (turnId: string) =>
     sql<TurnRow>`SELECT * FROM turns WHERE turn_id = ${turnId}`.pipe(Effect.map((rows) => rows[0]));
 
@@ -165,6 +172,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   return {
     inbox,
+    message,
     turn,
     openTurn,
     unfinishedDeliveries,
