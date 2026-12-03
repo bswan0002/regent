@@ -10,7 +10,8 @@
  * - A prompt typed in the TUI counts as Ben's; his Esc records an interrupted turn. The Project
  *   runs in `manual`, so that turn waits on Ben's approval in the TUI until his Esc.
  * - `/quit` Detaches it; the app-server keeps running, and the next Message runs Headless on it.
- * - The Daemon, its app-server, and the Rex session it used are stopped afterwards.
+ * - The Daemon, its app-server, and the Rex session it used are stopped afterwards. The Rex
+ *   session closes even when the run is stopped first (`rexScratch.ts`, #358).
  *
  * The Workspace is one fixed folder, `~/Dev/.regent-live-codex` (or `$REGENT_LIVE_CODEX_WORKSPACE`),
  * emptied before each run and kept after it. Codex asks to trust each new folder, and only Ben
@@ -28,6 +29,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { runCli } from "./cliProcess.ts";
+import { CLEANUP_TIMEOUT } from "./liveFixture.ts";
+import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
 
 const WORKSPACE =
   process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
@@ -42,9 +45,6 @@ const mkdir = (parent: string, prefix: string) => {
   made.push(dir);
   return dir;
 };
-
-const rex = (...args: Array<string>) =>
-  NodeChildProcess.execFileSync("rex", args, { encoding: "utf8" });
 
 /** Types a line into a Rex block, as Ben does. A block id names its session too. */
 const type = (block: string, text: string) => {
@@ -83,21 +83,21 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
   };
   const show = (ref: string) => regent("show", ref);
   let appServer: number | undefined;
+  /** Closes when this process exits, if `afterAll` does not close it first (#358). */
+  let session: ScratchRexSession | undefined;
 
   afterAll(async () => {
     await runCli(["daemon", "stop"], env);
-    try {
-      rex("kill", rexSession);
-    } catch {
-      // Already gone.
-    }
     try {
       if (appServer !== undefined && alive(appServer)) process.kill(-appServer, "SIGKILL");
     } catch {
       // Not a group leader, or already gone.
     }
     for (const dir of made) NodeFS.rmSync(dir, { recursive: true, force: true });
-  });
+    // Last, so a failure here leaves no other step undone. By the id it recorded, never by
+    // label or pattern.
+    if (session !== undefined && rexSessionIds().includes(session.id)) rex("kill", session.id);
+  }, CLEANUP_TIMEOUT);
 
   /** Waits for the TUI's composer, answering the hooks review on the way. */
   const tuiReady = async (block: string) => {
@@ -128,7 +128,7 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
       NodePath.join(configDir, "projects", "live.toml"),
       `root = "${workspace}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${MODEL}"\npermission_mode = "manual"\n`,
     );
-    rex("new", rexSession, "--cwd", workspace);
+    session = newScratchRexSession(rexSession, ["--cwd", workspace]);
 
     const created = await regent("new", "--project", "live", "--attach");
     expect(created.attach).toMatchObject({ outcome: "attaching" });

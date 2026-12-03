@@ -6,18 +6,15 @@
  * `REGENT_LIVE=1 vp test run test/defaultLayout.live.test.ts`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
 import { DEFAULT_LAYOUT_CASES } from "./defaultLayoutCases.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { closeRexSessionOnExit, newScratchRexSession, rex } from "./rexScratch.ts";
 
 const LIVE = process.env["REGENT_LIVE"] === "1";
-
-const rex = (...args: Array<string>) =>
-  NodeChildProcess.execFileSync("rex", args, { encoding: "utf8" });
 
 const sessionId = (label: string) => {
   const listed = JSON.parse(rex("ls", "--json")) as {
@@ -26,7 +23,10 @@ const sessionId = (label: string) => {
   return listed.sessions.find((session) => session.label === label)?.session_id;
 };
 
-/** A fresh scratch session label; at scope end, kills the session by id if one was made. */
+/**
+ * A fresh scratch session label; at scope end, kills the session by id if one was made. A session
+ * the test opens itself also closes when this process exits (`rexScratch.ts`, #358).
+ */
 const scratchLabel = Effect.acquireRelease(
   Effect.sync(() => `regent-live-159-${NodeCrypto.randomUUID().slice(0, 8)}`),
   (label) =>
@@ -40,13 +40,11 @@ const scratchLabel = Effect.acquireRelease(
 const scratchSession = (labels: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const label = yield* scratchLabel;
-    const created = JSON.parse(
-      rex("new", label, "--window", labels[0]!, "--json", "--", "sleep", "600"),
-    ) as { session_id: string; initial_windows: Array<{ block_ids: Array<string> }> };
+    const created = newScratchRexSession(label, ["--window", labels[0]!, "--", "sleep", "600"]);
     for (const window of labels.slice(1)) {
-      rex("window", "new", "-s", created.session_id, window, "--focus=false", "--", "sleep", "600");
+      rex("window", "new", "-s", created.id, window, "--focus=false", "--", "sleep", "600");
     }
-    return { id: created.session_id, label, firstBlock: created.initial_windows[0]!.block_ids[0]! };
+    return created;
   });
 
 const windows = (session: string) => {
@@ -87,7 +85,10 @@ describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
             ? (yield* scratchSession(["elsewhere"])).firstBlock
             : null;
       yield* makeRexLayout().open(request(project.label, origin, row.focus), undefined);
-      const tabs = windows(sessionId(project.label)!);
+      const opened = sessionId(project.label)!;
+      // The Layout opens the session when the Project has none.
+      if (row.project === null) closeRexSessionOnExit(opened);
+      const tabs = windows(opened);
       expect(tabs.labels).toEqual(row.tabs.labels);
       if (row.tabs.active !== undefined) expect(tabs.active).toBe(row.tabs.active);
     }).pipe(Effect.scoped),
