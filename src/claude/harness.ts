@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { transcriptTip } from "../headless/transcriptTip.ts";
+import { DriverError } from "../headless/Driver.ts";
+import { claudeEvidence } from "./evidence.ts";
 import { claudeChecks, claudeTrustChecks } from "./doctor.ts";
 import { attachArgv } from "./launch.ts";
 import { CLAUDE_ROLE_LAUNCH } from "./launchArgs.ts";
@@ -40,8 +42,17 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
             transcriptFacts(transcriptPath(spec.env, spec.cwd, spec.sessionRef)).userInterrupted,
         ),
     },
-    // Settled by the id regent gives each prompt (#415, #416); until then it can't tell.
-    evidence: undefined,
+    // Headless prompts carry the uuid regent derives from the delivery (#415). Attached Claude's
+    // are channel pushes, which carry no such uuid; Detach settles those (#414).
+    evidence: (spec) =>
+      Effect.suspend(() => {
+        if (spec.mode !== "headless") return Effect.succeed({});
+        const path = transcriptPath(spec.env, spec.cwd, spec.sessionRef);
+        const verdicts = claudeEvidence(path, spec.deliveries);
+        return verdicts === undefined
+          ? Effect.fail(new DriverError({ operation: "read the transcript", detail: path }))
+          : Effect.succeed(verdicts);
+      }),
     enforcesPermissionModes: true,
     // Its channel cannot steer or interrupt a running turn, so those queue while Attached.
     steersWhileAttached: false,
