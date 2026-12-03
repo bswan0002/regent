@@ -366,6 +366,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       stateDir,
       configDir,
       socketPath: daemon.socketPath,
+      drain: daemon.drain,
       dir,
       writeProject,
       writeConfig,

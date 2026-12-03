@@ -46,6 +46,10 @@ export interface RunningDaemon {
   readonly paths: StatePaths;
   /** Completes when a client asks the Daemon to stop; fails if the Daemon can no longer run. */
   readonly untilStop: Effect.Effect<void, Database.DatabaseWriterExited>;
+  /** Waits for the effect worker to go idle (`Worker.drain`). Only tests call it. */
+  readonly drain: (
+    options?: Worker.DrainOptions,
+  ) => Effect.Effect<number, Worker.DrainCeilingReached>;
 }
 
 export type DaemonStartError =
@@ -190,5 +194,5 @@ export const start: (
     () => Effect.sync(() => NodeFS.rmSync(paths.runtime, { force: true })),
   );
 
-  return { paths, untilStop: Deferred.await(stop) };
+  return { paths, untilStop: Deferred.await(stop), drain: worker.drain };
 });
