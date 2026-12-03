@@ -1167,12 +1167,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delivering = found?.messages ?? [];
           const messageIds = delivering.map((message) => message.message_id);
           const handled = payload.disposition === "handled";
-          const moves =
+          const allowed =
             delivery !== undefined &&
             Transitions.allows(handled ? "handled" : "accepted", delivery.status);
           const events: Array<NewEvent> =
-            payload.late === true && moves ? inbox.late(delivering) : [];
-          if (moves) {
+            payload.late === true && allowed ? inbox.late(delivering) : [];
+          if (allowed) {
             events.push(
               newEvent(DeliverySent, {
                 deliveryId: payload.deliveryId,
@@ -1205,13 +1205,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
-          const found = yield* inbox.unfinished(payload.deliveryId);
-          if (
-            found === undefined ||
-            !Transitions.allows("retries-exhausted", found.delivery.status)
-          ) {
-            return {};
-          }
+          const found = yield* inbox.movable(payload.deliveryId, "retries-exhausted");
+          if (found === undefined) return {};
           const messageIds = found.messages.map((message) => message.message_id);
           const failed = newEvent(DeliveryFailed, {
             deliveryId: payload.deliveryId,

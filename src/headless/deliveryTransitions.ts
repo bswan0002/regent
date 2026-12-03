@@ -1,8 +1,8 @@
 /**
  * The one table of allowed delivery transitions (#409, ADR-0017). Every command that moves a
- * delivery between statuses asks it first, keyed by the cause of the move, so no code path can
- * move a delivery the table does not allow. A refused move is a no-op: the command commits
- * nothing for that delivery.
+ * delivery between statuses asks it first, keyed by the cause of the move, so no code path moves
+ * a delivery out of a status the table does not list for that cause. A refused move is a no-op:
+ * the command commits nothing for that delivery.
  *
  * Prior art: Cyclops keeps one transition table for its notification attempts
  * (`cyclops-proto/src/notification.rs:175-213`, see `docs/research/prior-art-cyclops.md`,
@@ -82,9 +82,3 @@ export type RequeueCause = {
 /** Whether `cause` may move a delivery that is now `status`. */
 export const allows = (cause: DeliveryCause, status: DeliveryStatus): boolean =>
   (DELIVERY_TRANSITIONS[cause].from as ReadonlyArray<DeliveryStatus>).includes(status);
-
-/** The first of `causes` that may move a delivery that is now `status`. */
-export const causeFor = <Cause extends DeliveryCause>(
-  causes: ReadonlyArray<Cause>,
-  status: DeliveryStatus,
-): Cause | undefined => causes.find((cause) => allows(cause, status));

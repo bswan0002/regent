@@ -276,10 +276,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   /** A delivery the turn starting now may read: its start moves it to `done`. */
   const readable = Effect.fn("TurnLedger.readable")(function* (deliveryId: string | undefined) {
     if (deliveryId === undefined) return undefined;
-    const delivery = (yield* inbox.unfinished(deliveryId))?.delivery;
-    return delivery !== undefined && Transitions.allows("read", delivery.status)
-      ? delivery
-      : undefined;
+    return (yield* inbox.movable(deliveryId, "read"))?.delivery;
   });
 
   /** The origin a turn takes from its delivery or, without one, from who typed it. */
@@ -392,7 +389,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         ...(yield* startEvents(threadId, {
           turnId: input.turnId,
           origin: started.origin,
-          deliveryId,
+          deliveryId: yield* unfinishedDelivery(deliveryId),
           promptId: started.promptId,
         })),
       );

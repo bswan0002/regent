@@ -5,7 +5,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   allows,
-  causeFor,
   DELIVERY_TRANSITIONS,
   type DeliveryCause,
   type DeliveryStatus,
@@ -54,13 +53,5 @@ describe("the delivery transition table", () => {
       "blind-requeue-on-recovery": "#413",
       "blind-requeue-on-detach": "#414",
     });
-  });
-
-  it("picks the first cause that allows the status", () => {
-    expect(causeFor(["recovery", "blind-requeue-on-recovery"], "scheduled")).toBe("recovery");
-    expect(causeFor(["recovery", "blind-requeue-on-recovery"], "sent")).toBe(
-      "blind-requeue-on-recovery",
-    );
-    expect(causeFor(["attach"], "sent")).toBeUndefined();
   });
 });
