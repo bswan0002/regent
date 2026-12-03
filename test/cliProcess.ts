@@ -5,7 +5,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import * as RuntimeRecord from "../src/daemon/RuntimeRecord.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
+import { statePaths } from "../src/paths.ts";
 
 /** This checkout's `regent` CLI. */
 export const BIN = NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
@@ -81,8 +83,29 @@ export const isAlive = (pid: number) => {
 };
 
 /**
+ * SIGKILLs the Daemon that `stateDir`'s runtime record (`daemon.json`) names, if that pid still
+ * runs a regent Daemon: a stale record must not get another process killed, as in
+ * `src/client/stopDaemon.ts`. The record names the one ready Daemon, which holds the directory's
+ * lock. A Daemon that is still starting has written no record, so this misses it.
+ */
+export const killRecordedDaemon = (stateDir: string): void => {
+  const pid = RuntimeRecord.read(statePaths(stateDir).runtime)?.pid;
+  if (pid === undefined || !isAlive(pid)) return;
+  try {
+    const command = NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+    });
+    if (command.includes("daemon/main.ts")) process.kill(pid, "SIGKILL");
+  } catch {
+    // Exited between the checks.
+  }
+};
+
+/**
  * Pids of Daemon processes started for this state directory, from any checkout. BSD-style `axeww`:
  * on macOS, `-axeww` omits the environment of some processes, so it can find nothing.
+ * For assertions only: these pids come from matching `ps` output, so never signal them (AGENTS.md
+ * rule 1). To kill a test's Daemon, use `killRecordedDaemon`.
  */
 export const daemonsFor = (stateDir: string): Array<number> =>
   NodeChildProcess.execFileSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8" })

@@ -12,7 +12,7 @@ import * as NodePath from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 import { describeBuild } from "../src/buildIdentity.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
-import { daemonsFor, isAlive, runCli } from "./cliProcess.ts";
+import { daemonsFor, isAlive, killRecordedDaemon, runCli } from "./cliProcess.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
 const inCheckout = NodeFS.existsSync(NodePath.join(REPO, ".git"));
@@ -58,18 +58,10 @@ const olderCheckout = (parent: string) => {
   return NodePath.join(dir, "bin", "regent.ts");
 };
 
-/** A state directory whose Daemons are stopped, and killed if they will not stop, after the test. */
+/** A state directory whose Daemon, the one its runtime record names, is killed after the test. */
 const stateDir = () => {
   const dir = tempDir("rg-");
-  cleanups.push(() => {
-    for (const pid of daemonsFor(dir)) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
-  });
+  cleanups.push(() => killRecordedDaemon(dir));
   return dir;
 };
 
