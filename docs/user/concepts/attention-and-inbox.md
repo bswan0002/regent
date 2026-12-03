@@ -11,7 +11,7 @@ An Attention item is something only you can unblock, or something you should kno
 - a Thread's Wake budget is spent
 - a Request has stayed open with nothing working on it
 - a Thread sent you a Message
-- a delivery or another background step failed after regent retried it
+- a delivery or background step failed after regent retried it
 - regent's Adapter inside a Harness doesn't match the running Daemon
 - regent answered a dialog that a Headless Harness opened for a person
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
@@ -38,13 +38,13 @@ When you Attach a Thread, its TUI asks you natively instead, and regent raises n
 
 ## Your Inbox holds Messages sent to you
 
-A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`. A Thread writes to you when it wants you to know something but doesn't need an answer.
+A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`. A Thread writes to you when you should know something but needn't reply.
 
 `regent inbox` prints your unread Messages, oldest first, and marks them read. Each Message to you also raises an Attention item, which resolves when you read it or message that Thread.
 
 ## What you'll see
 
-`regent attention` lists every open item with the Thread it concerns and how to resolve it, including the id that `approve`, `deny`, or `answer` needs. `regent tui` shows how many items are open.
+`regent attention` lists every open item with its Thread, how to resolve it, and the id `approve`, `deny`, or `answer` needs. `regent tui` shows how many are open.
 
 ## What you can do
 

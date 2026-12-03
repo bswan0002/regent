@@ -247,9 +247,8 @@ const ORPHAN_EXIT_WAIT_MS = 5_000;
 const DELIVERY_CONFIRM = "delivery.confirm";
 const DELIVERY_FAIL = "delivery.fail";
 const HEADLESS_RECOVER = "headless.recover";
-/** A paused Account's timer fired: the pause lifts (#421). */
+// A paused Account's timer, and each of its Threads' resume (#421).
 const ACCOUNT_LIFT = "account.lift";
-/** A lifted Account's Thread resumes, under its own lock. */
 const ACCOUNT_RESUME = "account.resume";
 const INTERRUPT_SETTLED = "interrupt.settled";
 const HEADLESS_STOP_EFFECT = "headless.stop";
@@ -2013,7 +2012,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         execute: ({ threadId }) =>
           threadId === undefined ? Effect.void : supervisor.tuiLeft(threadId),
       }),
-      // What Ben speaking released in a descendant goes out under the descendant's lock.
       // Replay-safe: the lift checks the pause it is for, and each resume reads the Thread.
       [Accounts.ACCOUNT_LIFT_EFFECT]: effect(LiftPayload, {
         processBound: false,
@@ -2026,6 +2024,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             threadId === undefined ? undefined : { type: ACCOUNT_RESUME, threadId, payload: {} },
           ),
       }),
+      // What Ben speaking released in a descendant goes out under the descendant's lock.
       [WakeBudget.WAKE_RELEASE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {
         processBound: false,
         execute: ({ payload }) =>

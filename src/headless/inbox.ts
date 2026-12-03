@@ -162,17 +162,16 @@ export interface Unfinished {
  */
 type Hold = InboxHoldReason | "directory-missing" | "usage-limit";
 
-const HOLD_CAUSE: Record<Exclude<Hold, "usage-limit">, string> = {
-  "crash-loop": "the Thread kept losing its process, so regent stopped it, and",
-  stopped: "the Thread was stopped, so",
-  "directory-missing": "the Thread's directory is missing, so",
-  "ben-stopped": "the human stopped the Thread's last turn, so",
-};
+const UNTIL_BEN = "Messages wait until the human next speaks to it";
 
-const holdFallback = (hold: Hold) =>
-  hold === "usage-limit"
-    ? "the Thread's Account hit its usage limit, so Messages wait until it resets"
-    : `${HOLD_CAUSE[hold]} Messages wait until the human next speaks to it`;
+/** Why a send waits, by the hold on the Inbox. */
+const HOLD_FALLBACK: Record<Hold, string> = {
+  "crash-loop": `the Thread kept losing its process, so regent stopped it, and ${UNTIL_BEN}`,
+  stopped: `the Thread was stopped, so ${UNTIL_BEN}`,
+  "directory-missing": `the Thread's directory is missing, so ${UNTIL_BEN}`,
+  "ben-stopped": `the human stopped the Thread's last turn, so ${UNTIL_BEN}`,
+  "usage-limit": "the Thread's Account hit its usage limit, so Messages wait until it resets",
+};
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
@@ -381,7 +380,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     });
     // Ben's own Message released the hold his stop put on the Inbox: `benSends`, staged first.
     const hold = yield* holdOf(threadId);
-    if (hold !== undefined) return waits(holdFallback(hold));
+    if (hold !== undefined) return waits(HOLD_FALLBACK[hold]);
     if (yield* awaitingTui(threadId)) {
       return waits(
         "the Thread is being Attached, so it gets the Message through its TUI once that is up",

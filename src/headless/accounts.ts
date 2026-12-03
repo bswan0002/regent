@@ -30,6 +30,7 @@ import { scrubbedEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { AccountLifted, AccountPaused } from "./decisions.ts";
+import type { AccountPause } from "./operations.ts";
 import type { TurnFailure } from "./turnFailure.ts";
 
 /** The timer that lifts a pause at its reset. */
@@ -57,17 +58,13 @@ interface LaunchRow {
   readonly launch: string | null;
 }
 
-/** A pause as `regent show` and Peek report it. */
-export interface PauseView {
-  readonly account: string;
-  /** When it lifts, as an ISO time. */
-  readonly until: string;
-}
-
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
 
-/** The cause key of an Account's one Attention item. */
-const causeKey = (account: string) => `usage-limit:${account}`;
+/**
+ * The cause key of a pause's Attention item. A pause extended to a later reset replaces its
+ * item, so the Account still has one, and it names the reset that holds.
+ */
+const causeKey = (account: string, until: number) => `usage-limit:${account}:${until}`;
 
 /** Whether a lifted pause continues the Threads its limit cut off (`resume_after_usage_limit`). */
 export const resumesAfterUsageLimit = (configDir: string): boolean => {
@@ -93,11 +90,14 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     WHERE archived_at IS NULL ORDER BY created_at, rowid
   `;
 
-  const accountOf = Effect.fn("accounts.accountOf")(function* (threadId: string) {
-    const row = (yield* sql<LaunchRow>`
+  const launchOf = (threadId: string) =>
+    sql<LaunchRow>`
       SELECT thread_id, project, name, harness, model, launch FROM threads
       WHERE thread_id = ${threadId}
-    `)[0];
+    `.pipe(Effect.map((rows) => rows[0]));
+
+  const accountOf = Effect.fn("accounts.accountOf")(function* (threadId: string) {
+    const row = yield* launchOf(threadId);
     return row === undefined ? undefined : keyOf(row);
   });
 
@@ -120,7 +120,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const row = yield* pauseOf(threadId);
     return row === undefined
       ? undefined
-      : ({ account: row.account, until: iso(row.paused_until) } satisfies PauseView);
+      : ({ account: row.account, until: iso(row.paused_until) } satisfies AccountPause);
   });
 
   /** The live Threads on an Account, oldest first: the order their Inboxes resume in. */
@@ -145,19 +145,24 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     // A limit with no reset time, or one already past, is #425's fallback.
     const until = failure.resetsAt;
     if (until === undefined || until <= now) return none;
-    const row = (yield* sql<LaunchRow>`
-      SELECT thread_id, project, name, harness, model, launch FROM threads
-      WHERE thread_id = ${threadId}
-    `)[0];
+    const row = yield* launchOf(threadId);
     const account = row === undefined ? undefined : keyOf(row);
     if (row === undefined || account === undefined) return none;
     const running = yield* pauseRow(account);
     if (running !== undefined && running.paused_until >= until) return none;
+    const replaced =
+      running === undefined
+        ? []
+        : yield* resolveAttention(
+            sql,
+            { causeKeys: [causeKey(account, running.paused_until)] },
+            `Another of the Account's turns hit the limit, which resets later, at ${iso(until)}.`,
+          );
     const waiting = (yield* threadsOn(account)).map((thread) => `${thread.project}/${thread.name}`);
     const raised = yield* openAttention(sql, commandId, now, {
       kind: "usage-limit",
       threadId,
-      causeKey: causeKey(account),
+      causeKey: causeKey(account, until),
       summary: `Account ${account} hit its usage limit, so its Threads wait until it resets at ${iso(until)}: ${waiting.join(", ")}. ${
         resumesAfterUsageLimit(configDir)
           ? "regent then continues the Threads the limit cut off, and delivers what waited."
@@ -173,6 +178,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
           pausedUntil: until,
           reported: true,
         }),
+        ...replaced,
         ...raised.events,
       ],
       effects: [
@@ -203,7 +209,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     }
     const resolved = yield* resolveAttention(
       sql,
-      { causeKeys: [causeKey(account)] },
+      { causeKeys: [causeKey(account, pausedUntil)] },
       "The Account's usage limit reset, so regent lifted the pause.",
     );
     const threads = yield* threadsOn(account);
@@ -218,7 +224,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     };
   });
 
-  return planners({ accountOf, pauseOf, pauseView, failed, lift });
+  return planners({ pauseOf, pauseView, failed, lift });
 };
 
 export type Accounts = ReturnType<typeof make>;

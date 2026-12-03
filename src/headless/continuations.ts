@@ -88,6 +88,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return yield* inbox.continueWith(commandId, threadId, body, continueOptions);
   });
 
+  /**
+   * Whether the Thread's Inbox waits for Ben. A paused Account's wait is not his: a Continuation
+   * is still queued during it, and goes out when the pause lifts (#421).
+   */
+  const heldForBen = (threadId: string) =>
+    inbox.holdOf(threadId).pipe(Effect.map((hold) => hold !== undefined && hold !== "usage-limit"));
+
   /** Automatic Continuations the Thread had within the cap's window. A limit's resume is free. */
   const recentContinuations = (threadId: string, now: number) =>
     sql<{ readonly count: number }>`
@@ -164,7 +171,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return NOTHING();
     if (yield* continuationBlocked(sql, threadId)) return NOTHING();
-    if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
+    if (yield* heldForBen(threadId)) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
       (row) => deliverable(row) && holdBack?.has(row.message_id) !== true,
     );
@@ -228,10 +235,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     }
     const served = yield* servedRequests(sql, threadId);
     if (served.length !== 1) return undefined;
-    if (
-      (yield* inbox.holdOf(threadId)) !== undefined ||
-      (yield* continuationBlocked(sql, threadId))
-    ) {
+    if ((yield* heldForBen(threadId)) || (yield* continuationBlocked(sql, threadId))) {
       return undefined;
     }
     const thread = yield* threadById(threadId);

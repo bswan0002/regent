@@ -210,7 +210,7 @@ describe("a paused Account", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("opens one item for the Account however many of its Threads hit the limit", () =>
+  it.effect("keeps one item for the Account, naming the latest reset, however many hit it", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
@@ -219,22 +219,53 @@ describe("a paused Account", () => {
       yield* daemon.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
-      // b's turn was running when a's failed, so it carries on, and then fails too.
-      yield* hitsLimit(daemon, a.thread.id, a.process);
+      // b's turn was running when a's failed, so it carries on, and then fails too, with a
+      // reset an hour later, which extends the pause.
+      const first = yield* hitsLimit(daemon, a.thread.id, a.process);
+      const later = first + 60 * 60_000;
       yield* b.process.endTurn("failed", "You've hit your limit.", {
         class: "usage-limit",
-        resetsAt: (yield* Clock.currentTimeMillis) + TWO_HOURS,
+        resetsAt: later,
       });
       yield* b.process.handled;
       yield* daemon.drain();
-      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["usage-limit"]);
+      const items = yield* daemon.regent.attention;
+      expect(items.map((item) => item.kind)).toEqual(["usage-limit"]);
+      expect(items[0]!.summary).toContain(iso(later));
+      expect((yield* daemon.regent.show(a.thread.id)).paused?.until).toBe(iso(later));
 
       yield* daemon.drain({ advance: true });
 
+      expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(later);
       expect(yield* daemon.regent.attention).toEqual([]);
       for (const thread of [a.thread, b.thread]) {
         expect(promptsOf(daemon, thread.id).at(-1)).toContain("Continue where you left off.");
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("continues, once the pause lifts, a running turn whose process it lost meanwhile", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      const b = yield* daemon.idleThread;
+      yield* daemon.verbs.ben.send({ to: { ref: b.thread.id }, body: "Long job." });
+      yield* daemon.drain();
+      yield* b.process.startTurn;
+      yield* b.process.handled;
+      yield* hitsLimit(daemon, a.thread.id, a.process);
+
+      yield* b.process.exit(1);
+      yield* b.process.released;
+      yield* daemon.drain();
+      expect(promptsOf(daemon, b.thread.id)).toHaveLength(2);
+
+      yield* daemon.drain({ advance: true });
+
+      const prompts = promptsOf(daemon, b.thread.id);
+      expect(prompts).toHaveLength(3);
+      expect(prompts[2]).toContain("Continue where you left off.");
+      expect(prompts[2]).not.toContain("usage limit");
     }).pipe(Effect.scoped),
   );
 

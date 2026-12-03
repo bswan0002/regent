@@ -358,6 +358,18 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
     return { effects: started.effects };
   });
 
+  /** A turn that failed at its Account's usage limit pauses the Account (#421). */
+  const turnFailed = Effect.fn("TurnLedger.turnFailed")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+    failure: TurnFailure | undefined,
+  ) {
+    const paused = yield* accounts.failed(commandId, threadId, now, failure);
+    yield* stage(paused.events);
+    return paused.effects;
+  });
+
   /**
    * Stages as it goes, so each read after a stage sees what this command did: the deliveries
    * the turn read, Ben speaking, and the dropped ones put back.
@@ -415,12 +427,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
             : { backgroundPending: input.backgroundPending }),
         }),
       ]);
-      // A turn failed at its Account's usage limit pauses the Account, so the delivery below
-      // waits for the reset, as every other Thread on it does (#421).
+      // Before the delivery below, which then waits for the reset as the Account's do.
       if (input.outcome === "failed") {
-        const paused = yield* accounts.failed(commandId, threadId, now, input.failure);
-        yield* stage(paused.events);
-        effects.push(...paused.effects);
+        effects.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
       }
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
@@ -490,9 +499,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
           ...(input.failure === undefined ? {} : { failure: input.failure }),
         }),
       ]);
-      const pause = yield* accounts.failed(commandId, threadId, now, input.failure);
-      yield* stage(pause.events);
-      paused.push(...pause.effects);
+      paused.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
     }
     const reply =
       turn.status === "completed" && input.outcome === "completed"
