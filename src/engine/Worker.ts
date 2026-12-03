@@ -54,6 +54,13 @@ export interface DrainOptions {
   readonly advance?: (to: number) => Effect.Effect<void>;
   /** How many effects may run before the drain fails. */
   readonly maxEffects?: number;
+  /**
+   * How many effects the caller holds running on purpose, such as a test whose fake Driver keeps
+   * a steer waiting: the drain returns while that many claims stay in flight. Only rows on other
+   * Threads can run meanwhile, since a Thread's running row blocks its later ones. The caller must
+   * know the held effects are already running, or the drain may return while one is being claimed.
+   */
+  readonly held?: number;
 }
 
 const DEFAULT_DRAIN_CEILING = 1_000;
@@ -75,6 +82,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
   const { outbox } = engine;
   const { workerId } = options;
   const maxAttempts = Math.max(1, options.maxAttempts ?? MAX_EFFECT_ATTEMPTS);
+  const slots = Math.max(1, options.slots ?? 2);
 
   const reportFinalFailure = (row: OutboxRow, error: string) =>
     engine
@@ -239,12 +247,15 @@ export const make = (engine: Engine, options: WorkerOptions) => {
    * since the last drain. It never claims work itself; the `run` loop does. Effects a running
    * effect's report enqueues are waited for too. An effect enqueued by a command that commits
    * after the drain found the worker idle is not. Run one drain at a time: each resets the count.
+   * With `held`, it waits until only the held claims are running and nothing else is due.
    */
   const drain: (options?: DrainOptions) => Effect.Effect<number, DrainCeilingReached> = Effect.fn(
     "Worker.drain",
   )(
     function* (options: DrainOptions = {}) {
       const ceiling = options.maxEffects ?? DEFAULT_DRAIN_CEILING;
+      const held = Math.max(0, options.held ?? 0);
+      const advance = options.advance;
       while (true) {
         if (ran - drained > ceiling) {
           const effectTypes = yield* outbox
@@ -253,7 +264,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           return yield* new DrainCeilingReached({ ceiling, effectTypes });
         }
         const seen = changed;
-        if (inFlight > 0) {
+        if (inFlight > held) {
           yield* Deferred.await(seen);
           continue;
         }
@@ -262,10 +273,16 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         // A claim began or ended during the read, so the read may be stale.
         if (changed !== seen) continue;
         if (next === undefined) return ran - drained;
-        if (next > now) {
-          if (options.advance === undefined) return ran - drained;
-          yield* options.advance(next);
+        if (next > now && advance === undefined) return ran - drained;
+        if (inFlight >= slots) {
+          // Held effects fill every slot, so nothing due can run until the caller releases one.
+          return yield* Effect.die(
+            new Error(
+              `Every one of the ${slots} worker slots runs a held effect, and more is due.`,
+            ),
+          );
         }
+        if (next > now && advance !== undefined) yield* advance(next);
         // Wakes a slot whose sleep was set before the clock moved, or that missed the commit's notification.
         yield* outbox.notifyAvailable;
         yield* Deferred.await(seen);
@@ -281,7 +298,6 @@ export const make = (engine: Engine, options: WorkerOptions) => {
   /** Runs until interrupted. Fork it in the Daemon's scope. */
   const run: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const slots = Math.max(1, options.slots ?? 2);
     const livenessPollMs = options.livenessPollMs ?? 30_000;
     const slot = Effect.gen(function* () {
       while (true) {
