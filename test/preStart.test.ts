@@ -16,7 +16,7 @@ import { startChannel } from "./claudeSession.ts";
 import { setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect } from "./harness.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 
 const OK: HookOutcome = { ok: true };
 
@@ -68,12 +68,16 @@ describe("the pre-start Hook", () => {
   it.effect("holds a Delegate's first delivery until it exits, then the Child starts", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
-      const { regent, verbs, hooks } = fixture;
+      const { regent, verbs, hooks, drain } = fixture;
       const gate = yield* Deferred.make<void>();
+      const holding = yield* Deferred.make<FakeHookRun>();
       hooks.play((run) =>
         run.payload["parent"] === null
           ? Effect.succeed(OK)
-          : Deferred.await(gate).pipe(Effect.as(OK)),
+          : Deferred.succeed(holding, run).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.as(OK),
+            ),
       );
       const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
       const process = yield* fixture.wake(fixture.pi, lead.id);
@@ -81,10 +85,8 @@ describe("the pre-start Hook", () => {
       yield* link.delegate({ task: "Say done." });
       const child = yield* regent.show("general-1");
 
-      const run = (yield* eventually(
-        Effect.sync(() => preStarts(hooks.runs)),
-        (runs) => runs.some((one) => one.payload.thread?.id === child.id),
-      )).find((one) => one.payload.thread?.id === child.id)!;
+      const run = yield* Deferred.await(holding);
+      expect(run.payload.event).toBe("pre-start");
       expect(run.timeoutMs).toBe(30_000);
       expect(run.payload).toMatchObject({
         event: "pre-start",
@@ -93,12 +95,14 @@ describe("the pre-start Hook", () => {
         parent: { id: lead.id, name: "lead" },
         depth: 0,
       });
-      yield* settle;
+      // The Hook still runs: everything else the Daemon would do is done.
+      yield* drain({ held: 1 });
       expect(fixture.pi.processes.some((p) => p.spec.threadId === child.id)).toBe(false);
 
       yield* Deferred.succeed(gate, undefined);
+      yield* drain();
       const childProcess = yield* fixture.processOf(fixture.pi, child.id);
-      yield* waitFor(() => childProcess.prompts.length === 1);
+      expect(childProcess.prompts).toHaveLength(1);
       expect(childProcess.prompts[0]).toContain("Say done.");
     }).pipe(Effect.scoped),
   );
@@ -106,7 +110,7 @@ describe("the pre-start Hook", () => {
   it.effect("runs before the first Message a Thread created without one later gets", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
-      const { verbs, hooks } = fixture;
+      const { verbs, hooks, drain } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "later" }))
@@ -116,16 +120,18 @@ describe("the pre-start Hook", () => {
         thread: { id: thread.id },
       });
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
-      yield* settle;
+      // The Hook still runs: everything else the Daemon would do is done.
+      yield* drain({ held: 1 });
       expect(fixture.pi.processes).toEqual([]);
 
       yield* Deferred.succeed(gate, undefined);
+      yield* drain();
       const process = yield* fixture.processOf(fixture.pi, thread.id);
-      yield* waitFor(() => process.prompts.length === 1);
+      expect(process.prompts).toHaveLength(1);
       expect(process.prompts[0]).toContain("First task.");
       // Once only: later Messages run no pre-start.
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." });
-      yield* settle;
+      yield* drain();
       expect(preStarts(hooks.runs)).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -137,18 +143,17 @@ describe("the pre-start Hook", () => {
         const fixture = yield* setupDelegate({
           config: '[hooks.pre-start]\nprepare = ["prepare"]',
         });
-        const { regent, verbs, hooks } = fixture;
+        const { regent, verbs, hooks, drain } = fixture;
         hooks.play(() =>
           Effect.succeed({ ok: false, detail: "killed after 30 s" } satisfies HookOutcome),
         );
         const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "starter" }))
           .thread;
         yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+        yield* drain();
         const process = yield* fixture.processOf(fixture.pi, thread.id);
-        yield* waitFor(() => process.prompts.length === 1);
-        const items = yield* eventually(regent.attention(), (all) =>
-          all.some((item) => item.kind === "hook-failed"),
-        );
+        expect(process.prompts).toHaveLength(1);
+        const items = yield* regent.attention();
         expect(items.find((item) => item.kind === "hook-failed")).toMatchObject({
           thread: "alpha/starter",
           summary: 'Hook "prepare" (pre-start) failed for alpha/starter: killed after 30 s',
@@ -176,7 +181,7 @@ describe("the pre-start Hook", () => {
       })).thread;
       yield* Deferred.await(finished);
       expect((yield* fixture.regent.show(thread.id)).archivedAt).not.toBeNull();
-      yield* settle;
+      yield* fixture.drain();
       expect(preStarts(fixture.hooks.runs).map((run) => run.payload.hook)).toEqual(["discard"]);
       expect(
         (yield* fixture.regent.attention()).filter((item) => item.kind.startsWith("hook-")),
@@ -190,7 +195,7 @@ describe("the pre-start Hook", () => {
         git: true,
         config: '[hooks]\npre-start = ["prepare"]',
       });
-      const { regent, verbs, hooks } = fixture;
+      const { regent, verbs, hooks, drain } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
       const started = single(
@@ -207,11 +212,13 @@ describe("the pre-start Hook", () => {
         thread: { id: started.thread.id },
       });
       expect(run.cwd).toBe(NodeFS.realpathSync(settled.path));
-      yield* settle;
+      // The Hook still runs: everything else the Daemon would do is done.
+      yield* drain({ held: 1 });
       expect(fixture.pi.processes).toEqual([]);
       yield* Deferred.succeed(gate, undefined);
+      yield* drain();
       const process = yield* fixture.processOf(fixture.pi, started.thread.id);
-      yield* waitFor(() => process.prompts.length === 1);
+      expect(process.prompts).toHaveLength(1);
       expect(preStarts(hooks.runs)).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -226,7 +233,7 @@ describe("birth through the pre-start Hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nopen = ["open-it"]',
         });
-        const { regent, verbs, layout, hooks, fake, socketPath } = fixture;
+        const { regent, verbs, layout, hooks, fake, socketPath, drain } = fixture;
         const attached = yield* Deferred.make<void>();
         const exit = yield* Deferred.make<void>();
         hooks.play((run) =>
@@ -240,10 +247,11 @@ describe("birth through the pre-start Hook", () => {
         yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
         // Its own Attach does not cut the Hook off: the TUI opens once it exits.
         yield* Deferred.await(attached);
-        yield* settle;
+        // The Hook still runs: everything else the Daemon would do is done.
+        yield* drain({ held: 1 });
         expect(layout.opens).toEqual([]);
         yield* Deferred.succeed(exit, undefined);
-        yield* waitFor(() => layout.opens.length === 1);
+        yield* layout.opened(1);
         expect(layout.opens[0]!.request).toMatchObject({
           thread: { id: thread.id },
           origin: { block: "block:origin" },
@@ -258,7 +266,10 @@ describe("birth through the pre-start Hook", () => {
         expect(tui.args.slice(0, 2)).toEqual(["--session-id", sessionId]);
         // The first Message is the visible TUI's first turn: no Headless process ran it.
         const channel = yield* startChannel({ ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId });
-        yield* waitFor(() => channel.pushes.length === 1);
+        yield* waitOutsideDaemon(
+          "the channel server pushes the first Message",
+          () => channel.pushes.length === 1,
+        );
         expect(channel.pushes[0]!.content).toContain("First task.");
         expect(fake.processes).toEqual([]);
         expect((yield* regent.show(thread.id)).attach).toMatchObject({
@@ -270,13 +281,15 @@ describe("birth through the pre-start Hook", () => {
 
   it.effect("with no Attach, a Claude Thread is born Headless", () =>
     Effect.gen(function* () {
-      const { verbs, layout, hooks, fake } = yield* setupAttach({
+      const { verbs, layout, hooks, fake, drain } = yield* setupAttach({
         harness: "claude",
         config: '[hooks]\npre-start = ["look"]',
       });
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
-      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+      yield* drain();
+      expect(fake.processes).toHaveLength(1);
+      expect(fake.latest.prompts).toHaveLength(1);
       expect(fake.latest.spec.threadId).toBe(thread.id);
       expect(fake.latest.prompts[0]).toContain("First task.");
       expect(preStarts(hooks.runs)).toHaveLength(1);
@@ -292,14 +305,14 @@ describe("birth through the pre-start Hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nfollow = ["follow-parent"]',
         });
-        const { regent, verbs, layout, hooks, fake, socketPath } = fixture;
+        const { regent, verbs, layout, hooks, fake, socketPath, drain } = fixture;
         hooks.play(openWithParent(socketPath));
 
         // Ben opens the Parent; its own pre-start finds no Parent and does nothing.
         const parent = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         yield* verbs.ben.attach({ thread: { ref: parent.id } });
-        yield* waitFor(() => layout.opens.length === 1);
+        yield* layout.opened(1);
         const parentWrapper = fixture.wrapperFor(layout.opens[0]!.request);
         yield* parentWrapper.ready("block:lead");
         yield* parentWrapper.started;
@@ -312,7 +325,7 @@ describe("birth through the pre-start Hook", () => {
             parent: { ref: parent.id },
           })).delegated,
         );
-        yield* waitFor(() => layout.opens.length === 2);
+        yield* layout.opened(2);
         expect(layout.opens[1]!.request).toMatchObject({
           thread: { id: child.thread.id },
           origin: { block: "block:lead" },
@@ -326,12 +339,16 @@ describe("birth through the pre-start Hook", () => {
         const sessionId = (yield* regent.show(child.thread.id)).session.current as string;
         expect(tui.args.slice(0, 2)).toEqual(["--session-id", sessionId]);
         const channel = yield* startChannel({ ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId });
-        yield* waitFor(() => channel.pushes.length === 1);
+        yield* waitOutsideDaemon(
+          "the channel server pushes the Request",
+          () => channel.pushes.length === 1,
+        );
         expect(channel.pushes[0]!.content).toContain("Review it.");
 
         // With the Parent Headless, the next Child is born Headless.
         yield* parentWrapper.exited(0);
-        yield* eventually(regent.show(parent.id), (detail) => detail.attach === null);
+        yield* drain();
+        expect((yield* regent.show(parent.id)).attach).toBeNull();
         const headless = single(
           (yield* verbs.ben.delegate({
             where: { project: "alpha" },
@@ -340,8 +357,9 @@ describe("birth through the pre-start Hook", () => {
             parent: { ref: parent.id },
           })).delegated,
         );
-        yield* waitFor(() =>
-          fake.processes.some((process) => process.spec.threadId === headless.thread.id),
+        yield* drain();
+        expect(fake.processes.some((process) => process.spec.threadId === headless.thread.id)).toBe(
+          true,
         );
         expect(layout.opens).toHaveLength(2);
       }).pipe(Effect.scoped),

@@ -13,7 +13,6 @@ import { COMPACT_TASK_CHARS } from "../src/requests/reminder.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, hooksOf, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
-import { eventually, waitFor } from "./probe.ts";
 import { accepted } from "./harness.ts";
 
 const REVIEWER_ROLE = [
@@ -51,7 +50,7 @@ const claudeChild = (fixture: DelegateFixture, task: string) =>
       })).delegated,
     );
     const process = yield* fixture.processOf(fixture.claude, result.thread.id);
-    yield* waitFor(() => process.prompts.length === 1);
+    expect(process.prompts).toHaveLength(1);
     const hooks = hooksOf(process);
     yield* hooks.prompt("p1", process.prompts[0]!);
     return { lead, leadProcess, result, process, hooks };
@@ -117,7 +116,8 @@ describe("a Claude Thread after compaction", () => {
       yield* process.handled;
 
       yield* fixture.verbs.ben.send({ to: { ref: result.thread.id }, body: "/compact" });
-      yield* waitFor(() => process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(process.prompts).toHaveLength(2);
       yield* process.startTurn;
       yield* hooks.prompt("p2", "/compact");
       expect(yield* hooks.sessionStart("compact")).toContain(result.requestId);
@@ -206,9 +206,8 @@ describe("a pi Thread", () => {
         parent: { ref: lead.id },
       })).delegated,
     );
-    yield* waitFor(() => fixture.fake.processes.some((p) => p.spec.threadId === result.thread.id));
-    const child = fixture.fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
-    yield* waitFor(() => child.prompts.length === 1);
+    const child = yield* fixture.processOf(fixture.fake, result.thread.id);
+    expect(child.prompts).toHaveLength(1);
     yield* piTurn(child, "Halfway.", "interrupted");
     const attached = yield* fixture.attachRunning(result.thread.id);
     return { fixture, result, ...attached };
@@ -294,7 +293,7 @@ describe("a Codex Thread", () => {
         })).delegated,
       );
       const child = yield* fixture.processOf(fixture.codex, result.thread.id);
-      yield* waitFor(() => child.prompts.length === 1);
+      expect(child.prompts).toHaveLength(1);
       yield* child.startTurn;
       yield* child.compact;
       yield* child.handled;
@@ -305,14 +304,16 @@ describe("a Codex Thread", () => {
         to: { ref: result.thread.id },
         body: "How far along are you?",
       });
-      yield* waitFor(() => child.prompts.length === 2);
+      yield* fixture.drain();
+      expect(child.prompts).toHaveLength(2);
       expect(child.prompts[1]).toMatch(/^<regent-context>\n\[regent: Your context was compacted\./);
       expect(child.prompts[1]).toContain(`You are serving Request ${result.requestId}`);
       expect(child.prompts[1]).toContain("How far along are you?");
       // Only the next prompt carries it.
       yield* piTurn(child, "Half done.");
       yield* fixture.verbs.ben.send({ to: { ref: result.thread.id }, body: "And now?" });
-      yield* waitFor(() => child.prompts.length === 3);
+      yield* fixture.drain();
+      expect(child.prompts).toHaveLength(3);
       expect(child.prompts[2]).not.toContain("<regent-context>");
     }).pipe(Effect.scoped),
   );
@@ -334,18 +335,20 @@ describe("a re-seeded lost session", () => {
         })).delegated,
       );
       const first = yield* fixture.processOf(fixture.pi, result.thread.id);
-      yield* waitFor(() => first.prompts.length === 1);
+      expect(first.prompts).toHaveLength(1);
       yield* piTurn(first, "Halfway.", "interrupted");
       yield* first.exit(0);
-      yield* eventually(fixture.regent.show(result.thread.id), (detail) => detail.lease === null);
+      yield* first.released;
+      yield* fixture.drain();
+      expect((yield* fixture.regent.show(result.thread.id)).lease).toBeNull();
       fixture.pi.loseSession(first.sessionRef);
 
       yield* fixture.verbs.ben.send({ to: { ref: result.thread.id }, body: "Carry on." });
-      yield* waitFor(
-        () => fixture.pi.processes.filter((p) => p.spec.threadId === result.thread.id).length === 2,
-      );
-      const second = fixture.pi.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
-      yield* waitFor(() => second.prompts.length === 1);
+      yield* fixture.drain();
+      const processes = fixture.pi.processes.filter((p) => p.spec.threadId === result.thread.id);
+      expect(processes).toHaveLength(2);
+      const second = processes[1]!;
+      expect(second.prompts).toHaveLength(1);
       const prompt = second.prompts[0]!;
       expect(prompt).toContain("could not be resumed");
       expect(prompt).toContain(`You are still serving Request ${result.requestId}`);
@@ -360,7 +363,7 @@ describe("Detach of a Thread that still serves a Request", () => {
   it.effect("after Ben's turn sends exactly one Continuation, whose turn then Replies", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { fake, regent, verbs } = fixture;
+      const { fake, regent, verbs, drain, processOf } = fixture;
       const { thread: lead, process: leadProcess } = yield* fixture.idleThread;
       const result = single(
         (yield* verbs.ben.delegate({
@@ -369,22 +372,21 @@ describe("Detach of a Thread that still serves a Request", () => {
           parent: { ref: lead.id },
         })).delegated,
       );
-      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === result.thread.id));
-      const first = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
-      yield* waitFor(() => first.prompts.length === 1);
+      const first = yield* processOf(fake, result.thread.id);
+      expect(first.prompts).toHaveLength(1);
       yield* piTurn(first, "Halfway.", "interrupted");
       const { pi, wrapper } = yield* fixture.attachRunning(result.thread.id);
 
       yield* pi.benTypes;
       yield* pi.settles();
-      yield* eventually(regent.show(result.thread.id), (d) => d.turnState === "idle");
+      expect((yield* regent.show(result.thread.id)).turnState).toBe("idle");
       yield* wrapper.exited();
 
-      yield* waitFor(
-        () => fake.processes.filter((p) => p.spec.threadId === result.thread.id).length === 2,
-      );
-      const resumed = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
-      yield* waitFor(() => resumed.prompts.length === 1);
+      yield* drain();
+      const processes = fake.processes.filter((p) => p.spec.threadId === result.thread.id);
+      expect(processes).toHaveLength(2);
+      const resumed = processes[1]!;
+      expect(resumed.prompts).toHaveLength(1);
       expect(resumed.prompts[0]).toBe(
         `[regent: You are still serving Request ${result.requestId} from "${(yield* regent.show(lead.id)).name}"; finish it and end your turn. The human's turns in their TUI were not your Reply.]`,
       );
@@ -392,7 +394,8 @@ describe("Detach of a Thread that still serves a Request", () => {
       expect(resumed.prompts).toHaveLength(1);
       const request = yield* regent.query("request.get", { requestId: result.requestId });
       expect(request).toMatchObject({ state: "replied", outcome: "The cause is a race." });
-      yield* waitFor(() => leadProcess.prompts.length >= 2);
+      yield* drain();
+      expect(leadProcess.prompts.length).toBeGreaterThanOrEqual(2);
       expect(leadProcess.prompts.at(-1)).toContain("The cause is a race.");
     }).pipe(Effect.scoped),
   );
@@ -400,7 +403,7 @@ describe("Detach of a Thread that still serves a Request", () => {
   it.effect("sends none when the last turn was not Ben's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { fake, verbs } = fixture;
+      const { fake, verbs, drain, processOf } = fixture;
       const { thread: lead } = yield* fixture.idleThread;
       const result = single(
         (yield* verbs.ben.delegate({
@@ -409,13 +412,13 @@ describe("Detach of a Thread that still serves a Request", () => {
           parent: { ref: lead.id },
         })).delegated,
       );
-      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === result.thread.id));
-      const first = fake.processes.findLast((p) => p.spec.threadId === result.thread.id)!;
-      yield* waitFor(() => first.prompts.length === 1);
+      const first = yield* processOf(fake, result.thread.id);
+      expect(first.prompts).toHaveLength(1);
       yield* piTurn(first, "Halfway.", "interrupted");
       const { wrapper } = yield* fixture.attachRunning(result.thread.id);
       const detached = accepted(yield* wrapper.exited());
       expect(detached.result).toMatchObject({ outcome: "idle" });
+      yield* drain();
       expect(fake.processes.filter((p) => p.spec.threadId === result.thread.id)).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
