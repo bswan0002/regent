@@ -7,7 +7,7 @@
  * - POSIX only. regent runs on macOS and Linux, so the Windows `taskkill` tree and
  *   `resolveSpawnCommand` shell lookup are dropped.
  * - The process runs under `../headless/watchedProcess.ts`, which owns its process group, its
- *   pipe watchdog and its termination.
+ *   watcher and its termination.
  * - `pid` is exposed, for the Lease.
  * - The maximum record size is a fixed 64 MiB, since t3code's image budget constants are not
  *   ported.

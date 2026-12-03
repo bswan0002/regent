@@ -15,18 +15,10 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import { spawnWatched, type WatchedProcess } from "../src/headless/watchedProcess.ts";
+import { isAlive } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** Whether any process is left in the group, such as its watcher. */
 const groupAlive = (pid: number) => {
@@ -112,11 +104,14 @@ describe("a watched process", () => {
       expect(yield* awaitGone(() => groupAlive(watched.pid))).toBe(true);
 
       const kill = vi.spyOn(process, "kill");
+      const childKill = vi.spyOn(watched.child, "kill");
       try {
         expect(yield* terminateWithin(watched, "5 seconds")).toBe(true);
         expect(kill).not.toHaveBeenCalled();
+        expect(childKill).not.toHaveBeenCalled();
       } finally {
         kill.mockRestore();
+        childKill.mockRestore();
       }
     }).pipe(Effect.scoped),
   );

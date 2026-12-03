@@ -326,7 +326,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       Effect.catch((error) => Effect.succeed({ code: undefined, detail: error.message })),
     );
 
-    // The watchdog shell exec'd pi, so the pid and its start time are pi's. Without a start
+    // The watcher's shell exec'd pi, so the pid and its start time are pi's. Without a start
     // time the Lease could not tell this pi from a later process that reuses its pid.
     const started = processStart(connection.pid);
     if (started === undefined) {

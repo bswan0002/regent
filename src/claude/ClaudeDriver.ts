@@ -10,7 +10,7 @@
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md:
  * - The prompt is a queue-backed async iterable (`:1753-1760`), and the `Query` object itself is
  *   iterated, not its raw generator, whose `return()` deadlocks interruption (`:1236-1240`).
- * - The CLI runs in its own process group, killed whole on exit, under a pipe watchdog that
+ * - The CLI runs in its own process group, killed whole on exit, beside a watcher that
  *   stops it with the Daemon (`spawnClaudeProcessGroup`, `:421-490`): `../headless/watchedProcess.ts`.
  * - New versus resume (`:14379-14384`): a session id with a transcript is resumed; a fresh one
  *   is passed as `sessionId`. Reusing `sessionId` on a session with turns fails "already in use".
@@ -391,6 +391,9 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const exitDeferred = yield* Deferred.make<ProcessExit>();
     const spawned = yield* Deferred.make<WatchedProcess>();
     let stderrTail = "";
+    /** The CLI, once the SDK has spawned it: a start interrupted before `stop` exists ends it. */
+    let launched: WatchedProcess | undefined;
+    yield* Effect.addFinalizer(() => Effect.suspend(() => launched?.terminate ?? Effect.void));
     /** Why the resume failed after the CLI started, if it did. */
     let resumeFailed: string | undefined;
     const lostOnExit = (): SessionLost | undefined => {
@@ -416,6 +419,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         grace: Duration.zero,
         signal: spawnOptions.signal,
       });
+      launched = watched;
       const child = watched.child;
       child.stderr?.setEncoding("utf8").on("data", (text: string) => {
         stderrTail = (stderrTail + text).slice(-STDERR_TAIL_CHARS);

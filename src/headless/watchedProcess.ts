@@ -118,13 +118,17 @@ export const launchWatched = (options: WatchedProcessOptions): WatchedProcess =>
   if (pid === undefined) throw new Error(`could not spawn ${options.command}`);
 
   const exit = Deferred.makeUnsafe<ExitStatus>();
+  /** Once the group is KILLed the watcher is gone with it, and the group id may be reused. */
+  let groupKilled = false;
   child.once("exit", (code, signal) => {
     // The watcher outlives the child and ignores TERM. The group id cannot be reused while it
     // lives, so this KILL reaches only the watcher and the child's own children.
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // Already gone.
+    if (!groupKilled) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
     }
     if (options.cleanupDirectory !== undefined) {
       NodeFS.rmSync(options.cleanupDirectory, { recursive: true, force: true });
@@ -140,6 +144,7 @@ export const launchWatched = (options: WatchedProcessOptions): WatchedProcess =>
     if (child.exitCode !== null || child.signalCode !== null) return;
     try {
       process.kill(-pid, signal);
+      if (signal === "SIGKILL") groupKilled = true;
     } catch {
       child.kill(signal);
     }
