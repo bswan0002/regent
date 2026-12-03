@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import { type ChannelPush, claudeSession, startChannel } from "./claudeSession.ts";
 import { rejected, tempStateDir } from "./harness.ts";
@@ -188,6 +189,23 @@ describe("Attach for Claude", () => {
       expect(detail.recentMessages[0]).toMatchObject({ body: "Hello, TUI.", status: "delivered" });
       // No Headless process starts while the TUI holds the Lease.
       expect(fake.processes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never raises turn-silent for a turn in the TUI, which no Driver reports (#385)", () =>
+    Effect.gen(function* () {
+      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      const { channel, session } = yield* attachRunning(thread.id);
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work in the TUI." });
+      yield* pushed(channel);
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).turnState).toBe("working");
+
+      yield* TestClock.adjust("30 minutes");
+      yield* drain({ advance: true });
+      expect((yield* regent.attention).filter((item) => item.kind === "turn-silent")).toEqual([]);
     }).pipe(Effect.scoped),
   );
 

@@ -6,8 +6,11 @@ import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Tests read real paths and write log files.
 import * as NodeFS from "node:fs";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
@@ -17,9 +20,11 @@ import {
   type ModuleFactory,
   projector,
 } from "../src/engine/Module.ts";
+import { SHUTDOWN_INTERRUPT_GRACE, STOP_GRACE } from "../src/daemon/stopGrace.ts";
 import { MessageFailed } from "../src/headless/decisions.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { afterCommit, rejected, tempStateDir } from "./harness.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
@@ -624,5 +629,60 @@ describe("a Daemon restart", () => {
         const detail = yield* regent.show(before.thread.id);
         expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("a planned Daemon stop", () => {
+  /**
+   * Boots a Daemon with one Thread mid-turn and starts closing it, as its stop does. The close
+   * reads and writes the database on its writer thread, which the TestClock does not wait for:
+   * a test moves the clock only once the close reaches the timer it waits on.
+   */
+  const stopMidTurn = (driver: FakeDriverOptions) =>
+    Effect.gen(function* () {
+      const daemonScope = yield* Scope.fork(yield* Effect.scope, "sequential");
+      const process = yield* Effect.gen(function* () {
+        const { fake, verbs, drain } = yield* boot({ driver });
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Mid-turn when the Daemon stops." });
+        yield* drain();
+        yield* fake.latest.startTurn;
+        yield* fake.latest.handled;
+        return fake.latest;
+      }).pipe(Scope.provide(daemonScope));
+      const stopAt = yield* Clock.currentTimeMillis;
+      let closed = false;
+      yield* Scope.close(daemonScope, Exit.void).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            closed = true;
+          }),
+        ),
+        Effect.forkChild,
+      );
+      // The shutdown interrupts the turn; the fake never acknowledges it.
+      yield* process.interrupted(1);
+      yield* TestClock.adjust(SHUTDOWN_INTERRUPT_GRACE);
+      expect(yield* process.stopRequest).toBe(stopAt + Duration.toMillis(SHUTDOWN_INTERRUPT_GRACE));
+      return { process, stopAt, closed: () => closed };
+    });
+
+  it.effect("stops a process that never acknowledges the interrupt, then closes the database", () =>
+    Effect.gen(function* () {
+      const { process, closed } = yield* stopMidTurn({ holdInterrupts: true });
+      // The rest of the close runs at this time, well inside the grace.
+      yield* waitOutsideDaemon("the stopping Daemon's database writer closes", closed);
+      expect(process.exited).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("closes the database before the grace exit when a process never exits", () =>
+    Effect.gen(function* () {
+      const { stopAt, closed } = yield* stopMidTurn({ holdInterrupts: true, holdStops: true });
+      // The Supervisor gives up on the process within its shutdown timeout, so the close is done
+      // before the Daemon's grace exit fires at STOP_GRACE.
+      yield* TestClock.setTime(stopAt + Duration.toMillis(STOP_GRACE) - 1);
+      yield* waitOutsideDaemon("the stopping Daemon's database writer closes", closed);
+    }).pipe(Effect.scoped),
   );
 });

@@ -15,6 +15,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { entryFile } from "../src/regentFiles.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
 const SITE_PATH = "reference/cli";
@@ -250,7 +251,7 @@ export const renderReference = async (
 const runHelp = (stateDir: string) => async (path: ReadonlyArray<string>) => {
   const { stdout } = await NodeUtil.promisify(NodeChildProcess.execFile)(
     process.execPath,
-    [NodePath.join(REPO, "bin/regent.ts"), ...path, "--help"],
+    [entryFile("cli"), ...path, "--help"],
     {
       cwd: stateDir,
       env: {

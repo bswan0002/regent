@@ -7,6 +7,7 @@ Build five workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex
 - a skill that has Claude Code, Codex, and pi review the same pull request, then merges what they find
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
 - an implementor that hands work in another Project to that Project's orchestrator
+- a Hook that nudges a stalled Thread once, then tells its Parent
 
 regent supplies the pieces and you own the result, so change any of it. The example files are in your regent clone, under `docs/user/examples`. They use `jq`.
 
@@ -110,6 +111,19 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 A Codex agent's sandbox keeps the `regent` command from reaching the Daemon, so a Codex implementor needs `bypassPermissions`, or your approval when it asks to run the script outside the sandbox. A pi agent runs it with pi's own bash tool: a pi package whose shell tool replaces it must, as pi's does, drop the `PI_SESSION_FILE` it inherited and set its own session's, or `regent` refuses. An orchestrator the script creates gets its Project's defaults, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
 
 The Child's Reply Wakes the orchestrator, which also gets a notice of who created the Child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
+
+## 6. Nudge a stalled Request
+
+When a Thread stops working on a Request without Replying, regent raises a `request-stalled` Attention item. This Hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's Parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
+
+```toml
+[hooks.post-attention]
+nudge = "hooks/nudge-stalled.sh"
+```
+
+<<< @/examples/hooks/nudge-stalled.sh{sh}
+
+It records what it did for each Request under `~/.local/state/regent-examples/`, or under `$XDG_STATE_HOME` if you set it. Its Messages use up the receiving Thread's [Wake budget](../concepts/hooks.md#a-hook-acts-as-itself).
 
 ## Example Layouts
 
