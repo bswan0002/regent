@@ -49,6 +49,8 @@ export interface DoctorHost {
   readonly repoRoot: string;
   /** What `repoRoot` is, which decides how doctor says to repair it. */
   readonly layout: Layout;
+  /** The build regent runs (`BUILD_VERSION`), which others are compared with. */
+  readonly build: string;
 }
 
 /** The release tarball's fixed name (#400): installing it again installs the newest release. */

@@ -7,7 +7,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import { describeBuild } from "../buildIdentity.ts";
+import { describeBuild, orderBuilds, readBuild, readCommitBuild } from "../buildIdentity.ts";
 import {
   type Check,
   type DoctorHost,
@@ -20,7 +20,7 @@ import {
   realPath,
 } from "../doctor/probe.ts";
 import type { DoctorProject } from "../harness/HarnessDefinition.ts";
-import { BUILD_VERSION, PROTOCOL_VERSION } from "../protocol.ts";
+import { PROTOCOL_VERSION } from "../protocol.ts";
 import { entryFile } from "../regentFiles.ts";
 
 const PLUGIN = "regent";
@@ -134,6 +134,10 @@ const updateFix = (marketplace: string) =>
 const addThisRegentFix = (host: DoctorHost, marketplace: string) =>
   `claude plugin marketplace remove ${marketplace} && claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`;
 
+/** Brings the checkout a local marketplace names up to date, else points Claude at this regent. */
+const updateCheckoutFix = (marketplace: Marketplace, fix: string) =>
+  `Update that checkout (\`git -C ${JSON.stringify(marketplace.path)} pull --ff-only\`), or point Claude at this one: ${fix}`;
+
 /** The folder Claude runs the plugin from, and the command that brings it up to date. */
 interface PluginFolder {
   readonly dir: string;
@@ -239,9 +243,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
       status: "fail",
       summary: `The plugin at ${dir} speaks protocol ${protocol}, but this regent speaks ${PROTOCOL_VERSION}: the Daemon refuses its hooks.`,
       fix:
-        marketplace.local && host.layout === "checkout"
-          ? `Update that checkout (\`git -C ${JSON.stringify(marketplace.path)} pull\`), or point Claude at this one: ${fix}`
-          : fix,
+        marketplace.local && host.layout === "checkout" ? updateCheckoutFix(marketplace, fix) : fix,
     };
   }
   if (readsOwn) {
@@ -249,17 +251,29 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     const own = NodePath.join(host.repoRoot, "plugins", PLUGIN);
     if (realPath(dir) !== realPath(own)) {
       const differing = differingFiles(own, dir);
+      const files = differing.length > 0 ? `, whose ${differing.join(", ")} differ` : "";
+      // The regent that holds the plugin, when it is a checkout or an install doctor can read.
+      const theirs = marketplace.local ? readBuild(marketplace.path) : undefined;
+      if (theirs !== undefined && orderBuilds(theirs, host.build) === "older") {
+        const checkout = readCommitBuild(marketplace.path) !== undefined;
+        return {
+          id: "adapter",
+          status: "warn",
+          summary: `Claude reads regent's plugin from ${dir}, at build ${describeBuild(theirs)}, older than ${here}'s ${describeBuild(host.build)}, so attached sessions run its older hooks and channel launcher${files}.`,
+          fix: checkout && host.layout === "checkout" ? updateCheckoutFix(marketplace, fix) : fix,
+        };
+      }
       return {
         id: "adapter",
         status: "warn",
-        summary: `Claude reads regent's plugin from ${dir}, not from ${here}'s ${own}, so attached sessions run the hooks and channel launcher there${differing.length > 0 ? `, whose ${differing.join(", ")} differ` : ""}.`,
+        summary: `Claude reads regent's plugin from ${dir}, not from ${here}'s ${own}, so attached sessions run the hooks and channel launcher there${files}.`,
         fix,
       };
     }
     return {
       id: "adapter",
       status: "ok",
-      summary: `Plugin protocol ${protocol}, from ${here} (build ${describeBuild(BUILD_VERSION)}).`,
+      summary: `Plugin protocol ${protocol}, from ${here} (build ${describeBuild(host.build)}).`,
     };
   }
   const source = marketplace.pluginSource ?? NodePath.join(marketplace.path, "plugins", PLUGIN);
