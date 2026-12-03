@@ -685,6 +685,24 @@ describe("Detach for Claude", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps the class of a StopFailure's error, with no reset time (#420)", () =>
+    Effect.gen(function* () {
+      const { regent, drain, thread, session } = yield* attachedMidTurn;
+      yield* session.fire("StopFailure", { prompt_id: "p2", error: "rate_limit" });
+      yield* session.prompt("p3", "Try again.");
+      yield* session.fire("StopFailure", { prompt_id: "p3", error: "billing_error" });
+      yield* drain();
+      const turns = (yield* regent.show(thread.id)).recentTurns;
+      expect(turns.slice(0, 2)).toMatchObject([
+        { status: "failed", failure: { class: "billing", resetsAt: null, label: "billing_error" } },
+        {
+          status: "failed",
+          failure: { class: "usage-limit", resetsAt: null, label: "rate_limit" },
+        },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves the Thread idle when the TUI closed between turns", () =>
     Effect.gen(function* () {
       const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;

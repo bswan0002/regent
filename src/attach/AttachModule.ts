@@ -549,7 +549,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     attachId: string,
     begin: ReadonlyArray<NewEvent>,
   ) {
-    const requeue = (yield* inbox.requeue({ threadId, status: "scheduled" })).events;
+    const requeue = (yield* inbox.requeue("attach", { threadId })).events;
     const superseded = yield* supersedeApprovals(sql, threadId);
     yield* stage([...begin, ...superseded, ...requeue]);
     return {

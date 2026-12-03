@@ -18,7 +18,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { STOP_GRACE } from "../daemon/stopGrace.ts";
+import { KILL_AFTER } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { isDaemonCommand } from "../regentFiles.ts";
@@ -120,7 +120,7 @@ const exitedWithin = Effect.fn("stopDaemon.exitedWithin")(function* (
  * whether it had to kill it, and fails if the pid outlasts SIGKILL too.
  */
 const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
-  if (yield* exitedWithin(pid, Duration.sum(STOP_GRACE, Duration.seconds(2)))) return false;
+  if (yield* exitedWithin(pid, KILL_AFTER)) return false;
   if (!(yield* sendSignal(pid, "SIGKILL"))) return false;
   if (yield* exitedWithin(pid, KILL_TIMEOUT)) return true;
   return yield* new DaemonStopFailed({
