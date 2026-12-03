@@ -29,7 +29,7 @@
  *   (`:13122-13145`): an `aborted_*` result regent did not ask for can only come from one.
  * - After `interrupt()`, the stream's exception is a normal cut-off (`finalizeActiveTurnAfterQueryExit`,
  *   `:10832-10887`): the turn is `interrupted`, never `failed`.
- * - A steer is a user message with `priority: "next"` and a fresh uuid (`:15312-15472`); `"now"`
+ * - A steer is a user message with `priority: "next"` (`:15312-15472`); `"now"`
  *   would cancel the tool calls in flight. It is read once Claude starts it (`command_lifecycle`
  *   `started`) or echoes its uuid, and dropped if Claude cancels, discards, or refuses it
  *   (`markSteersAccepted`, `:10279-10328`).
@@ -68,6 +68,8 @@
  * - A steer still unread when its turn ends is late: Claude runs it as its next prompt, as
  *   t3code notes (`:10360-10364`). It is not reported here; the Supervisor settles it at the
  *   turn's end.
+ * - A prompt's or steer's `uuid` is derived from its delivery id (`promptUuid.ts`), not fresh as
+ *   t3code's is, so a restarted Daemon can find it in the transcript (ADR-0017).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The transcript and PATH checks are synchronous.
 import * as NodeFS from "node:fs";
@@ -102,6 +104,7 @@ import {
   type HeadlessDriver,
   SessionLost,
   type HeadlessProcess,
+  type PromptInput,
   type ProcessExit,
   type TurnOutcome,
 } from "../headless/Driver.ts";
@@ -109,6 +112,7 @@ import { processStart } from "../headless/processIdentity.ts";
 import { launchWatched, type WatchedProcess } from "../headless/watchedProcess.ts";
 import { ADAPTER_PLUGIN_DIR, findClaude, noClaude } from "./launch.ts";
 import { sdkLaunchOptions } from "./launchArgs.ts";
+import { claudePromptUuid } from "./promptUuid.ts";
 import { claudeTranscriptPath } from "./transcript.ts";
 
 const SPAWN_TIMEOUT = Duration.seconds(30);
@@ -820,14 +824,14 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
      * `next` goes into it at the next tool boundary (a steer).
      */
     const offer = Effect.fn("ClaudeDriver.offer")(function* (
-      text: string,
+      { deliveryId, text }: PromptInput,
       priority: "later" | "next",
     ) {
       const operation = priority === "next" ? "steer" : "deliver a prompt";
       if (stopping || (yield* Deferred.isDone(exitDeferred))) {
         return yield* new DriverError({ operation, detail: "claude has exited" });
       }
-      const ref = SecureRandom.uuidV4Unsafe() as NonNullable<SDKUserMessage["uuid"]>;
+      const ref = claudePromptUuid(deliveryId) as NonNullable<SDKUserMessage["uuid"]>;
       const disposition = inTurn ? ("queued" as const) : ("started" as const);
       // Registered before the offer: Claude can start the steer before the offer returns.
       if (priority === "next" && inTurn) pendingSteers.add(ref);
@@ -873,8 +877,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       get sessionRef() {
         return currentSession;
       },
-      prompt: (text: string) => offer(text, "later"),
-      steer: (text: string) => offer(text, "next"),
+      prompt: (input) => offer(input, "later"),
+      steer: (input) => offer(input, "next"),
       interrupt: Effect.suspend(() => {
         if (!inTurn) return Effect.void;
         interruptRequested = true;

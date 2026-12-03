@@ -369,8 +369,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       get sessionRef() {
         return sessionRef!;
       },
-      prompt: (text) => offer(text, "followUp"),
-      steer: (text) => offer(text, "steer"),
+      prompt: ({ text }) => offer(text, "followUp"),
+      steer: ({ text }) => offer(text, "steer"),
       interrupt: Effect.gen(function* () {
         abortRequested = true;
         // pi before 0.84.4 rejects clear_queue; then the abort alone still stops the turn.

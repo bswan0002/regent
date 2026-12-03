@@ -353,6 +353,8 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
               .map((command) => String(command["message"]));
           return { prompts: text("followUp"), steers: text("steer") };
         }),
+      // pi's prompt command carries no id.
+      promptIds: Effect.succeed([]),
       interrupts: Effect.sync(
         () => latest().commands.filter((command) => command["type"] === "abort").length,
       ),
