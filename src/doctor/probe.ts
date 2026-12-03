@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { type Entry, entryPath, type Layout } from "../regentFiles.ts";
 import { parseVersion } from "../version.ts";
 
 const COMMAND_TIMEOUT = Duration.seconds(5);
@@ -46,7 +47,21 @@ export interface DoctorHost {
   readonly systemRoot: string;
   /** The root regent runs from (a checkout or the installed package), where each Adapter lives. */
   readonly repoRoot: string;
+  /** What `repoRoot` is, which decides how doctor says to repair it. */
+  readonly layout: Layout;
 }
+
+/** The release tarball's fixed name (#400): installing it again installs the newest release. */
+const RELEASE_TARBALL = "https://github.com/bswan0002/regent/releases/latest/download/regent.tgz";
+
+/** An installed regent is repaired or upgraded as a whole, never file by file. */
+export const REINSTALL_FIX = `Reinstall regent, which installs the newest release: \`npm i -g ${RELEASE_TARBALL}\`.`;
+
+/** The fix for one of regent's own files gone missing: git restores a checkout's. */
+export const restoreFix = (host: DoctorHost, entry: Entry): string =>
+  host.layout === "checkout"
+    ? `Restore it from git: \`git -C ${JSON.stringify(host.repoRoot)} checkout -- ${JSON.stringify(entryPath(entry))}\`.`
+    : REINSTALL_FIX;
 
 // ---------------------------------------------------------------------------------------------
 // Running a command

@@ -114,8 +114,8 @@ jobs:
         run: vp run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The npm tarball (#397), installed into a scratch npm prefix and run there with no
-  # checkout on PATH: the CLI, doctor, and a Daemon started from the installed copy, which an
-  # upgrade to a newer version restarts.
+  # checkout on PATH: the CLI, doctor, a Daemon started from the installed copy, which an
+  # upgrade to a newer version restarts, and each Harness's Adapter launched from it (#398).
   package:
     name: Package
     runs-on: ubuntu-24.04

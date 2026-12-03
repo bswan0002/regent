@@ -4,7 +4,7 @@
  *
  * t3code's counterpart is the Claude query env (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1789-1799`,
  * commit 73c1866): the scrubbed host env (`src/env.ts`) plus the thread id
- * (`PortScanner.AGENT_THREAD_ENV`). regent adds the socket, the launch token, and its checkout,
+ * (`PortScanner.AGENT_THREAD_ENV`). regent adds the socket, the launch token, and its channel server's file,
  * so the in-harness Adapter can reach the Daemon (amendment 4 of #1); t3code serves its tools over
  * HTTP MCP instead. `REGENT_HEADLESS` marks a Headless launch; a TUI leaves it unset.
  *
@@ -22,7 +22,7 @@
  * found Headless.
  */
 import { mergePathEntries, scrubbedEnv } from "../env.ts";
-import { REGENT_ROOT } from "../regentFiles.ts";
+import { entryFile } from "../regentFiles.ts";
 
 /** The PATH of a Headless launch with the Role's `[launch] env`: the Daemon's, or the Role's own. */
 export const launchPath = (roleEnv: Readonly<Record<string, string>>): string | undefined =>
@@ -49,9 +49,9 @@ export const launchEnv = (input: {
     ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),
     REGENT_SOCKET: input.socketPath,
     REGENT_TOKEN: input.token,
-    // The Adapter plugin's channel launcher runs the channel server from this checkout, on the
-    // Daemon's own Node, which strips types; a `node` on PATH may be too old.
-    REGENT_ROOT,
+    // The Adapter plugin's channel launcher runs this file, from this regent's checkout or
+    // package, on the Daemon's own Node: a `node` on PATH may be too old.
+    REGENT_CHANNEL_SERVER: entryFile("claudeChannel"),
     REGENT_NODE: process.execPath,
   });
   if (input.headlessPath !== undefined) {
