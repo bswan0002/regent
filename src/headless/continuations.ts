@@ -58,7 +58,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
    * waiting. Undefined when the turn should not be continued: it is not the Thread's latest, or
    * it was not cut off (t3code `RestartContinuation.ts:45-139`), or a Continuation a lost
    * process queued for it still waits, to go instead (#122). One this command put back and
-   * holds back (`holdBack`) does not count as waiting (#289 decides whether it should).
+   * holds back (`holdBack`) does not count as waiting, by design (#289). It was queued for a
+   * turn an earlier loss cut off, so the turn this loss cut off gets its own Continuation. The
+   * held one stays away from the process that just died.
    */
   const continuation = Effect.fn("continuations.continuation")(function* (
     commandId: string,

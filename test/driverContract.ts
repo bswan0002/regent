@@ -51,6 +51,14 @@ export const CLAUDE_FACTS: HarnessFacts = {
   dropsQueuedPromptsOnInterrupt: false,
 };
 
+export const CODEX_FACTS: HarnessFacts = {
+  turnStartsOnPrompt: false,
+  sharesProcess: true,
+  liveSettings: false,
+  redirectsChildQuestions: true,
+  dropsQueuedPromptsOnInterrupt: true,
+};
+
 export const PI_FACTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,

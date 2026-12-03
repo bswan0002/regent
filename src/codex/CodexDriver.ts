@@ -52,6 +52,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { agentInstructions } from "../adapters/AgentLink.ts";
 import {
@@ -74,7 +75,7 @@ import type {
   CodexAppServerIncomingNotification,
   CodexAppServerIncomingRequest,
 } from "./appServer/protocol.ts";
-import { type AppServer, startAppServer } from "./appServer/transport.ts";
+import { type AppServer, type AppServerOptions, startAppServer } from "./appServer/transport.ts";
 import { CODEX_ADAPTER } from "./doctor.ts";
 import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
@@ -226,9 +227,19 @@ const itemFailed = (item: unknown) => {
   return status === "failed" || status === "declined";
 };
 
+/** Starts the app-server a process runs on: the real one, or a test's scripted one. */
+export type AppServerFactory = (
+  options: AppServerOptions,
+) => Effect.Effect<AppServer, CodexError.CodexAppServerError, Scope.Scope>;
+
 export interface CodexDriverOptions {
   /** The `codex` CLI. Defaults to `codex` on PATH. */
   readonly command?: string;
+  /**
+   * Starts the app-server, as the Claude Driver's `query` option starts Claude. Defaults to a
+   * `codex app-server` process on a unix socket (`./appServer/transport.ts`).
+   */
+  readonly appServer?: AppServerFactory;
   /** The Adapter's MCP server command line. Defaults to the repo's, on the Daemon's Node. */
   readonly adapter?: { readonly command: string; readonly args: ReadonlyArray<string> };
 }
@@ -535,7 +546,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       }
     });
 
-    const server: AppServer = yield* startAppServer({
+    const server: AppServer = yield* (options.appServer ?? startAppServer)({
       command: options.command ?? "codex",
       args: buildAppServerArgs(spec.launchArgs),
       cwd: spec.cwd,

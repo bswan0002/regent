@@ -212,10 +212,7 @@ export const setupAttach = ({
       projects: {
         alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${options.projectToml ?? ""}`,
       },
-      [harness]: {
-        ...(harness === "codex" ? { sharesProcess: true } : {}),
-        ...options,
-      },
+      [harness]: options,
       ...(config === undefined ? {} : { config }),
       ...(hookRunner === undefined ? {} : { hookRunner }),
       ...(versions === undefined ? {} : { versions }),
