@@ -33,6 +33,9 @@
  *   stops the turn's background terminals with `thread/backgroundTerminals/clean`, the method
  *   behind the TUI's `/stop`: Codex leaves an interrupted command running (Codex spike, Q1 #1d).
  *   If any is left, the interrupt fails, and the Supervisor kills the app-server instead.
+ * - A steer is read when Codex echoes it as a `userMessage` with its `clientUserMessageId`.
+ *   t3code follows no steer past `turn/steer`'s answer. Codex loses a steer its turn ended
+ *   without echoing, so the Driver reports it `input-dropped` and the Inbox requeues it (#338).
  * - Each start names the thread `regent <project>/<name>` (`thread/name/set`), which also
  *   persists a new thread's rollout, so a TUI can resume it before its first turn.
  * - Attach (#60) opens `codex resume <id> --remote <socket>` on the running app-server
@@ -296,8 +299,11 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     let turnStarted = yield* Deferred.make<void>();
     /** regent's prompts in Codex's queue: queued submission id to ref. */
     const regentQueued = new Map<string, string>();
-    /** Steers Codex accepted for the running turn and has not read yet. */
-    const pendingSteers = new Set<string>();
+    /**
+     * Steers sent into a running turn that Codex has not read yet, by ref: the turn each was
+     * sent into, and whether Codex has answered the request.
+     */
+    const pendingSteers = new Map<string, { readonly turnId: string; answered: boolean }>();
     /** The refs of regent's prompts and steers this turn read. */
     let turnRefs: Array<string> = [];
     let finalText: string | undefined;
@@ -421,6 +427,13 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           // Interrupted without regent asking, while a TUI is on the process: Ben's Esc there.
           const byBen = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
+          // Codex loses a steer the turn ended without reading (#338): the Inbox requeues it. A
+          // steer still unanswered is settled by its answer.
+          for (const [steerRef, steer] of pendingSteers) {
+            if (!steer.answered) continue;
+            pendingSteers.delete(steerRef);
+            yield* emit({ type: "input-dropped", ref: steerRef });
+          }
           interruptRequested = false;
           turnStarted = yield* Deferred.make<void>();
           return yield* emit({
@@ -722,16 +735,26 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         if (activeTurnId === undefined) {
           return deliverInput(text, steerRef).pipe(Effect.mapError(toDriverError("steer")));
         }
-        // Registered first: Codex echoes the steer before it answers the request.
-        pendingSteers.add(steerRef);
+        const turnId = activeTurnId;
+        // Registered first: Codex can echo the steer before it answers the request.
+        pendingSteers.set(steerRef, { turnId, answered: false });
         return server
           .request("turn/steer", {
             threadId: codexThread,
-            expectedTurnId: activeTurnId,
+            expectedTurnId: turnId,
             input: textInput(text),
             clientUserMessageId: steerRef,
           })
           .pipe(
+            Effect.andThen(() => {
+              const steer = pendingSteers.get(steerRef);
+              if (steer === undefined) return Effect.void;
+              steer.answered = true;
+              if (activeTurnId === turnId) return Effect.void;
+              // Accepted, but its turn ended unread before the answer came.
+              pendingSteers.delete(steerRef);
+              return emit({ type: "input-dropped", ref: steerRef });
+            }),
             Effect.as({ disposition: "queued" as const, ref: steerRef }),
             Effect.catch((error) => {
               pendingSteers.delete(steerRef);
