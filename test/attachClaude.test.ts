@@ -992,33 +992,37 @@ describe("Detach of an Attached Claude Thread settles what its channel pushed (#
       yield* wrapper.exited(0);
       yield* drain();
       expect(fake.processes).toHaveLength(2);
-      expect(fake.latest.prompts.filter((prompt) => prompt.includes("Pushed, never shown."))).toHaveLength(1);
+      expect(
+        fake.latest.prompts.filter((prompt) => prompt.includes("Pushed, never shown.")),
+      ).toHaveLength(1);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not deliver again a Message a transcript row shows, though its hook was lost", () =>
-    Effect.gen(function* () {
-      const { fake, regent, thread, wrapper, channel, session, drain } =
-        yield* pushedTo("Shown in the TUI.");
-      // Claude Code wrote the channel prompt's row, but the TUI closed before its hook reported.
-      const push = channel.pushes[0]!;
-      yield* session.queued(
-        "p2",
-        `<channel source="plugin:regent:regent" delivery_id="${push.meta["delivery_id"]}">\n${push.content}\n</channel>`,
-        "peer",
-      );
+  it.effect(
+    "does not deliver again a Message a transcript row shows, though its hook was lost",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, thread, wrapper, channel, session, drain } =
+          yield* pushedTo("Shown in the TUI.");
+        // Claude Code wrote the channel prompt's row, but the TUI closed before its hook reported.
+        const push = channel.pushes[0]!;
+        yield* session.queued(
+          "p2",
+          `<channel source="plugin:regent:regent" delivery_id="${push.meta["delivery_id"]}">\n${push.content}\n</channel>`,
+          "peer",
+        );
 
-      yield* wrapper.exited(0);
-      yield* drain();
-      expect(fake.prompts.filter((prompt) => prompt.includes("Shown in the TUI."))).toEqual([]);
-      expect(fake.latest.prompts).toHaveLength(1);
-      expect(fake.latest.prompts[0]).toMatch(/TUI the human had open on this session closed/);
-      expect(yield* regent.messages(thread.id)).toContainEqual([
-        "Shown in the TUI.",
-        expect.any(String),
-        "delivered",
-      ]);
-    }).pipe(Effect.scoped),
+        yield* wrapper.exited(0);
+        yield* drain();
+        expect(fake.prompts.filter((prompt) => prompt.includes("Shown in the TUI."))).toEqual([]);
+        expect(fake.latest.prompts).toHaveLength(1);
+        expect(fake.latest.prompts[0]).toMatch(/TUI the human had open on this session closed/);
+        expect(yield* regent.messages(thread.id)).toContainEqual([
+          "Shown in the TUI.",
+          expect.any(String),
+          "delivered",
+        ]);
+      }).pipe(Effect.scoped),
   );
 });

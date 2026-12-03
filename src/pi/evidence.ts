@@ -36,7 +36,9 @@ const textOf = (content: unknown): string | undefined => {
 };
 
 /** The session file's entries, or why it has none to read. */
-const entriesOf = (path: string): ReadonlyArray<Record<string, unknown>> | "lost" | "unreadable" => {
+const entriesOf = (
+  path: string,
+): ReadonlyArray<Record<string, unknown>> | "lost" | "unreadable" => {
   let contents: string;
   try {
     contents = NodeFS.readFileSync(path, "utf8");

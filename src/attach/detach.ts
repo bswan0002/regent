@@ -123,9 +123,7 @@ export const detach = Effect.fn("detach")(function* (
     after: "detach",
     generation: row.attach_id,
     ...(open === undefined ? {} : { turnId: open.turn_id }),
-    ...(row.cut_turn_id !== null && row.continued === 0
-      ? { handoffTurnId: row.cut_turn_id }
-      : {}),
+    ...(row.cut_turn_id !== null && row.continued === 0 ? { handoffTurnId: row.cut_turn_id } : {}),
     ran: row.status === "running",
     benStopped,
     putBack: [...requeued.messageIds],
