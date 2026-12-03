@@ -43,6 +43,9 @@ export type Reply =
   | { readonly result: unknown }
   | { readonly error: { readonly code: number; readonly message: string } };
 
+/** How a request is answered: at once, or once something else has happened first. */
+export type Answer = (params: WireParams) => Reply | Effect.Effect<Reply>;
+
 const rpcError = (message: string): Reply => ({ error: { code: -32600, message } });
 
 /** State that outlives one app-server, as Codex's rollouts outlive its process. */
@@ -54,7 +57,7 @@ export interface CodexHome {
   /** The model Codex runs when the thread names none. */
   defaultModel: string;
   /** How every app-server answers these requests, in place of its own answer. */
-  readonly answers: Map<string, (params: WireParams) => Reply>;
+  readonly answers: Map<string, Answer>;
 }
 
 const makeCodexHome = (): CodexHome => ({
@@ -77,7 +80,7 @@ export interface ScriptedAppServer {
   /** Waits until what the Driver sent passes this check. */
   readonly until: (ready: () => boolean) => Effect.Effect<void>;
   /** Changes how the app-server answers a request. */
-  readonly answer: (method: string, reply: (params: WireParams) => Reply) => void;
+  readonly answer: (method: string, reply: Answer) => void;
   /** The Codex thread this app-server opened. */
   readonly threadId: () => string;
   /** Background terminals the running turn left. `clean` stops them unless `stubborn`. */
@@ -123,7 +126,7 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       readonly done: Deferred.Deferred<void>;
     }>();
     const replies = new Map<number, Deferred.Deferred<WireMessage>>();
-    const overrides = new Map<string, (params: WireParams) => Reply>();
+    const overrides = new Map<string, Answer>();
     const queued: Array<{ readonly id: string }> = [];
     const terminals = new Set<string>();
     let threadId = "";
@@ -222,11 +225,12 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       if (message["id"] === undefined) return;
       const method = message["method"] as string;
       const params = message["params"] ?? {};
-      const reply = (
+      const answered = (
         overrides.get(method) ??
         home.answers.get(method) ??
         ((p: WireParams) => builtIn(method, p))
       )(params);
+      const reply = Effect.isEffect(answered) ? yield* answered : answered;
       yield* write({ id: message["id"], ...reply });
     });
 
