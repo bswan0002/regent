@@ -56,6 +56,7 @@ export const scriptClaude = Effect.gen(function* () {
     });
 
   const scripted = {
+    sessionRef: "33333333-3333-3333-3333-333333333333",
     cwd,
     env,
     /** The fake SDK of the newest start. */
@@ -135,12 +136,6 @@ export const scriptClaude = Effect.gen(function* () {
       readSteer: (ref: string) =>
         heard(ref).pipe(
           Effect.andThen(push({ type: "command_lifecycle", command_uuid: ref, state: "started" })),
-        ),
-      dropInput: (ref: string) =>
-        heard(ref).pipe(
-          Effect.andThen(
-            push({ type: "command_lifecycle", command_uuid: ref, state: "discarded" }),
-          ),
         ),
       ask: (question: string) =>
         Effect.promise(() =>
