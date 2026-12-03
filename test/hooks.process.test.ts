@@ -11,14 +11,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
-import { BIN, daemonsFor, runCli } from "./cliProcess.ts";
+import { BIN } from "./cliProcess.ts";
 import { setupDelegate } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 /**
- * A Hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send`,
- * `regent budget --reset`, `regent answer`, `regent daemon stop`, and `regent daemon restart` as
- * the Hook.
+ * A Hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send` as the
+ * Hook. What the CLI refuses a Hook's shell is in `cliFailures.test.ts`, in-process.
  */
 const hookScript = (out: string) => `
 import * as fs from "node:fs";
@@ -35,10 +34,6 @@ const results = {
   cwd: process.cwd(),
   credential: process.env.${HOOK_CREDENTIAL_VARIABLE} ?? null,
   send: regent("send", "target", "From the hook."),
-  reset: regent("budget", "target", "--reset"),
-  answer: regent("answer", "q-1", "yes"),
-  stop: regent("daemon", "stop"),
-  restart: regent("daemon", "restart"),
 };
 // Written whole, then renamed, so the test never reads half of it.
 fs.writeFileSync(${JSON.stringify(out + ".part")}, JSON.stringify(results));
@@ -50,14 +45,10 @@ interface ScriptResults {
   readonly cwd: string;
   readonly credential: string | null;
   readonly send: { readonly code: number; readonly stdout: string; readonly stderr: string };
-  readonly reset: { readonly code: number; readonly stderr: string };
-  readonly answer: { readonly code: number; readonly stderr: string };
-  readonly stop: { readonly code: number; readonly stderr: string };
-  readonly restart: { readonly code: number; readonly stderr: string };
 }
 
 describe("a Hook process", () => {
-  it.effect("calls regent back as itself, and is refused what only the human may do", () =>
+  it.effect("calls regent back as itself", () =>
     Effect.gen(function* () {
       const scratch = yield* tempStateDir;
       const out = NodePath.join(scratch, "results.json");
@@ -82,18 +73,6 @@ describe("a Hook process", () => {
       expect(results.credential).not.toBeNull();
       expect(results.send.code).toBe(0);
       expect(results.send.stdout).toContain("alpha/target");
-      expect(results.reset.code).toBe(1);
-      expect(results.reset.stderr).toContain(
-        `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human. Only the human can reset a Wake budget, from their own shell.`,
-      );
-      expect(results.answer.code).toBe(1);
-      expect(results.answer.stderr).toContain("Only the human can answer a Question");
-      expect(results.stop.code).toBe(1);
-      expect(results.stop.stderr).toContain(
-        "so regent acts for the Hook, not the human. Only the human can stop the Daemon, from their own shell.",
-      );
-      expect(results.restart.code).toBe(1);
-      expect(results.restart.stderr).toContain("Only the human can restart the Daemon");
 
       const shown = yield* fixture.regent.show(target.id);
       expect(shown.recentMessages[0]).toMatchObject({
@@ -134,19 +113,4 @@ describe("the Hook runner", () => {
       });
     }),
   );
-});
-
-describe("a Hook's shell", () => {
-  it("starts no Daemon, and refuses what only the human may do", async () => {
-    const stateDir = NodeFS.mkdtempSync(NodePath.join(process.env["TMPDIR"] ?? "/tmp", "rg-"));
-    const hook = { REGENT_STATE_DIR: stateDir, [HOOK_CREDENTIAL_VARIABLE]: "stale" };
-    const send = await runCli(["send", "lead", "hi"], hook);
-    expect(send.code).toBe(1);
-    expect(send.stderr).toContain("so its run has ended");
-    const approve = await runCli(["approve", "abcd1234"], hook);
-    expect(approve.code).toBe(1);
-    expect(approve.stderr).toContain("Only the human can answer an Approval");
-    expect(daemonsFor(stateDir)).toEqual([]);
-    NodeFS.rmSync(stateDir, { recursive: true, force: true });
-  });
 });

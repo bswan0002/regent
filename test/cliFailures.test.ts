@@ -1,187 +1,232 @@
 /**
- * How the CLI fails: as JSON with `--json`, and with refusals in an agent's shell. These spawn
- * `bin/regent.ts` against a temp state directory and the real Daemon process it starts.
+ * How the CLI fails: as JSON with `--json`, and with refusals outside Ben's own shell. These run
+ * in-process (`cliInProcess.ts`) and spawn nothing. A refusal runs in a state directory with no
+ * Daemon, so a command that reached for one would ask the launcher stand-in to start it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses against a temporary state directory.
+// @effect-diagnostics nodeBuiltinImport:off -- Writes a broken Project file for the Daemon to read.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
-import { daemonsFor, isAlive, runCli } from "./cliProcess.ts";
-import { stateDirPerTest, statusOf } from "./cliFixture.ts";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { makeCli, type CliOptions } from "./cliInProcess.ts";
+import { tempStateDir } from "./harness.ts";
+import { makeWorld } from "./world.ts";
 
-const { newStateDir, stopFirst } = stateDirPerTest();
-
-describe("regent --json failures", () => {
-  /** Runs a failing command with `--json`: one JSON object on stdout, exit code 1. */
-  const failure = async (
-    args: ReadonlyArray<string>,
-    env: Record<string, string>,
-    cwd?: string,
-  ) => {
-    const run = await runCli([...args, "--json"], env, cwd);
-    expect(run.code).toBe(1);
-    expect(run.stdout.endsWith("\n")).toBe(true);
-    expect(run.stdout.trimEnd().split("\n")).toHaveLength(1);
-    return { ...run, json: JSON.parse(run.stdout) as { error: Record<string, string> } };
-  };
-
-  it("print Daemon rejections, unknown names, and config errors as JSON", async () => {
-    const root = newStateDir();
-    NodeFS.mkdirSync(NodePath.join(root, "config", "projects"), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(root, "config", "projects", "broken.toml"), "root = 5\n");
-    const env = {
-      REGENT_STATE_DIR: NodePath.join(root, "state"),
-      REGENT_CONFIG_DIR: NodePath.join(root, "config"),
-    };
-    stopFirst(env.REGENT_STATE_DIR);
-
-    const unknownThread = await failure(["show", "leda"], env, root);
-    expect(unknownThread.json).toEqual({
-      error: {
-        tag: "CallFailed",
-        code: "rejected",
-        message: 'No live Thread named "leda" anywhere.',
-      },
-    });
-    expect(unknownThread.stderr).toBe("");
-    // The verbs' own errors for a name that matches no Thread print as the Daemon's rejection.
-    for (const args of [
-      ["send", "leda", "Hi."],
-      ["stop", "leda"],
-      ["delegate", "--parent", "leda", "Go."],
-    ]) {
-      expect((await failure(args, env, root)).json).toEqual(unknownThread.json);
-    }
-
-    expect((await failure(["new", "--project", "nope"], env, root)).json).toMatchObject({
-      error: { tag: "CallFailed", code: "rejected", message: expect.stringContaining('"nope"') },
-    });
-    expect((await failure(["new", "--project", "broken"], env, root)).json).toMatchObject({
-      error: {
-        tag: "CallFailed",
-        code: "rejected",
-        message: expect.stringContaining("disabled by an invalid config file"),
-      },
-    });
-    expect((await failure(["workspace", "rm", "impl"], env, root)).json).toEqual({
-      error: {
-        tag: "CallFailed",
-        code: "rejected",
-        message: 'No Thread "impl" has an isolated Workspace.',
-      },
-    });
-  });
-
-  it("print parse errors as JSON, with the help on stderr", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    expect((await failure(["bogus"], env)).json.error.tag).toBe("UnknownSubcommand");
-    const missing = await failure(["show"], env);
-    expect(missing.json).toEqual({
-      error: { tag: "MissingArgument", message: "Missing required argument: thread" },
-    });
-    expect(missing.stderr).toContain("USAGE");
-    expect((await failure(["new", "--harness", "nope"], env)).json.error).toMatchObject({
-      tag: "InvalidValue",
-      message: expect.stringContaining('Expected: "claude" | "pi"'),
-    });
-  });
-
-  it("print connection failures as JSON", async () => {
-    const longDir = NodePath.join(newStateDir(), "a-state-directory-name-long-enough-".repeat(3));
-    const tooLong = await failure(["daemon", "status"], { REGENT_STATE_DIR: longDir });
-    expect(tooLong.json.error).toMatchObject({ tag: "SocketPathTooLong" });
-    expect(tooLong.stderr).toBe("");
-
-    // A database the Daemon cannot open, so it exits at start.
-    const stateDir = newStateDir();
-    NodeFS.writeFileSync(NodePath.join(stateDir, "regent.sqlite"), "not a database");
-    const unstartable = await failure(["list"], { REGENT_STATE_DIR: stateDir });
-    expect(unstartable.json.error).toMatchObject({
-      tag: "DaemonStartFailed",
-      message: expect.stringContaining("did not start"),
-    });
-  });
+/** A CLI whose state directory has no Daemon, and never gets one: the launcher only records. */
+const noDaemon = Effect.gen(function* () {
+  const root = yield* tempStateDir;
+  const stateDir = NodePath.join(root, "state");
+  return { stateDir, ...makeCli({ root, stateDir }) };
 });
 
-describe("regent in an agent's shell", () => {
-  it("never sends or resets a Wake budget as ben, and starts no Daemon to refuse", async () => {
-    const stateDir = newStateDir();
-    const agent = { REGENT_STATE_DIR: stateDir, REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" };
+/** A failing `regent <args> --json`: one JSON object on stdout, exit code 1. */
+const failure = (
+  run: ReturnType<typeof makeCli>["run"],
+  args: ReadonlyArray<string>,
+  options?: CliOptions,
+) =>
+  Effect.map(run([...args, "--json"], options), (result) => {
+    expect(result.code).toBe(1);
+    expect(result.stdout.endsWith("\n")).toBe(true);
+    expect(result.stdout.trimEnd().split("\n")).toHaveLength(1);
+    return { ...result, json: JSON.parse(result.stdout) as { error: Record<string, string> } };
+  });
 
-    // A shell that names no session cannot prove its Thread.
-    const send = await runCli(["send", "lead", "hi", "--json"], {
-      ...agent,
-      CLAUDE_CODE_SESSION_ID: "",
-    });
-    expect(send.code).toBe(1);
-    expect(JSON.parse(send.stdout).error).toMatchObject({
-      tag: "AgentShellRefused",
-      message: expect.stringContaining("will not act for the human"),
-    });
-    // Nor rename or archive, which an agent may do only to its descendants (#272).
-    for (const args of [
-      ["rename", "lead", "boss"],
-      ["archive", "lead"],
-    ]) {
-      const refused = await runCli([...args, "--json"], { ...agent, CLAUDE_CODE_SESSION_ID: "" });
-      expect(refused.code).toBe(1);
-      expect(JSON.parse(refused.stdout).error).toMatchObject({
-        tag: "AgentShellRefused",
-        message: expect.stringContaining("cannot prove which Thread it is"),
+describe("regent --json failures", () => {
+  it.effect("print Daemon rejections, unknown names, and config errors as JSON", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      NodeFS.writeFileSync(
+        NodePath.join(world.root, "config", "projects", "broken.toml"),
+        "root = 5\n",
+      );
+      const { run } = makeCli(world);
+
+      const unknownThread = yield* failure(run, ["show", "leda"]);
+      expect(unknownThread.json).toEqual({
+        error: {
+          tag: "CallFailed",
+          code: "rejected",
+          message: 'No live Thread named "leda" anywhere.',
+        },
       });
-    }
-    const reset = await runCli(["budget", "lead", "--reset"], {
-      ...agent,
-      CLAUDE_CODE_SESSION_ID: "s",
-    });
-    expect(reset.code).toBe(1);
-    expect(reset.stderr).toContain("Only the human can reset a Wake budget, from their own shell.");
-    expect(daemonsFor(stateDir)).toEqual([]);
-  });
-
-  it("never answers an Approval, changes a Thread's settings, or removes a Workspace", async () => {
-    const stateDir = newStateDir();
-    const agent = {
-      REGENT_STATE_DIR: stateDir,
-      REGENT_THREAD: "thread-1",
-      REGENT_TOKEN: "k",
-      CLAUDE_CODE_SESSION_ID: "s",
-    };
-    for (const [args, what] of [
-      [["approve", "abcd1234"], "answer an Approval"],
-      [["deny", "abcd1234", "no"], "answer an Approval"],
-      [["set", "lead", "--permission-mode", "bypassPermissions"], "change a Thread's settings"],
-      [["workspace", "rm", "impl", "--force"], "remove a Workspace"],
-    ] as const) {
-      const refused = await runCli([...args], agent);
-      expect(refused.code).toBe(1);
-      expect(refused.stderr).toContain(`Only the human can ${what}, from their own shell.`);
-    }
-    expect(daemonsFor(stateDir)).toEqual([]);
-  });
-
-  it("never stops or restarts the Daemon (#188)", async () => {
-    const stateDir = newStateDir();
-    const { pid } = await statusOf({ REGENT_STATE_DIR: stateDir });
-    const agent = { REGENT_STATE_DIR: stateDir, REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" };
-    // A Claude shell names its session; a shell that names none cannot prove its Thread.
-    for (const session of ["s", ""]) {
-      for (const [verb, what] of [
-        ["stop", "stop the Daemon"],
-        ["restart", "restart the Daemon"],
-      ] as const) {
-        const refused = await runCli(["daemon", verb, "--json"], {
-          ...agent,
-          CLAUDE_CODE_SESSION_ID: session,
-        });
-        expect(refused.code).toBe(1);
-        expect(JSON.parse(refused.stdout).error).toMatchObject({
-          tag: "AgentShellRefused",
-          message: expect.stringContaining(`Only the human can ${what}, from their own shell.`),
-        });
+      expect(unknownThread.stderr).toBe("");
+      // The verbs' own errors for a name that matches no Thread print as the Daemon's rejection.
+      for (const args of [
+        ["send", "leda", "Hi."],
+        ["stop", "leda"],
+        ["delegate", "--parent", "leda", "Go."],
+      ]) {
+        expect((yield* failure(run, args)).json).toEqual(unknownThread.json);
       }
-    }
-    expect(isAlive(pid)).toBe(true);
-    expect((await statusOf({ REGENT_STATE_DIR: stateDir })).pid).toBe(pid);
-  });
+
+      expect((yield* failure(run, ["new", "--project", "nope"])).json).toMatchObject({
+        error: { tag: "CallFailed", code: "rejected", message: expect.stringContaining('"nope"') },
+      });
+      expect((yield* failure(run, ["new", "--project", "broken"])).json).toMatchObject({
+        error: {
+          tag: "CallFailed",
+          code: "rejected",
+          message: expect.stringContaining("disabled by an invalid config file"),
+        },
+      });
+      expect((yield* failure(run, ["workspace", "rm", "impl"])).json).toEqual({
+        error: {
+          tag: "CallFailed",
+          code: "rejected",
+          message: 'No Thread "impl" has an isolated Workspace.',
+        },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("print parse errors as JSON, with the help on stderr", () =>
+    Effect.gen(function* () {
+      const { run, starts } = yield* noDaemon;
+      expect((yield* failure(run, ["bogus"])).json.error.tag).toBe("UnknownSubcommand");
+      const missing = yield* failure(run, ["show"]);
+      expect(missing.json).toEqual({
+        error: { tag: "MissingArgument", message: "Missing required argument: thread" },
+      });
+      expect(missing.stderr).toContain("USAGE");
+      expect((yield* failure(run, ["new", "--harness", "nope"])).json.error).toMatchObject({
+        tag: "InvalidValue",
+        message: expect.stringContaining('Expected: "claude" | "pi"'),
+      });
+      expect(starts).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("print connection failures as JSON", () =>
+    Effect.gen(function* () {
+      const root = yield* tempStateDir;
+      const longDir = NodePath.join(root, "a-state-directory-name-long-enough-".repeat(3));
+      const tooLong = yield* failure(makeCli({ root, stateDir: longDir }).run, [
+        "daemon",
+        "status",
+      ]);
+      expect(tooLong.json.error).toMatchObject({ tag: "SocketPathTooLong" });
+      expect(tooLong.stderr).toBe("");
+
+      // The launcher stand-in's Daemon exits at once, as one that cannot open its database does.
+      const { run, starts, stateDir } = yield* noDaemon;
+      const unstartable = yield* failure(run, ["list"]);
+      expect(unstartable.json.error).toMatchObject({
+        tag: "DaemonStartFailed",
+        message: expect.stringContaining("did not start"),
+      });
+      expect(starts).toEqual([stateDir]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+const AGENT_SHELL =
+  "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
+const HOOK_SHELL =
+  "This shell belongs to a regent Hook (REGENT_HOOK_CREDENTIAL is set), so regent acts for the Hook, not the human.";
+
+/** The shells that are not Ben's, as `shellIdentity` tells them apart. */
+const SHELLS = {
+  /** A Claude agent's tool call: it proves its Thread with its session. */
+  agent: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },
+  /** An agent's variables and no session, so it cannot prove which Thread it is. */
+  unproven: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" },
+  /** A Hook's, with a credential from a run whose Daemon is gone. */
+  hook: { REGENT_HOOK_CREDENTIAL: "stale" },
+} as const;
+
+type Shell = keyof typeof SHELLS;
+
+/** What only Ben may do: refused in every other shell, worded for whose shell it is. */
+const benOnly = (what: string): Record<Shell, string> => {
+  const only = `Only the human can ${what}, from their own shell.`;
+  return {
+    agent: `${AGENT_SHELL} ${only}`,
+    unproven: `${AGENT_SHELL} ${only}`,
+    hook: `${HOOK_SHELL} ${only}`,
+  };
+};
+
+/**
+ * Each refusal rule once, as `regent <args>` in each shell it refuses: its message, or a pattern
+ * for its whole stderr.
+ * A shell a row leaves out is not refused by the CLI.
+ */
+const REFUSALS: ReadonlyArray<
+  readonly [ReadonlyArray<string>, Partial<Record<Shell, string | RegExp>>]
+> = [
+  // #188: an agent must not take down the Daemon every Thread runs in.
+  [["daemon", "stop"], benOnly("stop the Daemon")],
+  [["daemon", "restart"], benOnly("restart the Daemon")],
+  // Ben speaking resets the Wake budget, so an agent could reset its own.
+  [["budget", "lead", "--reset"], benOnly("reset a Wake budget")],
+  // A Hook never answers a Question (ADR-0015); an agent answers its own through the Daemon.
+  [["answer", "q-1", "yes"], { hook: benOnly("answer a Question").hook }],
+  [["approve", "abcd1234"], benOnly("answer an Approval")],
+  [["deny", "abcd1234", "no"], benOnly("answer an Approval")],
+  [
+    ["set", "lead", "--permission-mode", "bypassPermissions"],
+    benOnly("change a Thread's settings"),
+  ],
+  [["workspace", "rm", "impl", "--force"], benOnly("remove a Workspace")],
+  [["tui"], benOnly("open Threads from regent tui")],
+  // `--here` runs a TUI in this terminal, which must not be an agent's tool call.
+  [["attach", "worker", "--here"], benOnly("run a Thread's TUI with --here")],
+  [["new", "--attach", "--here"], benOnly("run a Thread's TUI with --here")],
+  // A shell that cannot prove its Thread sends nothing, rather than send as Ben.
+  ...[
+    ["send", "lead", "hi"],
+    // An agent may rename or archive only its descendants (#272), so it must prove which it is.
+    ["rename", "lead", "boss"],
+    ["archive", "lead"],
+  ].map(
+    (args) =>
+      [
+        args,
+        {
+          unproven: `${AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`,
+        },
+      ] as const,
+  ),
+  // A Hook runs inside the Daemon that issued its credential: it never starts one.
+  [
+    ["send", "lead", "hi"],
+    {
+      hook: /^regent: This Hook's Daemon is not running \(.+\), so its run has ended\.\n$/,
+    },
+  ],
+];
+
+describe("regent outside Ben's own shell", () => {
+  it.effect.each(
+    REFUSALS.flatMap(([args, refusals]) =>
+      Object.entries(refusals).map(([shell, message]) => ({
+        args,
+        shell: shell as Shell,
+        message,
+      })),
+    ),
+  )("refuses `$args` in a $shell shell, and starts no Daemon", ({ args, shell, message }) =>
+    Effect.gen(function* () {
+      const { run, starts } = yield* noDaemon;
+      const refused = yield* run(args, { env: SHELLS[shell] });
+      expect(refused.code).toBe(1);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).toMatch(
+        typeof message === "string" ? new RegExp(`^regent: ${RegExp.escape(message)}\n$`) : message,
+      );
+      expect(starts).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("prints a refusal as JSON with --json", () =>
+    Effect.gen(function* () {
+      const { run } = yield* noDaemon;
+      const refused = yield* failure(run, ["daemon", "stop"], { env: SHELLS.agent });
+      expect(refused.json).toEqual({
+        error: { tag: "AgentShellRefused", message: benOnly("stop the Daemon").agent },
+      });
+      expect(refused.stderr).toBe("");
+    }).pipe(Effect.scoped),
+  );
 });

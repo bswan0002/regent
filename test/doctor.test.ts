@@ -13,7 +13,7 @@ import type * as Scope from "effect/Scope";
 import { type Check, type DoctorHost, type Report, runDoctor } from "../src/doctor/doctor.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { formatReport } from "../src/cli/doctor.ts";
-import { daemonsFor, runCli } from "./cliProcess.ts";
+import { runCli } from "./cliProcess.ts";
 import { bootDaemon, tempStateDir } from "./harness.ts";
 
 const write = (path: string, content: string, mode?: number) => {
@@ -677,7 +677,6 @@ describe("regent doctor CLI", () => {
         status: "fail",
       });
       expect(report.checks.find((c) => c.id === "claude")).toMatchObject({ status: "ok" });
-      expect(daemonsFor(machine.host.stateDir)).toEqual([]);
       expect(NodeFS.existsSync(NodePath.join(machine.host.stateDir, "daemon.sock"))).toBe(false);
 
       const human = yield* Effect.promise(() => runCli(["doctor"], env));
