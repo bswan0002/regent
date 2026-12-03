@@ -224,7 +224,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     };
   });
 
-  return planners({ pauseOf, pauseView, failed, lift });
+  return planners({ accountOf, pauseOf, pauseView, failed, lift });
 };
 
 export type Accounts = ReturnType<typeof make>;
