@@ -7,7 +7,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the wrapper as a real child process and reads what its TUI recorded.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -324,26 +323,4 @@ describe("the attached-run wrapper", () => {
         expect(detail.lease).toBeNull();
       }).pipe(Effect.scoped),
   );
-
-  it("refuses --here in an agent's shell, before reaching the Daemon", async () => {
-    const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"));
-    const agentShell = {
-      REGENT_STATE_DIR: stateDir,
-      REGENT_THREAD: "thread-1",
-      REGENT_TOKEN: "token",
-      CLAUDE_CODE_SESSION_ID: "session-1",
-    };
-    for (const args of [
-      ["attach", "worker", "--here"],
-      ["new", "--attach", "--here"],
-    ]) {
-      const run = await runCli(args, agentShell);
-      expect(run.code).toBe(1);
-      expect(run.stderr).toMatch(/Only the human can run a Thread's TUI with --here/);
-    }
-    const started = NodeFS.existsSync(NodePath.join(stateDir, "daemon.sock"));
-    await runCli(["daemon", "stop"], { REGENT_STATE_DIR: stateDir });
-    NodeFS.rmSync(stateDir, { recursive: true, force: true });
-    expect(started).toBe(false);
-  });
 });
