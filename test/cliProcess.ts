@@ -118,7 +118,6 @@ export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void
         // Exited between the checks.
       }
     }
-    // @effect-diagnostics-next-line globalTimers:off -- A plain Promise over real processes, as runCli is.
     await NodeTimersPromises.setTimeout(100);
   }
 };
