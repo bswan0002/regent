@@ -1,11 +1,8 @@
 /**
  * The workflow guide's examples (#168), run as the guide ships them from `docs/user/examples`, so
- * they can't drift from the regent they document. The Layout scripts run against a fake `rex`
- * (`defaultLayout.live.test.ts` and `workflowGuide.live.test.ts` cover real Rex). Each script that
- * calls `regent` has its branches tested against a fake `regent`, then runs once end to end: as a
- * real process whose `regent` calls run the CLI in this process, against an in-process Daemon
- * whose fake Layout executor records each Layout request (#323). The Harness changes only the
- * shell's session variable, which `shellIdentity.test.ts` covers, so each runs on one Harness.
+ * they can't drift from the regent they document. `defaultLayout.live.test.ts` and
+ * `workflowGuide.live.test.ts` cover real Rex. A recipe runs end to end on one Harness only: the
+ * Harness changes just the shell's session variable, which `shellIdentity.test.ts` covers (#323).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the example scripts as processes and installs them in a config directory.
 import * as NodeChildProcess from "node:child_process";
@@ -260,11 +257,11 @@ const regentOnPath = (stateDir: string) =>
     return dir;
   });
 
-/** Runs Hooks as real processes, with `bin`'s `regent` on their PATH. */
+/** Runs Hooks as real processes, with `bin`'s `regent` and the system's tools on their PATH. */
 const processHooksWith =
   (bin: string): HookRunner =>
   (run) =>
-    processHookRunner({ ...run, env: { ...run.env, PATH: `${bin}:${run.env["PATH"] ?? ""}` } });
+    processHookRunner({ ...run, env: { ...run.env, PATH: `${bin}:${SYSTEM_PATH}` } });
 
 const roleLayout = (name: string) => example("layouts", name);
 
@@ -311,7 +308,7 @@ describe("follow-parent.sh, against a fake regent", () => {
     {
       when: "pre-start, with the Parent's TUI running",
       input: input("pre-start", { parent: { attach: { ...RUNNING, status: "running" } } }),
-      does: "opens the Child beside the Parent",
+      does: "Attaches the Child beside the Parent",
       calls: ["attach t-1 --rex-block block:parent"],
     },
     {
@@ -335,7 +332,7 @@ describe("follow-parent.sh, against a fake regent", () => {
     {
       when: "post-parent-attach, with the Child on its Request",
       input: input("post-parent-attach", { servedRequest: "r-1", attach: RUNNING }),
-      does: "opens the Child beside the Parent",
+      does: "Attaches the Child beside the Parent",
       calls: ["attach t-1 --rex-block block:parent"],
     },
     {
@@ -347,13 +344,13 @@ describe("follow-parent.sh, against a fake regent", () => {
     {
       when: "post-parent-detach",
       input: input("post-parent-detach", { attach: RUNNING }),
-      does: "closes the Child",
+      does: "Detaches the Child",
       calls: ["detach t-1"],
     },
     {
       when: "post-request-end",
       input: input("post-request-end"),
-      does: "closes the Child",
+      does: "Detaches the Child",
       calls: ["detach t-1"],
     },
   ])("$does on $when", ({ input, calls }) =>
@@ -364,7 +361,7 @@ describe("follow-parent.sh, against a fake regent", () => {
         { input },
       );
       expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
-      expect(regent.argvs()).toEqual(calls);
+      expect(regent.calls()).toEqual(calls);
     }).pipe(Effect.scoped),
   );
 
@@ -380,7 +377,7 @@ describe("follow-parent.sh, against a fake regent", () => {
         { input: input(event) },
       );
       expect(run.code).toBe(code);
-      expect(regent.argvs()).toEqual(["detach t-1"]);
+      expect(regent.calls()).toEqual(["detach t-1"]);
     }).pipe(Effect.scoped),
   );
 
@@ -409,7 +406,7 @@ describe("archive-when-closed.sh, against a fake regent", () => {
         { input: JSON.stringify({ event: "post-detach", thread: { id: "t-1" } }) + "\n" },
       );
       expect(run.code).toBe(code);
-      expect(regent.argvs()).toEqual(["archive --if-idle t-1"]);
+      expect(regent.calls()).toEqual(["archive --if-idle t-1"]);
     }).pipe(Effect.scoped),
   );
 });
@@ -430,7 +427,7 @@ describe("regent-delegate-to, against a fake regent", () => {
         "delegate --parent t-1 Fix the bug. --json": { stdout: '{"status":"started"}' },
       });
       expect(run).toEqual({ code: 0, stdout: '{"status":"started"}', stderr: "" });
-      expect(regent.argvs()).toEqual([LIST, "delegate --parent t-1 Fix the bug. --json"]);
+      expect(regent.calls()).toEqual([LIST, "delegate --parent t-1 Fix the bug. --json"]);
     }).pipe(Effect.scoped),
   );
 
@@ -441,7 +438,7 @@ describe("regent-delegate-to, against a fake regent", () => {
         [NEW]: { stdout: { id: "t-main", name: "beta-main" } },
       });
       expect(run.code).toBe(0);
-      expect(regent.argvs()).toEqual([LIST, NEW, "delegate --parent t-main Fix the bug."]);
+      expect(regent.calls()).toEqual([LIST, NEW, "delegate --parent t-main Fix the bug."]);
     }).pipe(Effect.scoped),
   );
 
@@ -455,7 +452,7 @@ describe("regent-delegate-to, against a fake regent", () => {
         [failing]: { code: 1, stderr: "regent: failed\n" },
       });
       expect(run).toEqual({ code: 1, stdout: "", stderr: "regent: failed\n" });
-      expect(regent.argvs()).toEqual(calls);
+      expect(regent.calls()).toEqual(calls);
     }).pipe(Effect.scoped),
   );
 
@@ -467,7 +464,7 @@ describe("regent-delegate-to, against a fake regent", () => {
         stdout: "",
         stderr: "regent delegate-to: give a Project and a task.\n",
       });
-      expect(regent.argvs()).toEqual([]);
+      expect(regent.calls()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
@@ -478,7 +475,7 @@ describe("regent-advisor, against a fake regent", () => {
   it.effect.each([
     { given: "--rex-block", args: ["--rex-block", "block:a"], env: { REX_BLOCK: "block:b" } },
     { given: "REX_BLOCK", args: [], env: { REX_BLOCK: "block:a" } },
-  ])("opens an Advisor over the block $given names, from that pane's cwd", ({ args, env }) =>
+  ])("Attaches an Advisor over the block $given names, from that pane's cwd", ({ args, env }) =>
     Effect.gen(function* () {
       const pane = yield* tempStateDir;
       const { run, regent, rex } = yield* againstFakes(
@@ -493,7 +490,8 @@ describe("regent-advisor, against a fake regent", () => {
       );
       expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
       expect(rex.argvs()).toEqual([["block", "call", "-s", "block:a", "-b", "block:a", "process"]]);
-      expect(regent.calls()).toEqual([{ argv: NEW("block:a"), cwd: pane }]);
+      expect(regent.argvs()).toEqual([NEW("block:a")]);
+      expect(regent.cwds()).toEqual([pane]);
     }).pipe(Effect.scoped),
   );
 
@@ -506,7 +504,7 @@ describe("regent-advisor, against a fake regent", () => {
         stderr: "regent advisor: run it in a Rex tab, or pass --rex-block.\n",
       });
       expect(rex.argvs()).toEqual([]);
-      expect(regent.argvs()).toEqual([]);
+      expect(regent.calls()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
@@ -684,7 +682,7 @@ describe("the Advisor", () => {
         const { regent, layout, wrapperFor, drain } = fixture;
         install(fixture.configDir, ["advisor"]);
         const rexDir = yield* tempStateDir;
-        const rex = fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
+        fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
 
         // The Rex action runs it outside any Project, with the pane Ben was in.
         const run = yield* runScript(
@@ -698,9 +696,6 @@ describe("the Advisor", () => {
         );
         expect(run.stderr).toBe("");
         expect(run.code).toBe(0);
-        expect(rex.argvs()).toEqual([
-          ["block", "call", "-s", "block:focused", "-b", "block:focused", "process"],
-        ]);
         yield* layout.opened(1);
         expect(layout.opens).toHaveLength(1);
         const open = layout.opens[0]!;

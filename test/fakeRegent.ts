@@ -53,7 +53,7 @@ export const fakeRegent = (dir: string, replies: Record<string, FakeRegentReply>
     ].join("\n"),
     { mode: 0o755 },
   );
-  const calls = (): ReadonlyArray<FakeRegentCall> =>
+  const recorded = (): ReadonlyArray<FakeRegentCall> =>
     NodeFS.existsSync(log)
       ? NodeFS.readFileSync(log, "utf8")
           .split("\x1e")
@@ -64,9 +64,11 @@ export const fakeRegent = (dir: string, replies: Record<string, FakeRegentReply>
           })
       : [];
   return {
-    /** Each call, in order. */
-    calls,
+    /** Each call's argv, exactly. */
+    argvs: () => recorded().map((call) => call.argv),
     /** Each call's argv, joined by spaces. */
-    argvs: () => calls().map((call) => call.argv.join(" ")),
+    calls: () => recorded().map((call) => call.argv.join(" ")),
+    /** The directory each call ran in. */
+    cwds: () => recorded().map((call) => call.cwd),
   };
 };

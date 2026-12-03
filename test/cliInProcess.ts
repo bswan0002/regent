@@ -96,6 +96,8 @@ interface BridgedCall {
   readonly cwd: string;
 }
 
+const shellQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
 const BRIDGE_CLIENT = (socketPath: string) => `import * as NodeNet from "node:net";
 const socket = NodeNet.connect(${JSON.stringify(socketPath)});
 let reply = "";
@@ -119,22 +121,32 @@ export const regentInProcess = (cli: ReturnType<typeof makeCli>, dir: string) =>
     const runPromise = yield* FiberSet.makeRuntimePromise();
     const socketPath = NodePath.join(dir, "regent.sock");
     const sockets = new Set<NodeNet.Socket>();
+    const failed = (error: unknown) =>
+      JSON.stringify({ code: 1, stdout: "", stderr: `${String(error)}\n` });
     const server = NodeNet.createServer({ allowHalfOpen: true }, (socket) => {
       sockets.add(socket);
       socket.on("close", () => sockets.delete(socket));
+      // A caller killed mid-call resets its socket: the reply has no one to go to.
+      socket.on("error", () => {});
       let request = "";
       socket.setEncoding("utf8").on("data", (chunk: string) => (request += chunk));
       socket.on("end", () => {
-        const call = JSON.parse(request) as BridgedCall;
+        let call: BridgedCall;
+        try {
+          call = JSON.parse(request) as BridgedCall;
+        } catch (error) {
+          socket.end(failed(error));
+          return;
+        }
         runPromise(cli.run(call.argv, { env: call.env, cwd: call.cwd })).then(
           (result) => socket.end(JSON.stringify(result)),
-          (error: unknown) =>
-            socket.end(JSON.stringify({ code: 1, stdout: "", stderr: `${String(error)}\n` })),
+          (error: unknown) => socket.end(failed(error)),
         );
       });
     });
     yield* Effect.acquireRelease(
       Effect.callback<void>((resume) => {
+        server.once("error", (error) => resume(Effect.die(error)));
         server.listen(socketPath, () => resume(Effect.void));
       }),
       () =>
@@ -147,7 +159,7 @@ export const regentInProcess = (cli: ReturnType<typeof makeCli>, dir: string) =>
     NodeFS.writeFileSync(client, BRIDGE_CLIENT(socketPath));
     NodeFS.writeFileSync(
       NodePath.join(dir, "regent"),
-      `#!/bin/sh\nexec '${process.execPath}' '${client}' "$@"\n`,
+      `#!/bin/sh\nexec ${shellQuoted(process.execPath)} ${shellQuoted(client)} "$@"\n`,
       { mode: 0o755 },
     );
   });
