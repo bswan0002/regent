@@ -1,9 +1,9 @@
 # Install
 
-You need:
+Before you install regent, you need these:
 
 - Node 24.15 or later, with npm.
-- Perl, which the Claude Code plugin's launchers run. macOS ships it.
+- Perl, which regent's Claude Code plugin runs. macOS ships it.
 - Rex, the terminal regent opens TUIs in.
 - At least one Harness: Claude Code, pi, or Codex.
 
@@ -13,13 +13,13 @@ Install regent from its latest release:
 npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 ```
 
-Then [check your setup](/get-started/doctor). Its report gives the command that installs regent's Claude Code plugin.
+Then [check your setup](/get-started/doctor). If you use Claude Code, `regent doctor` gives the command that installs regent's plugin for it.
 
 ## Upgrade
 
-Run the install command again. The next `regent` command moves the Daemon to the new build. While a Thread is working or Attached, the Daemon keeps running, and regent tells you to run `regent daemon restart` when you're ready.
+Run the install command again. The next `regent` command restarts the Daemon on the new build. If a Thread is busy, regent leaves the Daemon running and tells you what to run when you're ready.
 
-To install a specific version, name its release:
+To install a specific version, put it in the URL twice. For version 0.1.0:
 
 ```sh
 npm i -g https://github.com/bswan0002/regent/releases/download/v0.1.0/regent-0.1.0.tgz
@@ -29,12 +29,17 @@ npm i -g https://github.com/bswan0002/regent/releases/download/v0.1.0/regent-0.1
 
 ```sh
 regent daemon stop
-claude plugin uninstall regent@regent
-claude plugin marketplace remove regent
 npm uninstall -g regent
 ```
 
-This leaves your Threads' state in `~/.local/state/regent` and your settings in `~/.config/regent`, unless you moved them. Delete them to remove everything.
+If you use Claude Code, also remove regent's plugin:
+
+```sh
+claude plugin uninstall regent@regent
+claude plugin marketplace remove regent
+```
+
+Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.local/state/regent` and `~/.config/regent`, or the directories you set in `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR`.
 
 ## Work on regent itself
 
