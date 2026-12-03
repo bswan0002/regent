@@ -54,6 +54,7 @@ import {
   type ThreadRow,
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
+import * as Transitions from "./deliveryTransitions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
@@ -639,20 +640,21 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Cancels unfinished deliveries and puts their Messages back in the Inbox, in their arrival
-   * slots: the listed ones, or a Thread's accepted (`sent`), `scheduled`, or `unfinished` ones.
-   * Deliveries already finished are skipped.
+   * Cancels deliveries and puts their Messages back in the Inbox, in their arrival slots: the
+   * listed ones, or all of a Thread's. Each moves under the first of `causes` the transition
+   * table allows from its status (`./deliveryTransitions.ts`); one no cause allows is left as it
+   * is.
    */
   const requeue = Effect.fn("inbox.requeue")(function* (
-    which:
-      | ReadonlyArray<string>
-      | { readonly threadId: string; readonly status: "sent" | "scheduled" | "unfinished" },
+    causes: Transitions.RequeueCause | ReadonlyArray<Transitions.RequeueCause>,
+    which: ReadonlyArray<string> | { readonly threadId: string },
   ) {
+    const allowed = typeof causes === "string" ? [causes] : causes;
     const deliveryIds =
       "threadId" in which
-        ? (yield* readModel.unfinishedDeliveries(which.threadId))
-            .filter((delivery) => which.status === "unfinished" || delivery.status === which.status)
-            .map((delivery) => delivery.delivery_id)
+        ? (yield* readModel.unfinishedDeliveries(which.threadId)).map(
+            (delivery) => delivery.delivery_id,
+          )
         : which;
     const events: Array<NewEvent> = [];
     const messageIds = new Set<string>();
@@ -660,6 +662,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     for (const deliveryId of deliveryIds) {
       const found = yield* unfinished(deliveryId);
       if (found === undefined) continue;
+      if (Transitions.causeFor(allowed, found.delivery.status) === undefined) continue;
       cancelled.add(deliveryId);
       for (const message of found.messages) messageIds.add(message.message_id);
       events.push(
@@ -676,7 +679,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /** The Harness read a delivery: its Messages are delivered, and a steer's are steered. */
   const read = Effect.fn("inbox.read")(function* (deliveryId: string) {
     const found = yield* unfinished(deliveryId);
-    if (found === undefined) return [];
+    if (found === undefined || !Transitions.allows("read", found.delivery.status)) return [];
     return [
       ...(found.delivery.kind === "steer" ? outcomeChange(found.messages, "steered") : []),
       newEvent(DeliverySent, {
