@@ -179,7 +179,7 @@ describe("the pi Driver", () => {
   ])("ends a turn pi will not retry failed, its message classed $class", (row) =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       yield* scripted.harness.beginTurn;
       pi.state.isStreaming = false;
       yield* pi.write(
@@ -198,7 +198,7 @@ describe("the pi Driver", () => {
   it.effect("ends a turn failed with pi's final error after its retries run out", () =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       yield* scripted.harness.beginTurn;
       pi.state.isStreaming = false;
       const final = settled("", {
@@ -255,7 +255,7 @@ describe("the pi Driver", () => {
   ])("leaves a turn completed after $why, then succeeds", (row) =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       yield* scripted.harness.beginTurn;
       // pi is busy until the run settles: a probe on the way would find it streaming.
       yield* pi.write(...row.records, { type: "agent_start" });
