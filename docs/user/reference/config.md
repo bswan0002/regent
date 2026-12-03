@@ -25,6 +25,7 @@ A [Thread outside any Project](../concepts/projects-and-workspaces.md#threads-ou
 | `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle          |
 | `turn_silent_after_seconds`        | `300`   | How long a turn regent runs can go without a sign of its Harness working before it becomes an Attention item |
 | `turn_silent_tool_after_seconds`   | `1800`  | The same, while a tool runs                                                                                  |
+| `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its Account's usage limit continues by itself once the limit resets              |
 | `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                           |
 
 The two delegation limits apply to agents' Delegates only. Your own Delegates aren't limited.

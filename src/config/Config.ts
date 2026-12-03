@@ -71,6 +71,7 @@ const SettingsFile = Schema.Struct({
   request_attention_after_seconds: Schema.optionalKey(PositiveInt),
   turn_silent_after_seconds: Schema.optionalKey(PositiveInt),
   turn_silent_tool_after_seconds: Schema.optionalKey(PositiveInt),
+  resume_after_usage_limit: Schema.optionalKey(Schema.Boolean),
 });
 
 export interface DaemonSettings {
@@ -95,6 +96,11 @@ export interface DaemonSettings {
   readonly turnSilentAfterSeconds: number;
   /** The same, while a tool runs. */
   readonly turnSilentToolAfterSeconds: number;
+  /**
+   * Whether a paused Account's resume continues the Headless Threads its limit cut off (#421).
+   * Off, the pause still holds their Inboxes until the reset.
+   */
+  readonly resumeAfterUsageLimit: boolean;
 }
 
 export interface DelegationLimits {
@@ -118,6 +124,7 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   requestAttentionAfterSeconds: 1800,
   turnSilentAfterSeconds: 300,
   turnSilentToolAfterSeconds: 1800,
+  resumeAfterUsageLimit: true,
 };
 
 /** The Workspace providers (#44, "Workspace providers"). */
@@ -358,6 +365,8 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
       decoded.value.turn_silent_after_seconds ?? DEFAULT_SETTINGS.turnSilentAfterSeconds,
     turnSilentToolAfterSeconds:
       decoded.value.turn_silent_tool_after_seconds ?? DEFAULT_SETTINGS.turnSilentToolAfterSeconds,
+    resumeAfterUsageLimit:
+      decoded.value.resume_after_usage_limit ?? DEFAULT_SETTINGS.resumeAfterUsageLimit,
   };
 };
 

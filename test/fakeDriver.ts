@@ -92,6 +92,7 @@ export interface FakeProcess {
     readonly outcome: TurnOutcome;
     readonly finalText?: string;
     readonly promptRefs?: ReadonlyArray<string>;
+    readonly failure?: TurnFailure;
   }) => Effect.Effect<void>;
   /** The `ref` each prompt got, in order. */
   readonly promptRefs: Array<string>;
@@ -336,12 +337,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             byBen: true,
           }),
           tui: [],
-          result: ({ outcome, finalText, promptRefs }) =>
+          result: ({ outcome, finalText, promptRefs, failure }) =>
             emit({
               type: "turn-ended",
               outcome,
               finalText,
               promptRefs: promptRefs ?? [],
+              ...(failure === undefined ? {} : { failure }),
             }),
           activity: (activity) => emit({ type: "activity", activity }),
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),

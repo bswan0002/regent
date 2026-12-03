@@ -20,9 +20,10 @@ export interface FakeQuery {
   readonly settings: Array<string>;
   /**
    * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
-   * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike.
+   * aborted result and keeps reading input (`result`), as the CLI did in the #8 spike. Claude
+   * may also not end it (`ignored`), or never answer the call at all (`unanswered`).
    */
-  interruptStyle: "throws" | "result" | "ignored";
+  interruptStyle: "throws" | "result" | "ignored" | "unanswered";
   /** The Driver has handled every message pushed so far and waits for the next. */
   drained: () => boolean;
   /** Resolves once the Driver has sent this many messages. */
@@ -31,10 +32,19 @@ export interface FakeQuery {
   untilDrained: () => Promise<void>;
   /** The CLI exits by itself with this code, as on a crash. */
   exit: (code: number) => void;
+  /** Resolves once a CLI that ignores its stop ignores TERM. */
+  untilIgnoringStop: () => Promise<void>;
 }
 
+/**
+ * How the fake CLI stops: it exits when its stdin closes, as a streaming CLI does, or it
+ * ignores that and TERM alike (`ignores-stop`), so only KILL ends it.
+ */
+export type FakeCli = "exits-on-input-end" | "ignores-stop";
+
 /** A stand-in for the SDK's `query()`: one per Driver start. */
-export const makeFakeQuery = () => {
+export const makeFakeQuery = (options: { readonly cli?: FakeCli } = {}) => {
+  const ignoresStop = options.cli === "ignores-stop";
   const fake: FakeQuery = {
     options: undefined,
     received: [],
@@ -47,20 +57,26 @@ export const makeFakeQuery = () => {
     untilReceived: () => Promise.reject(new Error("query() was not called")),
     untilDrained: () => Promise.reject(new Error("query() was not called")),
     exit: () => {},
+    untilIgnoringStop: () => Promise.reject(new Error("query() was not called")),
   };
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     fake.options = params.options;
     // The fake CLI exits when its stdin closes, as a streaming CLI does, or with the code `exit`
-    // writes to it.
+    // writes to it. One that ignores its stop ignores TERM, which `sleep` inherits, then says so.
     const child: SpawnedProcess = params.options.spawnClaudeCodeProcess!({
       command: "/bin/sh",
-      args: ["-c", 'read -r code; exit "${code:-0}"'],
+      args: [
+        "-c",
+        ignoresStop ? "trap '' TERM; echo; exec sleep 600" : 'read -r code; exit "${code:-0}"',
+      ],
       cwd: params.options.cwd!,
       env: params.options.env!,
       signal: new AbortController().signal,
     });
     // A CLI that exited by itself leaves the pipe closed under a later end.
     child.stdin.on("error", () => {});
+    const ignoringStop = new Promise<void>((resolve) => child.stdout.once("data", () => resolve()));
+    fake.untilIgnoringStop = () => ignoringStop;
     let receivers: Array<{ readonly count: number; readonly resolve: () => void }> = [];
     fake.untilReceived = (count) =>
       fake.received.length >= count
@@ -114,6 +130,7 @@ export const makeFakeQuery = () => {
       interrupt: () => {
         fake.interrupts++;
         if (fake.interruptStyle === "ignored") return Promise.resolve({ still_queued: [] });
+        if (fake.interruptStyle === "unanswered") return new Promise(() => {});
         if (fake.interruptStyle === "result") {
           deliver({
             done: false,
@@ -129,9 +146,10 @@ export const makeFakeQuery = () => {
         for (const next of waiting.splice(0)) next.reject(failure);
         return Promise.resolve(undefined);
       },
+      // The SDK's close sends TERM; this fake's CLI exits at once unless it ignores TERM.
       close: () => {
         fake.closed = true;
-        child.kill("SIGKILL");
+        child.kill(ignoresStop ? "SIGTERM" : "SIGKILL");
       },
       setModel: (model: string) => {
         fake.settings.push(`model ${model}`);

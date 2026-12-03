@@ -562,10 +562,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       ],
       // A pre-start Hook that asked for this Attach finishes first (`HooksModule`), the
       // after-start effect that asked for this handoff is still running, and a Request's stall
-      // watch outlasts the handoff.
+      // watch and a delayed Message's timer (#388) outlast the handoff.
       cancelUnsettledEffects: {
         reason: "The Thread is being Attached.",
-        spareEffectTypes: [HOOK_RUN_EFFECT, ATTACH_AFTER_START_EFFECT, REQUEST_STALL_WATCH_EFFECT],
+        spareEffectTypes: [
+          HOOK_RUN_EFFECT,
+          ATTACH_AFTER_START_EFFECT,
+          REQUEST_STALL_WATCH_EFFECT,
+          Decisions.HEADLESS_RELEASE_EFFECT,
+        ],
       },
     } satisfies Decision;
   });
