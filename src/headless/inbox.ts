@@ -25,6 +25,10 @@
  * or an Attached pi turn that started otherwise (#231). It is never steered, since a late steer
  * runs as a prompt of its own. It spends no Wake budget. t3code has no counterpart: every queued
  * message there runs a turn.
+ *
+ * A delayed Message (#388) waits in the Inbox, deliverable by nothing, until its release timer
+ * sends it as a send at that time would. OpenRig's `--wake-after` is the prior art
+ * (`docs/research/prior-art-openrig.md`, section 3); t3code has none.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -41,24 +45,27 @@ import {
   DeliverySent,
   HEADLESS_DELIVER_EFFECT,
   HEADLESS_INTERRUPT_EFFECT,
+  HEADLESS_RELEASE_EFFECT,
   HEADLESS_STEER_EFFECT,
   InboxHeld,
   InboxReleased,
   type InboxHoldReason,
   MessageOutcomeChanged,
   MessageQueued,
+  MessageReleased,
   type MessageOutcome,
   REGENT_SENDER,
   type SendOutcome,
   SessionReleased,
   type ThreadRow,
 } from "./decisions.ts";
+import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
-import { type DeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
+import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
@@ -83,11 +90,11 @@ export const quiet = (message: {
   newEvent(MessageQueued, { ...message, deliveryMode: QUIET_MODE, outcome: "queued", free: true });
 
 /**
- * A Message waiting in the Inbox that a delivery may take: not held by the Wake budget, and not
- * an ending an incomplete `all` Batch holds (#147).
+ * A Message waiting in the Inbox that a delivery may take: not held by the Wake budget, not an
+ * ending an incomplete `all` Batch holds (#147), and not delayed (#388).
  */
 export const deliverable = (row: ReadModel.InboxRow): boolean =>
-  row.status === "pending" && row.awaits_batch === 0;
+  row.status === "pending" && row.awaits_batch === 0 && row.not_before === null;
 
 /**
  * `senders`, and the responders of every complete `all` Batch one of their waiting endings
@@ -156,21 +163,26 @@ export interface Unfinished {
   readonly messages: ReadonlyArray<ReadModel.MessageRow>;
 }
 
-/** A recorded hold, or a missing directory outside any Project (#242), which is never recorded. */
-type Hold = InboxHoldReason | "directory-missing";
+/**
+ * A recorded hold, or one derived and never recorded: a missing directory outside any Project
+ * (#242), or a paused Account (#421).
+ */
+type Hold = InboxHoldReason | "directory-missing" | "usage-limit";
 
-const HOLD_CAUSE: Record<Hold, string> = {
-  "crash-loop": "the Thread kept losing its process, so regent stopped it, and",
-  stopped: "the Thread was stopped, so",
-  "directory-missing": "the Thread's directory is missing, so",
-  "ben-stopped": "the human stopped the Thread's last turn, so",
+const UNTIL_BEN = "Messages wait until the human next speaks to it";
+
+/** Why a send waits, by the hold on the Inbox. */
+const HOLD_FALLBACK: Record<Hold, string> = {
+  "crash-loop": `the Thread kept losing its process, so regent stopped it, and ${UNTIL_BEN}`,
+  stopped: `the Thread was stopped, so ${UNTIL_BEN}`,
+  "directory-missing": `the Thread's directory is missing, so ${UNTIL_BEN}`,
+  "ben-stopped": `the human stopped the Thread's last turn, so ${UNTIL_BEN}`,
+  "usage-limit": "the Thread's Account hit its usage limit, so Messages wait until it resets",
 };
-
-const holdFallback = (hold: Hold) =>
-  `${HOLD_CAUSE[hold]} Messages wait until the human next speaks to it`;
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
+  const accounts = Accounts.make(sql, configDir, harnesses);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
   /** The hold recorded on the Thread's Inbox, which only Ben's speaking releases. */
@@ -180,13 +192,15 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     `.pipe(Effect.map((rows) => rows[0]?.reason));
 
   /**
-   * Why the Thread's Inbox is held until Ben next speaks to it, if it is. A missing directory
-   * (#242) is not recorded: it holds while its Attention item is open and the directory is still
-   * gone, so whatever comes once it is back delivers, and Ben's speaking resolves the item.
+   * Why the Thread's Inbox is held, if it is: until Ben next speaks to it, or until its Account's
+   * pause lifts. Neither a paused Account (#421) nor a missing directory (#242) is recorded. A
+   * missing directory holds while its Attention item is open and the directory is still gone, so
+   * whatever comes once it is back delivers, and Ben's speaking resolves the item.
    */
   const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
     const stored = yield* storedHold(threadId);
     if (stored !== undefined) return stored;
+    if ((yield* accounts.pauseOf(threadId)) !== undefined) return "usage-limit" as const;
     const thread = yield* threadById(threadId);
     if (thread?.project !== NO_PROJECT || realDirectory(thread.cwd) !== undefined) return undefined;
     const open = yield* sql`
@@ -386,7 +400,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     });
     // Ben's own Message released the hold his stop put on the Inbox: `benSends`, staged first.
     const hold = yield* holdOf(threadId);
-    if (hold !== undefined) return waits(holdFallback(hold));
+    if (hold !== undefined) return waits(HOLD_FALLBACK[hold]);
     if (yield* awaitingTui(threadId)) {
       return waits(
         "the Thread is being Attached, so it gets the Message through its TUI once that is up",
@@ -520,9 +534,35 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     } satisfies Planned;
   });
 
+  /** Routes a Message sent now, which its caller records with the outcome this decides. */
+  const sendNow = Effect.fn("inbox.sendNow")(function* (
+    commandId: string,
+    thread: ThreadRow,
+    message: {
+      readonly messageId: string;
+      readonly sender: string;
+      readonly deliveryMode: DeliveryMode;
+    },
+  ): Effect.fn.Return<Sent, SqlError> {
+    const threadId = thread.thread_id;
+    const { messageId, sender, deliveryMode } = message;
+    // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
+    // decision per Message").
+    const size = budgetSize();
+    if (sender !== "ben" && (yield* WakeBudget.remaining(sql, threadId, size)) === 0) {
+      const held = yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size);
+      return { outcome: "held" as const, ...held };
+    }
+    return yield* route(commandId, thread, {
+      mode: deliveryMode,
+      senders: new Set([sender]),
+      extra: { message_id: messageId, sender, budget_spent: 0 },
+    });
+  });
+
   /**
    * A new Message to the Thread, from Ben or another Thread, in its Delivery mode. Ben's caller
-   * stages `benSends` first.
+   * stages `benSends` first. One `delayed` waits in the Inbox until `release` sends it (#388).
    */
   const send = Effect.fn("inbox.send")(function* (
     commandId: string,
@@ -533,24 +573,25 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       readonly senderName: string;
       readonly body: string;
       readonly deliveryMode: DeliveryMode;
+      readonly delayed?: { readonly ms: number; readonly dueAt: number };
     },
   ): Effect.fn.Return<Sent, SqlError> {
-    const threadId = thread.thread_id;
-    const { messageId, sender, deliveryMode } = message;
-    const routed: Sent = yield* Effect.gen(function* () {
-      // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
-      // decision per Message").
-      const size = budgetSize();
-      if (sender !== "ben" && (yield* WakeBudget.remaining(sql, threadId, size)) === 0) {
-        const held = yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size);
-        return { outcome: "held" as const, ...held };
-      }
-      return yield* route(commandId, thread, {
-        mode: deliveryMode,
-        senders: new Set([sender]),
-        extra: { message_id: messageId, sender, budget_spent: 0 },
-      });
-    });
+    const { messageId, sender, deliveryMode, delayed } = message;
+    const routed: Sent =
+      delayed === undefined
+        ? yield* sendNow(commandId, thread, message)
+        : {
+            outcome: "delayed",
+            events: [],
+            effects: [
+              {
+                id: `effect:release:${messageId}`,
+                type: HEADLESS_RELEASE_EFFECT,
+                payload: { messageId },
+                delayMs: delayed.ms,
+              },
+            ],
+          };
     return {
       outcome: routed.outcome,
       ...(routed.fallback === undefined ? {} : { fallback: routed.fallback }),
@@ -562,10 +603,31 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
           body: message.body,
           deliveryMode,
           outcome: routed.outcome,
+          ...(delayed === undefined ? {} : { notBefore: delayed.dueAt }),
         }),
         ...routed.events,
       ],
       effects: routed.effects,
+    } satisfies Sent;
+  });
+
+  /** A delayed Message's time came (#388): it is sent now, as a send at this time would be. */
+  const release = Effect.fn("inbox.release")(function* (
+    commandId: string,
+    thread: ThreadRow,
+    message: ReadModel.MessageRow,
+  ): Effect.fn.Return<Sent, SqlError> {
+    const routed = yield* sendNow(commandId, thread, {
+      messageId: message.message_id,
+      sender: message.sender,
+      deliveryMode: isDeliveryMode(message.requested_mode) ? message.requested_mode : "queue",
+    });
+    return {
+      ...routed,
+      events: [
+        newEvent(MessageReleased, { messageId: message.message_id, outcome: routed.outcome }),
+        ...routed.events,
+      ],
     } satisfies Sent;
   });
 
@@ -722,9 +784,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     /** The turn had ended before the interrupt reached it. */
     idle: boolean,
   ) {
-    const message = (yield* sql<ReadModel.MessageRow>`
-      SELECT * FROM messages WHERE message_id = ${messageId}
-    `)[0];
+    const message = yield* readModel.message(messageId);
     if (message === undefined || message.status === "failed") return NOTHING();
     const events = outcomeChange([message], idle ? "queued" : "interrupted");
     if (message.status !== "pending" || (yield* readModel.openTurn(threadId)) !== undefined) {
@@ -769,8 +829,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * A Message from regent, delivered alone so it runs before anything else waiting: a
    * Continuation. Its turn's start spends a Wake (#7), so with none left it waits, held, for Ben;
-   * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, as
-   * `deliver` holds what waits.
+   * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, and
+   * a paused Account until its pause lifts, as `deliver` holds what waits.
    */
   const continueWith = Effect.fn("inbox.continueWith")(function* (
     commandId: string,
@@ -790,7 +850,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         outcome,
         ...(free ? { free: true } : {}),
       });
-    if (yield* awaitingTui(threadId)) {
+    // A paused Account's Continuation waits for the pause to lift, as anything else does (#421).
+    if ((yield* awaitingTui(threadId)) || (yield* accounts.pauseOf(threadId)) !== undefined) {
       return { events: [queued("queued")], effects: [] } satisfies Planned;
     }
     const size = budgetSize();
@@ -845,7 +906,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         : yield* sql<{ readonly thread_id: string } & SenderLabel>`
             SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
           `;
-    const senders = new Map(rows.map((row) => [row.thread_id, row] as const));
+    const senders = new Map(
+      rows.map((row) => [row.thread_id, { ...row, self: row.thread_id === threadId }] as const),
+    );
     const requestIds = [...new Set(messages.flatMap((message) => message.request_id ?? []))];
     const requests =
       requestIds.length === 0
@@ -886,6 +949,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   return planners({
     benSends,
     send,
+    release,
     compose,
     offer,
     deliver,

@@ -91,6 +91,7 @@ describe("the built-in Harness registry", () => {
 
 /** Every member of a Harness definition, sorted. */
 const DEFINITION_KEYS = [
+  "account",
   "attach",
   "contextReinjection",
   "doctor",
@@ -120,6 +121,7 @@ const FAKE_HARNESS: HarnessDefinition = {
   contextReinjection: "driver",
   shellSession: undefined,
   roleLaunch: makeRoleLaunch({ harness: "fake", reserved: [] }),
+  account: () => "fake",
   doctor: { checks: () => Effect.succeed([]) },
 };
 

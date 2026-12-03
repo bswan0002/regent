@@ -11,7 +11,7 @@ import { AttentionItemView } from "../attention/attention.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
-import { TurnState } from "../headless/operations.ts";
+import { AccountPause, TurnState } from "../headless/operations.ts";
 import { FailureView } from "../headless/turnFailure.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
@@ -138,6 +138,8 @@ const MessageView = Schema.Struct({
   createdAt: Schema.String,
   deliveredAt: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
+  /** A delayed Message's time (#388), until it is released. */
+  dueAt: Schema.optionalKey(Schema.String),
 });
 export type MessageView = typeof MessageView.Type;
 
@@ -145,6 +147,8 @@ export const ThreadDetail = Schema.Struct({
   ...threadViewFields,
   /** Approvals that wait for Ben, oldest first. */
   approvals: Schema.Array(ApprovalView),
+  /** Its Inbox waits for its paused Account (#421). Absent otherwise. */
+  paused: Schema.optionalKey(AccountPause),
   session: Schema.Struct({
     /** The pi session file or Claude session id, once the first Headless start learned it. */
     current: Schema.NullOr(Schema.String),
@@ -189,6 +193,8 @@ export const ThreadDetail = Schema.Struct({
   recentTurns: Schema.Array(TurnView),
   /** Newest first. */
   recentMessages: Schema.Array(MessageView),
+  /** Messages that wait in the Inbox for their time (#388), soonest first. */
+  delayed: Schema.Array(MessageView),
   /** Its Hooks' recent runs, newest first. */
   recentHookRuns: Schema.Array(HookRunView),
 });
