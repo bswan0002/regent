@@ -18,9 +18,10 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { STOP_GRACE } from "../daemon/stopGrace.ts";
+import { KILL_AFTER } from "../daemon/stopGrace.ts";
 import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
+import { isDaemonCommand } from "../regentFiles.ts";
 import type * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 
@@ -62,9 +63,11 @@ const isAlive = (pid: number) => {
 /** Whether `pid` is a regent Daemon, so a stale `daemon.json` never gets another process signalled. */
 const isRegentDaemon = (pid: number) => {
   try {
-    return NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
-      encoding: "utf8",
-    }).includes("daemon/main.ts");
+    return isDaemonCommand(
+      NodeChildProcess.execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+        encoding: "utf8",
+      }),
+    );
   } catch {
     return false;
   }
@@ -117,7 +120,7 @@ const exitedWithin = Effect.fn("stopDaemon.exitedWithin")(function* (
  * whether it had to kill it, and fails if the pid outlasts SIGKILL too.
  */
 const awaitExit = Effect.fn("stopDaemon.awaitExit")(function* (pid: number) {
-  if (yield* exitedWithin(pid, Duration.sum(STOP_GRACE, Duration.seconds(2)))) return false;
+  if (yield* exitedWithin(pid, KILL_AFTER)) return false;
   if (!(yield* sendSignal(pid, "SIGKILL"))) return false;
   if (yield* exitedWithin(pid, KILL_TIMEOUT)) return true;
   return yield* new DaemonStopFailed({

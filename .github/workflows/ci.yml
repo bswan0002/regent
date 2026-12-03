@@ -1,7 +1,7 @@
 # Based on t3code's .github/workflows/ci.yml and .github/actions/setup-ci-deps
 # (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
 # Deviations from t3code, each with its reason:
-# - Two jobs and t3code's required aggregate `Check`, without its change detection
+# - Three jobs and t3code's required aggregate `Check`, without its change detection
 #   or per-platform jobs: regent is one package, so every change runs everything.
 #   Branch protection requires `Check`, which passes only when every job passed.
 # - The tests split into shards by vitest's default `--shard`, which places files
@@ -104,10 +104,36 @@ jobs:
       - name: Test
         run: vp run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
+  # The npm tarball (#397), installed into a scratch npm prefix and run there with no
+  # checkout on PATH: the CLI, doctor, and a Daemon started from the installed copy.
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # As in the Lint job.
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
+        with:
+          node-version-file: .node-version
+          cache: true
+          run-install: true
+
+      - name: Build the tarball
+        run: vp run build:package
+
+      - name: Install and run it
+        run: vp run smoke:package
+
   check:
     name: Check
     if: ${{ always() }}
-    needs: [lint, test]
+    needs: [lint, test, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
