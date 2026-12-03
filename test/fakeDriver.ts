@@ -22,6 +22,7 @@ import {
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
+  InputRefused,
   type LiveSettings,
   type ProcessExit,
   type PromptInput,
@@ -188,9 +189,11 @@ export interface FakeDriverOptions {
 
 /**
  * Where the test holds or fails a prompt or steer: before its send is recorded, or after the send
- * is recorded and the process has the prompt, before the Driver's call returns.
+ * is recorded and the process has the prompt, before the Driver's call returns. `refused`: after
+ * the send, the Harness refuses it and holds nothing of it (pi `success:false`, a Codex error
+ * reply); the process records no prompt. Only failures take it.
  */
-export type WritePoint = "before-send" | "after-send";
+export type WritePoint = "before-send" | "after-send" | "refused";
 
 /** An event, and what resolves once the Supervisor has handled it. */
 interface Emitted {
@@ -220,7 +223,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     operation: string,
     handOver: Effect.Effect<void, DriverError>,
     record: Effect.Effect<A>,
-  ): Effect.Effect<A, DriverError> =>
+  ): Effect.Effect<A, DriverError | InputRefused> =>
     Effect.gen(function* () {
       const failure = failWrites.count > 0 ? failWrites.at : undefined;
       if (failure !== undefined) failWrites.count--;
@@ -238,6 +241,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         return yield* new DriverError({ operation, detail: "fake failure before the send" });
       }
       yield* handOver;
+      if (failure === "refused") {
+        return yield* new InputRefused({ operation, detail: "fake refusal" });
+      }
       const recorded = yield* record;
       if (held === "after-send") yield* hold;
       if (failure === "after-send") {
@@ -571,7 +577,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     failNextStarts: (count: number) => {
       failStarts = count;
     },
-    /** Fails the next `count` prompts and steers, before their send or after it. */
+    /** Fails the next `count` prompts and steers, before their send, after it, or as refused. */
     failNextWrites: (count: number, at: WritePoint) => {
       failWrites = { count, at };
     },

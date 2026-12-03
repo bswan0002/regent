@@ -81,6 +81,8 @@ export interface ScriptedAppServer {
   readonly until: (ready: () => boolean) => Effect.Effect<void>;
   /** Changes how the app-server answers a request. */
   readonly answer: (method: string, reply: Answer) => void;
+  /** Answers only the next request to any of these methods this way. */
+  readonly answerNext: (methods: ReadonlyArray<string>, reply: Answer) => void;
   /** The Codex thread this app-server opened. */
   readonly threadId: () => string;
   /** Background terminals the running turn left. `clean` stops them unless `stubborn`. */
@@ -131,6 +133,7 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
     }>();
     const replies = new Map<number, Deferred.Deferred<WireMessage>>();
     const overrides = new Map<string, Answer>();
+    let next: { readonly methods: ReadonlyArray<string>; readonly reply: Answer } | undefined;
     const queued: Array<{ readonly id: string }> = [];
     const terminals = new Set<string>();
     let threadId = "";
@@ -229,7 +232,10 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       if (message["id"] === undefined) return;
       const method = message["method"] as string;
       const params = message["params"] ?? {};
+      const once = next?.methods.includes(method) === true ? next.reply : undefined;
+      if (once !== undefined) next = undefined;
       const answered = (
+        once ??
         overrides.get(method) ??
         home.answers.get(method) ??
         ((p: WireParams) => builtIn(method, p))
@@ -318,6 +324,9 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
         until(() => ofMethod(method).length >= count).pipe(Effect.map(() => ofMethod(method))),
       answer: (method, reply) => {
         overrides.set(method, reply);
+      },
+      answerNext: (methods, reply) => {
+        next = { methods, reply };
       },
       threadId: () => threadId,
       terminals,
@@ -485,6 +494,15 @@ export const scriptCodex = Effect.sync(() => {
     promptIds: Effect.sync(() => inputs().map((input) => input.clientId)),
     interrupts: Effect.sync(() => latest().requests("turn/interrupt").length),
     harness: {
+      answers: {
+        refuseNext: Effect.sync(() =>
+          latest().answerNext(Object.keys(INPUT_KINDS), () => rpcError("Codex refused the input")),
+        ),
+        // Waits without blocking the app-server's later answers.
+        withholdNext: Effect.sync(() =>
+          latest().answerNext(Object.keys(INPUT_KINDS), () => Effect.never),
+        ),
+      },
       // The turn opens with the oldest prompt it has not read.
       beginTurn: Effect.suspend(() => {
         const next = inputs().find((input) => input.kind === "prompt" && !read.has(input.clientId));

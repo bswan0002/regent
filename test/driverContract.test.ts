@@ -9,6 +9,8 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { ASK_REDIRECT, DriverError } from "../src/headless/Driver.ts";
 import {
   CLAUDE_FACTS,
@@ -32,6 +34,7 @@ const FAKE_DEFAULTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
   promptId: undefined,
+  answersWrites: false,
 };
 
 const ENTRIES: ReadonlyArray<DriverEntry> = [
@@ -227,6 +230,72 @@ describe.each(ENTRIES)("$name", (entry) => {
       expect(beforeSteer).toEqual({ prompts: ["Work."], steers: [] });
       expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    `reports a prompt or steer the Harness refuses after its send as InputRefused, and keeps the process: ${entry.facts.answersWrites}`,
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* entry.script;
+        const answers = driver.harness.answers;
+        expect(answers !== undefined).toBe(entry.facts.answersWrites);
+        if (answers === undefined) return;
+        const process = yield* driver.start();
+        const events = yield* watchEvents(process);
+        let sends = 0;
+        const recorded = Effect.sync(() => {
+          sends++;
+        });
+
+        yield* answers.refuseNext;
+        expect(yield* Effect.flip(process.prompt(delivering("Refused.", recorded)))).toMatchObject({
+          _tag: "InputRefused",
+        });
+        expect(sends).toBe(1);
+        const work = yield* process.prompt(delivering("Work."));
+        expect(work.disposition).toBe("started");
+        yield* driver.harness.beginTurn;
+        yield* events.next("turn-started");
+
+        yield* answers.refuseNext;
+        expect(
+          yield* Effect.flip(process.steer(delivering("Refused steer.", recorded))),
+        ).toMatchObject({ _tag: "InputRefused" });
+        expect(sends).toBe(2);
+        yield* driver.harness.endTurn("Done.", refsOf(work));
+        expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { case: "never answers", breaks: false },
+    { case: "loses its transport", breaks: true },
+  ])(
+    `fails a prompt after its send, not as a refusal, when the Harness $case: ${entry.facts.answersWrites}`,
+    ({ breaks }) =>
+      Effect.gen(function* () {
+        const driver = yield* entry.script;
+        const answers = driver.harness.answers;
+        if (answers === undefined) return;
+        const process = yield* driver.start();
+        let sent = false;
+        yield* answers.withholdNext;
+        const writing = yield* process
+          .prompt(
+            delivering(
+              "Unanswered.",
+              Effect.sync(() => {
+                sent = true;
+              }),
+            ),
+          )
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* driver.received(1);
+        // pi's RPC timeout, Codex's request deadline.
+        yield* breaks ? driver.harness.exit(1) : TestClock.adjust("5 minutes");
+        expect(yield* Fiber.join(writing)).toMatchObject({ _tag: "DriverError" });
+        expect(sent).toBe(true);
+      }).pipe(Effect.scoped),
   );
 
   it.effect(

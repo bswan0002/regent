@@ -36,6 +36,20 @@ export class DriverError extends Schema.TaggedError<DriverError>()("DriverError"
 }
 
 /**
+ * The Harness answered a prompt or steer, after its send, with a refusal: pi's `success:false`,
+ * a Codex error reply. It holds nothing of the prompt, so the delivery goes back to the Inbox
+ * (ADR-0017). Any other failure after the send leaves the prompt's fate unknown.
+ */
+export class InputRefused extends Schema.TaggedError<InputRefused>()("InputRefused", {
+  operation: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `The Harness refused to ${this.operation}: ${this.detail}`;
+  }
+}
+
+/**
  * The Harness cannot resume the Thread's session: its transcript or session file is gone or
  * holds no conversation, or the Harness said so ("No conversation found"). The Thread recovers
  * in a new session seeded from its own record, unless the old one may still be live (#14).
@@ -216,7 +230,8 @@ export interface PromptInput {
   /**
    * Records the delivery's send (ADR-0017). The Driver runs it, and waits for it, immediately
    * before the write that may put bytes in the process. When it fails, the Driver writes nothing
-   * and fails with its error.
+   * and fails with its error. After it, the Driver fails with `InputRefused` only on the
+   * Harness's explicit refusal; the Supervisor stops a process that fails any other way.
    */
   readonly handOver: Effect.Effect<void, DriverError>;
 }
@@ -238,7 +253,7 @@ export interface HeadlessProcess {
       /** An id the Harness echoes in `turn-ended.promptRefs`, when it has one. */
       readonly ref?: string;
     },
-    DriverError
+    DriverError | InputRefused
   >;
   /**
    * Delivers a prompt into the running turn, the way `steer` mode means: pi
@@ -251,7 +266,7 @@ export interface HeadlessProcess {
       readonly disposition: "started" | "queued" | "handled";
       readonly ref: string;
     },
-    DriverError
+    DriverError | InputRefused
   >;
   /**
    * Stops the running turn, keeping the process. Resolves when the Harness acknowledges; the
