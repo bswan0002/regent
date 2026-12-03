@@ -45,12 +45,17 @@ export interface BootOptions {
   readonly streamBuffer?: number;
 }
 
-/** Boots a Daemon for the scope. Restart tests boot again on the same directory in a new scope. */
+/**
+ * Boots a Daemon for the scope. Restart tests boot again on the same directory in a new scope.
+ * Its database syncs only at checkpoints (`crash` durability): a crash test takes `crashImage`,
+ * which a power-cut sync would not change.
+ */
 export const bootDaemon = (
   options: BootOptions,
 ): Effect.Effect<TestDaemon, Daemon.DaemonStartError, Scope.Scope> =>
   Daemon.start({
     stateDir: options.stateDir,
+    durability: "crash",
     ...(options.versions === undefined ? {} : { versions: options.versions }),
     ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
   }).pipe(

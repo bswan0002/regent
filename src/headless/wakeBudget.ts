@@ -37,14 +37,32 @@
  */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
-import type { NewEffect, NewEvent, StoredEvent } from "../engine/Module.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
+import { type NewEffect, type NewEvent, projector } from "../engine/Module.ts";
 
-export const WAKE_SPENT = "wake.spent";
-export const WAKE_RESET = "wake.reset";
-export const MESSAGES_HELD = "messages.held";
+/**
+ * One Wake spent, by a prompt carrying the unsolicited `messageIds`, which it marks paid, or by
+ * the Continuation `continuation`. `count` is 1 from #35 on, one per Message in events written
+ * before.
+ */
+export const WakeSpent = eventDefinition("wake.spent", {
+  payload: Schema.Struct({
+    messageIds: Schema.Array(Schema.String),
+    count: Schema.Number,
+    continuation: Schema.optionalKey(Schema.String),
+  }),
+});
+/** Ben spoke: the budgets of `threadIds` are full again, and what they held is released. */
+export const WakeReset = eventDefinition("wake.reset", {
+  payload: Schema.Struct({ threadIds: Schema.Array(Schema.String) }),
+});
+export const MessagesHeld = eventDefinition("messages.held", {
+  payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
+});
 /**
  * Delivers what a reset released in a descendant of the Thread Ben spoke to, under that
  * descendant's own lock: dispatches `wake.budget.reset` on it.
@@ -142,15 +160,10 @@ export const spend = (
   input: { readonly messageIds: ReadonlyArray<string> } | { readonly continuation: string },
 ): Array<NewEvent> => {
   if (!("messageIds" in input)) {
-    return [
-      {
-        type: WAKE_SPENT,
-        payload: { messageIds: [], count: 1, continuation: input.continuation },
-      },
-    ];
+    return [newEvent(WakeSpent, { messageIds: [], count: 1, continuation: input.continuation })];
   }
   if (input.messageIds.length === 0) return [];
-  return [{ type: WAKE_SPENT, payload: { messageIds: input.messageIds, count: 1 } }];
+  return [newEvent(WakeSpent, { messageIds: input.messageIds, count: 1 })];
 };
 
 /**
@@ -177,7 +190,7 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
     hint: `Read them with \`regent show ${label}\`. Release them with \`regent budget ${label} --reset\`, or by sending ${label} a Message yourself.`,
   });
   return {
-    events: [{ type: MESSAGES_HELD, payload: { messageIds } }, ...raised.events],
+    events: [newEvent(MessagesHeld, { messageIds }), ...raised.events],
     effects: [],
   } satisfies { events: Array<NewEvent>; effects: Array<NewEffect> };
 });
@@ -207,9 +220,7 @@ export const benSpokeTo = Effect.fn("wakeBudget.benSpokeTo")(function* (
     );
   }
   const events: Array<NewEvent> =
-    held.length === 0 && spentRows.length === 0
-      ? []
-      : [{ type: WAKE_RESET, payload: { threadIds } }];
+    held.length === 0 && spentRows.length === 0 ? [] : [newEvent(WakeReset, { threadIds })];
   // The caller delivers its own Thread's; each descendant's go out under its own lock.
   const descendants = new Map<string, string>();
   for (const row of held) {
@@ -228,34 +239,36 @@ export const benSpokeTo = Effect.fn("wakeBudget.benSpokeTo")(function* (
   };
 });
 
-/**
- * Projectors for the budget's events. `wake.spent` adds its `count`: 1 from #35 on, one per
- * Message in events written before.
- */
-export const projectors = (sql: SqlClient.SqlClient) => ({
-  [WAKE_SPENT]: Effect.fn("wakeBudget.projectSpent")(function* (event: StoredEvent) {
-    const p = event.payload as { messageIds: Array<string>; count: number };
-    yield* sql`
-      INSERT INTO wake_budgets (thread_id, spent) VALUES (${event.threadId!}, ${p.count})
-      ON CONFLICT (thread_id) DO UPDATE SET spent = spent + excluded.spent
-    `;
-    if (p.messageIds.length > 0) {
-      yield* sql`UPDATE messages SET budget_spent = 1 WHERE ${sql.in("message_id", p.messageIds)}`;
-    }
-  }),
-  [WAKE_RESET]: Effect.fn("wakeBudget.projectReset")(function* (event: StoredEvent) {
-    const p = event.payload as { threadIds: Array<string> };
-    yield* sql`UPDATE wake_budgets SET spent = 0 WHERE ${sql.in("thread_id", p.threadIds)}`;
-    yield* sql`
-      UPDATE messages SET status = 'pending', outcome = 'queued', budget_spent = 1
-      WHERE ${sql.in("thread_id", p.threadIds)} AND status = 'held'
-    `;
-  }),
-  [MESSAGES_HELD]: (event: StoredEvent) => {
-    const p = event.payload as { messageIds: Array<string> };
-    return sql`
+/** Projectors for the budget's events. */
+export const projectors = (sql: SqlClient.SqlClient) => [
+  projector(
+    WakeSpent,
+    Effect.fn("wakeBudget.projectSpent")(function* (event) {
+      const p = event.payload;
+      yield* sql`
+        INSERT INTO wake_budgets (thread_id, spent) VALUES (${event.threadId!}, ${p.count})
+        ON CONFLICT (thread_id) DO UPDATE SET spent = spent + excluded.spent
+      `;
+      if (p.messageIds.length > 0) {
+        yield* sql`UPDATE messages SET budget_spent = 1 WHERE ${sql.in("message_id", p.messageIds)}`;
+      }
+    }),
+  ),
+  projector(
+    WakeReset,
+    Effect.fn("wakeBudget.projectReset")(function* (event) {
+      const p = event.payload;
+      yield* sql`UPDATE wake_budgets SET spent = 0 WHERE ${sql.in("thread_id", p.threadIds)}`;
+      yield* sql`
+        UPDATE messages SET status = 'pending', outcome = 'queued', budget_spent = 1
+        WHERE ${sql.in("thread_id", p.threadIds)} AND status = 'held'
+      `;
+    }),
+  ),
+  projector(MessagesHeld, (event) =>
+    sql`
       UPDATE messages SET status = 'held', outcome = 'held', delivery_id = NULL
-      WHERE ${sql.in("message_id", p.messageIds)}
-    `.pipe(Effect.asVoid);
-  },
-});
+      WHERE ${sql.in("message_id", event.payload.messageIds)}
+    `.pipe(Effect.asVoid),
+  ),
+];

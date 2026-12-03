@@ -15,8 +15,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
-import { command, CommandRejected, type ModuleFactory } from "../engine/Module.ts";
+import { openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
+import { command, CommandRejected, type ModuleFactory, stage } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import type { AdapterIdentity, Hello } from "../protocol.ts";
 import { authenticateAgent, holdsLeaseToken } from "./agentIdentity.ts";
@@ -97,16 +97,15 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
             readonly model: string | null;
             readonly archived_at: number | null;
           }>`SELECT model, archived_at FROM threads WHERE thread_id = ${threadId}`)[0];
-          return {
-            events: [
-              ...(yield* resolveAttention(
-                sql,
-                { threadId, kinds: ["adapter-mismatch"] },
-                "An Adapter with matching versions connected.",
-              )),
-              ...recordModel(thread, payload.model),
-            ],
-          };
+          yield* stage([
+            ...(yield* resolveAttention(
+              sql,
+              { threadId, kinds: ["adapter-mismatch"] },
+              "An Adapter with matching versions connected.",
+            )),
+            ...recordModel(thread, payload.model),
+          ]);
+          return {};
         }),
       ),
       // Only the token is checked: a refused Adapter may be too old to report its session.
@@ -119,15 +118,15 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
             });
           }
           const label = (yield* threadLabel(sql, threadId)) ?? threadId;
-          return combine(
-            yield* openAttention(sql, commandId, now, {
-              kind: "adapter-mismatch",
-              threadId,
-              causeKey: adapterMismatchCause(threadId),
-              summary: `${label}'s ${payload.harness} Adapter runs protocol ${payload.adapterProtocol}, build ${payload.adapterBuild}; the Daemon runs protocol ${payload.daemonProtocol}, build ${payload.daemonBuild}. The Adapter is inert, so the agent cannot use regent_send or regent_threads.`,
-              hint: "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout. The item clears when an Adapter on the Daemon's protocol connects.",
-            }),
-          );
+          const raised = yield* openAttention(sql, commandId, now, {
+            kind: "adapter-mismatch",
+            threadId,
+            causeKey: adapterMismatchCause(threadId),
+            summary: `${label}'s ${payload.harness} Adapter runs protocol ${payload.adapterProtocol}, build ${payload.adapterBuild}; the Daemon runs protocol ${payload.daemonProtocol}, build ${payload.daemonBuild}. The Adapter is inert, so the agent cannot use regent_send or regent_threads.`,
+            hint: "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout. The item clears when an Adapter on the Daemon's protocol connects.",
+          });
+          yield* stage(raised.events);
+          return {};
         }),
       ),
     },

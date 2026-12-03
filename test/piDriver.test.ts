@@ -28,6 +28,16 @@ const isAlive = (pid: number) => {
   }
 };
 
+/** Whether any process is left in pi's process group, such as its pipe watchdog. */
+const groupAlive = (pid: number) => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+};
+
 const start = (
   sessionRef?: string,
   launchArgs: ReadonlyArray<string> = [],
@@ -330,12 +340,21 @@ describe("the pi Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("reports a process that exits by itself", () =>
+  it.live("reports a process that exits by itself, and ends its watchdog", () =>
     Effect.gen(function* () {
       const { spawned }: { spawned: HeadlessProcess } = yield* start();
       process.kill(spawned.pid, "SIGKILL");
       const exit = yield* spawned.exited;
       expect(exit.detail).toBeTypeOf("string");
+      // A signal ends pi as an exit code does. While the watchdog outlived it, every stop of pi
+      // waited out its whole termination grace (#258).
+      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
+      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- the watchdog is a real process outside this test's reach; nothing signals its exit.
+      while (groupAlive(spawned.pid) && (yield* Clock.currentTimeMillis) < deadline) {
+        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
+        yield* Effect.sleep("20 millis");
+      }
+      expect(groupAlive(spawned.pid)).toBe(false);
     }).pipe(Effect.scoped),
   );
 

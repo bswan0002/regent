@@ -68,7 +68,10 @@ describe("regent new outside every Project's directories", () => {
       const second = yield* fixture.dispatch("thread.create", { cwd: outside("other"), ...PI });
       expect(second).toMatchObject({ project: "~", name: "pi-2" });
       // A Project's Thread may share the name.
-      const inAlpha = yield* fixture.regent.create("pi-1");
+      const inAlpha = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "pi-1",
+      })).thread;
       expect(inAlpha).toMatchObject({ project: "alpha", name: "pi-1" });
 
       expect(
@@ -156,8 +159,12 @@ describe("addressing Threads outside any Project", () => {
         name: "dev",
         ...PI,
       });
-      const inAlpha = yield* fixture.regent.create("dev");
-      const only = yield* fixture.regent.create("only");
+      const inAlpha = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "dev",
+      })).thread;
+      const only = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "only" }))
+        .thread;
       const resolve = (input: Record<string, string>) =>
         fixture.query("thread.resolve", input as { ref: string }).pipe(Effect.map((t) => t.id));
 
@@ -344,9 +351,10 @@ describe("a Thread outside any Project whose directory is missing", () => {
         const { thread, process } = yield* agent(fixture, { cwd: scratch, ...PI });
         NodeFS.rmSync(scratch, { recursive: true });
 
-        expect(yield* fixture.regent.send(thread.id, "Are you there?")).toMatchObject({
-          outcome: "woke",
-        });
+        expect(
+          (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Are you there?" })).sent
+            .outcome,
+        ).toBe("woke");
         const raised = yield* eventually(fixture.regent.attention(), (items) =>
           items.some((item) => item.kind === "directory-missing"),
         );
@@ -362,23 +370,25 @@ describe("a Thread outside any Project whose directory is missing", () => {
         yield* waitFor(() => process.exited);
         expect(process.prompts).toHaveLength(1);
 
-        // An agent's Message waits too; Ben's tries again, and the directory is still gone.
+        // An agent's Message waits too. Ben's tries again: the directory is still gone, so a new
+        // item opens.
         const peer = yield* agent(fixture, { project: "alpha", name: "peer" });
         const fromPeer = yield* peer.link.send({ to: "~/pi-1", body: "From a peer." });
         expect(fromPeer.isError, fromPeer.text).toBe(false);
-        expect(yield* fixture.regent.send(thread.id, "Still there?")).toMatchObject({
-          outcome: "woke",
-        });
+        expect(
+          (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Still there?" })).sent
+            .outcome,
+        ).toBe("woke");
+        const again = yield* eventually(fixture.regent.attention(), (all) => all.length === 2);
+        expect(again.filter((item) => item.resolvedAt === null)).toHaveLength(1);
         yield* settle;
         expect(fixture.pi.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
-        expect(
-          (yield* fixture.regent.attention()).filter((item) => item.resolvedAt === null),
-        ).toHaveLength(1);
 
         NodeFS.mkdirSync(scratch);
-        expect(yield* fixture.regent.send(thread.id, "Back now.")).toMatchObject({
-          outcome: "woke",
-        });
+        expect(
+          (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Back now." })).sent
+            .outcome,
+        ).toBe("woke");
         yield* waitFor(() => fixture.pi.latest.spec.threadId === thread.id);
         const resumed = fixture.pi.latest;
         yield* waitFor(() => resumed.prompts.length === 1);
@@ -389,9 +399,13 @@ describe("a Thread outside any Project whose directory is missing", () => {
         const items = yield* eventually(fixture.regent.attention(), (all) =>
           all.every((item) => item.resolvedAt !== null),
         );
-        expect(items.find((item) => item.kind === "directory-missing")).toMatchObject({
-          resolution: "A later delivery reached the Thread.",
-        });
+        expect(items).toHaveLength(2);
+        for (const item of items) {
+          expect(item).toMatchObject({
+            kind: "directory-missing",
+            resolution: "The human spoke to the Thread, so regent tries it again.",
+          });
+        }
       }).pipe(Effect.scoped),
   );
 

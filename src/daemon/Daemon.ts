@@ -38,6 +38,8 @@ export interface DaemonConfig {
   readonly versions?: Versions;
   /** Overrides the engine's stream buffer, for tests whose reader falls behind. */
   readonly streamBuffer?: number;
+  /** `crash` for tests, whose temporary databases need no power-cut durability. */
+  readonly durability?: Database.Durability;
 }
 
 export interface RunningDaemon {
@@ -67,8 +69,10 @@ export const start: (
   NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
   yield* OwnershipLock.acquire(paths.lock);
   const stop = yield* Deferred.make<void, Database.DatabaseWriterExited>();
-  const sql = yield* Database.open(paths.database, (error) =>
-    Deferred.doneUnsafe(stop, Effect.fail(error)),
+  const sql = yield* Database.open(
+    paths.database,
+    (error) => Deferred.doneUnsafe(stop, Effect.fail(error)),
+    config.durability,
   );
 
   const factories = yield* DaemonModules;

@@ -63,7 +63,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
     WHERE thread_id = ${input.threadId}
   `)[0];
   if (thread === undefined) return undefined;
-  const served = yield* servedRequests(sql, input.threadId, []);
+  const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* sql<RequestRow>`
     SELECT * FROM requests WHERE requester = ${input.threadId} AND state = 'open' ORDER BY rowid
   `;

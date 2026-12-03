@@ -11,16 +11,17 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { continuationBlocked } from "../approvals/approvals.ts";
 import { openAttention } from "../attention/attention.ts";
-import type { NewEvent } from "../engine/Module.ts";
+import { newEvent } from "../engine/Event.ts";
+import { type NewEvent, planners } from "../engine/Module.ts";
 import { failServedRequests, servedRequests } from "../requests/requests.ts";
 import * as Decisions from "./decisions.ts";
 import {
-  CONTINUATION_COUNTED,
+  ContinuationCounted,
   REGENT_SENDER,
   type ResumeCause,
   type ThreadRow,
 } from "./decisions.ts";
-import { type ContinueOptions, deliverable, type Inbox, type Requeued } from "./inbox.ts";
+import { type ContinueOptions, type DeliverIntent, deliverable, type Inbox } from "./inbox.ts";
 
 /**
  * The crash-loop cap (amendment 10 of #1; t3code `MAX_CONTINUATION_CHAIN = 3` within 5 minutes,
@@ -56,19 +57,23 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
    * A Continuation for the cut-off turn, delivered alone so it runs before anything else
    * waiting. Undefined when the turn should not be continued: it is not the Thread's latest, or
    * it was not cut off (t3code `RestartContinuation.ts:45-139`), or a Continuation a lost
-   * process queued for it still waits, to go instead (#122).
+   * process queued for it still waits, to go instead (#122). One this command put back and
+   * holds back (`holdBack`) does not count as waiting (#289 decides whether it should).
    */
   const continuation = Effect.fn("continuations.continuation")(function* (
     commandId: string,
     threadId: string,
     turnId: string,
     why: string,
-    options: ContinueOptions = {},
+    options: ContinueOptions & Pick<DeliverIntent, "holdBack"> = {},
   ) {
+    const { holdBack, ...continueOptions } = options;
     const latest = (yield* readModel.recentTurns(threadId, 1))[0];
     if (latest === undefined || latest.turn_id !== turnId) return undefined;
     if (latest.status !== "interrupted" && latest.status !== "open") return undefined;
-    const waiting = yield* readModel.inbox(threadId);
+    const waiting = (yield* readModel.inbox(threadId)).filter(
+      (row) => holdBack?.has(row.message_id) !== true,
+    );
     if (waiting.some((row) => row.status === "pending" && row.sender === REGENT_SENDER)) {
       return undefined;
     }
@@ -77,7 +82,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       startedAt: DateTime.formatIso(DateTime.makeUnsafe(latest.started_at)),
       lastText: latest.final_text,
     });
-    return yield* inbox.continueWith(commandId, threadId, body, options);
+    return yield* inbox.continueWith(commandId, threadId, body, continueOptions);
   });
 
   /** Automatic Continuations the Thread had within the cap's window. */
@@ -124,7 +129,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   /**
    * regent resumes a Thread by itself after its process was lost (crash recovery, #13): a
    * Continuation for the turn that was cut off, or, with no turn to continue, the Messages that
-   * were on their way when the process went (`requeued`, put back by this same command). Neither
+   * were on their way when the process went (`resend`, put back by this same command). Neither
    * runs while an expired Approval waits for Ben (amendment 9). A lost process (`daemon-crash`,
    * `process-exit`) counts against the crash-loop cap; past it the Thread stops, its Inbox held
    * until Ben speaks, and Ben hears of it. A planned stop (`daemon-stop`) is free: it neither
@@ -144,23 +149,20 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       /** The cut turn to continue, if one was cut. */
       readonly turnId: string | undefined;
       readonly why: string;
-      readonly requeued?: Requeued;
-      /** What `expireApprovals` staged: an expired Approval blocks Continuation. */
-      readonly expired: { readonly events: ReadonlyArray<NewEvent> };
-      /** This same command ended the Thread's Attach. */
-      readonly attach?: "headless";
+      /** Messages this command put back that stay waiting: the crash-loop guard. */
+      readonly holdBack?: ReadonlySet<string>;
+      /** Messages this command put back that go out again. */
+      readonly resend?: ReadonlySet<string>;
     },
   ) {
     const planned = input.cause === "daemon-stop";
-    const requeued = input.requeued?.messageIds ?? new Set<string>();
+    const { holdBack } = input;
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return NOTHING();
-    if (input.expired.events.length > 0 || (yield* continuationBlocked(sql, threadId))) {
-      return NOTHING();
-    }
+    if (yield* continuationBlocked(sql, threadId)) return NOTHING();
     if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) || requeued.has(row.message_id),
+      (row) => deliverable(row) && holdBack?.has(row.message_id) !== true,
     );
     // A Continuation the last loss already queued goes out again rather than a second one.
     const queuedContinuation = waiting.some((row) => row.sender === REGENT_SENDER);
@@ -168,7 +170,8 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     // After a loss, only what was on its way goes again: Messages the last process dropped
     // unread stay put, so a Harness that dies on every prompt cannot loop. A planned stop put
     // them back itself, so they go.
-    const resends = waiting.length > 0 && (planned || queuedContinuation || requeued.size > 0);
+    const resends =
+      waiting.length > 0 && (planned || queuedContinuation || (input.resend?.size ?? 0) > 0);
     if (turnToContinue === undefined && !resends) return NOTHING();
     const counted: Array<NewEvent> = [];
     if (!planned) {
@@ -180,22 +183,22 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
           `lost its process ${CONTINUATION_CAP + 1} times within ${CONTINUATION_WINDOW_MS / 60_000} minutes (${input.why})`,
         );
       }
-      counted.push({ type: CONTINUATION_COUNTED, payload: { cause: input.cause } });
+      counted.push(newEvent(ContinuationCounted, { cause: input.cause }));
     }
     if (turnToContinue !== undefined) {
       const continued = yield* continuation(commandId, threadId, turnToContinue, input.why, {
         free: planned,
-        ...(input.attach === undefined ? {} : { attach: input.attach }),
+        ...(holdBack === undefined ? {} : { holdBack }),
       });
       if (continued !== undefined) {
         return { events: [...counted, ...continued.events], effects: continued.effects };
       }
       if (!resends) return NOTHING();
     }
+    // A delivery scheduled before the loss still reads as under way: what waits goes regardless.
     const next = yield* inbox.deliver(commandId, threadId, {
-      finishing: "unchecked",
-      ...(input.requeued === undefined ? {} : { requeued: input.requeued }),
-      ...(input.attach === undefined ? {} : { attach: input.attach }),
+      despiteUnderWay: true,
+      ...(holdBack === undefined ? {} : { holdBack }),
     });
     if (next.effects.length === 0) return NOTHING();
     return { events: [...counted, ...next.events], effects: next.effects };
@@ -219,7 +222,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     if (latest === undefined || latest.origin !== "ben" || latest.status === "open") {
       return undefined;
     }
-    const served = yield* servedRequests(sql, threadId, []);
+    const served = yield* servedRequests(sql, threadId);
     if (served.length !== 1) return undefined;
     if (
       (yield* inbox.holdOf(threadId)) !== undefined ||
@@ -249,19 +252,16 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       commandId,
       threadId,
       `[regent: You are still serving Request ${request.request_id} from ${requester}; finish it and end your turn. The human's turns in their TUI were not your Reply.]`,
-      { free: true, attach: "headless" },
+      { free: true },
     );
     return {
-      events: [
-        { type: CONTINUATION_COUNTED, payload: { cause: "detach" } } satisfies NewEvent,
-        ...continued.events,
-      ],
+      events: [newEvent(ContinuationCounted, { cause: "detach" }), ...continued.events],
       effects: continued.effects,
       continued: true,
     };
   });
 
-  return { continuation, resumeAfterLoss, servingContinuation };
+  return planners({ continuation, resumeAfterLoss, servingContinuation });
 };
 
 export type Continuations = ReturnType<typeof make>;

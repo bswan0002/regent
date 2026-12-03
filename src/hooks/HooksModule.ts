@@ -39,14 +39,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
-  ATTENTION_OPENED,
+  AttentionOpened,
   type AttentionRow,
   openAttention,
   resolveAttention,
   threadLabel,
   toItemView,
 } from "../attention/attention.ts";
-import { ATTACH_RUNNING } from "../attach/AttachModule.ts";
+import { AttachRunning } from "../attach/AttachModule.ts";
 import { AttachEnded, attachViewOf, principalOf } from "../attach/detach.ts";
 import { HookAttach } from "../attach/operations.ts";
 import * as Config from "../config/Config.ts";
@@ -62,16 +62,18 @@ import {
   type NewEffect,
   reaction,
   type StoredEvent,
+  stage,
 } from "../engine/Module.ts";
 import { CommandRejected, query } from "../engine/Module.ts";
+import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
-import { REQUEST_ENDED } from "../requests/requests.ts";
-import { THREAD_CREATED, ThreadArchived } from "../threads/ThreadsModule.ts";
+import { RequestEnded } from "../requests/requests.ts";
+import { ThreadArchived, ThreadCreated } from "../threads/ThreadsModule.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
-import { WORKSPACE_READY } from "../workspaces/workspaces.ts";
+import { WorkspaceReady } from "../workspaces/workspaces.ts";
 import { allHooks, threadHooks } from "./hookConfig.ts";
-import { HOOK_FINISHED, HookFinishedPayload } from "./hookHistory.ts";
+import { HookFinished } from "./hookHistory.ts";
 import { HOOK_CREDENTIAL_VARIABLE, HOOK_RUN_EFFECT, HookRuns } from "./HookRuns.ts";
 import type { HookRunner } from "./HookRunner.ts";
 import { HOOK_LIST, HOOK_TEST, HookList, type HookPreview, HookTest } from "./operations.ts";
@@ -133,8 +135,9 @@ const HookChainPayload = Schema.Struct({
   principal: HookPrincipal,
 });
 
-const HookFinished = commandOperation(HOOK_FINISHED, {
-  payload: HookFinishedPayload,
+/** A Hook run's report, which the event of the same name records unchanged. */
+const HookFinishedCommand = commandOperation(HookFinished.name, {
+  payload: HookFinished.payload,
   result: NoResult,
 });
 
@@ -410,7 +413,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             }),
           );
     return {
-      type: HOOK_FINISHED,
+      type: HookFinishedCommand.name,
       ...(run.threadId === null ? {} : { threadId: run.threadId }),
       payload: {
         event: run.event,
@@ -462,93 +465,101 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
 
   return {
     name: "hooks",
-    reactions: {
-      [THREAD_CREATED]: Effect.fn("HooksModule.threadCreated")(function* (event, cause) {
-        const created = event.payload as {
-          readonly threadId: string;
-          readonly workspaceState?: string;
-          readonly creator?: string;
-        };
-        const how = { byBen: created.creator === "ben" };
-        // An isolated Child's pre-start waits for its Workspace (`workspace.ready`).
-        const preStart =
-          created.workspaceState === "creating"
-            ? []
-            : yield* hooksFor("pre-start", created.threadId, event, cause, how);
-        return [
-          ...preStart,
-          ...(yield* hooksFor("post-create", created.threadId, event, cause, how)),
-        ];
-      }),
-      [WORKSPACE_READY]: Effect.fn("HooksModule.workspaceReady")(function* (event, cause) {
-        const threadId = (event.payload as { readonly threadId: string }).threadId;
-        const rows = yield* sql<{
-          readonly archived_at: number | null;
-          readonly creator: string | null;
-        }>`
+    reactions: [
+      reaction(
+        ThreadCreated,
+        Effect.fn("HooksModule.threadCreated")(function* (event, cause) {
+          const created = event.payload;
+          const how = { byBen: created.creator === "ben" };
+          // An isolated Child's pre-start waits for its Workspace (`workspace.ready`).
+          const preStart =
+            created.workspaceState === "creating"
+              ? []
+              : yield* hooksFor("pre-start", created.threadId, event, cause, how);
+          return [
+            ...preStart,
+            ...(yield* hooksFor("post-create", created.threadId, event, cause, how)),
+          ];
+        }),
+      ),
+      reaction(
+        WorkspaceReady,
+        Effect.fn("HooksModule.workspaceReady")(function* (event, cause) {
+          const threadId = event.payload.threadId;
+          const rows = yield* sql<{
+            readonly archived_at: number | null;
+            readonly creator: string | null;
+          }>`
           SELECT archived_at, creator FROM threads WHERE thread_id = ${threadId}
         `;
-        if (rows[0] === undefined || rows[0].archived_at !== null) return [];
-        return yield* hooksFor("pre-start", threadId, event, cause, {
-          byBen: rows[0].creator === "ben",
-        });
-      }),
-      [ThreadArchived.name]: reaction(ThreadArchived, (event, cause) =>
+          if (rows[0] === undefined || rows[0].archived_at !== null) return [];
+          return yield* hooksFor("pre-start", threadId, event, cause, {
+            byBen: rows[0].creator === "ben",
+          });
+        }),
+      ),
+      reaction(ThreadArchived, (event, cause) =>
         hooksFor("post-archive", event.threadId ?? null, event, cause),
       ),
-      [REQUEST_ENDED]: Effect.fn("HooksModule.requestEnded")(function* (event, cause) {
-        const { requestId, endedBy } = event.payload as {
-          readonly requestId: string;
-          readonly endedBy: string;
-        };
-        const rows = yield* sql<{ readonly responder: string }>`
+      reaction(
+        RequestEnded,
+        Effect.fn("HooksModule.requestEnded")(function* (event, cause) {
+          const { requestId, endedBy } = event.payload;
+          const rows = yield* sql<{ readonly responder: string }>`
           SELECT responder FROM requests WHERE request_id = ${requestId}
         `;
-        const responder = rows[0]?.responder;
-        if (responder === undefined) return [];
-        return yield* hooksFor("post-request-end", responder, event, cause, {
-          data: { requestId },
-          byBen: endedBy === "ben",
-        });
-      }),
-      [ATTACH_RUNNING]: Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
-        if (event.threadId === undefined) return [];
-        const row = yield* decisions.anyAttachment(event.threadId);
-        if (row === undefined) return [];
-        return yield* modeChanged(
-          "attach",
-          event.threadId,
-          event,
-          cause,
-          attachViewOf(row),
-          principalOf(row.hook),
-        );
-      }),
-      [AttachEnded.name]: reaction(AttachEnded, (event, cause) => {
+          const responder = rows[0]?.responder;
+          if (responder === undefined) return [];
+          return yield* hooksFor("post-request-end", responder, event, cause, {
+            data: { requestId },
+            byBen: endedBy === "ben",
+          });
+        }),
+      ),
+      reaction(
+        AttachRunning,
+        Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
+          if (event.threadId === undefined) return [];
+          const row = yield* decisions.anyAttachment(event.threadId);
+          if (row === undefined) return [];
+          return yield* modeChanged(
+            "attach",
+            event.threadId,
+            event,
+            cause,
+            attachViewOf(row),
+            principalOf(row.hook),
+          );
+        }),
+      ),
+      reaction(AttachEnded, (event, cause) => {
         const ended = event.payload.attach;
         // An Attach whose TUI never ran changed no Mode a Hook follows.
         if (event.threadId === undefined || !ended.ran) return Effect.succeed([]);
         const { ran: _ran, hook, ...attach } = ended;
         return modeChanged("detach", event.threadId, event, cause, attach, hook);
       }),
-      [ATTENTION_OPENED]: Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
-        const itemId = (event.payload as { readonly itemId: string }).itemId;
-        const rows = yield* sql<AttentionRow & { readonly label: string | null }>`
+      reaction(
+        AttentionOpened,
+        Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
+          const itemId = event.payload.itemId;
+          const rows = yield* sql<AttentionRow & { readonly label: string | null }>`
           SELECT a.*, t.project || '/' || t.name AS label FROM attention_items a
           LEFT JOIN threads t ON t.thread_id = a.thread_id
           WHERE a.item_id = ${itemId}
         `;
-        const row = rows[0];
-        if (row === undefined) return [];
-        // An item about Hooks runs post-attention even past the depth cap, so Ben hears of it, but
-        // at the cap, so nothing that Hook causes runs another. Its own items open at most once.
-        const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
-        return yield* hooksFor("post-attention", row.thread_id, event, cause, {
-          data: { attention: toItemView(row, row.label) },
-          maxDepth: aboutHooks ? MAX_HOOK_DEPTH : Infinity,
-        });
-      }),
-    },
+          const row = rows[0];
+          if (row === undefined) return [];
+          // An item about Hooks runs post-attention even past the depth cap, so Ben hears of it, but
+          // at the cap, so nothing that Hook causes runs another. Its own items open at most once.
+          const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
+          return yield* hooksFor("post-attention", row.thread_id, event, cause, {
+            data: { attention: toItemView(row, row.label) },
+            maxDepth: aboutHooks ? MAX_HOOK_DEPTH : Infinity,
+          });
+        }),
+      ),
+    ],
     queries: {
       [HOOK_LIST]: query(HookList, (input) =>
         Effect.gen(function* () {
@@ -599,9 +610,9 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       }),
     },
     commands: {
-      [HOOK_FINISHED]: command(HookFinished, ({ commandId, payload }, { now }) =>
+      [HookFinishedCommand.name]: command(HookFinishedCommand, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
-          const finished = { type: HOOK_FINISHED, payload };
+          const finished = newEvent(HookFinished, payload);
           const cause = failedCause(payload, payload.threadId);
           if (payload.ok) {
             const resolved = yield* resolveAttention(
@@ -609,7 +620,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
               { causeKeys: [cause] },
               `Hook "${payload.name}" succeeded.`,
             );
-            return { events: [finished, ...resolved] };
+            yield* stage([finished, ...resolved]);
+            return {};
           }
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "hook-failed",
@@ -618,7 +630,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             summary: `Hook "${payload.name}" (${payload.event}) failed for ${payload.label}: ${payload.detail ?? "no reason given"}`,
             hint: `${payload.event === "pre-start" ? "The Thread started without it. " : ""}Fix the Hook in ${payload.source}${payload.key === undefined ? "" : ` at ${payload.key}`}. This clears when it next succeeds for ${payload.label}, or when the Daemon restarts.`,
           });
-          return { events: [finished, ...raised.events] };
+          yield* stage([finished, ...raised.events]);
+          return {};
         }),
       ),
       [HOOK_CHAIN_STOPPED]: command(HookChainStopped, ({ commandId, payload }, { now }) =>
@@ -632,7 +645,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             summary: `regent ran no ${payload.event} Hooks for ${payload.label}: ${payload.principal.depth} Hooks in a row each caused the next, past the limit of ${MAX_HOOK_DEPTH}. The chain: ${payload.principal.chain.join("; ")}.`,
             hint: "Change the Hooks in the chain so one does not cause the event that runs another. This clears when the Daemon restarts.",
           });
-          return { events: raised.events };
+          yield* stage(raised.events);
+          return {};
         }),
       ),
     },

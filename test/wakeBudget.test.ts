@@ -10,13 +10,14 @@ import * as Effect from "effect/Effect";
 import { allot } from "../src/headless/wakeBudget.ts";
 import { shellIdentity } from "../src/cli/shellIdentity.ts";
 import { connect } from "./harness.ts";
-import { setupMessaging } from "./messagingFixture.ts";
+import type { FakeDriverOptions } from "./fakeDriver.ts";
+import { setupMessagingWith } from "./messagingFixture.ts";
 import { nextCommandId } from "./world.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
-const withBudget = (size: number) =>
+const withBudget = (size: number, piOptions: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
-    const fixture = yield* setupMessaging;
+    const fixture = yield* setupMessagingWith(piOptions);
     NodeFS.writeFileSync(
       NodePath.join(fixture.configDir, "config.toml"),
       `wake_budget = ${size}\n`,
@@ -25,26 +26,28 @@ const withBudget = (size: number) =>
   });
 
 /** a with a process to send from, and b idle with a process of its own. */
-const pair = Effect.gen(function* () {
-  const fixture = yield* withBudget(2);
-  const { regent, wake, linkOf } = fixture;
-  const a = yield* regent.create("a");
-  const b = yield* regent.create("b");
-  const processA = yield* wake(a.id);
-  const processB = yield* wake(b.id);
-  yield* processB.startTurn;
-  yield* processB.endTurn("completed");
-  yield* processB.handled;
-  const linkA = yield* linkOf(processA);
-  /** a's Message to b; b runs the turn it Wakes, if it Wakes. */
-  const fromA = (body: string) => linkA.send({ to: "b", body });
-  const finishTurn = Effect.gen(function* () {
+const pairWith = (size: number, piOptions: FakeDriverOptions = {}) =>
+  Effect.gen(function* () {
+    const fixture = yield* withBudget(size, piOptions);
+    const { verbs, wake, linkOf } = fixture;
+    const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+    const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+    const processA = yield* wake(a.id);
+    const processB = yield* wake(b.id);
     yield* processB.startTurn;
     yield* processB.endTurn("completed");
     yield* processB.handled;
+    const linkA = yield* linkOf(processA);
+    /** a's Message to b; b runs the turn it Wakes, if it Wakes. */
+    const fromA = (body: string) => linkA.send({ to: "b", body });
+    const finishTurn = Effect.gen(function* () {
+      yield* processB.startTurn;
+      yield* processB.endTurn("completed");
+      yield* processB.handled;
+    });
+    return { ...fixture, a, b, processA, processB, linkA, fromA, finishTurn };
   });
-  return { ...fixture, a, b, processA, processB, fromA, finishTurn };
-});
+const pair = pairWith(2);
 
 describe("the Wake budget", () => {
   it.effect("each Wake by an unsolicited Message spends one; ben's never do", () =>
@@ -124,11 +127,13 @@ describe("the Wake budget", () => {
 
   it.effect("Messages delivered together that are all Ben's spend nothing", () =>
     Effect.gen(function* () {
-      const { regent, b, processB } = yield* pair;
+      const { regent, verbs, b, processB } = yield* pair;
       yield* processB.startTurn;
       yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
       for (const body of ["one", "two"]) {
-        expect(yield* regent.send(b.id, body)).toMatchObject({ outcome: "queued" });
+        expect((yield* verbs.ben.send({ to: { ref: b.id }, body: body })).sent).toMatchObject({
+          outcome: "queued",
+        });
       }
       yield* processB.endTurn("completed");
       yield* waitFor(() => processB.prompts.length === 2);
@@ -163,7 +168,7 @@ describe("the Wake budget", () => {
 
   it.effect("a Message from Ben resets it and releases the held Messages, which go free", () =>
     Effect.gen(function* () {
-      const { regent, b, processB, fromA, finishTurn } = yield* pair;
+      const { regent, verbs, b, processB, fromA, finishTurn } = yield* pair;
       for (const body of ["one", "two"]) {
         yield* fromA(body);
         yield* waitFor(() => processB.prompts.at(-1)?.endsWith(body) === true);
@@ -171,7 +176,9 @@ describe("the Wake budget", () => {
       }
       yield* fromA("held");
 
-      expect(yield* regent.send(b.id, "Carry on.")).toMatchObject({ outcome: "woke" });
+      expect((yield* verbs.ben.send({ to: { ref: b.id }, body: "Carry on." })).sent).toMatchObject({
+        outcome: "woke",
+      });
       yield* waitFor(() => processB.prompts.length === 4);
       expect(processB.prompts[3]).toContain("held");
       expect(processB.prompts[3]).toContain("Carry on.");
@@ -303,6 +310,37 @@ describe("the Wake budget", () => {
       );
       expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 2 });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a handled late steer spends the last Wake, so the next unsolicited Message waits",
+    () =>
+      Effect.gen(function* () {
+        // Ben's steer is read at once and its reply held, so a's steer waits behind it.
+        const { regent, verbs, b, processB, linkA } = yield* pairWith(1, {
+          echoSteersEarly: true,
+        });
+        yield* processB.startTurn;
+        yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
+        yield* verbs.ben.send({ to: { ref: b.id }, body: "Ben's steer.", mode: "steer" });
+        yield* waitFor(() => processB.steers.length === 1);
+        expect((yield* linkA.send({ to: "b", body: "late", mode: "steer" })).text).toMatch(
+          /^Steering/,
+        );
+        // The turn ends before a's steer goes out, so it goes as a prompt, which pi handles.
+        yield* processB.endTurn("completed");
+        yield* processB.handled;
+        expect((yield* linkA.send({ to: "b", body: "next" })).text).toMatch(/^Queued/);
+        processB.handlesPrompts = true;
+        yield* processB.releaseSteer;
+        yield* waitFor(() => processB.prompts.at(-1)?.endsWith("late") === true);
+        yield* eventually(regent.show(b.id), (detail) => detail.heldCount === 1);
+        yield* settle;
+        expect(processB.prompts.some((prompt) => prompt.includes("next"))).toBe(false);
+        const detail = yield* regent.show(b.id);
+        expect(detail).toMatchObject({ wakeBudgetLeft: 0, heldCount: 1 });
+        expect(detail.recentMessages[0]).toMatchObject({ body: "next", status: "held" });
+      }).pipe(Effect.scoped),
   );
 });
 

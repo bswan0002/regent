@@ -44,8 +44,6 @@ import {
   QuestionAsk,
   RequestCancel,
   RequestContext,
-  RequestGet,
-  RequestList,
   type BatchCancelResult,
   type BatchView,
   type RequestView,
@@ -752,17 +750,17 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const request = Effect.fn("AgentLink.request")(function* (
     args: Readonly<Record<string, unknown>>,
   ) {
-    const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
     const requestId = args["request_id"];
     if (typeof requestId === "string" && requestId !== "") {
-      const got = yield* call((daemon) => daemon.query(RequestGet, { requestId, from }));
-      if (!got.ok) return failed(got.text);
-      return ok("requests" in got.value ? describeBatch(got.value) : describeRequest(got.value));
+      const got = yield* verbs.showRequest(requestId).pipe(Effect.result);
+      if (got._tag === "Failure") return yield* failure(got.failure);
+      return ok(
+        "requests" in got.success ? describeBatch(got.success) : describeRequest(got.success),
+      );
     }
-    const listed = yield* call((daemon) => daemon.query(RequestList, { from }));
-    if (!listed.ok) return failed(listed.text);
-    const list = listed.value.requests;
+    const listed = yield* verbs.listRequests().pipe(Effect.result);
+    if (listed._tag === "Failure") return yield* failure(listed.failure);
+    const list = listed.success.requests;
     if (list.length === 0) return ok("You have no open outgoing Requests.");
     return ok(
       [

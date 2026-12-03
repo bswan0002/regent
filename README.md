@@ -10,7 +10,7 @@ regent orchestrates coding agents across Harnesses. Each agent is a durable Thre
 
 You need:
 
-- Node 24.15 or later. regent runs straight from TypeScript ([ADR-0009](docs/adr/0009-typescript-on-node.md)), so `./bin/regent.ts` needs no build step.
+- Node, which `vp` provides: the version pinned in `.node-version`. regent runs straight from TypeScript ([ADR-0009](docs/adr/0009-typescript-on-node.md)), so `./bin/regent.ts` needs no build step.
 - [Vite+](https://viteplus.dev/guide/) (`vp`), installed globally with `curl -fsSL https://vite.plus | bash`. The checks and scripts below run through `vp`, as in t3code and in CI.
 - Rex, and at least one Harness (Claude Code, pi, or Codex), to run regent itself.
 
@@ -19,7 +19,7 @@ vp i                            # installs dependencies and the pre-commit hook
 vp check                        # checks formatting and lints (oxfmt and oxlint)
 vp run fmt                      # formats every file
 vp run typecheck
-vp test run test/cli.test.ts    # runs one test file
+vp test run test/cliDaemon.test.ts    # runs one test file
 vp run test                     # runs every test except the live tests
 vp run test:live                # runs the live tests (below)
 vp run knip:check               # finds unused files, exports, and dependencies

@@ -4,44 +4,45 @@
  * and pi extension tests.
  */
 import * as Effect from "effect/Effect";
-import type { PayloadOf } from "../src/engine/Operation.ts";
-import type { ThreadCreate } from "../src/threads/operations.ts";
+import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { makeWorld } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const PROJECT = `[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`;
 
-export const setupMessaging = Effect.gen(function* () {
-  const world = yield* makeWorld({
-    projects: { alpha: PROJECT, beta: PROJECT },
-    drivers: ({ pi }) => ({ pi: pi.driver, claude: pi.driver, codex: pi.driver }),
+export const setupMessagingWith = (piOptions: FakeDriverOptions = {}) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      projects: { alpha: PROJECT, beta: PROJECT },
+      pi: piOptions,
+      drivers: ({ pi }) => ({ pi: pi.driver, claude: pi.driver, codex: pi.driver }),
+    });
+    const fake = world.pi;
+    const { dispatch, query } = world;
+
+    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
+    const regent = {
+      archive: world.regent.archive,
+      show: world.regent.show,
+      attention: world.regent.attention,
+      inbox: (all = false) => query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages)),
+      readInbox: (messageIds: ReadonlyArray<string>) => dispatch("ben.inbox.read", { messageIds }),
+    };
+
+    /** Wakes a Thread with a Message from Ben, so it has a process and a Lease. */
+    const wake = (threadId: string) => world.wake(fake, threadId);
+
+    return {
+      fake,
+      notifier: world.notifier,
+      regent,
+      verbs: world.verbs,
+      dispatch,
+      wake,
+      linkOf: world.linkOf,
+      socketPath: world.socketPath,
+      configDir: world.configDir,
+    };
   });
-  const fake = world.pi;
-  const { dispatch, query } = world;
 
-  const regent = {
-    create: (name: string, project = "alpha", extra: PayloadOf<typeof ThreadCreate> = {}) =>
-      dispatch("thread.create", { project, name, ...extra }),
-    /** A Message from Ben. */
-    send: world.regent.send,
-    archive: world.regent.archive,
-    show: world.regent.show,
-    attention: world.regent.attention,
-    inbox: (all = false) => query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages)),
-    readInbox: (messageIds: ReadonlyArray<string>) => dispatch("ben.inbox.read", { messageIds }),
-  };
-
-  /** Wakes a Thread with a Message from Ben, so it has a process and a Lease. */
-  const wake = (threadId: string) => world.wake(fake, threadId);
-
-  return {
-    fake,
-    notifier: world.notifier,
-    regent,
-    dispatch,
-    wake,
-    linkOf: world.linkOf,
-    socketPath: world.socketPath,
-    configDir: world.configDir,
-  };
-});
+export const setupMessaging = setupMessagingWith();

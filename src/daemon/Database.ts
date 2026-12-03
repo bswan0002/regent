@@ -114,13 +114,22 @@ const recordedHead = (databasePath: string): number => {
   }
 };
 
+/**
+ * What an acknowledged commit survives. `power-cut` syncs the WAL to the drive on every commit:
+ * the Daemon's setting. `crash` leaves the sync to checkpoints, as SQLite's `synchronous = NORMAL`
+ * does in WAL mode, so a commit survives a Daemon crash but not a power cut. Tests use it: their
+ * temporary databases have no power cut to survive, and with `fullfsync` on a busy Mac each
+ * commit's sync took 16-20 ms (#266).
+ */
+export type Durability = "power-cut" | "crash";
+
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
 const runMigrations = Migrator.make({});
 
 // t3code `Sqlite.ts` `makeLayerSetup`. These go to the writer connection; the reader and
 // checkpoint workers set their own busy timeout and checkpoint sync.
-const setup = Effect.gen(function* () {
+const setup = Effect.fnUntraced(function* (durability: Durability) {
   const sql = yield* SqlClient.SqlClient;
   // Wait for a briefly held lock rather than fail with SQLITE_BUSY.
   yield* sql`PRAGMA busy_timeout = 5000;`;
@@ -133,12 +142,17 @@ const setup = Effect.gen(function* () {
   yield* sql`PRAGMA journal_mode = WAL;`;
   // FULL syncs the WAL on every commit, so a commit the Daemon has acknowledged (a turn
   // boundary a hook reported, say) survives a power cut, not only a Daemon crash. Writes run
-  // in the writer worker, so the ~4 ms sync does not block the event loop.
-  yield* sql`PRAGMA synchronous = FULL;`;
-  // macOS fsync misses drive caches; F_FULLFSYNC flushes them on commit and at checkpoints.
-  // Both are ignored elsewhere.
-  yield* sql`PRAGMA fullfsync = ON;`;
-  yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+  // in the writer worker, so the ~4 ms sync does not block the event loop. NORMAL, in WAL mode,
+  // still keeps every commit through a Daemon crash.
+  if (durability === "power-cut") {
+    yield* sql`PRAGMA synchronous = FULL;`;
+    // macOS fsync misses drive caches; F_FULLFSYNC flushes them on commit and at checkpoints.
+    // Both are ignored elsewhere.
+    yield* sql`PRAGMA fullfsync = ON;`;
+    yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+  } else {
+    yield* sql`PRAGMA synchronous = NORMAL;`;
+  }
   // Keep statement journals and sort spills off the disk.
   yield* sql`PRAGMA temp_store = MEMORY;`;
   // PASSIVE checkpoints keep the WAL at its peak size until the last connection closes.
@@ -160,11 +174,12 @@ export const open: (
   databasePath: string,
   /** Called once if the writer worker dies while the database is open. */
   onWriterExit: (error: DatabaseWriterExited) => void,
+  durability?: Durability,
 ) => Effect.Effect<
   SqlClient.SqlClient,
   DatabaseTooNew | DatabaseDamaged | DatabaseOpenError,
   Scope.Scope
-> = Effect.fn("Database.open")(function* (databasePath, onWriterExit) {
+> = Effect.fn("Database.open")(function* (databasePath, onWriterExit, durability = "power-cut") {
   const databaseHead = yield* Effect.try({
     try: () => recordedHead(databasePath),
     catch: openError(databasePath),
@@ -186,7 +201,7 @@ export const open: (
     }),
   ).pipe(Effect.mapError(openError(databasePath)));
   const sql = Context.get(context, SqlClient.SqlClient);
-  yield* setup.pipe(
+  yield* setup(durability).pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
     Effect.mapError(openError(databasePath)),
   );

@@ -20,7 +20,7 @@ import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
-import { piTurn, setupDelegate } from "./delegateFixture.ts";
+import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
@@ -168,8 +168,8 @@ describe("regent tui", () => {
   it.effect("shows a live tree that follows a Delegate, its Reply, and an archive", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, pi } = fixture;
-      const lead = yield* regent.create("lead");
+      const { regent, verbs, pi } = fixture;
+      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
       const leadProcess = yield* fixture.wake(pi, lead.id);
       const link = yield* fixture.linkOf(leadProcess);
       const tui = yield* renderTui(fixture, { home: null });
@@ -212,9 +212,16 @@ describe("regent tui", () => {
   it.effect("moves, collapses, toggles archived, and opens Peek on v", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent } = fixture;
-      const lead = yield* regent.create("lead");
-      const started = yield* regent.delegate({ task: "Look around.", name: "scout" }, lead.id);
+      const { regent, verbs } = fixture;
+      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      const started = single(
+        (yield* verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Look around.",
+          name: "scout",
+          parent: { ref: lead.id },
+        })).delegated,
+      );
       const tui = yield* renderTui(fixture);
       yield* waitFor(() => tui.row("scout") !== undefined);
 
@@ -263,12 +270,15 @@ describe("regent tui", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
-        const { regent } = fixture;
-        const started = yield* regent.delegate({
-          task: "Work in your own checkout.",
-          isolation: "isolated",
-          name: "impl",
-        });
+        const { regent, verbs } = fixture;
+        const started = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Work in your own checkout.",
+            isolation: "isolated",
+            name: "impl",
+          })).delegated,
+        );
         const settled = yield* regent.settled(started.thread.id);
         const tui = yield* renderTui(fixture);
         yield* waitFor(() => tui.row("impl")?.includes("regent/impl") === true);
@@ -286,10 +296,12 @@ describe("regent tui", () => {
   it.effect("counts the open Attention items in the footer and marks their Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, pi } = fixture;
+      const { verbs, pi } = fixture;
       const tui = yield* renderTui(fixture);
       yield* waitFor(() => tui.frame().includes("No Threads."));
-      const started = yield* regent.delegate({ task: "Say hi." });
+      const started = single(
+        (yield* verbs.ben.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
+      );
       const childProcess = yield* fixture.processOf(pi, started.thread.id);
       yield* waitFor(() => childProcess.prompts.length === 1);
       yield* piTurn(childProcess, "hi");
@@ -409,13 +421,75 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "groups Threads outside any Project under No Project, which p reaches, and Peeks and opens them",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const scratch = NodePath.join(fixture.dirs.root, "scratch");
+        NodeFS.mkdirSync(scratch, { recursive: true });
+        const loose = yield* fixture.dispatch("thread.create", {
+          cwd: NodeFS.realpathSync(scratch),
+          name: "loose",
+          harness: "pi",
+          model: "openai-codex/scratch-model",
+        });
+        yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "ours" });
+        const tui = yield* renderTui(fixture, { home: "alpha" });
+        yield* waitFor(() => tui.row("ours") !== undefined);
+        expect(tui.row("loose")).toBeUndefined();
+
+        // From inside a Project, p shows every Project, the Threads outside any last.
+        yield* tui.press("p");
+        yield* waitFor(() => tui.row("loose") !== undefined);
+        const lines = tui.lines();
+        const heading = lines.findIndex((line) => line.includes("No Project (1)"));
+        expect(heading).toBeGreaterThan(lines.findIndex((line) => line.includes("alpha (1)")));
+        expect(lines[heading + 1]).toBe(tui.row("loose"));
+        expect(tui.text()).not.toContain("~");
+
+        // v Peeks on it with no Project in the request.
+        yield* tui.press(KEYS.down);
+        yield* waitFor(() => tui.row("loose")?.startsWith("›") === true);
+        yield* tui.press("v");
+        yield* waitFor(() => tui.rex.peeks.length === 1);
+        expect(tui.rex.peeks[0]!.request).toMatchObject({
+          thread: { id: loose.id, name: "loose" },
+          project: null,
+          cwd: loose.cwd,
+        });
+
+        // Enter opens it beside the TUI's own tab.
+        yield* tui.press(KEYS.enter);
+        yield* waitFor(() => tui.rex.opens.length === 1);
+        expect(tui.rex.opens[0]!.request).toMatchObject({ project: null, cwd: loose.cwd });
+        yield* waitFor(() => tui.text().includes("Opening loose beside the Origin's tab"));
+
+        // Shown alone, as `regent tui --project ~` shows it, it is No Project too.
+        const alone = yield* renderTui(fixture, { home: "~" });
+        yield* waitFor(() => alone.row("loose") !== undefined);
+        expect(alone.frame()).toContain("regent fleet · No Project");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("fits a narrow pane with a line per Thread, and follows live resizes", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, pi } = fixture;
-      const lead = yield* regent.create("lead");
-      yield* regent.delegate({ task: "Look around.", name: "scout" }, lead.id);
-      const started = yield* regent.delegate({ task: "Say hi.", name: "greeter" });
+      const { verbs, pi } = fixture;
+      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      yield* verbs.ben.delegate({
+        where: { project: "alpha" },
+        task: "Look around.",
+        name: "scout",
+        parent: { ref: lead.id },
+      });
+      const started = single(
+        (yield* verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Say hi.",
+          name: "greeter",
+        })).delegated,
+      );
       const process = yield* fixture.processOf(pi, started.thread.id);
       yield* waitFor(() => process.prompts.length === 1);
       yield* piTurn(process, "hi");
@@ -659,9 +733,14 @@ describe("regent tui", () => {
   it.effect("collapses and expands a Project when its header is clicked", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent } = fixture;
-      const lead = yield* regent.create("lead");
-      yield* regent.delegate({ task: "Look around.", name: "scout" }, lead.id);
+      const { verbs } = fixture;
+      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      yield* verbs.ben.delegate({
+        where: { project: "alpha" },
+        task: "Look around.",
+        name: "scout",
+        parent: { ref: lead.id },
+      });
       const tui = yield* renderTui(fixture, { columns: 40 });
       yield* waitFor(() => tui.row("scout") !== undefined);
       const header = () => tui.screenRow((line) => line.includes("alpha (2)"));
@@ -681,10 +760,11 @@ describe("regent tui", () => {
   it.effect("keeps the selection in view in a short pane, and maps clicks to what is shown", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, regent } = fixture;
+      const { layout, verbs } = fixture;
       // Never-run Threads, each born in its TUI when Attached.
       const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
-      for (const name of names) yield* regent.create(name);
+      for (const name of names)
+        yield* verbs.ben.create({ where: { project: "alpha" }, name: name });
       // Header, Project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
       const tui = yield* renderTui(fixture, { columns: 40, rows: 8 });
       yield* waitFor(() => tui.row("t0") !== undefined);

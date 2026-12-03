@@ -11,7 +11,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { CommandRejected, command, type Decision } from "../../engine/Module.ts";
+import { CommandRejected, command, type Decision, stage, Staging } from "../../engine/Module.ts";
 import type { ResultOf } from "../../engine/Operation.ts";
 import type { Decisions } from "../../headless/decisions.ts";
 import type { Inbox } from "../../headless/inbox.ts";
@@ -38,56 +38,58 @@ const decideAdapterEvent: (
   threadId: string,
   payload: typeof AdapterEventPayload.Type,
   now: number,
-) => Effect.Effect<Decision<ResultOf<typeof AdapterEventReport>>, CommandRejected | SqlError> =
-  Effect.fn("attachedTurns.decide")(function* (
-    { sql, decisions, inbox, ledger },
-    commandId,
-    threadId,
-    payload,
-    now,
-  ) {
-    const thread = yield* authenticateAgent(sql, payload.from);
-    if (thread.thread_id !== threadId) {
-      return yield* new CommandRejected({
-        reason: "The Adapter's credentials are for another Thread.",
+) => Effect.Effect<
+  Decision<ResultOf<typeof AdapterEventReport>>,
+  CommandRejected | SqlError,
+  Staging
+> = Effect.fn("attachedTurns.decide")(function* (
+  { sql, decisions, inbox, ledger },
+  commandId,
+  threadId,
+  payload,
+  now,
+) {
+  const thread = yield* authenticateAgent(sql, payload.from);
+  if (thread.thread_id !== threadId) {
+    return yield* new CommandRejected({
+      reason: "The Adapter's credentials are for another Thread.",
+    });
+  }
+  if ((yield* decisions.attachment(threadId)) === undefined) return {};
+  const record = (event: Parameters<TurnLedger["record"]>[4]) =>
+    ledger.record(commandId, threadId, now, ATTACHED_PI, event);
+  const { event } = payload;
+  switch (event.type) {
+    case "input":
+      return event.source === "interactive" ? yield* record({ type: "ben-spoke" }) : {};
+    case "turn-started":
+      return yield* record({
+        type: "turn-started",
+        turnId: event.turnId,
+        ...(event.deliveryId === undefined ? {} : { deliveryId: event.deliveryId }),
+        byBen: event.source === "interactive",
       });
+    case "session-changed":
+      return yield* record({ type: "session-changed", sessionRef: event.sessionRef });
+    case "turn-ended":
+      return yield* record({
+        type: "turn-ended",
+        turnId: event.turnId,
+        outcome: event.outcome,
+        ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
+        benStopped: event.abortedBy === "ben",
+        dropped: event.dropped,
+      });
+    case "delivery-read":
+      yield* stage(yield* inbox.read(event.deliveryId));
+      return {};
+    case "turn-starting": {
+      const joined = yield* inbox.joinPrompt(commandId, threadId);
+      yield* stage(joined.events);
+      return { result: joined.text === undefined ? null : { joined: joined.text } };
     }
-    if ((yield* decisions.attachment(threadId)) === undefined) return {};
-    const record = (event: Parameters<TurnLedger["record"]>[4]) =>
-      ledger.record(commandId, threadId, now, ATTACHED_PI, event);
-    const { event } = payload;
-    switch (event.type) {
-      case "input":
-        return event.source === "interactive" ? yield* record({ type: "ben-spoke" }) : {};
-      case "turn-started":
-        return yield* record({
-          type: "turn-started",
-          turnId: event.turnId,
-          ...(event.deliveryId === undefined ? {} : { deliveryId: event.deliveryId }),
-          byBen: event.source === "interactive",
-        });
-      case "session-changed":
-        return yield* record({ type: "session-changed", sessionRef: event.sessionRef });
-      case "turn-ended":
-        return yield* record({
-          type: "turn-ended",
-          turnId: event.turnId,
-          outcome: event.outcome,
-          ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
-          benStopped: event.abortedBy === "ben",
-          dropped: event.dropped,
-        });
-      case "delivery-read":
-        return { events: yield* inbox.read(event.deliveryId) };
-      case "turn-starting": {
-        const joined = yield* inbox.joinPrompt(commandId, threadId);
-        return {
-          events: joined.events,
-          result: joined.text === undefined ? null : { joined: joined.text },
-        };
-      }
-    }
-  });
+  }
+});
 
 export const attachedPiTurns: TurnTranslator = (context) => ({
   [ADAPTER_EVENT]: command(AdapterEventReport, ({ commandId, threadId, payload }, { now }) =>

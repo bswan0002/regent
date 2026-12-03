@@ -10,7 +10,6 @@ import { Command, Flag } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { createElement } from "react";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { ThreadAttach } from "../attach/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
@@ -18,12 +17,10 @@ import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import { defaultStateDir, REGENT_ROOT, statePaths } from "../paths.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
-import { App } from "../tui/App.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
-import { runFullScreen } from "../tui/screen.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
 
@@ -54,6 +51,16 @@ const homeProject = (daemon: DaemonClient, project: Option.Option<string>) =>
       ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
     })
     .pipe(Effect.map((list) => list.project));
+
+/**
+ * React, Ink, and the app, loaded only when the TUI opens, as Harness Drivers are loaded only when
+ * a Thread runs (`loadDriver`). Ink's dependencies are over half the modules a `regent` command
+ * would otherwise load at startup, `--version` included (#266).
+ */
+const loadApp = () =>
+  Promise.all([import("react"), import("../tui/App.ts"), import("../tui/screen.ts")]).then(
+    ([{ createElement }, { App }, { runFullScreen }]) => ({ createElement, App, runFullScreen }),
+  );
 
 /** The app's clock, for ages: React renders outside any Effect runtime. */
 // @effect-diagnostics-next-line globalDate:off -- Called by React to age rows, outside any Effect runtime.
@@ -105,6 +112,7 @@ export const tuiCommand = Command.make("tui", {
         dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),
         origin: block,
       });
+      const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
         createElement(App, {
           feed: connectionFeed(daemon.subscribe),

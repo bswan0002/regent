@@ -76,7 +76,7 @@ const busyOldDaemon = (next: Versions = NEW_BUILD) =>
     const created = (yield* old.dispatch("thread.create", { cwd: old.dir("alpha") })) as {
       id: string;
     };
-    yield* old.regent.send(created.id, "Work.");
+    yield* old.verbs.ben.send({ to: { ref: created.id }, body: "Work." });
     yield* waitFor(() => old.pi.prompts.length === 1);
     return {
       ...rest,
@@ -97,13 +97,13 @@ const codexAttachedOldDaemon = (next: Versions) =>
     // The root outlives the old Daemon's scope.
     const root = yield* tempStateDir;
     const thread = yield* Effect.gen(function* () {
-      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach({
+      const { layout, regent, verbs, idleThread, wrapperFor } = yield* setupAttach({
         harness: "codex",
         versions: OLD,
         dirs: { root, stateDir },
       });
       const { thread } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();

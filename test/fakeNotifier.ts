@@ -8,12 +8,12 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
-  ATTENTION_OPENED,
+  AttentionOpened,
   type AttentionItemView,
   type AttentionRow,
   toItemView,
 } from "../src/attention/attention.ts";
-import { effect, type ModuleFactory } from "../src/engine/Module.ts";
+import { effect, type ModuleFactory, reaction } from "../src/engine/Module.ts";
 
 export interface FakeNotifier {
   /** Run it among the Daemon's modules. */
@@ -33,12 +33,12 @@ export const makeFakeNotifier = (): FakeNotifier => {
     const sql = yield* SqlClient.SqlClient;
     return {
       name: "probe-notifier",
-      reactions: {
-        [ATTENTION_OPENED]: (event) =>
+      reactions: [
+        reaction(AttentionOpened, (event) =>
           sql<AttentionRow & { readonly label: string | null }>`
             SELECT a.*, t.project || '/' || t.name AS label FROM attention_items a
             LEFT JOIN threads t ON t.thread_id = a.thread_id
-            WHERE a.item_id = ${(event.payload as { readonly itemId: string }).itemId}
+            WHERE a.item_id = ${event.payload.itemId}
           `.pipe(
             Effect.map((rows) =>
               rows.map((row) => ({
@@ -48,7 +48,8 @@ export const makeFakeNotifier = (): FakeNotifier => {
               })),
             ),
           ),
-      },
+        ),
+      ],
       effects: {
         [NOTIFIED]: effect(Schema.Unknown, {
           processBound: false,

@@ -28,8 +28,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
-import { newEvent } from "../engine/Event.ts";
-import { CommandRejected, command, type Decision } from "../engine/Module.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
+import { CommandRejected, command, type Decision, stage, Staging } from "../engine/Module.ts";
 import { commandOperation, type ResultOf } from "../engine/Operation.ts";
 import {
   SessionEnding,
@@ -39,12 +39,11 @@ import {
   TurnChecked,
 } from "../headless/decisions.ts";
 import { hashToken } from "../headless/launchToken.ts";
-import { SESSION_STARTED_EVENT, type TurnRow } from "../headless/readModel.ts";
+import type { TurnRow } from "../headless/readModel.ts";
 import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/reports.ts";
 import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import * as Requests from "../requests/requests.ts";
-import { combine } from "../attention/attention.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
 import { recordModel } from "../threads/modelRecorded.ts";
 import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
@@ -65,6 +64,11 @@ const CLAUDE_HEADLESS_HOOKS: TurnSource = { ...CLAUDE_HOOKS, endCheckedLater: tr
 /** The SDK result, which is the check. */
 /** The SDK result: the check itself, with no account of who typed a prompt. */
 const CLAUDE_RESULT: TurnSource = { ...CLAUDE_HOOKS, confirmsBenAtEnd: false };
+
+/** The Lease holder's Claude session started: its `SessionStart` hook. Nothing projects it. */
+const SessionStarted = eventDefinition("claude.session-started", {
+  payload: Schema.Struct({ sessionId: Schema.String, source: Schema.NullOr(Schema.String) }),
+});
 
 const HookPayload = Schema.Struct({
   event: Schema.String,
@@ -155,187 +159,184 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     threadId: string,
     payload: typeof HookPayload.Type,
     now: number,
-  ) => Effect.Effect<Decision<ResultOf<typeof ClaudeHook>>, CommandRejected | SqlError> = Effect.fn(
-    "claudeTurns.decideHook",
-  )(function* (commandId, threadId, payload, now) {
-    const { event, input } = payload;
-    if (!isHookEvent(event)) return {};
-    const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) {
-      return yield* reject("The hook's Thread is unknown or archived.");
-    }
-    const lease = yield* leaseToken(threadId);
-    if (lease?.token_hash == null || lease.token_hash !== hashToken(payload.token)) {
-      return yield* reject("The hook's token does not belong to the Thread's Lease holder.");
-    }
-    const sessionId = hookString(input, "session_id");
-    if (sessionId === undefined) return yield* reject("The hook reported no session_id.");
-    // A nested `claude` started from the agent's shell inherits the env, token included, but
-    // runs its own session, and fires its own SessionStarts. So the Thread follows a new
-    // session only when its own session just ended for `/clear` under this Lease (#14).
-    const source = hookString(input, "source");
-    if (
-      event === "SessionStart" &&
-      sessionId !== thread.session_ref &&
-      source === "clear" &&
-      thread.session_ref !== null &&
-      thread.session_ending === thread.session_ref &&
-      thread.session_ending_generation === lease.generation
-    ) {
-      const changed = yield* ledger.record(commandId, threadId, now, CLAUDE_HOOKS, {
-        type: "session-changed",
-        sessionRef: sessionId,
-      });
-      return {
-        ...combine(changed, {
-          events: [{ type: SESSION_STARTED_EVENT, payload: { sessionId, source } }],
-        }),
-        ...(yield* sessionStartOutput(thread, "clear")),
-      };
-    }
-    if (sessionId !== thread.session_ref) {
-      return yield* reject(
-        `The hook's session ${sessionId} is not the Thread's session, so it is another claude.`,
-      );
-    }
-    const attached = lease.holder_kind === "attached";
-    const turnSource = lease.holder_kind === "headless" ? CLAUDE_HEADLESS_HOOKS : CLAUDE_HOOKS;
-    const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
-      ledger.record(commandId, threadId, now, turnSource, turnInput);
-    const promptId = hookString(input, "prompt_id");
-    switch (event) {
-      case "SessionStart":
-        return {
-          events: [
-            { type: SESSION_STARTED_EVENT, payload: { sessionId, source: source ?? null } },
+  ) => Effect.Effect<Decision<ResultOf<typeof ClaudeHook>>, CommandRejected | SqlError, Staging> =
+    Effect.fn("claudeTurns.decideHook")(function* (commandId, threadId, payload, now) {
+      const { event, input } = payload;
+      if (!isHookEvent(event)) return {};
+      const thread = yield* threadById(threadId);
+      if (thread === undefined || thread.archived_at !== null) {
+        return yield* reject("The hook's Thread is unknown or archived.");
+      }
+      const lease = yield* leaseToken(threadId);
+      if (lease?.token_hash == null || lease.token_hash !== hashToken(payload.token)) {
+        return yield* reject("The hook's token does not belong to the Thread's Lease holder.");
+      }
+      const sessionId = hookString(input, "session_id");
+      if (sessionId === undefined) return yield* reject("The hook reported no session_id.");
+      // A nested `claude` started from the agent's shell inherits the env, token included, but
+      // runs its own session, and fires its own SessionStarts. So the Thread follows a new
+      // session only when its own session just ended for `/clear` under this Lease (#14).
+      const source = hookString(input, "source");
+      if (
+        event === "SessionStart" &&
+        sessionId !== thread.session_ref &&
+        source === "clear" &&
+        thread.session_ref !== null &&
+        thread.session_ending === thread.session_ref &&
+        thread.session_ending_generation === lease.generation
+      ) {
+        const output = yield* sessionStartOutput(thread, "clear");
+        const changed = yield* ledger.record(commandId, threadId, now, CLAUDE_HOOKS, {
+          type: "session-changed",
+          sessionRef: sessionId,
+        });
+        yield* stage([newEvent(SessionStarted, { sessionId, source })]);
+        return { ...changed, ...output };
+      }
+      if (sessionId !== thread.session_ref) {
+        return yield* reject(
+          `The hook's session ${sessionId} is not the Thread's session, so it is another claude.`,
+        );
+      }
+      const attached = lease.holder_kind === "attached";
+      const turnSource = lease.holder_kind === "headless" ? CLAUDE_HEADLESS_HOOKS : CLAUDE_HOOKS;
+      const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
+        ledger.record(commandId, threadId, now, turnSource, turnInput);
+      const promptId = hookString(input, "prompt_id");
+      switch (event) {
+        case "SessionStart": {
+          // `/compact` keeps the session, so its SessionStart lands here.
+          const output = source === "compact" ? yield* sessionStartOutput(thread, "compact") : {};
+          yield* stage([
+            newEvent(SessionStarted, { sessionId, source: source ?? null }),
             // A TUI born with no model names the one it runs (#245).
             ...recordModel(thread, hookString(input, "model")),
-          ],
-          // `/compact` keeps the session, so its SessionStart lands here.
-          ...(source === "compact" ? yield* sessionStartOutput(thread, "compact") : {}),
-        };
-      case "UserPromptSubmit": {
-        if (promptId === undefined) return {};
-        const prompt = hookString(input, "prompt") ?? "";
-        const deliveryId = yield* deliveryForPrompt(threadId, prompt);
-        const origin = claudeTurnOrigin({
-          prompt,
-          delivered: deliveryId !== undefined,
-          attached,
-        });
-        const started = yield* record({
-          type: "turn-started",
-          turnId: `${threadId}:${promptId}`,
-          ...(deliveryId === undefined ? {} : { deliveryId }),
-          byBen: origin === "ben",
-          origin,
-          promptId,
-          ...withTypedBy(payload),
-        });
-        // The quiet Messages waiting join this turn as context the hook adds (#227).
-        const joined = yield* inbox.joinPrompt(commandId, threadId);
-        return {
-          ...combine(started, joined),
-          ...(joined.text === undefined
-            ? {}
-            : {
-                result: {
-                  hookOutput: {
-                    hookSpecificOutput: {
-                      hookEventName: "UserPromptSubmit",
-                      additionalContext: joined.text,
+          ]);
+          return output;
+        }
+        case "UserPromptSubmit": {
+          if (promptId === undefined) return {};
+          const prompt = hookString(input, "prompt") ?? "";
+          const deliveryId = yield* deliveryForPrompt(threadId, prompt);
+          const origin = claudeTurnOrigin({
+            prompt,
+            delivered: deliveryId !== undefined,
+            attached,
+          });
+          // The quiet Messages waiting join this turn as context the hook adds (#227), read
+          // as the turn found the Inbox: Ben starting it may release a held Message.
+          const joined = yield* inbox.joinPrompt(commandId, threadId);
+          const started = yield* record({
+            type: "turn-started",
+            turnId: `${threadId}:${promptId}`,
+            ...(deliveryId === undefined ? {} : { deliveryId }),
+            byBen: origin === "ben",
+            origin,
+            promptId,
+            ...withTypedBy(payload),
+          });
+          yield* stage(joined.events);
+          return {
+            effects: [...(started.effects ?? []), ...joined.effects],
+            ...(joined.text === undefined
+              ? {}
+              : {
+                  result: {
+                    hookOutput: {
+                      hookSpecificOutput: {
+                        hookEventName: "UserPromptSubmit",
+                        additionalContext: joined.text,
+                      },
                     },
                   },
-                },
+                }),
+          };
+        }
+        case "Stop":
+        case "StopFailure": {
+          if (promptId === undefined) return {};
+          const finalText = hookString(input, "last_assistant_message");
+          // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`) took the
+          // delivery regent sent, if one waited.
+          const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
+            (delivery) => delivery.status === "sent",
+          );
+          return yield* record({
+            type: "turn-ended",
+            turnId: `${threadId}:${promptId}`,
+            outcome: event === "Stop" ? "completed" : "failed",
+            ...(finalText === undefined ? {} : { finalText }),
+            benStopped: false,
+            dropped: [],
+            backgroundPending: Requests.backgroundHolds(
+              (input as { readonly background_tasks?: unknown }).background_tasks,
+            ),
+            ...withTypedBy(payload),
+            started: {
+              origin: unstartedTurnOrigin({
+                delivered: sent !== undefined,
+                attached,
+                transcriptOrigin: payload.transcript?.origins[promptId],
               }),
-        };
-      }
-      case "Stop":
-      case "StopFailure": {
-        if (promptId === undefined) return {};
-        const finalText = hookString(input, "last_assistant_message");
-        // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`) took the
-        // delivery regent sent, if one waited.
-        const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
-          (delivery) => delivery.status === "sent",
-        );
-        return yield* record({
-          type: "turn-ended",
-          turnId: `${threadId}:${promptId}`,
-          outcome: event === "Stop" ? "completed" : "failed",
-          ...(finalText === undefined ? {} : { finalText }),
-          benStopped: false,
-          dropped: [],
-          backgroundPending: Requests.backgroundHolds(
-            (input as { readonly background_tasks?: unknown }).background_tasks,
-          ),
-          ...withTypedBy(payload),
-          started: {
-            origin: unstartedTurnOrigin({
-              delivered: sent !== undefined,
-              attached,
-              transcriptOrigin: payload.transcript?.origins[promptId],
-            }),
-            ...(sent === undefined ? {} : { deliveryId: sent.delivery_id }),
-            promptId,
-            cutsOpen: true,
-          },
-        });
-      }
-      case "SessionEnd": {
-        const clear = hookString(input, "reason") === "clear";
-        // An Attached TUI closing (#10, Detach): a turn Ben stopped with Esc left Claude's
-        // marker. A turn with no marker died mid-turn, and Detach continues it Headless.
-        const closing = attached && !clear;
-        const benStopped = payload.transcript?.userInterrupted === true;
-        const ended = yield* record({
-          type: "session-ended",
-          benStopped: closing && benStopped,
-          keepsTurnOpen: closing && !benStopped,
-          ...withTypedBy(payload),
-        });
-        // `/clear`: the SessionStart that follows carries the session's successor.
-        return clear
-          ? combine(ended, {
-              events: [
-                newEvent(SessionEnding, { sessionRef: sessionId, generation: lease.generation }),
-              ],
-            })
-          : ended;
-      }
-      case "PermissionRequest":
-        // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
-        // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks Ben.
-        return {};
-      case "SubagentStart": {
-        const agentId = hookString(input, "agent_id");
-        if (agentId === undefined) return {};
-        const known = yield* sql`
+              ...(sent === undefined ? {} : { deliveryId: sent.delivery_id }),
+              promptId,
+              cutsOpen: true,
+            },
+          });
+        }
+        case "SessionEnd": {
+          const clear = hookString(input, "reason") === "clear";
+          // An Attached TUI closing (#10, Detach): a turn Ben stopped with Esc left Claude's
+          // marker. A turn with no marker died mid-turn, and Detach continues it Headless.
+          const closing = attached && !clear;
+          const benStopped = payload.transcript?.userInterrupted === true;
+          const ended = yield* record({
+            type: "session-ended",
+            benStopped: closing && benStopped,
+            keepsTurnOpen: closing && !benStopped,
+            ...withTypedBy(payload),
+          });
+          // `/clear`: the SessionStart that follows carries the session's successor.
+          if (clear) {
+            yield* stage([
+              newEvent(SessionEnding, { sessionRef: sessionId, generation: lease.generation }),
+            ]);
+          }
+          return ended;
+        }
+        case "PermissionRequest":
+          // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
+          // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks Ben.
+          return {};
+        case "SubagentStart": {
+          const agentId = hookString(input, "agent_id");
+          if (agentId === undefined) return {};
+          const known = yield* sql`
             SELECT 1 FROM subagents WHERE thread_id = ${threadId} AND agent_id = ${agentId}
           `;
-        if (known.length > 0) return {};
-        return {
-          events: [
+          if (known.length > 0) return {};
+          yield* stage([
             newEvent(SubagentStarted, {
               agentId,
               agentType: hookString(input, "agent_type") ?? "",
             }),
-          ],
-        };
-      }
-      case "SubagentStop": {
-        // Claude fires SubagentStops for internal forks it never started (turn spike, A3e).
-        const agentId = hookString(input, "agent_id");
-        if (agentId === undefined) return {};
-        const started = yield* sql`
+          ]);
+          return {};
+        }
+        case "SubagentStop": {
+          // Claude fires SubagentStops for internal forks it never started (turn spike, A3e).
+          const agentId = hookString(input, "agent_id");
+          if (agentId === undefined) return {};
+          const started = yield* sql`
             SELECT 1 FROM subagents
             WHERE thread_id = ${threadId} AND agent_id = ${agentId} AND ended_at IS NULL
           `;
-        if (started.length === 0) return {};
-        return { events: [newEvent(SubagentEnded, { agentId })] };
+          if (started.length === 0) return {};
+          yield* stage([newEvent(SubagentEnded, { agentId })]);
+          return {};
+        }
       }
-    }
-  });
+    });
 
   /**
    * The SDK result, as the check of the turn the hooks recorded: the newest unchecked turn,
@@ -346,85 +347,80 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     threadId: string,
     payload: typeof TurnResultPayload.Type,
     now: number,
-  ) => Effect.Effect<Decision, CommandRejected | SqlError> = Effect.fn("claudeTurns.decideResult")(
-    function* (commandId, threadId, payload, now) {
-      const claimed = new Set(payload.deliveryIds);
-      const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
-        ledger.record(commandId, threadId, now, CLAUDE_RESULT, turnInput);
-      const checked = (turnId: string) => ({
-        events: [newEvent(TurnChecked, { turnId })],
-      });
-      const unchecked = yield* sql<TurnRow>`
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging> = Effect.fn(
+    "claudeTurns.decideResult",
+  )(function* (commandId, threadId, payload, now) {
+    const claimed = new Set(payload.deliveryIds);
+    const record = (turnInput: Parameters<typeof ledger.record>[4]) =>
+      ledger.record(commandId, threadId, now, CLAUDE_RESULT, turnInput);
+    const checked = (turnId: string) => stage([newEvent(TurnChecked, { turnId })]);
+    const unchecked = yield* sql<TurnRow>`
         SELECT * FROM turns WHERE thread_id = ${threadId} AND result_checked = 0
         ORDER BY rowid DESC LIMIT 2
       `;
-      const target = unchecked.find(
-        (turn) =>
-          turn.status !== "open" || turn.delivery_id === null || claimed.has(turn.delivery_id),
+    const target = unchecked.find(
+      (turn) =>
+        turn.status !== "open" || turn.delivery_id === null || claimed.has(turn.delivery_id),
+    );
+    const ended = {
+      type: "turn-ended",
+      outcome: payload.outcome,
+      ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
+      benStopped: false,
+      dropped: [],
+      read: payload.deliveryIds,
+    } as const;
+    if (target === undefined) {
+      yield* Effect.logWarning(
+        "No hook recorded a Headless Claude turn; recording it from the result",
+        { threadId },
       );
-      const ended = {
-        type: "turn-ended",
-        outcome: payload.outcome,
-        ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
-        benStopped: false,
-        dropped: [],
-        read: payload.deliveryIds,
-      } as const;
-      if (target === undefined) {
-        yield* Effect.logWarning(
-          "No hook recorded a Headless Claude turn; recording it from the result",
-          { threadId },
-        );
-        const turnId = `${threadId}:result:${commandId}`;
-        const deliveryId = payload.deliveryIds[0];
-        return combine(
-          yield* record({
-            ...ended,
-            turnId,
-            started: {
-              origin: deliveryId === undefined ? "harness" : "regent",
-              ...(deliveryId === undefined ? {} : { deliveryId }),
-              cutsOpen: false,
-            },
-          }),
-          checked(turnId),
-        );
-      }
-      if (target.status === "open") {
-        // An interrupted turn fires no hook (turn spike, A3); any other end should have.
-        if (payload.outcome !== "interrupted") {
-          yield* Effect.logWarning("A Headless Claude turn ended with no Stop hook", {
-            threadId,
-            turnId: target.turn_id,
-          });
-        }
-        return combine(
-          yield* record({ ...ended, turnId: target.turn_id }),
-          checked(target.turn_id),
-        );
-      }
-      if (
-        target.status !== payload.outcome &&
-        !(target.status === "completed" && payload.outcome === "failed")
-      ) {
-        yield* Effect.logWarning("The SDK result disagrees with the hooks; trusting the hooks", {
+      const turnId = `${threadId}:result:${commandId}`;
+      const deliveryId = payload.deliveryIds[0];
+      const recorded = yield* record({
+        ...ended,
+        turnId,
+        started: {
+          origin: deliveryId === undefined ? "harness" : "regent",
+          ...(deliveryId === undefined ? {} : { deliveryId }),
+          cutsOpen: false,
+        },
+      });
+      yield* checked(turnId);
+      return recorded;
+    }
+    if (target.status === "open") {
+      // An interrupted turn fires no hook (turn spike, A3); any other end should have.
+      if (payload.outcome !== "interrupted") {
+        yield* Effect.logWarning("A Headless Claude turn ended with no Stop hook", {
           threadId,
           turnId: target.turn_id,
-          hooks: target.status,
-          result: payload.outcome,
         });
       }
-      return combine(
-        yield* record({
-          type: "turn-checked",
-          turnId: target.turn_id,
-          outcome: payload.outcome,
-          read: payload.deliveryIds,
-        }),
-        checked(target.turn_id),
-      );
-    },
-  );
+      const recorded = yield* record({ ...ended, turnId: target.turn_id });
+      yield* checked(target.turn_id);
+      return recorded;
+    }
+    if (
+      target.status !== payload.outcome &&
+      !(target.status === "completed" && payload.outcome === "failed")
+    ) {
+      yield* Effect.logWarning("The SDK result disagrees with the hooks; trusting the hooks", {
+        threadId,
+        turnId: target.turn_id,
+        hooks: target.status,
+        result: payload.outcome,
+      });
+    }
+    const recorded = yield* record({
+      type: "turn-checked",
+      turnId: target.turn_id,
+      outcome: payload.outcome,
+      read: payload.deliveryIds,
+    });
+    yield* checked(target.turn_id);
+    return recorded;
+  });
 
   return {
     [CLAUDE_HOOK]: command(ClaudeHook, ({ commandId, threadId, payload }, { now }) =>

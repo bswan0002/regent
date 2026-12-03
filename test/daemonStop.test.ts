@@ -2,26 +2,29 @@
  * `regent daemon stop` against Daemons it cannot talk to (#87). Each test runs the real CLI
  * against its own state directory, with a stand-in Daemon process (`fixtures/mute-daemon`) that
  * the test spawns and kills afterwards if the CLI did not.
+ *
+ * The tests run concurrently, where t3code's run one at a time. Most of their time is the CLI's
+ * real 5 s answer timeout and the Daemon's grace period, spent idle, and each test has its own
+ * state directory and processes, so they share nothing. Run one at a time they were CI's slowest
+ * file and finished last (#266).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and a stand-in Daemon as subprocesses against a temporary state directory.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, it, type TestContext } from "vite-plus/test";
 import { isAlive, runCli } from "./cliProcess.ts";
 import type { Mode } from "./fixtures/mute-daemon/daemon/main.ts";
 
 const MUTE_DAEMON = NodePath.join(import.meta.dirname, "fixtures/mute-daemon/daemon/main.ts");
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-});
+/** Runs when the test finishes, as `afterEach` would; concurrent tests each clean up their own. */
+type OnFinished = TestContext["onTestFinished"];
 
-const newStateDir = () => {
+const newStateDir = (onFinished: OnFinished) => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"));
-  cleanups.push(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+  onFinished(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
 
@@ -32,7 +35,11 @@ interface MuteDaemon {
 }
 
 /** Starts a stand-in Daemon in `stateDir` and resolves once it is set up. */
-const startMuteDaemon = (stateDir: string, mode: Mode): Promise<MuteDaemon> =>
+const startMuteDaemon = (
+  onFinished: OnFinished,
+  stateDir: string,
+  mode: Mode,
+): Promise<MuteDaemon> =>
   new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(process.execPath, [MUTE_DAEMON, mode], {
       env: { ...process.env, REGENT_STATE_DIR: stateDir },
@@ -40,7 +47,7 @@ const startMuteDaemon = (stateDir: string, mode: Mode): Promise<MuteDaemon> =>
     });
     const pid = child.pid;
     if (pid === undefined) return reject(new Error("the stand-in Daemon did not start"));
-    cleanups.push(() => {
+    onFinished(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     });
     const exited = new Promise<void>((resolveExit) => child.on("exit", () => resolveExit()));
@@ -51,10 +58,13 @@ const startMuteDaemon = (stateDir: string, mode: Mode): Promise<MuteDaemon> =>
     });
   });
 
-describe("regent daemon stop", () => {
-  it("signals a Daemon that never answers, says why, and reports that it exited", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "silent");
+describe.concurrent("regent daemon stop", () => {
+  it("signals a Daemon that never answers, says why, and reports that it exited", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "silent");
 
     const run = await runCli(["daemon", "stop", "--json"], env);
 
@@ -66,9 +76,12 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(false);
   });
 
-  it("signals a Daemon that welcomes the CLI but never answers the stop request", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "deaf");
+  it("signals a Daemon that welcomes the CLI but never answers the stop request", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "deaf");
 
     const run = await runCli(["daemon", "stop", "--json"], env);
 
@@ -82,9 +95,12 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(false);
   });
 
-  it("signals a Daemon that refuses the handshake, as one on another protocol version", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "mismatch");
+  it("signals a Daemon that refuses the handshake, as one on another protocol version", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "mismatch");
 
     const run = await runCli(["daemon", "stop", "--json"], env);
 
@@ -98,9 +114,12 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(false);
   });
 
-  it("says in plain text why it signalled a Daemon that never answers", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "silent");
+  it("says in plain text why it signalled a Daemon that never answers", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "silent");
 
     const run = await runCli(["daemon", "stop"], env);
 
@@ -111,9 +130,12 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(false);
   });
 
-  it("kills a Daemon that ignores SIGTERM once the grace period ends, and says so", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "stubborn");
+  it("kills a Daemon that ignores SIGTERM once the grace period ends, and says so", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "stubborn");
 
     const run = await runCli(["daemon", "stop", "--json"], env);
 
@@ -127,9 +149,9 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(false);
   });
 
-  it("signals the recorded Daemon when its socket is gone", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "no-socket");
+  it("signals the recorded Daemon when its socket is gone", async ({ expect, onTestFinished }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "no-socket");
 
     const run = await runCli(["daemon", "stop", "--json"], env);
 
@@ -140,9 +162,12 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(false);
   });
 
-  it("fails with the reason when it cannot reach the Daemon and no pid is recorded", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const { pid } = await startMuteDaemon(env.REGENT_STATE_DIR, "unrecorded");
+  it("fails with the reason when it cannot reach the Daemon and no pid is recorded", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const { pid } = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "unrecorded");
 
     const run = await runCli(["daemon", "stop"], env);
 
@@ -153,9 +178,12 @@ describe("regent daemon stop", () => {
     expect(isAlive(pid)).toBe(true);
   });
 
-  it("says no Daemon is running when the recorded pid has exited", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
-    const daemon = await startMuteDaemon(env.REGENT_STATE_DIR, "no-socket");
+  it("says no Daemon is running when the recorded pid has exited", async ({
+    expect,
+    onTestFinished,
+  }) => {
+    const env = { REGENT_STATE_DIR: newStateDir(onTestFinished) };
+    const daemon = await startMuteDaemon(onTestFinished, env.REGENT_STATE_DIR, "no-socket");
     process.kill(daemon.pid, "SIGKILL");
     await daemon.exited;
 

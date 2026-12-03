@@ -12,15 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
-import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { BatchView, RequestView } from "../src/requests/operations.ts";
-import type {
-  BatchDelegateResult,
-  DelegateResult,
-  SingleDelegateResult,
-  ThreadCreate,
-  ThreadDelegate,
-} from "../src/threads/operations.ts";
+import type { DelegateResult } from "../src/threads/operations.ts";
+import type { FinishedDelegate } from "../src/workspaces/awaitWorkspace.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
@@ -79,17 +73,29 @@ export const initRepo = (dir: string) => {
   gitIn(dir, "commit", "-q", "-m", "init");
 };
 
-/** A Delegate's result, known to have one target. */
-export const single = (result: DelegateResult): SingleDelegateResult => {
+type AnyDelegate = DelegateResult | FinishedDelegate;
+
+/** A Delegate's result, the Daemon's or the verb's, known to have one target. */
+export const single = <R extends AnyDelegate>(result: R): Exclude<R, { children: unknown }> => {
   if ("children" in result)
     throw new Error(`Expected a single Child, got Batch ${result.batchId}.`);
-  return result;
+  return result as Exclude<R, { children: unknown }>;
 };
 
-/** A Delegate's result, known to be a Batch. */
-const batch = (result: DelegateResult): BatchDelegateResult => {
+/** A Delegate's result, the Daemon's or the verb's, known to be a Batch. */
+export const batch = <R extends AnyDelegate>(result: R): Extract<R, { children: unknown }> => {
   if (!("children" in result)) throw new Error("Expected a Batch, got a single Child.");
-  return result;
+  return result as Extract<R, { children: unknown }>;
+};
+
+/** The Delegate verb's Batch, known to have started every target. */
+export const startedBatch = (result: FinishedDelegate) => {
+  const found = batch(result);
+  const children = found.children.map((child) => {
+    if ("failed" in child) throw new Error(`Expected every target to start: ${child.failed}`);
+    return child;
+  });
+  return { ...found, children };
 };
 
 /** A lookup's result, known to be one Request. */
@@ -129,24 +135,11 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     });
     const { pi, claude, codex, dispatch, query } = world;
 
+    /**
+     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as Ben,
+     * `verbs.ben`; as a Thread, `verbs.of(process)`.
+     */
     const regent = {
-      create: (name: string, payload: PayloadOf<typeof ThreadCreate> = {}) =>
-        dispatch("thread.create", { project: "alpha", name, ...payload }),
-      /** A Message from Ben. */
-      send: world.regent.send,
-      /** Ben's own Delegate of one target, from the CLI. */
-      delegate: (payload: Omit<PayloadOf<typeof ThreadDelegate>, "project">, parentId?: string) =>
-        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
-          Effect.map(single),
-        ),
-      /** Ben's own Delegate of several targets, from the CLI. */
-      delegateBatch: (
-        payload: Omit<PayloadOf<typeof ThreadDelegate>, "project">,
-        parentId?: string,
-      ) =>
-        dispatch("thread.delegate", { project: "alpha", ...payload }, parentId).pipe(
-          Effect.map(batch),
-        ),
       archive: world.regent.archive,
       show: (ref: string) => query("thread.show", { project: "alpha", ref }),
       list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),

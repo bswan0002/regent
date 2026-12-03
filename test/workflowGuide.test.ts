@@ -18,7 +18,7 @@ import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { type HookRunner, processHookRunner } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { BIN, runCli } from "./cliProcess.ts";
-import { piTurn, setupDelegate } from "./delegateFixture.ts";
+import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 import { eventually, waitFor } from "./probe.ts";
@@ -62,11 +62,12 @@ describe("the example Layout scripts", () => {
     "--here",
   ];
   const cwd = "/code/alpha work";
-  const request = (origin: string | null, focus: boolean) =>
+  const ALPHA = { name: "alpha", root: "/code/alpha", rexSession: "alpha" };
+  const request = (origin: string | null, focus: boolean, project: typeof ALPHA | null) =>
     JSON.stringify({
       version: 1,
       thread: { id: "t-1", name: "reviewer-1" },
-      project: { name: "alpha", root: "/code/alpha", rexSession: "alpha" },
+      project,
       harness: "codex",
       cwd,
       origin: origin === null ? null : { block: origin },
@@ -77,7 +78,12 @@ describe("the example Layout scripts", () => {
     }) + "\n";
 
   /** Runs `layouts/<name>` against a fake `rex` that places `block:origin` in window `window:origin`. */
-  const layout = (name: string, origin: string | null, focus: boolean) =>
+  const layout = (
+    name: string,
+    origin: string | null,
+    focus: boolean,
+    project: typeof ALPHA | null = ALPHA,
+  ) =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha"], {
@@ -85,7 +91,7 @@ describe("the example Layout scripts", () => {
       });
       const run = yield* runScript(
         example("layouts", name),
-        request(origin, focus),
+        request(origin, focus, project),
         `${dir}:/usr/bin:/bin`,
       );
       return { run, rex };
@@ -183,6 +189,18 @@ describe("the example Layout scripts", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("each opens a Thread outside any Project (project null) as it opens any other", () =>
+    Effect.gen(function* () {
+      for (const name of ["float.sh", "float-minimized.sh", "tab-after-origin.sh", "split.sh"]) {
+        const inAlpha = yield* layout(name, "block:origin", true);
+        const loose = yield* layout(name, "block:origin", true, null);
+        expect(loose.run).toEqual({ code: 0, stderr: "" });
+        expect(loose.rex.argvs()).toEqual(inAlpha.rex.argvs());
+        expect(loose.rex.inputs()).toEqual(inAlpha.rex.inputs());
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("each fails with a reason, and opens nothing, when there is no Origin", () =>
     Effect.gen(function* () {
       for (const name of ["float.sh", "float-minimized.sh", "tab-after-origin.sh", "split.sh"]) {
@@ -248,19 +266,25 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
         const fixture = yield* setupAttach({ harness, hookRunner: processHooksWith(bin) });
-        const { regent, layout, wrapperFor } = fixture;
+        const { regent, verbs, layout, wrapperFor } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
         // Ben opens the implementor, which Delegates a review.
-        const lead = yield* regent.create("lead");
-        yield* regent.attach(lead.id);
+        const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+          .thread;
+        yield* verbs.ben.attach({ thread: { ref: lead.id } });
         yield* waitFor(() => layout.opens.length === 1);
         const leadTui = wrapperFor(layout.opens[0]!.request);
         yield* leadTui.ready("block:lead");
         yield* leadTui.started;
-        const review = yield* regent.delegate(
-          { task: "Review pull request 7.", role: "reviewer", overrides: { harness } },
-          lead.id,
+        const review = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Review pull request 7.",
+            role: "reviewer",
+            overrides: { harness },
+            parent: { ref: lead.id },
+          })).delegated,
         );
 
         // pre-start opens it beside the implementor, through the Role's Layout, without focus.
@@ -297,14 +321,19 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
           holdInterrupts: true,
           hookRunner: processHooksWith(bin),
         });
-        const { fake, layout, regent, idleThread, attachRunning, wrapperFor } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
         // The implementor is Headless when it Delegates, so pre-start leaves the reviewer Headless.
         const { thread: lead } = yield* idleThread;
-        const review = yield* regent.delegate(
-          { task: "Review pull request 7.", role: "reviewer", overrides: { harness: "pi" } },
-          lead.id,
+        const review = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Review pull request 7.",
+            role: "reviewer",
+            overrides: { harness: "pi" },
+            parent: { ref: lead.id },
+          })).delegated,
         );
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === review.thread.id));
         const reviewProcess = fake.processes.find((p) => p.spec.threadId === review.thread.id)!;
@@ -361,15 +390,20 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
         const fixture = yield* setupAttach({ hookRunner: processHooksWith(bin) });
-        const { fake, layout, regent, idleThread, attachRunning, wrapperFor } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor } = fixture;
         install(fixture.configDir, ["reviewer"]);
         const { thread: lead } = yield* idleThread;
 
         // The implementor is Headless when it Delegates, so the reviewer runs Headless, and has
         // Replied by the time Ben opens the implementor.
-        const review = yield* regent.delegate(
-          { task: "Review pull request 7.", role: "reviewer", overrides: { harness: "pi" } },
-          lead.id,
+        const review = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Review pull request 7.",
+            role: "reviewer",
+            overrides: { harness: "pi" },
+            parent: { ref: lead.id },
+          })).delegated,
         );
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === review.thread.id));
         const reviewProcess = fake.processes.find((p) => p.spec.threadId === review.thread.id)!;
@@ -380,7 +414,7 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         const leadTui = yield* attachRunning(lead.id);
 
         // Ben opens the reviewer himself; then he closes the implementor.
-        yield* regent.attach(review.thread.id);
+        yield* verbs.ben.attach({ thread: { ref: review.thread.id } });
         yield* waitFor(() => layout.opens.length === 2);
         expect(layout.opens[1]!.request.requestedBy).toBe("ben");
         const reviewTui = wrapperFor(layout.opens[1]!.request);
@@ -453,7 +487,11 @@ describe("the example Roles", () => {
       ]);
 
       // The guide's check: what pre-start would run for a reviewer, and the JSON it would read.
-      const review = yield* fixture.regent.create("review-1", "reviewer");
+      const review = (yield* fixture.verbs.ben.create({
+        where: { project: "alpha" },
+        name: "review-1",
+        role: "reviewer",
+      })).thread;
       const test = yield* cli("hooks", "test", "pre-start", review.id);
       expect(test.problems).toEqual([]);
       expect(test.hooks).toEqual([

@@ -28,10 +28,12 @@ import {
   DaemonEngine,
   effect,
   type ModuleFactory,
+  projector,
   query,
+  stage,
   stream,
 } from "../engine/Module.ts";
-import { newEvent } from "../engine/Event.ts";
+import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
 import { ThreadArchived } from "../threads/ThreadsModule.ts";
@@ -61,15 +63,16 @@ import {
   WORKSPACE_CLEANUP_EFFECT,
   WORKSPACE_CREATE_EFFECT,
   WORKSPACE_CREATED,
-  WORKSPACE_FAILED,
+  WORKSPACE_EVENTS,
   WORKSPACE_FIND,
-  WORKSPACE_KEPT,
-  WORKSPACE_READY,
   WORKSPACE_REMOVE,
-  WORKSPACE_REMOVED,
-  WORKSPACE_REMOVING,
   WORKSPACE_SETTLED,
   WORKSPACE_START_EFFECT,
+  WorkspaceFailed,
+  WorkspaceKept,
+  WorkspaceReady,
+  WorkspaceRemoved,
+  WorkspaceRemoving,
   type WorkspaceState,
   type WorkspaceStatus,
 } from "./workspaces.ts";
@@ -280,31 +283,28 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (payload.outcome === "failed") {
             const reason = `Could not create the Workspace for ${label(row)}: ${payload.reason}`;
             const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
-            return {
-              events: [
-                { type: WORKSPACE_FAILED, payload: { threadId, reason } },
-                ...failed.events,
-                ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
-              ],
-              effects: failed.effects,
-            };
+            yield* stage([
+              newEvent(WorkspaceFailed, { threadId, reason }),
+              ...failed.events,
+              ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
+            ]);
+            return { effects: failed.effects };
           }
-          const ready = {
-            type: WORKSPACE_READY,
-            payload: { threadId, path: payload.path, checkouts: payload.checkouts },
-          };
+          const ready = newEvent(WorkspaceReady, {
+            threadId,
+            path: payload.path,
+            checkouts: payload.checkouts,
+          });
           // Archived while it was being made: clean up what was made.
           if (row.archived_at !== null) {
+            yield* stage([ready, newEvent(WorkspaceRemoving, { threadId })]);
             return {
-              events: [ready, { type: WORKSPACE_REMOVING, payload: { threadId } }],
               effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
             };
           }
           const requests = yield* openIncoming(sql, threadId);
-          return {
-            events: [ready],
-            effects: requests.flatMap((request) => sendRequest(request).effects),
-          };
+          yield* stage([ready]);
+          return { effects: requests.flatMap((request) => sendRequest(request).effects) };
         }),
       ),
       [WORKSPACE_REMOVE]: command(WorkspaceRemove, ({ commandId, threadId, payload }) =>
@@ -332,8 +332,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             );
           }
           const force = payload.force === true;
+          yield* stage([newEvent(WorkspaceRemoving, { threadId })]);
           return {
-            events: [{ type: WORKSPACE_REMOVING, payload: { threadId } }],
             effects: [cleanupEffect(commandId, { threadId, force, explicit: true })],
             result: {
               ...statusOf(row),
@@ -349,16 +349,15 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (row === undefined || row.workspace_state !== "removing") return {};
           const threadId = row.thread_id;
           if (payload.outcome === "removed") {
-            return {
-              events: [
-                { type: WORKSPACE_REMOVED, payload: { threadId } },
-                ...(yield* resolveAttention(
-                  sql,
-                  { causeKeys: [keptCause(threadId)] },
-                  "The Workspace was removed.",
-                )),
-              ],
-            };
+            yield* stage([
+              newEvent(WorkspaceRemoved, { threadId }),
+              ...(yield* resolveAttention(
+                sql,
+                { causeKeys: [keptCause(threadId)] },
+                "The Workspace was removed.",
+              )),
+            ]);
+            return {};
           }
           const reason = payload.reason ?? "It could not be removed.";
           const attention = yield* openAttention(sql, commandId, now, {
@@ -368,53 +367,48 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             summary: reason,
             hint: `Merge or push its branch${row.workspace_branch === null ? "" : ` ${row.workspace_branch}`} and run \`regent workspace rm ${threadId}\`, or discard it with \`regent workspace rm ${threadId} --force\`.`,
           });
-          return {
-            events: [{ type: WORKSPACE_KEPT, payload: { threadId, reason } }, ...attention.events],
-          };
+          yield* stage([newEvent(WorkspaceKept, { threadId, reason }), ...attention.events]);
+          return {};
         }),
       ),
     },
-    projectors: {
-      [WORKSPACE_READY]: (event) => {
-        const p = event.payload as {
-          threadId: string;
-          path: string;
-          checkouts: ReadonlyArray<Checkout>;
-        };
+    projectors: [
+      projector(WorkspaceReady, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'ready', cwd = ${p.path},
             workspace_checkouts = ${JSON.stringify(p.checkouts)}, workspace_reason = NULL
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_FAILED]: (event) => {
-        const p = event.payload as { threadId: string; reason: string };
+      }),
+      projector(WorkspaceFailed, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'failed', workspace_reason = ${p.reason}
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_REMOVING]: (event) => {
-        const p = event.payload as { threadId: string };
+      }),
+      projector(WorkspaceRemoving, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'removing' WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_REMOVED]: (event) => {
-        const p = event.payload as { threadId: string };
+      }),
+      projector(WorkspaceRemoved, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'removed', workspace_reason = NULL
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-      [WORKSPACE_KEPT]: (event) => {
-        const p = event.payload as { threadId: string; reason: string };
+      }),
+      projector(WorkspaceKept, (event) => {
+        const p = event.payload;
         return sql`
           UPDATE threads SET workspace_state = 'kept', workspace_reason = ${p.reason}
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
-      },
-    },
+      }),
+    ],
     effects: {
       [WORKSPACE_START_EFFECT]: effect(
         Schema.Struct({ threadId: Schema.String, plan: WorkspacePlan }),
@@ -512,7 +506,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             return Stream.make(statusOf(current));
           }
           return committed.pipe(
-            Stream.filter((event) => event.type.startsWith("workspace.")),
+            Stream.filter((event) => WORKSPACE_EVENTS.some((defined) => isEvent(defined, event))),
             Stream.mapEffect(() => rowOf(threadId).pipe(Effect.orDie)),
             Stream.filter(
               (row): row is Row => row !== undefined && isSettled(row.workspace_state ?? "ready"),

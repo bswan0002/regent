@@ -6,6 +6,7 @@
  * Layout (#159) runs inside it against a fake `rex`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script, which the Layout request's command runs.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ import { fakeRex } from "./fakeRex.ts";
 import { connect, rejected, tempStateDir } from "./harness.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
+import { single } from "./delegateFixture.ts";
 
 const REGENT_BIN = NodePath.resolve(import.meta.dirname, "..", "bin", "regent.ts");
 
@@ -29,10 +31,17 @@ describe("the Layout request", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
-        const { fake, layout, regent, idleThread, attachRunning, dispatch } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, dispatch } = fixture;
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
-        const child = yield* regent.delegate({ task: "Review it.", role: "general" }, parent.id);
+        const child = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Review it.",
+            role: "general",
+            parent: { ref: parent.id },
+          })).delegated,
+        );
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
         yield* process.startTurn;
@@ -108,11 +117,12 @@ describe("the Layout request", () => {
 
   it.effect("runs a Role's Layout command, an argv", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, dispatch } = yield* setupAttach({
+      const { fake, layout, regent, verbs, dispatch } = yield* setupAttach({
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
       });
-      const thread = yield* regent.create(undefined, "floater");
-      yield* regent.send(thread.id, "First task.");
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: "floater" }))
+        .thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
       yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn("completed", "Done.");
@@ -171,15 +181,96 @@ describe("the default Layout", () => {
   );
 });
 
+describe("the Attach of a Thread outside any Project (#241)", () => {
+  /** An idle pi Thread made outside every Project's directories, and that directory. */
+  const looseThread = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
+    Effect.gen(function* () {
+      const scratch = NodePath.join(fixture.dirs.root, "scratch");
+      NodeFS.mkdirSync(scratch, { recursive: true });
+      const cwd = NodeFS.realpathSync(scratch);
+      const thread = yield* fixture.dispatch("thread.create", {
+        cwd,
+        harness: "pi",
+        model: "openai-codex/scratch-model",
+      });
+      expect(thread.project).toBe("~");
+      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* waitFor(() => fixture.fake.processes.some((p) => p.spec.threadId === thread.id));
+      yield* fixture.fake.latest.startTurn;
+      yield* fixture.fake.latest.endTurn("completed", "Did it.");
+      yield* fixture.fake.latest.handled;
+      return { thread, cwd };
+    });
+
+  it.effect("tells the Layout no Project, and the Thread's directory as cwd", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread, cwd } = yield* looseThread(fixture);
+      const result = yield* fixture.dispatch(
+        "thread.attach",
+        { origin: "block:origin" },
+        thread.id,
+      );
+      expect(result).toMatchObject({ outcome: "attaching", thread: `~/${thread.name}` });
+      expect(result.rexSession).toBeNull();
+      yield* waitFor(() => fixture.layout.opens.length === 1);
+      const { request, layout } = fixture.layout.opens[0]!;
+      expect(layout).toBeUndefined();
+      expect(request).toMatchObject({
+        thread: { id: thread.id, name: thread.name },
+        project: null,
+        cwd,
+        origin: { block: "block:origin" },
+      });
+      const wrapper = fixture.wrapperFor(request);
+      yield* wrapper.ready("block:tui");
+      yield* wrapper.started;
+      expect((yield* fixture.regent.show(thread.id)).attach).toMatchObject({
+        status: "running",
+        block: "block:tui",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names the Rex session regent when there is no Origin", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread } = yield* looseThread(fixture);
+      const result = yield* fixture.dispatch("thread.attach", {}, thread.id);
+      expect(result.rexSession).toBe("regent");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows the same request in a dry run", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread, cwd } = yield* looseThread(fixture);
+      const dryRun = yield* fixture.regent.query("attach.dry-run", { threadId: thread.id });
+      expect(dryRun).toMatchObject({
+        thread: `~/${thread.name}`,
+        layout: { kind: "default" },
+        request: { project: null, cwd, origin: null },
+      });
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("an agent's Attach (#160)", () => {
   /** A Fixture whose `lead` Thread has a Child, `kid`, and a grandchild, `grandkid`, all idle. */
   const family = Effect.gen(function* () {
     const fixture = yield* setupAttach();
-    const { fake, regent, idleThread } = fixture;
+    const { fake, verbs, idleThread } = fixture;
     const { thread: lead, process: leadProcess } = yield* idleThread;
     const idleChild = (parentId: string, name: string) =>
       Effect.gen(function* () {
-        const child = yield* regent.delegate({ task: "Look into it.", name }, parentId);
+        const child = single(
+          (yield* verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Look into it.",
+            name,
+            parent: { ref: parentId },
+          })).delegated,
+        );
         yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
         yield* process.startTurn;
@@ -247,8 +338,8 @@ describe("an agent's Attach (#160)", () => {
 
   it.effect("leaves Ben's Attach of any Thread unrestricted", () =>
     Effect.gen(function* () {
-      const { layout, kid, regent } = yield* family;
-      yield* regent.attach(kid.thread.id);
+      const { layout, kid, verbs } = yield* family;
+      yield* verbs.ben.attach({ thread: { ref: kid.thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       expect(layout.opens[0]!.request).toMatchObject({ requestedBy: "ben", focus: true });
     }).pipe(Effect.scoped),
@@ -258,10 +349,10 @@ describe("an agent's Attach (#160)", () => {
 describe("a Layout that fails", () => {
   it.effect("fails the Attach with its error and raises an Attention item", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       const [item] = yield* eventually(regent.attention, (items) => items.length === 1);
       expect(item).toMatchObject({ kind: "attach-failed", threadId: thread.id });
       expect(item!.summary).toMatch(/TUI did not open: .*no block named block:gone/);
@@ -278,15 +369,15 @@ describe("a Layout that fails", () => {
 
   it.effect("replaces its Attention item when it fails again, with the new error", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       const [first] = yield* eventually(regent.attention, (items) => items.length === 1);
       yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
 
       layout.failWith = "float.sh exited with code 2: rex is not running";
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       const [second] = yield* eventually(
         regent.attention,
         (items) => items.length === 1 && items[0]!.id !== first!.id,
@@ -297,7 +388,7 @@ describe("a Layout that fails", () => {
 
   it.effect("leaves the TUI running when it fails after starting the command", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, wrapperFor } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread, wrapperFor } = yield* setupAttach();
       const { thread } = yield* idleThread;
       let wrapper: ReturnType<typeof wrapperFor> | undefined;
       layout.whileOpen = (request) => {
@@ -305,7 +396,7 @@ describe("a Layout that fails", () => {
         return wrapper.ready().pipe(Effect.asVoid, Effect.orDie);
       };
       layout.failWith = "float.sh exited with code 1: rex window move failed";
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => wrapper !== undefined && layout.opens.length === 1);
       yield* eventually(regent.show(thread.id), (detail) => detail.attach?.block === "block:test");
       yield* wrapper!.started;
@@ -319,9 +410,9 @@ describe("a Layout that fails", () => {
 
   it.effect("fails the Attach after the open timeout when it never starts the command", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* regent.attach(thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* waitFor(() => layout.opens.length === 1);
       yield* settle;
       yield* TestClock.adjust("60 seconds");
@@ -359,11 +450,11 @@ describe("regent attach --here", () => {
 
   it.effect("waits for a mid-turn Thread's tool boundary, then continues the turn in the TUI", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, here, loadExtension } = yield* setupAttach({
+      const { fake, layout, regent, verbs, here, loadExtension } = yield* setupAttach({
         holdInterrupts: true,
       });
-      const thread = yield* regent.create();
-      yield* regent.send(thread.id, "Long task.");
+      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
       yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
       const process = fake.latest;
       yield* process.startTurn;

@@ -93,8 +93,8 @@ const ids = { ...at, messageIds: Schema.optionalKey(Schema.Array(Schema.String))
 
 /**
  * One Peek event: the Thread's snapshot first, then what is recorded for it and its live tool
- * and text activity. Recorded events are built from untyped event payloads, so every field but
- * `type` and `at` is optional: an event an earlier build recorded still shows.
+ * and text activity. Every field but `type` and `at` is optional, from when recorded events were
+ * built from untyped payloads; it stays so, so that clients of other builds still agree.
  */
 export const PeekEvent = Schema.Union([
   Schema.Struct({

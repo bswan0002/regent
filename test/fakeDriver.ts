@@ -68,6 +68,8 @@ export interface FakeProcess {
   readonly promptRefs: Array<string>;
   /** What `pendingWork` reports. */
   pendingWork: boolean;
+  /** As pi with a prompt an extension consumes: a prompt starts no turn (`handled`). */
+  handlesPrompts: boolean;
   readonly activity: (
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
@@ -215,6 +217,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           dropInput: (ref) => emit({ type: "input-dropped", ref }),
           promptRefs: [],
           pendingWork: false,
+          handlesPrompts: false,
           stopRequested: false,
           exited: false,
           handled: Effect.suspend(() =>
@@ -286,6 +289,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                   fake.prompts.push(text);
                   const ref = `ref-${fake.pid}-${fake.prompts.length}`;
                   fake.promptRefs.push(ref);
+                  if (fake.handlesPrompts) return { disposition: "handled" as const, ref };
                   // As the Claude Driver does: a prompt starts the Harness working.
                   if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
                     yield* fake.startTurn;

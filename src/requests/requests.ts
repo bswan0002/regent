@@ -39,25 +39,52 @@
  *   `planDelegatedCompletionDelivery` (steer or queue, endings delivered together, the 16 KB cap).
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { benReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
-import { newEvent } from "../engine/Event.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { MessageFailed } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
-import type { WakePolicy } from "../threads/operations.ts";
+import { WakePolicy } from "../threads/operations.ts";
+import { RequestKind } from "./operations.ts";
 
-export const REQUEST_OPENED = "request.opened";
-export const BATCH_OPENED = "batch.opened";
-export const REQUEST_ENDED = "request.ended";
 /** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
 export const REQUEST_DELIVER = "request.deliver";
 /** Asks a Thread to queue a Request or its ending: dispatches `REQUEST_DELIVER` on it. */
 export const REQUEST_SEND_EFFECT = "request.send";
 
-export type RequestKind = "delegate" | "question";
-export type RequestState = "open" | "replied" | "failed" | "cancelled";
+const EndedState = Schema.Literals(["replied", "failed", "cancelled"]);
+export type RequestState = "open" | typeof EndedState.Type;
+
+export const RequestOpened = eventDefinition("request.opened", {
+  payload: Schema.Struct({
+    requestId: Schema.String,
+    kind: RequestKind,
+    requester: Schema.String,
+    responder: Schema.String,
+    task: Schema.String,
+    batchId: Schema.optionalKey(Schema.String),
+  }),
+});
+export const BatchOpened = eventDefinition("batch.opened", {
+  payload: Schema.Struct({
+    batchId: Schema.String,
+    requester: Schema.String,
+    wake: WakePolicy,
+  }),
+});
+export const RequestEnded = eventDefinition("request.ended", {
+  payload: Schema.Struct({
+    requestId: Schema.String,
+    state: EndedState,
+    outcome: Schema.String,
+    endedBy: Schema.String,
+    turnId: Schema.NullOr(Schema.String),
+    quiet: Schema.optionalKey(Schema.Boolean),
+  }),
+});
 /** Which Message of a Request: the Request itself, to its responder, or its ending, to its requester. */
 export type RequestPart = "request" | "ending";
 
@@ -175,7 +202,7 @@ export const openRequest = (
   },
   options: { readonly deferSend?: boolean } = {},
 ): Planned => ({
-  events: [{ type: REQUEST_OPENED, payload: input }],
+  events: [newEvent(RequestOpened, input)],
   effects:
     options.deferSend === true ? [] : [sendEffect(input.requestId, "request", input.responder)],
 });
@@ -188,7 +215,7 @@ export const openBatch = (input: {
   readonly batchId: string;
   readonly requester: string;
   readonly wake: "each" | "all";
-}): Planned => ({ events: [{ type: BATCH_OPENED, payload: input }], effects: [] });
+}): Planned => ({ events: [newEvent(BatchOpened, input)], effects: [] });
 
 /** Sends an open Request that `openRequest` recorded with `deferSend` to its responder. */
 export const sendRequest = (request: RequestRow): Planned => ({
@@ -276,17 +303,14 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   // `post-request-end` runs. A failure or cancel still reaches him (#187).
   const quiet =
     input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)));
-  const ended: NewEvent = {
-    type: REQUEST_ENDED,
-    payload: {
-      requestId: request.request_id,
-      state: input.state,
-      outcome: input.outcome,
-      endedBy: input.endedBy,
-      turnId: input.turnId ?? null,
-      ...(quiet ? { quiet: true } : {}),
-    },
-  };
+  const ended = newEvent(RequestEnded, {
+    requestId: request.request_id,
+    state: input.state,
+    outcome: input.outcome,
+    endedBy: input.endedBy,
+    turnId: input.turnId ?? null,
+    ...(quiet ? { quiet: true } : {}),
+  });
   // Any ending of an `all` Batch may be its last, so the requester's side always hears of it,
   // under its own lock, once this commits: Ben's Batch included (#147).
   const all = yield* inAllBatch(sql, request);
@@ -333,22 +357,17 @@ export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
   `;
 
 /**
- * The open Requests the Thread serves when a turn ends: those whose Message it has received, or
- * that a delivery this turn read carries. A Question is never served this way: only
- * `regent_answer` or `regent answer` ends it, so a Parent's final message never answers one.
+ * The open Requests the Thread serves: those whose Message it has received. A turn's end stages
+ * the deliveries the turn read before it asks, so they count. A Question is never served this
+ * way: only `regent_answer` or `regent answer` ends it, so a Parent's final message never
+ * answers one.
  */
-export const servedRequests = (
-  sql: SqlClient.SqlClient,
-  threadId: string,
-  deliveryIds: ReadonlyArray<string>,
-) =>
+export const servedRequests = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
     SELECT r.* FROM requests r
     JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
     WHERE r.responder = ${threadId} AND r.state = 'open' AND r.kind = 'delegate'
-      AND (m.status = 'delivered' OR (m.status = 'delivering' AND ${
-        deliveryIds.length === 0 ? sql`0 = 1` : sql.in("m.delivery_id", deliveryIds)
-      }))
+      AND m.status = 'delivered'
     ORDER BY r.rowid
   `;
 
@@ -357,11 +376,6 @@ export interface EndingTurn {
   readonly turnId: string;
   readonly outcome: "completed" | "interrupted" | "failed";
   readonly origin: TurnRow["origin"];
-  /**
-   * The deliveries this turn read: the one that started it, and on pi any prompt it accepted
-   * that folded into it instead of starting its own.
-   */
-  readonly deliveryIds: ReadonlyArray<string>;
   readonly finalText: string | null;
   /** The Harness reported background work that holds a Reply (`backgroundHolds`). */
   readonly backgroundPending: boolean;
@@ -370,7 +384,9 @@ export interface EndingTurn {
 /**
  * The implicit Reply (#44, "Requests"; ADR-0006's amendment): the ending turn's final message
  * becomes the Reply when all of these hold:
- * - the Thread serves exactly one open Request;
+ * - the Thread serves exactly one open Request (`servedRequests`): the caller stages the
+ *   deliveries the turn read first, the one that started it and on pi any prompt it accepted that
+ *   folded into it, so their Requests count;
  * - the turn completed (not interrupted, failed, or cut off) with a final message;
  * - Ben did not start it;
  * - the Thread has no open outgoing Requests (Delegates or Questions);
@@ -390,7 +406,7 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
   // A turn that said nothing is no answer: a `/compact` or other local command runs as a turn
   // that completes without an assistant message (#44, story 49).
   if (turn.finalText === null || turn.finalText.trim() === "") return NOTHING();
-  const served = yield* servedRequests(sql, threadId, turn.deliveryIds);
+  const served = yield* servedRequests(sql, threadId);
   if (served.length !== 1) return NOTHING();
   if ((yield* openOutgoing(sql, threadId)).length > 0) return NOTHING();
   // A Claude subagent started and not yet stopped runs in the background: its hand-back starts
@@ -436,8 +452,6 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
   now: number,
   threadId: string,
   reason: string,
-  /** Requests an archive cascade already ended, which this read cannot see yet (#50). */
-  skip: ReadonlySet<string> = new Set(),
 ) {
   const planned: Planned = { events: [], effects: [] };
   const add = (part: {
@@ -447,12 +461,12 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
     planned.events.push(...part.events);
     planned.effects.push(...(part.effects ?? []));
   };
-  const open = (yield* sql<RequestRow>`
+  const open = yield* sql<RequestRow>`
     SELECT * FROM requests
     WHERE (responder = ${threadId} OR (requester = ${threadId} AND kind = 'question'))
       AND state = 'open'
     ORDER BY rowid
-  `).filter((request) => !skip.has(request.request_id));
+  `;
   const failing = open.filter((request) => request.kind === "delegate");
   if (failing.length > 0) {
     const outcome = yield* withLastMessage(sql, threadId, reason);
@@ -481,7 +495,7 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
       add(yield* questionUnanswered(sql, commandId, now, question, "its Parent was archived"));
     }
   }
-  return { ...planned, handled: open.map((request) => request.request_id) };
+  return planned;
 });
 
 /** A failure's outcome: the reason, then the Thread's last assistant message, if it has one. */
@@ -605,13 +619,9 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
     readonly endedBy: string;
     readonly outcome: string;
     readonly quiet: ReadonlySet<string>;
-    /** Requests this same cascade already ended, which its read cannot see yet. */
-    readonly skip: ReadonlySet<string>;
   },
 ) {
-  const open = (yield* openIncoming(sql, threadId)).filter(
-    (request) => !input.skip.has(request.request_id),
-  );
+  const open = yield* openIncoming(sql, threadId);
   const planned: Planned = { events: [], effects: [] };
   for (const request of open) {
     const ended = yield* endRequest(sql, commandId, now, {
@@ -630,10 +640,10 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
   );
   // Its own open Questions (#51): nobody waits for their answers now. It asked them, so it is
   // never told; the Parent asked sees them end.
-  const asked = (yield* sql<RequestRow>`
+  const asked = yield* sql<RequestRow>`
     SELECT * FROM requests
     WHERE requester = ${threadId} AND kind = 'question' AND state = 'open' ORDER BY rowid
-  `).filter((question) => !input.skip.has(question.request_id));
+  `;
   for (const question of asked) {
     const ended = yield* endRequest(sql, commandId, now, {
       request: question,
@@ -649,7 +659,7 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
     sql,
     asked.map((question) => question.request_id),
   );
-  return { ...planned, cancelled: open, asked, waiting: [...waiting, ...unasked] };
+  return { ...planned, cancelled: open, waiting: [...waiting, ...unasked] };
 });
 
 /**

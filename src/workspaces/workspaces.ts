@@ -29,8 +29,9 @@
  *   Re-running would fail on the existing branch instead.
  */
 import * as Schema from "effect/Schema";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
-import type { Checkout, WorkspacePlan } from "./providers.ts";
+import { Checkout, type WorkspacePlan } from "./providers.ts";
 
 /** A Workspace's lifecycle. Shared Workspaces are always `ready` and never removed. */
 export const WorkspaceState = Schema.Literals([
@@ -43,11 +44,34 @@ export const WorkspaceState = Schema.Literals([
 ]);
 export type WorkspaceState = typeof WorkspaceState.Type;
 
-export const WORKSPACE_READY = "workspace.ready";
-export const WORKSPACE_FAILED = "workspace.failed";
-export const WORKSPACE_REMOVING = "workspace.removing";
-export const WORKSPACE_REMOVED = "workspace.removed";
-export const WORKSPACE_KEPT = "workspace.kept";
+export const WorkspaceReady = eventDefinition("workspace.ready", {
+  payload: Schema.Struct({
+    threadId: Schema.String,
+    path: Schema.String,
+    checkouts: Schema.Array(Checkout),
+  }),
+});
+export const WorkspaceFailed = eventDefinition("workspace.failed", {
+  payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
+});
+export const WorkspaceRemoving = eventDefinition("workspace.removing", {
+  payload: Schema.Struct({ threadId: Schema.String }),
+});
+export const WorkspaceRemoved = eventDefinition("workspace.removed", {
+  payload: Schema.Struct({ threadId: Schema.String }),
+});
+export const WorkspaceKept = eventDefinition("workspace.kept", {
+  payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
+});
+
+/** Every Workspace event above: the settled stream reads the Workspace again after each. */
+export const WORKSPACE_EVENTS = [
+  WorkspaceReady,
+  WorkspaceFailed,
+  WorkspaceRemoving,
+  WorkspaceRemoved,
+  WorkspaceKept,
+];
 
 /**
  * Hands a planned Workspace to its Thread (dispatches `WORKSPACE_BEGIN` on it), so the creation
@@ -139,7 +163,7 @@ export const archiveCleanup = (
   !removable(row) || row.workspace_state === "removing" || row.workspace_state === "creating"
     ? { events: [], effects: [] }
     : {
-        events: [{ type: WORKSPACE_REMOVING, payload: { threadId: row.thread_id } }],
+        events: [newEvent(WorkspaceRemoving, { threadId: row.thread_id })],
         effects: [
           cleanupEffect(commandId, { threadId: row.thread_id, force: false, explicit: false }),
         ],

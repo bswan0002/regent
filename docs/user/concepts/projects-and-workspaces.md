@@ -1,6 +1,6 @@
 # Projects and Workspaces
 
-A Project is the code a group of Threads works on: one git repository, or several that change together. A Workspace is the one directory a Thread runs in. Most Threads share the Project's own directory. A Child whose work could collide with others' can get an isolated one.
+A Project is the code a group of Threads works on: one git repository, or several that change together. A Workspace is the one directory a Thread runs in. Most Threads share the Project's directory. A Child whose work could collide with others' can get an isolated one.
 
 ## A Project is a file you write
 
@@ -14,13 +14,13 @@ Commands that act on a Thread take `--project`. Without it, regent uses the Proj
 
 ## Threads outside any Project
 
-Run `regent new` or `regent delegate` outside every Project's directories, and regent tells you the Thread belongs to no Project. It runs in that directory for life. Inside a Project, you can't opt out.
+Run `regent new` or `regent delegate` outside every Project, and regent says the Thread belongs to no Project. It runs in that directory for life, and archiving never touches it. Inside a Project, you can't opt out.
 
-Only global Roles, limits, and Hooks apply, and a Child shares its Parent's directory.
+Only global Roles, limits, and Hooks apply. A Child shares its Parent's directory, and a TUI you Attach opens beside your tab.
 
-Address such a Thread as `~/name` from anywhere. Outside every Project, a bare name looks among these Threads first, then in every Project if exactly one Thread there has it. `regent list` shows `~` as their Project.
+Address one as `~/name`. Outside every Project, a bare name looks among these first, then in every Project if exactly one has it. `regent list` shows `~` as their Project, and `regent tui` groups them under No Project.
 
-regent never touches the directory, even when archiving. If it goes missing, the Thread waits, with an Attention item, until it's back.
+regent never recreates a missing directory: the Thread waits for it, with an Attention item.
 
 ## When a Thread gets its own Workspace
 

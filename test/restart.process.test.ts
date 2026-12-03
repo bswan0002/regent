@@ -9,7 +9,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
+import { describeBuild } from "../src/buildIdentity.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { daemonsFor, isAlive, runCli } from "./cliProcess.ts";
 
@@ -37,9 +38,9 @@ const git = (dir: string, args: ReadonlyArray<string>, env: Record<string, strin
     },
   }).trim();
 
-/** A checkout of HEAD whose build is an hour older than this one's. Returns its CLI. */
-const olderCheckout = () => {
-  const dir = NodePath.join(tempDir("rg-old-"), "regent");
+/** A checkout of HEAD in `parent` whose build is an hour older than this one's. Returns its CLI. */
+const olderCheckout = (parent: string) => {
+  const dir = NodePath.join(parent, "regent");
   const head = git(REPO, ["rev-parse", "HEAD"]);
   const headTime = Number(git(REPO, ["log", "-1", "--format=%ct"]));
   git(REPO, ["clone", "-q", "--shared", "--no-checkout", REPO, dir]);
@@ -85,10 +86,31 @@ interface ShownThread {
 /** Each check runs a CLI process, so it gets a second or so. */
 const POLL = { timeout: 15_000, interval: 200 };
 
-const showOne = async (env: Record<string, string>, bin?: string) =>
-  JSON.parse(
-    (await runCli(["show", "demo/one", "--json"], env, undefined, bin)).stdout,
-  ) as ShownThread;
+/** The prompts the fake pi took, from the complete lines of its log. */
+const promptsIn = (log: string) =>
+  (NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "")
+    .split("\n")
+    .slice(0, -1)
+    .flatMap((line) => {
+      const command = (JSON.parse(line) as { command?: { type: string; message: string } }).command;
+      return command?.type === "prompt" ? [command.message] : [];
+    });
+
+/** Resolves with the fake pi's prompts once it has taken `count`, watching its log's directory. */
+const untilPrompts = (log: string, count: number, signal: AbortSignal) =>
+  new Promise<Array<string>>((resolve, reject) => {
+    const watcher = NodeFS.watch(NodePath.dirname(log), { signal });
+    const check = () => {
+      const prompts = promptsIn(log);
+      if (prompts.length < count) return;
+      watcher.close();
+      resolve(prompts);
+    };
+    watcher.on("change", check);
+    watcher.on("error", reject);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    check();
+  });
 
 /**
  * A config directory with one pi Project, `demo`, and a PATH whose `pi` is the scripted fake
@@ -116,11 +138,18 @@ const fakePiProject = () => {
 };
 
 describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older build", () => {
+  // One older checkout serves every case, set up within the hook's own time limit.
+  let oldCli = "";
+  beforeAll(() => {
+    const parent = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-old-"));
+    oldCli = olderCheckout(parent);
+    return () => NodeFS.rmSync(parent, { recursive: true, force: true });
+  });
+
   it("stops the older idle Daemon, starts its own, and completes the command", async () => {
     const env = { REGENT_STATE_DIR: stateDir() };
-    const oldCli = olderCheckout();
 
-    const oldRun = await runCli(["daemon", "status", "--json"], env, undefined, oldCli);
+    const oldRun = await runCli(["daemon", "status", "--json"], env, undefined, { bin: oldCli });
     expect(oldRun.stderr).toBe("");
     const old = JSON.parse(oldRun.stdout) as Status;
     expect(old.build).not.toBe(BUILD_VERSION);
@@ -136,7 +165,9 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([current.pid]);
 
     // The older CLI leaves the newer Daemon alone and still talks to it.
-    const olderAgain = await runCli(["daemon", "status", "--json"], env, undefined, oldCli);
+    const olderAgain = await runCli(["daemon", "status", "--json"], env, undefined, {
+      bin: oldCli,
+    });
     expect(JSON.parse(olderAgain.stdout)).toMatchObject({ pid: current.pid, build: BUILD_VERSION });
 
     const stopped = await runCli(["daemon", "stop", "--json"], env);
@@ -145,67 +176,69 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
   });
 
   // After a `git pull`, every CLI is newer than a Daemon whose agents keep working (#210).
-  it("uses a busy older Daemon on the same protocol, and `daemon restart` moves it to this build", async () => {
+  it("uses a busy older Daemon on the same protocol, and `daemon restart` moves it to this build", async ({
+    signal,
+  }) => {
     const env = { ...fakePiProject(), REGENT_STATE_DIR: stateDir() };
-    const oldCli = olderCheckout();
-    await runCli(["new", "--project", "demo", "--name", "one", "--json"], env, undefined, oldCli);
-    await runCli(["send", "demo/one", "hang", "--json"], env, undefined, oldCli);
-    await expect.poll(async () => (await showOne(env, oldCli)).turnState, POLL).toBe("working");
-    const old = JSON.parse(
-      (await runCli(["daemon", "status", "--json"], env, undefined, oldCli)).stdout,
-    ) as Status;
+    const cli = (args: ReadonlyArray<string>, bin?: string) =>
+      runCli(args, env, undefined, { ...(bin === undefined ? {} : { bin }), signal });
+    // The Message's delivery commits with the command, so the Thread is busy once it answers.
+    const created = await cli(
+      ["new", "--project", "demo", "--name", "one", "--json", "hang"],
+      oldCli,
+    );
+    expect(created.code).toBe(0);
+    // pi has the prompt, so the restart cuts a turn pi started.
+    await untilPrompts(env.FAKE_PI_LOG, 1, signal);
+    const [oldPid] = daemonsFor(env.REGENT_STATE_DIR);
 
-    const shown = await runCli(["show", "demo/one", "--json"], env);
+    const shown = await cli(["show", "demo/one", "--json"]);
     expect(shown.code).toBe(0);
     expect(JSON.parse(shown.stdout)).toMatchObject({ name: "one", turnState: "working" });
     expect(shown.stderr).toMatch(
       /^regent: the Daemon runs an older build \([0-9a-f]+ \(committed [^)]+\)\) than this CLI \([0-9a-f]+ \(committed [^)]+\)\) and did not restart, because 1 Thread has a Headless turn in progress\. Run `regent daemon restart` to move it to the new build\.\n$/,
     );
-    const sent = await runCli(["send", "demo/one", "After the restart.", "--json"], env);
+    const sent = await cli(["send", "demo/one", "After the restart.", "--json"]);
     expect(sent.code).toBe(0);
-    expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([old.pid]);
+    expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([oldPid]);
 
-    const restarted = await runCli(["daemon", "restart"], env);
+    const restarted = await cli(["daemon", "restart"]);
 
     expect(restarted.stderr).toBe("");
     expect(restarted.code).toBe(0);
     expect(restarted.stdout).toContain(
-      `Restarting the regent Daemon (pid ${old.pid}) from version `,
+      `Restarting the regent Daemon (pid ${oldPid}) from version `,
     );
     expect(restarted.stdout).toContain(
       "Headless turns cut, which the new Daemon continues: demo/one.",
     );
-    const current = JSON.parse(
-      (await runCli(["daemon", "status", "--json"], env)).stdout,
-    ) as Status;
-    expect(current.build).toBe(BUILD_VERSION);
-    expect(restarted.stdout).toContain(`regent Daemon restarted: pid ${current.pid}, version `);
-    expect(isAlive(old.pid)).toBe(false);
-    expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([current.pid]);
+    const [, newPid] = /regent Daemon restarted: pid (\d+),/.exec(restarted.stdout) ?? [];
+    expect(restarted.stdout).toContain(
+      `regent Daemon restarted: pid ${newPid}, version ${describeBuild(BUILD_VERSION)}.`,
+    );
+    expect(isAlive(oldPid!)).toBe(false);
+    expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([Number(newPid)]);
     // The new Daemon continues the cut turn, for free, with the Message sent meanwhile.
-    await expect.poll(async () => (await showOne(env)).recentTurns.length, POLL).toBe(2);
-    const prompts = NodeFS.readFileSync(env.FAKE_PI_LOG, "utf8")
-      .trim()
-      .split("\n")
-      .flatMap((line) => {
-        const command = (JSON.parse(line) as { command?: { type: string; message: string } })
-          .command;
-        return command?.type === "prompt" ? [command.message] : [];
-      });
+    const prompts = await untilPrompts(env.FAKE_PI_LOG, 2, signal);
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("regent was restarted");
     expect(prompts[1]).toContain("After the restart.");
-
-    await runCli(["daemon", "stop"], env);
+    await expect
+      .poll(
+        async () =>
+          (JSON.parse((await cli(["show", "demo/one", "--json"])).stdout) as ShownThread)
+            .recentTurns.length,
+        POLL,
+      )
+      .toBe(2);
   });
 
   // A live suite outlasts commits to its checkout: a later CLI would count as newer, and a busy
   // Daemon refuses a newer CLI's every command (#193).
   it("leaves a Daemon from an older checkout alone when REGENT_BUILD pins both to one build", async () => {
     const env = { REGENT_STATE_DIR: stateDir(), REGENT_BUILD: "pinned" };
-    const oldCli = olderCheckout();
     const old = JSON.parse(
-      (await runCli(["daemon", "status", "--json"], env, undefined, oldCli)).stdout,
+      (await runCli(["daemon", "status", "--json"], env, undefined, { bin: oldCli })).stdout,
     ) as Status;
     expect(old.build).toBe("pinned");
 
@@ -218,9 +251,8 @@ describe.skipIf(!inCheckout)("a newer CLI against a Daemon process from an older
 
   it("stops an older Daemon with `daemon stop`", async () => {
     const env = { REGENT_STATE_DIR: stateDir() };
-    const oldCli = olderCheckout();
     const old = JSON.parse(
-      (await runCli(["daemon", "status", "--json"], env, undefined, oldCli)).stdout,
+      (await runCli(["daemon", "status", "--json"], env, undefined, { bin: oldCli })).stdout,
     ) as Status;
 
     const stopped = await runCli(["daemon", "stop", "--json"], env);

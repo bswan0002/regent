@@ -28,17 +28,40 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { eventDefinition, newEvent } from "../engine/Event.ts";
+import { type NewEffect, type NewEvent, projector } from "../engine/Module.ts";
 import type { ApprovalAnswer } from "../headless/Driver.ts";
+import { ApprovalRequest } from "../headless/reports.ts";
 import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
 
-export const APPROVAL_OPENED = "approval.opened";
-export const APPROVAL_ANSWERED = "approval.answered";
-export const APPROVAL_DELIVERED = "approval.delivered";
-export const APPROVAL_EXPIRED = "approval.expired";
-export const APPROVAL_SUPERSEDED = "approval.superseded";
-export const APPROVAL_CANCELLED = "approval.cancelled";
-const APPROVAL_ACKNOWLEDGED = "approval.acknowledged";
+/** A tool call waits for Ben: the request its process reported, as the Approval `approvalId`. */
+export const ApprovalOpened = eventDefinition("approval.opened", {
+  payload: Schema.Struct({
+    approvalId: Schema.String,
+    threadId: Schema.String,
+    ...ApprovalRequest.payload.fields,
+  }),
+});
+export const ApprovalAnswered = eventDefinition("approval.answered", {
+  payload: Schema.Struct({
+    approvalId: Schema.String,
+    decision: Schema.Literals(["allow", "deny"]),
+    scope: Schema.optionalKey(Schema.Literals(["once", "session"])),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+});
+/** The answer reached the process that asked. */
+export const ApprovalDelivered = eventDefinition("approval.delivered", {
+  payload: Schema.Struct({ approvalId: Schema.String }),
+});
+const Settled = Schema.Struct({ approvalId: Schema.String, reason: Schema.String });
+export const ApprovalExpired = eventDefinition("approval.expired", { payload: Settled });
+export const ApprovalSuperseded = eventDefinition("approval.superseded", { payload: Settled });
+export const ApprovalCancelled = eventDefinition("approval.cancelled", { payload: Settled });
+/** Ben spoke to the Thread: these expired Approvals no longer block Continuation. */
+const ApprovalAcknowledged = eventDefinition("approval.acknowledged", {
+  payload: Schema.Struct({ approvalIds: Schema.Array(Schema.String) }),
+});
 
 const ApprovalStatus = Schema.Literals([
   "pending",
@@ -231,10 +254,7 @@ export const expireRows = Effect.fn("approvals.expireRows")(function* (
   });
   return combine(
     {
-      events: rows.map((row) => ({
-        type: APPROVAL_EXPIRED,
-        payload: { approvalId: row.approval_id, reason },
-      })),
+      events: rows.map((row) => newEvent(ApprovalExpired, { approvalId: row.approval_id, reason })),
     },
     { events: resolved },
     raised,
@@ -276,7 +296,7 @@ export const expireApprovals = Effect.fn("approvals.expireApprovals")(function* 
 const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
-  type: typeof APPROVAL_SUPERSEDED | typeof APPROVAL_CANCELLED,
+  settled: typeof ApprovalSuperseded | typeof ApprovalCancelled,
   reason: string,
 ) {
   const rows = yield* unsettled(sql, threadId);
@@ -286,7 +306,7 @@ const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
     reason,
   );
   return [
-    ...rows.map((row): NewEvent => ({ type, payload: { approvalId: row.approval_id, reason } })),
+    ...rows.map((row) => newEvent(settled, { approvalId: row.approval_id, reason })),
     ...resolved,
   ];
 });
@@ -300,7 +320,7 @@ export const supersedeApprovals = (sql: SqlClient.SqlClient, threadId: string) =
   settleQuietly(
     sql,
     threadId,
-    APPROVAL_SUPERSEDED,
+    ApprovalSuperseded,
     "The Thread was Attached, so its TUI asks instead.",
   );
 
@@ -309,7 +329,7 @@ export const supersedeApprovals = (sql: SqlClient.SqlClient, threadId: string) =
  * they are cancelled, raise nothing, and never block Continuation.
  */
 export const cancelApprovals = (sql: SqlClient.SqlClient, threadId: string, reason: string) =>
-  settleQuietly(sql, threadId, APPROVAL_CANCELLED, reason);
+  settleQuietly(sql, threadId, ApprovalCancelled, reason);
 
 /** Ben spoke to the Thread: its expired Approvals no longer block Continuation. */
 export const acknowledgeExpired = Effect.fn("approvals.acknowledgeExpired")(function* (
@@ -329,86 +349,61 @@ export const acknowledgeExpired = Effect.fn("approvals.acknowledgeExpired")(func
   return [
     ...(rows.length === 0
       ? []
-      : [
-          {
-            type: APPROVAL_ACKNOWLEDGED,
-            payload: { approvalIds: rows.map((row) => row.approval_id) },
-          },
-        ]),
+      : [newEvent(ApprovalAcknowledged, { approvalIds: rows.map((row) => row.approval_id) })]),
     ...resolved,
   ];
 });
 
 /** The read model's writes, one per event. */
-export const approvalProjectors = (sql: SqlClient.SqlClient) => ({
-  [APPROVAL_OPENED]: (event: { readonly payload: unknown; readonly occurredAt: number }) => {
-    const p = event.payload as {
-      approvalId: string;
-      threadId: string;
-      generation: string;
-      requestId: string;
-      tool: string;
-      input: unknown;
-      suggestions: ReadonlyArray<unknown>;
-      title?: string;
-      reason?: string;
-      blockedPath?: string;
-    };
-    return sql`
-      INSERT INTO approvals (
-        approval_id, thread_id, generation, request_id, tool, input_json, suggestions_json,
-        title, reason, blocked_path, status, requested_at
-      ) VALUES (
-        ${p.approvalId}, ${p.threadId}, ${p.generation}, ${p.requestId}, ${p.tool},
-        ${JSON.stringify(p.input ?? null)}, ${JSON.stringify(p.suggestions)}, ${p.title ?? null},
-        ${p.reason ?? null}, ${p.blockedPath ?? null}, 'pending', ${event.occurredAt}
-      )
-    `.pipe(Effect.asVoid);
-  },
-  [APPROVAL_ANSWERED]: (event: { readonly payload: unknown; readonly occurredAt: number }) => {
-    const p = event.payload as {
-      approvalId: string;
-      decision: "allow" | "deny";
-      scope?: "once" | "session";
-      reason?: string;
-    };
-    return sql`
-      UPDATE approvals SET
-        status = ${p.decision === "allow" ? "approved" : "denied"},
-        scope = ${p.decision === "allow" ? (p.scope ?? "once") : null},
-        deny_reason = ${p.reason ?? null}, answered_at = ${event.occurredAt}
-      WHERE approval_id = ${p.approvalId} AND status = 'pending'
-    `.pipe(Effect.asVoid);
-  },
-  [APPROVAL_DELIVERED]: (event: { readonly payload: unknown; readonly occurredAt: number }) => {
-    const p = event.payload as { approvalId: string };
-    return sql`
-      UPDATE approvals SET delivered_at = ${event.occurredAt} WHERE approval_id = ${p.approvalId}
-    `.pipe(Effect.asVoid);
-  },
-  ...Object.fromEntries(
-    (
-      [
-        [APPROVAL_EXPIRED, "expired"],
-        [APPROVAL_SUPERSEDED, "superseded"],
-        [APPROVAL_CANCELLED, "cancelled"],
-      ] as const
-    ).map(([type, status]) => [
-      type,
-      (event: { readonly payload: unknown }) => {
-        const p = event.payload as { approvalId: string; reason: string };
-        return sql`
-          UPDATE approvals SET status = ${status}, settled_reason = ${p.reason}
-          WHERE approval_id = ${p.approvalId}
-        `.pipe(Effect.asVoid);
-      },
-    ]),
-  ),
-  [APPROVAL_ACKNOWLEDGED]: (event: { readonly payload: unknown; readonly occurredAt: number }) => {
-    const p = event.payload as { approvalIds: Array<string> };
-    return sql`
-      UPDATE approvals SET acknowledged_at = ${event.occurredAt}
-      WHERE ${sql.in("approval_id", p.approvalIds)}
-    `.pipe(Effect.asVoid);
-  },
-});
+export const approvalProjectors = (sql: SqlClient.SqlClient) => {
+  const settle = (
+    settled: typeof ApprovalExpired | typeof ApprovalSuperseded | typeof ApprovalCancelled,
+    status: ApprovalStatus,
+  ) =>
+    projector(settled, (event) =>
+      sql`
+        UPDATE approvals SET status = ${status}, settled_reason = ${event.payload.reason}
+        WHERE approval_id = ${event.payload.approvalId}
+      `.pipe(Effect.asVoid),
+    );
+  return [
+    projector(ApprovalOpened, (event) => {
+      const p = event.payload;
+      return sql`
+        INSERT INTO approvals (
+          approval_id, thread_id, generation, request_id, tool, input_json, suggestions_json,
+          title, reason, blocked_path, status, requested_at
+        ) VALUES (
+          ${p.approvalId}, ${p.threadId}, ${p.generation}, ${p.requestId}, ${p.tool},
+          ${JSON.stringify(p.input ?? null)}, ${JSON.stringify(p.suggestions)}, ${p.title ?? null},
+          ${p.reason ?? null}, ${p.blockedPath ?? null}, 'pending', ${event.occurredAt}
+        )
+      `.pipe(Effect.asVoid);
+    }),
+    projector(ApprovalAnswered, (event) => {
+      const p = event.payload;
+      return sql`
+        UPDATE approvals SET
+          status = ${p.decision === "allow" ? "approved" : "denied"},
+          scope = ${p.decision === "allow" ? (p.scope ?? "once") : null},
+          deny_reason = ${p.reason ?? null}, answered_at = ${event.occurredAt}
+        WHERE approval_id = ${p.approvalId} AND status = 'pending'
+      `.pipe(Effect.asVoid);
+    }),
+    projector(ApprovalDelivered, (event) =>
+      sql`
+        UPDATE approvals SET delivered_at = ${event.occurredAt}
+        WHERE approval_id = ${event.payload.approvalId}
+      `.pipe(Effect.asVoid),
+    ),
+    settle(ApprovalExpired, "expired"),
+    settle(ApprovalSuperseded, "superseded"),
+    settle(ApprovalCancelled, "cancelled"),
+    projector(ApprovalAcknowledged, (event) =>
+      sql`
+        UPDATE approvals SET acknowledged_at = ${event.occurredAt}
+        WHERE ${sql.in("approval_id", event.payload.approvalIds)}
+      `.pipe(Effect.asVoid),
+    ),
+  ];
+};

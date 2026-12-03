@@ -19,20 +19,30 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { expireApprovals } from "../approvals/approvals.ts";
 import { combine } from "../attention/attention.ts";
-import type { CommandHandler, Decision, NewEffect, NewEvent } from "../engine/Module.ts";
+import {
+  type CommandHandler,
+  type CommandRejected,
+  type Decision,
+  type NewEffect,
+  type NewEvent,
+  stage,
+  type Staging,
+} from "../engine/Module.ts";
 import { newEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
-import { DELIVERY_SENT_EVENT, REGENT_SENDER, SessionChanged } from "./decisions.ts";
-import * as Decisions from "./decisions.ts";
-import type { Inbox, Reset } from "./inbox.ts";
-import * as ReadModel from "./readModel.ts";
 import {
-  TURN_ENDED_EVENT,
-  TURN_ORIGIN_CORRECTED,
-  TURN_STARTED_EVENT,
-  type TurnRow,
-} from "./readModel.ts";
+  DeliverySent,
+  REGENT_SENDER,
+  SessionChanged,
+  TurnEndedEvent,
+  TurnOriginCorrected,
+  TurnStartedEvent,
+} from "./decisions.ts";
+import * as Decisions from "./decisions.ts";
+import type { Inbox } from "./inbox.ts";
+import * as ReadModel from "./readModel.ts";
+import type { TurnRow } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
 /** What a source's Harness does that the ledger cannot see, as facts about the source. */
@@ -148,12 +158,7 @@ export type TurnInput =
 const cutTurn = (open: Pick<TurnRow, "turn_id"> | undefined, detail: string): Array<NewEvent> =>
   open === undefined
     ? []
-    : [
-        {
-          type: TURN_ENDED_EVENT,
-          payload: { turnId: open.turn_id, outcome: "interrupted", detail },
-        },
-      ];
+    : [newEvent(TurnEndedEvent, { turnId: open.turn_id, outcome: "interrupted", detail })];
 
 /** Cuts the Thread's open turn, if it has one (`cutTurn`). */
 export const cutOpenTurn = (readModel: ReadModel.ReadModel, threadId: string, detail: string) =>
@@ -163,8 +168,6 @@ export const cutOpenTurn = (readModel: ReadModel.ReadModel, threadId: string, de
 interface BenConfirmed {
   readonly events: ReadonlyArray<NewEvent>;
   readonly effects: ReadonlyArray<NewEffect>;
-  /** Ben spoke: what `inbox.benSpoke` staged. */
-  readonly spoke?: Reset;
   /** Turns read as Ben's that were not his. */
   readonly corrected: ReadonlySet<string>;
 }
@@ -231,10 +234,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       if (turn?.origin !== "ben" || turn.prompt_id === null) continue;
       if (typedBy?.[turn.prompt_id] === "other") {
         corrected.add(turn.turn_id);
-        events.push({
-          type: TURN_ORIGIN_CORRECTED,
-          payload: { turnId: turn.turn_id, origin: "harness" },
-        });
+        events.push(newEvent(TurnOriginCorrected, { turnId: turn.turn_id, origin: "harness" }));
       } else {
         confirmed = true;
       }
@@ -244,17 +244,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return {
       events: [...events, ...spoke.events],
       effects: spoke.effects,
-      spoke,
       corrected,
     } satisfies BenConfirmed;
   });
-
-  /**
-   * Ben's stop holds the Inbox until he next speaks (amendment 11 of #1). A turn of his that
-   * ended in this same command may have released an earlier hold: this stop holds it again.
-   */
-  const holdForBen = (threadId: string, ben: BenConfirmed) =>
-    inbox.hold(threadId, { again: ben.spoke !== undefined });
 
   /** Deliveries the Harness read in the turn that are still unfinished, marked sent. */
   const readDeliveries = Effect.fn("TurnLedger.readDeliveries")(function* (
@@ -271,12 +263,11 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       const messageIds = (yield* deliveringOf(delivery.delivery_id)).map(
         (message) => message.message_id,
       );
-      events.push({
-        type: DELIVERY_SENT_EVENT,
-        payload: { deliveryId: delivery.delivery_id, messageIds, done: true },
-      });
+      events.push(
+        newEvent(DeliverySent, { deliveryId: delivery.delivery_id, messageIds, done: true }),
+      );
     }
-    return { events, deliveryIds: folded.map((delivery) => delivery.delivery_id) };
+    return { events };
   });
 
   /** The origin a turn takes from its delivery or, without one, from who typed it. */
@@ -313,15 +304,12 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     },
   ) {
     return [
-      {
-        type: TURN_STARTED_EVENT,
-        payload: {
-          turnId: turn.turnId,
-          origin: turn.origin,
-          deliveryId: turn.deliveryId ?? null,
-          ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
-        },
-      },
+      newEvent(TurnStartedEvent, {
+        turnId: turn.turnId,
+        origin: turn.origin,
+        deliveryId: turn.deliveryId ?? null,
+        ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
+      }),
       ...(yield* Requests.responderStarted(sql, threadId)),
     ];
   });
@@ -338,9 +326,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const origin = input.origin ?? derived.origin;
     const deliveryId =
       input.origin === undefined ? derived.deliveryId : yield* unfinishedDelivery(input.deliveryId);
+    // Read before the start is staged: its projector marks the delivery done, and a free
+    // Continuation read after that would be charged a Wake.
+    const wakeSpend =
+      origin === "continuation" ? yield* wakeSpendForContinuation(input.turnId, deliveryId) : [];
     // The turn this one cuts short may have been Ben's.
     const cut = yield* confirmBen(threadId, source, [open], input.typedBy);
-    return combine(
+    const started = combine(
       {
         events: [
           ...cutTurn(open, "another turn started before it finished"),
@@ -355,15 +347,16 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         effects: cut.effects,
       },
       origin === "ben" && !source.confirmsBenAtEnd ? yield* benSpoke(threadId) : {},
-      {
-        events:
-          origin === "continuation"
-            ? yield* wakeSpendForContinuation(input.turnId, deliveryId)
-            : [],
-      },
+      { events: wakeSpend },
     );
+    yield* stage(started.events);
+    return { effects: started.effects };
   });
 
+  /**
+   * Stages as it goes, so each read after a stage sees what this command did: the deliveries
+   * the turn read, Ben speaking, and the dropped ones put back.
+   */
   const turnEnded = Effect.fn("TurnLedger.turnEnded")(function* (
     commandId: string,
     threadId: string,
@@ -372,24 +365,20 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     input: Extract<TurnInput, { readonly type: "turn-ended" }>,
   ) {
     const open = yield* readModel.openTurn(threadId);
-    const events: Array<NewEvent> = [];
-    /** Deliveries this command finishes, which delivery must not count as under way. */
-    const closing = new Set<string>();
     let ending: EndingTurn | undefined;
-    let endingDelivery: string | null = null;
     let cut: TurnRow | undefined;
+    const starting: Array<NewEvent> = [];
     if (open?.turn_id === input.turnId) {
       ending = open;
-      endingDelivery = open.delivery_id;
     } else if (input.started !== undefined) {
       if ((yield* readModel.turn(input.turnId)) !== undefined) return {};
       const { started } = input;
       const { deliveryId } = started;
       if (started.cutsOpen) {
         cut = open;
-        events.push(...cutTurn(open, "another turn ended before it finished"));
+        starting.push(...cutTurn(open, "another turn ended before it finished"));
       }
-      events.push(
+      starting.push(
         ...(yield* startEvents(threadId, {
           turnId: input.turnId,
           origin: started.origin,
@@ -397,70 +386,67 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
           promptId: started.promptId,
         })),
       );
-      const unfinished = yield* unfinishedDelivery(deliveryId);
-      if (unfinished !== undefined) closing.add(unfinished);
       ending = {
         turn_id: input.turnId,
         origin: started.origin,
         prompt_id: started.promptId ?? null,
       };
-      endingDelivery = deliveryId ?? null;
     }
-    let ben = NO_BEN;
-    let reply: Requests.Planned = { events: [], effects: [] };
-    if (ending !== undefined) {
-      events.push({
-        type: TURN_ENDED_EVENT,
-        payload: {
+    // A prompt the Harness accepted that folded into this turn was read in it, so this turn
+    // serves its Request too. Read before a start recorded here marks its delivery done.
+    const read =
+      ending === undefined ? undefined : yield* readDeliveries(threadId, source, input.read);
+    yield* stage(starting);
+    const effects: Array<NewEffect> = [];
+    if (ending !== undefined && read !== undefined) {
+      yield* stage([
+        newEvent(TurnEndedEvent, {
           turnId: input.turnId,
           outcome: input.outcome,
           finalText: input.finalText ?? null,
           ...(input.backgroundPending === undefined
             ? {}
             : { backgroundPending: input.backgroundPending }),
-        },
-      });
-      ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
-      events.push(...ben.events);
-      // A prompt the Harness accepted that folded into this turn was read in it, so this turn
-      // serves its Request too.
-      const read = yield* readDeliveries(threadId, source, input.read);
-      events.push(...read.events);
-      for (const deliveryId of read.deliveryIds) closing.add(deliveryId);
+        }),
+      ]);
+      const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
+      yield* stage(ben.events);
+      effects.push(...ben.effects);
+      // The Reply reads the deliveries the turn read, and the one that started it, as delivered.
+      yield* stage(read.events);
       if (!source.endCheckedLater) {
-        reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
+        const reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
           turnId: input.turnId,
           outcome: input.outcome,
           origin: ben.corrected.has(ending.turn_id) ? "harness" : ending.origin,
-          deliveryIds: [
-            ...(endingDelivery === null ? [] : [endingDelivery]),
-            ...read.deliveryIds.filter((deliveryId) => deliveryId !== endingDelivery),
-          ],
           finalText: input.finalText ?? null,
           backgroundPending: input.backgroundPending ?? false,
         });
+        yield* stage(reply.events);
+        effects.push(...reply.effects);
       }
     }
     // A turn the source reported late, while a later one runs, leaves that one be.
     const stillOpen = open !== undefined && open !== cut && open.turn_id !== input.turnId;
-    const expired =
-      source.settlesApprovals || stillOpen
-        ? {}
-        : yield* expireApprovals(sql, commandId, now, { threadId, reason: "its turn ended" });
-    // Dropped unread, and the Harness holds nothing: back to the Inbox.
-    const dropped = yield* inbox.requeue(input.dropped);
-    events.push(...dropped.events);
-    if (input.benStopped) {
-      events.push(...(yield* holdForBen(threadId, ben)));
-      return combine({ events, effects: ben.effects }, expired, reply);
+    if (!source.settlesApprovals && !stillOpen) {
+      const expired = yield* expireApprovals(sql, commandId, now, {
+        threadId,
+        reason: "its turn ended",
+      });
+      yield* stage(expired.events);
+      effects.push(...expired.effects);
     }
-    if (stillOpen) return combine({ events, effects: ben.effects }, expired, reply);
-    const next = yield* inbox.deliver(commandId, threadId, {
-      finishing: [...closing],
-      requeued: dropped,
-      ...(ben.spoke === undefined ? {} : { reset: ben.spoke }),
-    });
-    return combine({ events, effects: ben.effects }, expired, reply, next);
+    // Dropped unread, and the Harness holds nothing: back to the Inbox.
+    yield* stage((yield* inbox.requeue(input.dropped)).events);
+    // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1).
+    if (input.benStopped) {
+      yield* stage(yield* inbox.hold(threadId));
+      return { effects };
+    }
+    if (stillOpen) return { effects };
+    const next = yield* inbox.deliver(commandId, threadId);
+    yield* stage(next.events);
+    return { effects: [...effects, ...next.effects] };
   });
 
   /**
@@ -478,28 +464,29 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const turn = yield* readModel.turn(input.turnId);
     if (turn === undefined || turn.status === "open") return {};
     const read = yield* readDeliveries(threadId, source, input.read);
-    const events: Array<NewEvent> = [...read.events];
-    let reply: Requests.Planned = { events: [], effects: [] };
+    const idle = (yield* readModel.openTurn(threadId)) === undefined;
+    // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
+    yield* stage(read.events);
     if (turn.status === "completed" && input.outcome === "failed") {
-      events.push({
-        type: TURN_ENDED_EVENT,
-        payload: { turnId: turn.turn_id, outcome: "failed", finalText: null },
-      });
-    } else if (turn.status === "completed" && input.outcome === "completed") {
-      reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
-        turnId: turn.turn_id,
-        outcome: "completed",
-        origin: turn.origin,
-        deliveryIds: turn.delivery_id === null ? [] : [turn.delivery_id],
-        finalText: turn.final_text,
-        backgroundPending: turn.background_pending === 1,
-      });
+      yield* stage([
+        newEvent(TurnEndedEvent, { turnId: turn.turn_id, outcome: "failed", finalText: null }),
+      ]);
     }
-    if (input.read.length === 0 || (yield* readModel.openTurn(threadId)) !== undefined) {
-      return combine({ events }, reply);
-    }
-    const next = yield* inbox.deliver(commandId, threadId, { finishing: read.deliveryIds });
-    return combine({ events }, reply, next);
+    const reply =
+      turn.status === "completed" && input.outcome === "completed"
+        ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
+            turnId: turn.turn_id,
+            outcome: "completed",
+            origin: turn.origin,
+            finalText: turn.final_text,
+            backgroundPending: turn.background_pending === 1,
+          })
+        : { events: [], effects: [] };
+    yield* stage(reply.events);
+    if (input.read.length === 0 || !idle) return { effects: reply.effects };
+    const next = yield* inbox.deliver(commandId, threadId);
+    yield* stage(next.events);
+    return { effects: [...reply.effects, ...next.effects] };
   });
 
   const sessionChanged = Effect.fn("TurnLedger.sessionChanged")(function* (
@@ -508,9 +495,8 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   ) {
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.session_ref === sessionRef) return {};
-    return {
-      events: [newEvent(SessionChanged, { sessionRef, previous: thread.session_ref })],
-    };
+    yield* stage([newEvent(SessionChanged, { sessionRef, previous: thread.session_ref })]);
+    return {};
   });
 
   /**
@@ -525,53 +511,60 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     input: Extract<TurnInput, { readonly type: "session-ended" }>,
   ) {
     const expired = source.settlesApprovals
-      ? {}
+      ? { events: [], effects: [] }
       : yield* expireApprovals(sql, commandId, now, { threadId, reason: "its session ended" });
     const open = yield* readModel.openTurn(threadId);
-    if (open !== undefined && input.keepsTurnOpen) return expired;
+    if (open !== undefined && input.keepsTurnOpen) {
+      yield* stage(expired.events);
+      return { effects: expired.effects };
+    }
     const benStopped = open !== undefined && input.benStopped;
     const ben = yield* confirmBen(threadId, source, [open], input.typedBy);
-    return combine(
-      {
-        events: [
-          ...cutTurn(
-            open,
-            benStopped ? "the human stopped it" : "the session ended before it finished",
-          ),
-          ...ben.events,
-          ...(benStopped ? yield* holdForBen(threadId, ben) : []),
-        ],
-        effects: ben.effects,
-      },
-      expired,
-    );
+    yield* stage([
+      ...cutTurn(
+        open,
+        benStopped ? "the human stopped it" : "the session ended before it finished",
+      ),
+      ...ben.events,
+    ]);
+    // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1).
+    if (benStopped) yield* stage(yield* inbox.hold(threadId));
+    yield* stage(expired.events);
+    return { effects: [...ben.effects, ...expired.effects] };
   });
 
-  /** Records one translated report from a source in the Thread's ledger. */
+  /** Ben spoke to the Thread outside any turn. */
+  const benSpokeOutside = Effect.fn("TurnLedger.benSpokeOutside")(function* (threadId: string) {
+    const spoke = yield* benSpoke(threadId);
+    yield* stage(spoke.events);
+    return { effects: spoke.effects };
+  });
+
+  /** Records one translated report from a source in the Thread's ledger, staging its events. */
   const record: (
     commandId: string,
     threadId: string,
     now: number,
     source: TurnSource,
     input: TurnInput,
-  ) => Effect.Effect<Decision, SqlError> = Effect.fn("TurnLedger.record")(
-    function* (commandId, threadId, now, source, input) {
-      switch (input.type) {
-        case "turn-started":
-          return yield* turnStarted(threadId, source, input);
-        case "turn-ended":
-          return yield* turnEnded(commandId, threadId, now, source, input);
-        case "turn-checked":
-          return yield* turnChecked(commandId, threadId, now, source, input);
-        case "session-changed":
-          return yield* sessionChanged(threadId, input.sessionRef);
-        case "session-ended":
-          return yield* sessionEnded(commandId, threadId, now, source, input);
-        case "ben-spoke":
-          return yield* benSpoke(threadId);
-      }
-    },
-  );
+  ) => Effect.Effect<Decision, CommandRejected | SqlError, Staging> = Effect.fn(
+    "TurnLedger.record",
+  )(function* (commandId, threadId, now, source, input) {
+    switch (input.type) {
+      case "turn-started":
+        return yield* turnStarted(threadId, source, input);
+      case "turn-ended":
+        return yield* turnEnded(commandId, threadId, now, source, input);
+      case "turn-checked":
+        return yield* turnChecked(commandId, threadId, now, source, input);
+      case "session-changed":
+        return yield* sessionChanged(threadId, input.sessionRef);
+      case "session-ended":
+        return yield* sessionEnded(commandId, threadId, now, source, input);
+      case "ben-spoke":
+        return yield* benSpokeOutside(threadId);
+    }
+  });
 
   return { record };
 };

@@ -10,14 +10,17 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
-import { queryOperation } from "../src/engine/Operation.ts";
+import { eventDefinition, newEvent } from "../src/engine/Event.ts";
 import {
   command,
   CommandRejected,
   effect,
   type ModuleFactory,
+  projector,
   query,
+  stage,
 } from "../src/engine/Module.ts";
+import { queryOperation } from "../src/engine/Operation.ts";
 
 export interface ProbeCall {
   readonly effectId: string;
@@ -47,6 +50,16 @@ const EffectPayload = Schema.Struct({
   failTimes: Schema.Number,
   hang: Schema.optionalKey(Schema.Boolean),
 });
+
+const DonePayload = Schema.Struct({ key: Schema.String, attempt: Schema.Number });
+
+/** A probe module declares its own events, as it does its operations: no product definition. */
+const ProbeStarted = eventDefinition("probe.started", { payload: StartPayload });
+const ProbeDone = eventDefinition("probe.done", { payload: DonePayload });
+const ProbeDecided = eventDefinition("probe.decided", {
+  payload: Schema.Struct({ first: Schema.Number, second: Schema.Number }),
+});
+const ProbeCancelled = eventDefinition("probe.cancelled", { payload: Schema.Struct({}) });
 
 class ProbeFailed extends Schema.TaggedError<ProbeFailed>()("ProbeFailed", {
   key: Schema.String,
@@ -123,29 +136,29 @@ export const makeProbe = () => {
         "probe.start": command(StartPayload, ({ commandId, payload }) =>
           payload.key.startsWith("reject")
             ? Effect.fail(new CommandRejected({ reason: `Probe ${payload.key} is refused.` }))
-            : Effect.succeed({
-                events: [{ type: "probe.started", payload }],
-                effects: [
-                  {
-                    id: `probe:${commandId}`,
-                    type: payload.processBound === true ? "probe.bound-effect" : "probe.effect",
-                    payload: {
-                      key: payload.key,
-                      failTimes: payload.failTimes ?? 0,
-                      ...(payload.hang === undefined ? {} : { hang: payload.hang }),
+            : stage([newEvent(ProbeStarted, payload)]).pipe(
+                Effect.as({
+                  effects: [
+                    {
+                      id: `probe:${commandId}`,
+                      type: payload.processBound === true ? "probe.bound-effect" : "probe.effect",
+                      payload: {
+                        key: payload.key,
+                        failTimes: payload.failTimes ?? 0,
+                        ...(payload.hang === undefined ? {} : { hang: payload.hang }),
+                      },
+                      ...(payload.delayMs === undefined ? {} : { delayMs: payload.delayMs }),
                     },
-                    ...(payload.delayMs === undefined ? {} : { delayMs: payload.delayMs }),
-                  },
-                ],
-                ...(payload.cancelOthers === true
-                  ? { cancelUnsettledEffects: { reason: "Superseded." } }
-                  : {}),
-                result: { started: payload.key },
-              }),
+                  ],
+                  ...(payload.cancelOthers === true
+                    ? { cancelUnsettledEffects: { reason: "Superseded." } }
+                    : {}),
+                  result: { started: payload.key },
+                }),
+              ),
         ),
-        "probe.done": command(
-          Schema.Struct({ key: Schema.String, attempt: Schema.Number }),
-          ({ payload }) => Effect.succeed({ events: [{ type: "probe.done", payload }] }),
+        "probe.done": command(DonePayload, ({ payload }) =>
+          stage([newEvent(ProbeDone, payload)]).pipe(Effect.as({})),
         ),
         /** Decides from another Thread's `probe.started` count, read twice (`deciding`). */
         "probe.decide-twice": command(
@@ -156,25 +169,23 @@ export const makeProbe = () => {
               yield* Deferred.succeed(deciding.read, undefined);
               yield* Deferred.await(deciding.resume);
               const second = yield* countStarted(payload.otherThreadId);
-              return {
-                events: [{ type: "probe.decided", payload: { first, second } }],
-                result: { first, second },
-              };
+              yield* stage([newEvent(ProbeDecided, { first, second })]);
+              return { result: { first, second } };
             }),
         ),
         "probe.cancel": command(Schema.Struct({}), () =>
-          Effect.succeed({
-            events: [{ type: "probe.cancelled", payload: {} }],
-            cancelUnsettledEffects: { reason: "Probe cancelled." },
-          }),
+          stage([newEvent(ProbeCancelled, {})]).pipe(
+            Effect.as({ cancelUnsettledEffects: { reason: "Probe cancelled." } }),
+          ),
         ),
       },
-      projectors: {
-        "probe.started": (event) =>
-          (event.payload as { poison?: boolean }).poison === true
+      projectors: [
+        projector(ProbeStarted, (event) =>
+          event.payload.poison === true
             ? sql`INSERT INTO no_such_table VALUES (1)`.pipe(Effect.asVoid)
             : Effect.void,
-      },
+        ),
+      ],
       effects: {
         "probe.effect": effect(EffectPayload, { processBound: false, execute }),
         "probe.bound-effect": effect(EffectPayload, { processBound: true, execute }),

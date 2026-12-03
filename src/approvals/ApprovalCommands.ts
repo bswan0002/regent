@@ -24,17 +24,18 @@ import {
   type CommandHandler,
   type EffectHandler,
   type QueryHandler,
+  stage,
 } from "../engine/Module.ts";
-import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
+import { openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
 import * as Reports from "../headless/reports.ts";
 import type * as Supervisor from "../headless/Supervisor.ts";
 import {
   answerOf,
-  APPROVAL_ANSWERED,
-  APPROVAL_DELIVERED,
-  APPROVAL_OPENED,
+  ApprovalAnswered,
   approvalById,
   approvalByRequest,
+  ApprovalDelivered,
+  ApprovalOpened,
   describeCall,
   describeRow,
   expireRows,
@@ -42,6 +43,7 @@ import {
   pendingCause,
   toApprovalView,
 } from "./approvals.ts";
+import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { APPROVAL_ANSWER, APPROVAL_GET, ApprovalAnswer, ApprovalGet } from "./operations.ts";
 
@@ -120,20 +122,11 @@ export const makeApprovalCommands = (deps: {
               summary: `${label} waits for your Approval ${approvalId} to run ${call}${payload.reason === undefined ? "" : ` (${payload.reason})`}.`,
               hint: `Run \`regent approve ${approvalId}\` (add --session to allow it for the rest of the session) or \`regent deny ${approvalId} [reason]\`.`,
             });
-            return {
-              ...combine(
-                {
-                  events: [
-                    {
-                      type: APPROVAL_OPENED,
-                      payload: { approvalId, threadId, ...payload },
-                    },
-                  ],
-                },
-                raised,
-              ),
-              result: { approvalId },
-            };
+            yield* stage([
+              newEvent(ApprovalOpened, { approvalId, threadId, ...payload }),
+              ...raised.events,
+            ]);
+            return { result: { approvalId } };
           }),
       ),
       // Claude withdrew the call, as an interrupt does: it did not run.
@@ -150,7 +143,15 @@ export const makeApprovalCommands = (deps: {
             );
             // An answered one is settled by its deliver effect, which now finds no request.
             if (row?.status !== "pending") return {};
-            return yield* expireRows(sql, commandId, now, [row], "Claude withdrew the request");
+            const expired = yield* expireRows(
+              sql,
+              commandId,
+              now,
+              [row],
+              "Claude withdrew the request",
+            );
+            yield* stage(expired.events);
+            return { effects: expired.effects };
           }),
       ),
       // Persisted first, then handed to the process (t3code `RuntimeRequestService.ts:66-142`).
@@ -170,21 +171,18 @@ export const makeApprovalCommands = (deps: {
             { causeKeys: [pendingCause(approvalId)] },
             payload.decision === "allow" ? "You approved it." : "You denied it.",
           );
+          yield* stage([
+            newEvent(ApprovalAnswered, {
+              approvalId,
+              decision: payload.decision,
+              ...(payload.decision === "allow" ? { scope: payload.scope ?? "once" } : {}),
+              ...(payload.decision === "deny" && payload.reason !== undefined
+                ? { reason: payload.reason }
+                : {}),
+            }),
+            ...resolved,
+          ]);
           return {
-            events: [
-              {
-                type: APPROVAL_ANSWERED,
-                payload: {
-                  approvalId,
-                  decision: payload.decision,
-                  ...(payload.decision === "allow" ? { scope: payload.scope ?? "once" } : {}),
-                  ...(payload.decision === "deny" && payload.reason !== undefined
-                    ? { reason: payload.reason }
-                    : {}),
-                },
-              },
-              ...resolved,
-            ],
             effects: [
               {
                 id: `effect:approval:${commandId}`,
@@ -207,17 +205,18 @@ export const makeApprovalCommands = (deps: {
           if (row === undefined || row.delivered_at !== null) return {};
           if (row.status !== "approved" && row.status !== "denied") return {};
           if (payload.delivered) {
-            return {
-              events: [{ type: APPROVAL_DELIVERED, payload: { approvalId: row.approval_id } }],
-            };
+            yield* stage([newEvent(ApprovalDelivered, { approvalId: row.approval_id })]);
+            return {};
           }
-          return yield* expireRows(
+          const expired = yield* expireRows(
             sql,
             commandId,
             now,
             [row],
             "the Headless process that asked was gone before your answer reached it",
           );
+          yield* stage(expired.events);
+          return { effects: expired.effects };
         }),
       ),
     },
