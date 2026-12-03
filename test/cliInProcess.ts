@@ -12,7 +12,10 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as CliHost from "../src/cli/CliHost.ts";
 import { runBuiltin } from "../src/cli/main.ts";
@@ -33,6 +36,8 @@ export interface CliOptions {
   readonly env?: ShellEnv;
   /** Defaults to the world's root, which is in no Project. */
   readonly cwd?: string;
+  /** What the CLI reads on stdin, in full. Defaults to nothing: stdin is empty. */
+  readonly stdin?: string;
 }
 
 /** One line a command printed, and where. */
@@ -101,7 +106,15 @@ export const makeCli = (world: { readonly root: string; readonly stateDir: strin
           Console.Console,
           onLine === undefined ? console : tapped(console, onLine),
         ),
-        Effect.provide(NodeServices.layer),
+        // Never this process's own stdin, which a test runner may hold open.
+        Effect.provide(
+          Layer.merge(
+            NodeServices.layer,
+            Stdio.layerTest({
+              stdin: Stream.make(new TextEncoder().encode(options.stdin ?? "")),
+            }),
+          ),
+        ),
       );
       return {
         code,
