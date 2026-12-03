@@ -114,7 +114,8 @@ jobs:
         run: vp run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The npm tarball (#397), installed into a scratch npm prefix and run there with no
-  # checkout on PATH: the CLI, doctor, and a Daemon started from the installed copy.
+  # checkout on PATH: the CLI, doctor, and a Daemon started from the installed copy, which an
+  # upgrade to a newer version restarts.
   package:
     name: Package
     runs-on: ubuntu-24.04
@@ -133,11 +134,16 @@ jobs:
           cache: true
           run-install: true
 
-      - name: Build the tarball
-        run: vp run build:package
+      # A local build, then the same code stamped with a release's version (#399), which the
+      # smoke test installs over the first: the next command must move the Daemon to it.
+      - name: Build the tarballs
+        run: |
+          vp run build:package
+          mv dist/regent-*.tgz "$RUNNER_TEMP/"
+          vp run build:package --version 0.0.1
 
-      - name: Install and run it
-        run: vp run smoke:package
+      - name: Install, run, and upgrade it
+        run: vp run smoke:package "$RUNNER_TEMP"/regent-0.0.0-local*.tgz dist/regent-0.0.1.tgz
 
   check:
     name: Check

@@ -92,7 +92,22 @@ export const MessageOutcomeChanged = eventDefinition("message.outcome", {
 export const DeliveryScheduled = eventDefinition("delivery.scheduled", {
   payload: Schema.Struct({ deliveryId: Schema.String, messageIds: MessageIds, kind: DeliveryKind }),
 });
-/** The Harness took the delivery. `done`: its Messages are delivered, not only accepted. */
+/**
+ * The send (#412): the delivery's prompt is about to be written to the process that holds the
+ * Lease as `generation`, and from now on it may have been read. Stores the exact text.
+ */
+export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
+  payload: Schema.Struct({
+    deliveryId: Schema.String,
+    messageIds: MessageIds,
+    text: Schema.String,
+    generation: Schema.String,
+  }),
+});
+/**
+ * The Harness answered a sent delivery. `done`: it read it, so its Messages are delivered.
+ * Otherwise it accepted it, which changes no status and records when.
+ */
 export const DeliverySent = eventDefinition("delivery.sent", {
   payload: Schema.Struct({
     deliveryId: Schema.String,

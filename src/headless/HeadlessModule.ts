@@ -154,7 +154,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
-import { lostReport } from "./Driver.ts";
+import { DriverError, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
@@ -170,6 +170,7 @@ import {
   DeliveryCancelled,
   DeliveryFailed,
   DeliveryScheduled,
+  DeliverySendRecorded,
   DeliverySent,
   HEADLESS_DELIVER_EFFECT,
   HEADLESS_INTERRUPT_EFFECT,
@@ -200,6 +201,7 @@ import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as Reports from "./reports.ts";
 import {
+  DeliverySend,
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
@@ -445,6 +447,10 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
   if (isEvent(DeliveryScheduled, event)) {
     const { kind, messageIds } = event.payload;
     return { type: kind === "steer" ? "steering" : "delivering", at, messageIds };
+  }
+  if (isEvent(DeliverySendRecorded, event)) {
+    const { deliveryId, messageIds } = event.payload;
+    return { type: "sent", at, deliveryId, messageIds };
   }
   if (isEvent(DeliverySent, event)) {
     const { done, messageIds, deliveryId } = event.payload;
@@ -1030,6 +1036,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         attempt,
       }) {
         if (threadId === undefined) return;
+        // A failure after the send is never retried: the prompt may be in the process (ADR-0017).
+        const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
+          failure: DriverError,
+        ) {
+          const after = yield* inbox.unfinished(payload.deliveryId);
+          if (after?.delivery.status !== "scheduled") return undefined;
+          if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
+          return {
+            type: DELIVERY_FAIL,
+            threadId,
+            payload: { deliveryId: payload.deliveryId, error: failure.message },
+          };
+        });
         const found = yield* inbox.unfinished(payload.deliveryId);
         if (found?.delivery.status !== "scheduled") return;
         const { messages } = found;
@@ -1051,15 +1070,34 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             ? `${roleBlock(role, instructions)}\n\n${seeded}`
             : seeded;
         if ((yield* decisions.attachment(threadId)) !== undefined) {
-          // Attached: through the TUI's Adapter. If it has none, the Messages go back to the
-          // Inbox, and the next Adapter's registration delivers them.
-          const pushed = yield* adapters.push(threadId, {
-            type: "deliver",
-            deliveryId: payload.deliveryId,
-            prompt,
-            deliverAs: kind === "steer" ? "steer" : "followUp",
-          });
-          return pushed
+          // Attached: through the TUI's Adapter, the send recorded for the TUI's Lease just
+          // before the push. If it has no Adapter, the Messages go back to the Inbox, and the
+          // next Adapter's registration delivers them.
+          const lease = yield* readModel.lease(threadId);
+          if (lease === undefined) {
+            return yield* failedToSend(
+              new DriverError({ operation: "record the send", detail: "no TUI holds the Lease" }),
+            );
+          }
+          const pushed = yield* Effect.result(
+            adapters.push(
+              threadId,
+              {
+                type: "deliver",
+                deliveryId: payload.deliveryId,
+                prompt,
+                deliverAs: kind === "steer" ? "steer" : "followUp",
+              },
+              Supervisor.recordSend(engine, {
+                threadId,
+                deliveryId: payload.deliveryId,
+                text: prompt,
+                generation: lease.generation,
+              }),
+            ),
+          );
+          if (pushed._tag === "Failure") return yield* failedToSend(pushed.failure);
+          return pushed.success
             ? {
                 type: DELIVERY_CONFIRM,
                 threadId,
@@ -1112,14 +1150,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             },
           };
         }
-        // Retried with backoff; the last attempt fails the Messages rather than the effect,
-        // so they leave the Inbox with a reason.
-        if (attempt < MAX_EFFECT_ATTEMPTS) return yield* sent.failure;
-        return {
-          type: DELIVERY_FAIL,
-          threadId,
-          payload: { deliveryId: payload.deliveryId, error: sent.failure.message },
-        };
+        return yield* failedToSend(sent.failure);
       }),
     });
 
@@ -1236,9 +1267,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delivering = found?.messages ?? [];
           const messageIds = delivering.map((message) => message.message_id);
           const handled = payload.disposition === "handled";
+          // The send already made it `sent` (#412). Accepting it records when and moves nothing;
+          // a `handled` answer is evidence of reading.
           const allowed =
             delivery !== undefined &&
-            Transitions.allows(handled ? "handled" : "accepted", delivery.status);
+            (handled ? Transitions.allows("handled", delivery.status) : delivery.status === "sent");
           const events: Array<NewEvent> =
             payload.late === true && allowed ? inbox.late(delivering) : [];
           if (allowed) {
@@ -1270,6 +1303,35 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
           yield* stage(next.events);
           return { effects: next.effects };
+        }),
+      ),
+      // The send (#412, ADR-0017): committed just before the Driver writes the prompt, and only
+      // while the delivery is scheduled and the receiving process still holds the Lease. It is
+      // ordered against an Attach's requeue, the process's exit, and a stop: whichever commits
+      // first wins. A refusal fails the Driver's write before it puts anything in the process.
+      [Reports.DELIVERY_SEND]: command(DeliverySend, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          const found = yield* inbox.movable(payload.deliveryId, "send");
+          if (found === undefined || found.delivery.thread_id !== threadId) {
+            return yield* reject(
+              `Delivery ${payload.deliveryId} is not scheduled for this Thread, so it is not sent.`,
+            );
+          }
+          const lease = yield* readModel.lease(found.delivery.thread_id);
+          if (lease?.generation !== payload.generation) {
+            return yield* reject(
+              `The process the delivery was for (Lease generation ${payload.generation}) no longer holds the Thread's Lease.`,
+            );
+          }
+          yield* stage([
+            newEvent(DeliverySendRecorded, {
+              deliveryId: payload.deliveryId,
+              messageIds: found.messages.map((message) => message.message_id),
+              text: payload.text,
+              generation: payload.generation,
+            }),
+          ]);
+          return {};
         }),
       ),
       [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
@@ -1803,14 +1865,28 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
+      projector(DeliverySendRecorded, (event) => {
+        const p = event.payload;
+        return sql`
+            UPDATE deliveries SET status = 'sent', sent_text = ${p.text},
+              sent_generation = ${p.generation}, sent_at = ${event.occurredAt},
+              updated_at = ${event.occurredAt}
+            WHERE delivery_id = ${p.deliveryId} AND status = 'scheduled'
+          `.pipe(Effect.asVoid);
+      }),
       projector(
         DeliverySent,
         Effect.fn("HeadlessModule.projectDeliverySent")(function* (event) {
           const p = event.payload;
-          yield* sql`
-              UPDATE deliveries SET status = ${p.done ? "done" : "sent"}, updated_at = ${event.occurredAt}
-              WHERE delivery_id = ${p.deliveryId} AND status IN ('scheduled', 'sent')
-            `;
+          yield* p.done
+            ? sql`
+                UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
+                WHERE delivery_id = ${p.deliveryId} AND status IN ('scheduled', 'sent')
+              `
+            : sql`
+                UPDATE deliveries SET accepted_at = ${event.occurredAt}
+                WHERE delivery_id = ${p.deliveryId} AND accepted_at IS NULL
+              `;
           if (p.messageIds.length > 0) {
             yield* sql`
                 UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
