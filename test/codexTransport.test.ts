@@ -11,7 +11,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
-import { watchEvents } from "./driverContract.ts";
+import { delivering, watchEvents } from "./driverContract.ts";
 import { tempStateDir } from "./harness.ts";
 
 const FAKE_CODEX = NodePath.join(import.meta.dirname, "fixtures", "fake-codex.ts");
@@ -81,7 +81,7 @@ describe("the Codex Driver's transport", () => {
         const socket = argv[2]!.replace("unix://", "");
         expect(NodeFS.existsSync(socket)).toBe(true);
 
-        const prompted = yield* spawned.prompt("hello");
+        const prompted = yield* spawned.prompt(delivering("hello"));
         expect(yield* events.next("turn-ended")).toEqual({
           type: "turn-ended",
           outcome: "completed",

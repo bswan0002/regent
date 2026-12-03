@@ -41,7 +41,7 @@ A [Hook](../concepts/hooks.md) is a command regent runs when something happens t
 | `post-create`        | after a Thread is created                               | none                     |
 | `post-archive`       | after a Thread is archived                              | none                     |
 | `post-request-end`   | after a Request the Thread serves ends                  | `request`                |
-| `post-attention`     | after an Attention item opens, for its Thread if any    | `attention`              |
+| `post-attention`     | after an Attention item opens, for its Thread if any    | `attention`, `request`   |
 | `post-attach`        | after the Thread's TUI starts                           | `attach`                 |
 | `post-detach`        | after the Thread's TUI closes, and it is Headless again | `attach`                 |
 | `post-parent-attach` | after its Parent's TUI starts, for each of its Children | `attach` (the Parent's)  |
@@ -59,7 +59,7 @@ notify = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs y
 log = "hooks/log-attention.sh"
 ```
 
-A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `attention` is the item as `regent attention --json` lists it. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
+A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `request` is the Request as `regent requests <id> --json` gives it. `attention` is the item as `regent attention --json` lists it. When the item is about a Request, such as a stalled Request or an unanswered Question, `post-attention` also gives that Request as `request`; for any other item it leaves `request` out. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
 
 What to expect, beyond what [Hooks](../concepts/hooks.md) explains:
 

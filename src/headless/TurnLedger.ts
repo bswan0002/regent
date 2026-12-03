@@ -44,6 +44,7 @@ import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
 import type { TurnRow } from "./readModel.ts";
+import type { TurnFailure } from "./turnFailure.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
 /** What a source's Harness does that the ledger cannot see, as facts about the source. */
@@ -105,6 +106,8 @@ export type TurnInput =
       readonly turnId: string;
       readonly outcome: TurnOutcome;
       readonly finalText?: string;
+      /** Why it failed, as the source classed its Harness's error. */
+      readonly failure?: TurnFailure;
       /** Ben stopped it, in a TUI. */
       readonly benStopped: boolean;
       /** Deliveries the Harness accepted for the turn and dropped unread. */
@@ -134,6 +137,7 @@ export type TurnInput =
       readonly type: "turn-checked";
       readonly turnId: string;
       readonly outcome: TurnOutcome;
+      readonly failure?: TurnFailure;
       /** Deliveries the Harness says the turn read. */
       readonly read: ReadonlyArray<string>;
     }
@@ -411,6 +415,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
           turnId: input.turnId,
           outcome: input.outcome,
           finalText: input.finalText ?? null,
+          ...(input.failure === undefined ? {} : { failure: input.failure }),
           ...(input.backgroundPending === undefined
             ? {}
             : { backgroundPending: input.backgroundPending }),
@@ -476,7 +481,12 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     yield* stage(read.events);
     if (turn.status === "completed" && input.outcome === "failed") {
       yield* stage([
-        newEvent(TurnEndedEvent, { turnId: turn.turn_id, outcome: "failed", finalText: null }),
+        newEvent(TurnEndedEvent, {
+          turnId: turn.turn_id,
+          outcome: "failed",
+          finalText: null,
+          ...(input.failure === undefined ? {} : { failure: input.failure }),
+        }),
       ]);
     }
     const reply =
