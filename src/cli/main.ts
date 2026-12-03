@@ -19,6 +19,7 @@ import { attentionCommands } from "./attention.ts";
 import { hooksCommand } from "./hooks.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
+import { waitCommands } from "./wait.ts";
 
 const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
   Command.withDescription(
@@ -154,6 +155,7 @@ const cli = Command.make("regent").pipe(
   ),
   Command.withSubcommands([
     ...threadCommands,
+    ...waitCommands,
     ...attentionCommands,
     ...approvalCommands,
     hooksCommand,

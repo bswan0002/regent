@@ -1,7 +1,8 @@
 /** The Requests module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
-import { commandOperation, queryOperation } from "../engine/Operation.ts";
+import { Dropped } from "../engine/boundedFeed.ts";
+import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import { WakePolicy } from "../threads/operations.ts";
 import type { HarnessReminderKind } from "./reminder.ts";
 
@@ -18,6 +19,8 @@ export const THREAD_STOP = "thread.stop";
 export const REQUEST_CANCEL = "request.cancel";
 /** One Request's full state, or one Batch's with every Request in it (#148). */
 export const REQUEST_GET = "request.get";
+/** `regent wait`: the endings of one Request, or of every Request in one Batch (#387). */
+export const REQUEST_WAIT = "request.wait";
 /** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
 export const REQUEST_LIST = "request.list";
 /**
@@ -177,4 +180,24 @@ export const RequestContext = queryOperation(REQUEST_CONTEXT, {
     kind: Schema.Literals(["compact", "clear"]) satisfies Schema.Codec<HarnessReminderKind>,
   }),
   result: Schema.Struct({ text: Schema.NullOr(Schema.String) }),
+});
+
+/**
+ * One `regent wait` event: every Request waited on as it stands, then each ending after it. The
+ * stream ends once every Request has ended. `dropped` is the engine's marker for a reader that
+ * fell behind: read a fresh snapshot.
+ */
+export const WaitEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("snapshot"), requests: Schema.Array(RequestView) }),
+  Schema.Struct({ type: Schema.Literal("ended"), request: RequestView }),
+  Dropped,
+]);
+export type WaitEvent = typeof WaitEvent.Type;
+
+export const RequestWait = streamOperation(REQUEST_WAIT, {
+  input: Schema.Struct({
+    /** A Request id, or a Batch id. */
+    requestId: Schema.String,
+  }),
+  event: WaitEvent,
 });

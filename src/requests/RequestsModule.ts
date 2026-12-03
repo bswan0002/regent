@@ -65,6 +65,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { pendingApprovals } from "../approvals/approvals.ts";
 import { benReceives } from "../attention/AttentionModule.ts";
@@ -85,7 +86,9 @@ import {
   query,
   reaction,
   stage,
+  stream,
 } from "../engine/Module.ts";
+import { isEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
@@ -121,10 +124,13 @@ import {
   REQUEST_CONTEXT,
   REQUEST_GET,
   REQUEST_LIST,
+  REQUEST_WAIT,
   RequestCancel,
   RequestContext,
   RequestGet,
   RequestList,
+  RequestWait,
+  type WaitEvent,
   THREAD_STOP,
   ThreadStop,
 } from "./operations.ts";
@@ -940,6 +946,37 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                   WHERE requester = ${who} AND (${all} = 1 OR state = 'open') ORDER BY rowid
                 `;
           return { requests: yield* views(rows) };
+        }),
+      ),
+    },
+    streams: {
+      [REQUEST_WAIT]: stream(RequestWait, ({ requestId }) =>
+        Effect.gen(function* () {
+          // Subscribe before reading the snapshot, so no ending falls between them.
+          const committed = yield* engine.subscribe;
+          const batch = yield* batchById(sql, requestId);
+          const rows =
+            batch === undefined
+              ? [yield* requestById(sql, requestId)].filter((row) => row !== undefined)
+              : yield* batchRequests(sql, batch.batch_id);
+          if (rows.length === 0) return yield* reject(`No Request or Batch ${requestId}.`);
+          const open = new Set(
+            rows.filter((row) => row.state === "open").map((row) => row.request_id),
+          );
+          const snapshot: WaitEvent = { type: "snapshot", requests: yield* views(rows) };
+          if (open.size === 0) return Stream.make(snapshot);
+          const endings = committed.pipe(
+            Stream.map((event) => (isEvent(RequestEnded, event) ? event.payload.requestId : "")),
+            Stream.filter((id) => open.has(id)),
+            // A read of a committed row that fails is a broken database, not the wait's to handle.
+            Stream.mapEffect((id) => Effect.orDie(requestById(sql, id))),
+            // The snapshot may already show it ended; whichever ending committed first is its own.
+            Stream.filter((row) => row !== undefined && open.delete(row.request_id)),
+            Stream.mapEffect((row) => Effect.orDie(views([row!]))),
+            Stream.map((ended): WaitEvent => ({ type: "ended", request: ended[0]! })),
+            Stream.takeUntil(() => open.size === 0),
+          );
+          return Stream.concat(Stream.make(snapshot), endings);
         }),
       ),
     },
