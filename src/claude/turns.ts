@@ -115,19 +115,20 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       SELECT token_hash, holder_kind, generation FROM leases WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]));
 
-  /** The delivery a Claude prompt carries: one regent sent whose prompt text it holds. */
+  /**
+   * The delivery a Claude prompt carries: one regent sent whose stored text it holds (#383). The
+   * text is the send's, not a render from today's tables, so a sender renamed or a Request ended
+   * since then still matches. A delivery not yet sent has no text, and no prompt can carry it.
+   */
   const deliveryForPrompt = Effect.fn("claudeTurns.deliveryForPrompt")(function* (
     threadId: string,
     prompt: string,
   ) {
-    for (const delivery of yield* readModel.unfinishedDeliveries(threadId)) {
-      const messages = (yield* inbox.unfinished(delivery.delivery_id))?.messages ?? [];
-      if (messages.length === 0) continue;
-      if (prompt.includes((yield* inbox.promptFor(threadId, messages)).trim())) {
-        return delivery.delivery_id;
-      }
-    }
-    return undefined;
+    const carried = (yield* readModel.unfinishedDeliveries(threadId)).find((delivery) => {
+      const text = delivery.sent_text?.trim();
+      return text !== undefined && text !== "" && prompt.includes(text);
+    });
+    return carried?.delivery_id;
   });
 
   /**
