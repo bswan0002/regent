@@ -70,7 +70,7 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Messages delivered together each name their sender, agent or ben", () =>
+  it.effect("Messages queued from an agent and from ben go out together in one prompt", () =>
     Effect.gen(function* () {
       const { regent, verbs, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -83,13 +83,9 @@ describe("agent-to-agent messaging", () => {
       yield* verbs.ben.send({ to: { ref: b.id }, body: "From Ben." });
       yield* processB.endTurn("completed");
       yield* waitFor(() => processB.prompts.length === 2);
-      expect(processB.prompts[1]).toBe(
-        [
-          "2 Messages arrived while you were working. Read them all before you answer.",
-          '[1] From Thread "a" in Project "alpha" (an agent, not the human; answer with regent_send to "a"):\nFrom a.',
-          "[2] From the human:\nFrom Ben.",
-        ].join("\n\n"),
-      );
+      // envelope.test owns the prompt's wording.
+      expect(processB.prompts[1]).toContain("From a.");
+      expect(processB.prompts[1]).toContain("From Ben.");
     }).pipe(Effect.scoped),
   );
 
