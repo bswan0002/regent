@@ -259,11 +259,14 @@ const regentOnPath = (stateDir: string) =>
     return dir;
   });
 
-/** Runs Hooks as real processes, with `bin`'s `regent` and the system's tools on their PATH. */
+/**
+ * Runs Hooks as real processes, with `bin`'s `regent` and the system's tools on their PATH, and
+ * `env` on top of the Daemon's environment.
+ */
 const processHooksWith =
-  (bin: string): HookRunner =>
+  (bin: string, env: Record<string, string> = {}): HookRunner =>
   (run) =>
-    processHookRunner({ ...run, env: { ...run.env, PATH: `${bin}:${SYSTEM_PATH}` } });
+    processHookRunner({ ...run, env: { ...run.env, ...env, PATH: `${bin}:${SYSTEM_PATH}` } });
 
 const roleLayout = (name: string) => example("layouts", name);
 
@@ -409,6 +412,103 @@ describe("archive-when-closed.sh, against a fake regent", () => {
       );
       expect(run.code).toBe(code);
       expect(regent.calls()).toEqual(["archive --if-idle t-1"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("nudge-stalled.sh, against a fake regent", () => {
+  /** A post-attention input for an item `item` of `kind` about Request r-1, served by t-1. */
+  const input = (
+    item: string,
+    { kind = "request-stalled", parent = true }: { kind?: string; parent?: boolean } = {},
+  ) =>
+    JSON.stringify({
+      version: 1,
+      event: "post-attention",
+      hook: "nudge",
+      thread: { id: "t-1", name: "worker" },
+      parent: parent ? { id: "t-0", name: "lead" } : null,
+      attention: { id: item, kind },
+      ...(kind === "request-stalled" ? { request: { id: "r-1", state: "open" } } : {}),
+      depth: 0,
+    }) + "\n";
+
+  /** Runs the script once per input, with one fake regent and one state directory. */
+  const runAll = (inputs: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const regent = fakeRegent(dir);
+      const codes: Array<number | null> = [];
+      for (const each of inputs) {
+        const run = yield* runScript(
+          example("hooks", "nudge-stalled.sh"),
+          `${dir}:${SYSTEM_PATH}`,
+          {
+            input: each,
+            env: { HOME: dir, XDG_STATE_HOME: NodePath.join(dir, "state") },
+          },
+        );
+        expect(run.stderr).toBe("");
+        codes.push(run.code);
+      }
+      return { codes, calls: regent.calls().map((call) => call.split(" ").slice(0, 2)) };
+    });
+
+  it.effect("nudges the responder, then tells its Parent, then does nothing more", () =>
+    Effect.gen(function* () {
+      const { codes, calls } = yield* runAll([input("a-1"), input("a-2"), input("a-3")]);
+      expect(codes).toEqual([0, 0, 0]);
+      expect(calls).toEqual([
+        ["send", "t-1"],
+        ["send", "t-0"],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never resends the task, and names the Request to both", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const regent = fakeRegent(dir);
+      for (const item of ["a-1", "a-2"]) {
+        yield* runScript(example("hooks", "nudge-stalled.sh"), `${dir}:${SYSTEM_PATH}`, {
+          input: input(item),
+          env: { HOME: dir },
+        });
+      }
+      const [nudge, escalation] = regent.calls();
+      expect(nudge).toMatch(/^send t-1 Request r-1 has stalled/);
+      expect(escalation).toMatch(/^send t-0 Your Child worker stalled again on Request r-1/);
+      // With no XDG_STATE_HOME, its record is under HOME.
+      expect(
+        NodeFS.readFileSync(
+          NodePath.join(dir, ".local/state/regent-examples/nudge-stalled/r-1"),
+          "utf8",
+        ),
+      ).toBe("escalate a-2\n");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a second run for one item repeats that item's step, and no more", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* runAll([input("a-1"), input("a-1"), input("a-2"), input("a-2")]);
+      expect(calls).toEqual([
+        ["send", "t-1"],
+        ["send", "t-1"],
+        ["send", "t-0"],
+        ["send", "t-0"],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ignores any other item, and tells no one when there is no Parent", () =>
+    Effect.gen(function* () {
+      const { codes, calls } = yield* runAll([
+        input("a-1", { kind: "wake-budget-spent" }),
+        input("a-2", { parent: false }),
+        input("a-3", { parent: false }),
+      ]);
+      expect(codes).toEqual([0, 0, 0]);
+      expect(calls).toEqual([["send", "t-1"]]);
     }).pipe(Effect.scoped),
   );
 });
@@ -568,6 +668,63 @@ describe("the follow-the-Parent recipe, end to end", () => {
         expect((yield* regent.show(review.thread.id)).mode).toBe("headless");
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("the nudge-a-stalled-Request recipe, end to end", () => {
+  it.effect("nudges a stalled Child once, tells its Parent when it stalls again, then stops", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      const bin = yield* regentOnPath(stateDir);
+      const hookState = yield* tempStateDir;
+      const fixture = yield* setupDelegate({
+        dirs: { root: yield* tempStateDir, stateDir },
+        hookRunner: processHooksWith(bin, { XDG_STATE_HOME: hookState }),
+        config: '[hooks.post-attention]\nnudge = "hooks/nudge-stalled.sh"',
+      });
+      install(fixture.configDir, []);
+      const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
+      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      yield* (yield* fixture.linkOf(leadProcess)).delegate({
+        task: "Fix the login bug.",
+        name: "worker",
+      });
+      yield* piTurn(leadProcess, "Delegated.");
+      const worker = yield* fixture.regent.show("worker");
+      /** Every prompt a Thread's pi processes were given, as an idle process exits. */
+      const promptsOf = (threadId: string) =>
+        fixture.pi.processes
+          .filter((each) => each.spec.threadId === threadId)
+          .flatMap((each) => each.prompts);
+      /** The worker's newest turn is cut off with no Reply, so its Request stalls. */
+      const stall = Effect.gen(function* () {
+        yield* piTurn(yield* fixture.processOf(fixture.pi, worker.id), "Half.", "interrupted");
+        yield* fixture.drain({ advance: true });
+      });
+
+      // The first stall nudges the worker, without the task.
+      yield* stall;
+      expect(promptsOf(worker.id)).toHaveLength(2);
+      expect(promptsOf(worker.id)[1]).toContain("has stalled");
+      expect(promptsOf(worker.id)[1]).not.toContain("Fix the login bug.");
+
+      // The second tells the lead instead.
+      yield* stall;
+      expect(promptsOf(worker.id)).toHaveLength(2);
+      expect(promptsOf(lead.id)).toHaveLength(2);
+      expect(promptsOf(lead.id)[1]).toContain("Your Child worker stalled again");
+
+      // The third tells no one: the item waits for Ben.
+      yield* piTurn(yield* fixture.processOf(fixture.pi, lead.id), "Noted.");
+      yield* fixture.verbs.ben.send({ to: { ref: worker.id }, body: "Go on." });
+      yield* stall;
+      expect(promptsOf(worker.id)).toHaveLength(3);
+      expect(promptsOf(lead.id)).toHaveLength(2);
+      const { items } = yield* fixture.query("attention.list", {});
+      expect(items.map((item) => item.kind)).toContain("request-stalled");
+      expect(items.filter((item) => item.kind === "hook-failed")).toEqual([]);
+    }).pipe(Effect.scoped),
   );
 });
 
