@@ -17,7 +17,7 @@ import * as Database from "../src/daemon/Database.ts";
 import { statePaths } from "../src/paths.ts";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import { tempStateDir } from "./harness.ts";
-import { eventually, waitFor } from "./probe.ts";
+import { readOutsideDaemon } from "./realWait.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
@@ -67,9 +67,12 @@ describe("regent daemon restart", () => {
         const { first, log, plans, restart, next } = yield* restartable();
         const thread = (yield* first.verbs.ben.create({ where: { project: "alpha" } })).thread;
         yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Long job." });
-        yield* waitFor(() => first.fake.prompts.length === 1);
+        yield* first.drain();
+        expect(first.fake.prompts).toHaveLength(1);
         yield* first.fake.latest.startTurn;
-        yield* eventually(first.regent.show(thread.id), (detail) => detail.turnState === "working");
+        yield* first.fake.latest.handled;
+        yield* first.drain();
+        expect((yield* first.regent.show(thread.id)).turnState).toBe("working");
 
         const outcome = yield* restart;
 
@@ -85,7 +88,8 @@ describe("regent daemon restart", () => {
           },
         ]);
         expect(outcome).toMatchObject({ _tag: "Restarted", to: { pid: process.pid } });
-        yield* waitFor(() => next().fake.prompts.length === 1);
+        yield* next().drain();
+        expect(next().fake.prompts).toHaveLength(1);
         expect(next().fake.prompts[0]).toContain("regent was restarted");
         expect(next().fake.prompts[0]).toContain("Continue where you left off.");
       }).pipe(Effect.scoped),
@@ -101,7 +105,11 @@ describe("regent daemon restart", () => {
 
       expect(plans[0]?.attached).toEqual([label(thread)]);
       expect((yield* next().regent.show(thread.id)).attach).toMatchObject({ status: "running" });
-      yield* eventually(next().regent.show(thread.id), (detail) => detail.attach?.adapter === true);
+      yield* readOutsideDaemon(
+        "the TUI's pi extension reconnects to the new Daemon as the Thread's Adapter",
+        next().regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -110,14 +118,12 @@ describe("regent daemon restart", () => {
       const { first, log, plans, restart } = yield* restartable({ harness: "codex" });
       const { thread } = yield* first.idleThread;
       yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => first.layout.opens.length === 1);
+      yield* first.layout.opened(1);
       const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
-      yield* eventually(
-        first.regent.show(thread.id),
-        (detail) => detail.attach?.status === "running",
-      );
+      yield* first.drain();
+      expect((yield* first.regent.show(thread.id)).attach?.status).toBe("running");
 
       const refused = yield* Effect.flip(restart);
 
