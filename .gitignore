@@ -1,4 +1,6 @@
 node_modules/
+# vp run build:package
+dist/
 .repos/
 docs/user/.vitepress/dist
 docs/user/.vitepress/cache

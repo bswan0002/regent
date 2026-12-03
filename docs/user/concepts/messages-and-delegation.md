@@ -20,7 +20,7 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 
 A Request is a Message that asks for an answer, called a Reply. When the Thread that gets it has nothing outstanding, its final message becomes the Reply, and regent delivers it to whoever asked.
 
-A Request always ends: replied, failed, or cancelled, even if the Thread serving it dies. A Request left open with nothing working on it raises an [Attention item](./attention-and-inbox.md).
+A Request always ends: replied, failed, or cancelled, even if the Thread serving it dies. A Thread that can't do its task fails the Request itself with the `regent_fail` tool, and says why. A Request left open with nothing working on it raises an [Attention item](./attention-and-inbox.md).
 
 ## Delegate creates a Child Thread
 

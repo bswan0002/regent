@@ -40,6 +40,7 @@ import {
   TurnStartedEvent,
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
+import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
 import type { TurnRow } from "./readModel.ts";
@@ -259,8 +260,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     read: ReadonlyArray<string> | undefined,
   ) {
     const listed = new Set(read);
-    const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter((delivery) =>
-      source.idleHoldsNothing ? delivery.status === "sent" : listed.has(delivery.delivery_id),
+    const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter(
+      (delivery) =>
+        Transitions.allows("read", delivery.status) &&
+        (source.idleHoldsNothing ? delivery.status === "sent" : listed.has(delivery.delivery_id)),
     );
     const events: Array<NewEvent> = [];
     for (const delivery of folded) {
@@ -274,13 +277,18 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return { events };
   });
 
+  /** A delivery the turn starting now may read: its start moves it to `done`. */
+  const readable = Effect.fn("TurnLedger.readable")(function* (deliveryId: string | undefined) {
+    if (deliveryId === undefined) return undefined;
+    return (yield* inbox.movable(deliveryId, "read"))?.delivery;
+  });
+
   /** The origin a turn takes from its delivery or, without one, from who typed it. */
   const originOf = Effect.fn("TurnLedger.originOf")(function* (
     deliveryId: string | undefined,
     byBen: boolean,
   ) {
-    const fromDelivery =
-      deliveryId === undefined ? undefined : (yield* inbox.unfinished(deliveryId))?.delivery;
+    const fromDelivery = yield* readable(deliveryId);
     const origin: TurnOrigin =
       fromDelivery !== undefined
         ? yield* deliveryOrigin(fromDelivery.delivery_id)
@@ -294,8 +302,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   const unfinishedDelivery = Effect.fn("TurnLedger.unfinishedDelivery")(function* (
     deliveryId: string | undefined,
   ) {
-    if (deliveryId === undefined) return undefined;
-    return (yield* inbox.unfinished(deliveryId))?.delivery.delivery_id;
+    return (yield* readable(deliveryId))?.delivery_id;
   });
 
   const startEvents = Effect.fn("TurnLedger.startEvents")(function* (
@@ -386,7 +393,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         ...(yield* startEvents(threadId, {
           turnId: input.turnId,
           origin: started.origin,
-          deliveryId,
+          deliveryId: yield* unfinishedDelivery(deliveryId),
           promptId: started.promptId,
         })),
       );
@@ -442,7 +449,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       effects.push(...expired.effects);
     }
     // Dropped unread, and the Harness holds nothing: back to the Inbox.
-    yield* stage((yield* inbox.requeue(input.dropped)).events);
+    yield* stage((yield* inbox.requeue("input-dropped", input.dropped)).events);
     // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1).
     if (input.benStopped) {
       yield* stage(yield* inbox.hold(threadId));
@@ -455,9 +462,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   /**
-   * The second report of an ended turn (`endCheckedLater`). The first report stands, with one
-   * exception: Claude reports an API error, a 429 among them, as a success to its hooks, so a
-   * check may fail a completed turn (amendment 7 of #1). The Reply waited for this.
+   * The second report of an ended turn (`endCheckedLater`). The first report stands, with two
+   * exceptions. Claude reports an API error, a 429 among them, as a success to its hooks, so a
+   * check may fail a completed turn (amendment 7 of #1); the Reply waited for this. And a check
+   * may restate a failed turn's failure, with the reset time the hooks lack.
    */
   const turnChecked = Effect.fn("TurnLedger.turnChecked")(function* (
     commandId: string,
@@ -472,7 +480,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const idle = (yield* readModel.openTurn(threadId)) === undefined;
     // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
     yield* stage(read.events);
-    if (turn.status === "completed" && input.outcome === "failed") {
+    const restated =
+      turn.status === "failed" &&
+      input.failure !== undefined &&
+      input.failure.class !== "unknown" &&
+      (input.failure.class !== turn.failure_class ||
+        (input.failure.resetsAt ?? null) !== turn.failure_resets_at);
+    if ((turn.status === "completed" || restated) && input.outcome === "failed") {
       yield* stage([
         newEvent(TurnEndedEvent, {
           turnId: turn.turn_id,

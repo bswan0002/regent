@@ -127,7 +127,7 @@ import { launchPath } from "../headless/launchEnv.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { scrubbedEnv } from "../env.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
-import { REGENT_ROOT } from "../paths.ts";
+import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
@@ -210,8 +210,8 @@ const PID_WATCH_INTERVAL = Duration.seconds(2);
 /** How long the Layout has to get the wrapper's TUI running before the Attach is given up. */
 const OPEN_TIMEOUT = Duration.seconds(60);
 
-/** This checkout's CLI, which a Layout's command runs. */
-const REGENT_BIN = NodePath.join(REGENT_ROOT, "bin", "regent.ts");
+/** This regent's CLI, which a Layout's command runs. */
+const REGENT_BIN = entryFile("cli");
 
 const AttachIdPayload = Schema.Struct({ attachId: Schema.String });
 /** `missed`: the last run found the TUI gone. */
@@ -549,7 +549,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     attachId: string,
     begin: ReadonlyArray<NewEvent>,
   ) {
-    const requeue = (yield* inbox.requeue({ threadId, status: "scheduled" })).events;
+    const requeue = (yield* inbox.requeue("attach", { threadId })).events;
     const superseded = yield* supersedeApprovals(sql, threadId);
     yield* stage([...begin, ...superseded, ...requeue]);
     return {

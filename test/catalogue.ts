@@ -37,6 +37,7 @@ const operations = [
   Hooks.HookTest,
   Requests.ThreadStop,
   Requests.RequestCancel,
+  Requests.RequestFail,
   Requests.QuestionAsk,
   Requests.QuestionAnswer,
   Requests.RequestGet,
