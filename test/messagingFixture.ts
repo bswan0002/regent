@@ -24,6 +24,7 @@ export const setupMessagingWith = (piOptions: FakeDriverOptions = {}) =>
     const regent = {
       archive: world.regent.archive,
       show: world.regent.show,
+      peek: world.regent.peek,
       attention: world.regent.attention,
       inbox: (all = false) => query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages)),
       readInbox: (messageIds: ReadonlyArray<string>) => dispatch("ben.inbox.read", { messageIds }),

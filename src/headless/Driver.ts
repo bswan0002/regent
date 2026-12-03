@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { PermissionMode } from "../threads/vocabulary.ts";
+import type { TurnFailure } from "./turnFailure.ts";
 
 export class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
   operation: Schema.String,
@@ -110,6 +111,8 @@ export type DriverEvent =
       readonly promptRefs?: ReadonlyArray<string>;
       /** Why a turn failed, when it did. */
       readonly detail?: string;
+      /** A failed turn's failure, as the Driver classed it. A failed turn with none is `unknown`. */
+      readonly failure?: TurnFailure;
       /**
        * Ben stopped the turn (Esc) in a TUI that shares the process (Codex, ADR-0012): it ended
        * interrupted, and regent did not ask. Holds the Inbox until he next speaks (amendment 11).
@@ -202,6 +205,16 @@ export interface ProcessExit {
   readonly resumeFailed?: SessionLost;
 }
 
+/**
+ * A prompt or steer, and the delivery it carries. A Harness that records an id with each prompt
+ * (Claude's message `uuid`, Codex's `clientUserMessageId`) is given one derived from the
+ * delivery id alone, so a restarted Daemon can find the prompt in the Harness's own record.
+ */
+export interface PromptInput {
+  readonly deliveryId: string;
+  readonly text: string;
+}
+
 export interface HeadlessProcess {
   readonly pid: number;
   /** With the pid, identifies the process for the Lease. See `processIdentity.ts`. */
@@ -213,7 +226,7 @@ export interface HeadlessProcess {
    * current one to finish. Resolves once the Harness has accepted it; `handled` means no turn
    * will start for it (a command the Harness consumed).
    */
-  readonly prompt: (text: string) => Effect.Effect<
+  readonly prompt: (input: PromptInput) => Effect.Effect<
     {
       readonly disposition: "started" | "queued" | "handled";
       /** An id the Harness echoes in `turn-ended.promptRefs`, when it has one. */
@@ -227,7 +240,7 @@ export interface HeadlessProcess {
    * it for the running turn; whether it read it comes later as `steer-read` or
    * `input-dropped`. `started` means no turn was running, so it started one.
    */
-  readonly steer: (text: string) => Effect.Effect<
+  readonly steer: (input: PromptInput) => Effect.Effect<
     {
       readonly disposition: "started" | "queued" | "handled";
       readonly ref: string;
