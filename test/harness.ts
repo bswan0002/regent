@@ -41,6 +41,12 @@ export interface TestDrainOptions {
   readonly advance?: boolean;
   /** How many effects may run before the drain fails with `DrainCeilingReached`. */
   readonly maxEffects?: number;
+  /**
+   * How many effects the test holds running, such as a steer under the fake Driver's
+   * `echoSteersEarly`: the drain returns while they run. Await the hold's milestone first
+   * (`steered`), so they are running when the drain starts.
+   */
+  readonly held?: number;
 }
 
 /**
@@ -87,6 +93,7 @@ export const bootDaemon = (
         daemon.drain({
           ...(drainOptions.advance === true ? { advance: TestClock.setTime } : {}),
           ...(drainOptions.maxEffects === undefined ? {} : { maxEffects: drainOptions.maxEffects }),
+          ...(drainOptions.held === undefined ? {} : { held: drainOptions.held }),
         }),
     })),
   );
