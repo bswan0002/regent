@@ -114,7 +114,7 @@ The Child's Reply Wakes the orchestrator, which also gets a notice of who create
 
 ## 6. Nudge a stalled Request
 
-When a Thread stops working on a Request without Replying, regent raises a `request-stalled` Attention item. This Hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's Parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
+When a Thread stops working on a Request without Replying, or its turn goes quiet, regent raises a `request-stalled` or `turn-silent` Attention item. This Hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's Parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
 
 ```toml
 [hooks.post-attention]
