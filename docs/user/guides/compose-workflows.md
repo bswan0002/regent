@@ -58,6 +58,8 @@ regent delegate --role ui-check "Check the new login form at http://localhost:30
 
 Each task gets its own Child, and their Replies come back together. An agent does the same with the `regent_delegate` tool. To watch one, Peek at it from `regent tui`.
 
+A script that builds a long task, such as a Markdown checklist, can pipe it in and give `-` as the only task: `make-checklist | regent delegate --role ui-check -`. `regent new`, `regent send` and `regent answer` read a `-` from stdin the same way.
+
 ## 4. The Advisor
 
 The Advisor is a Claude Code Thread that floats over your current tab. Copy `docs/user/examples/roles/advisor.toml` to `~/.config/regent/roles/`:
