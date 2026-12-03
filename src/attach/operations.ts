@@ -248,7 +248,8 @@ export const AttachWrapperReady = commandOperation(ATTACH_WRAPPER_READY, {
  * Headless process it shared (Codex), which runs on.
  */
 export const DetachResult = Schema.Struct({
-  outcome: Schema.Literals(["continued", "idle", "held", "shared"]),
+  /** `settling`: the Thread resumes once what the TUI was handed is settled (#414). */
+  outcome: Schema.Literals(["continued", "idle", "held", "shared", "settling"]),
 });
 
 export const AttachStarted = commandOperation(ATTACH_STARTED, {

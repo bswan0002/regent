@@ -750,6 +750,33 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return { events, effects: [], messageIds, deliveryIds: cancelled } satisfies Requeued;
   });
 
+  /**
+   * Puts the Thread's scheduled deliveries whose effects have not started back in the Inbox, for
+   * a settle's verdict to deliver in arrival order (#413). One already running goes on.
+   */
+  const holdScheduled = Effect.fn("inbox.holdScheduled")(function* (threadId: string) {
+    const pending = yield* sql<{ readonly delivery_id: string }>`
+      SELECT d.delivery_id FROM deliveries d
+      JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
+      WHERE d.thread_id = ${threadId} AND d.status = 'scheduled' AND e.status = 'pending'
+      ORDER BY d.rowid
+    `;
+    const events: Array<NewEvent> = [];
+    for (const { delivery_id } of pending) {
+      const found = yield* movable(delivery_id, "settling");
+      if (found === undefined) continue;
+      events.push(
+        newEvent(DeliveryCancelled, {
+          deliveryId: delivery_id,
+          requeue: found.messages.map((message) => message.message_id),
+          unclaimedOnly: true,
+        }),
+        ...steerRequeued(found.messages),
+      );
+    }
+    return events;
+  });
+
   /** The Harness read a delivery: its Messages are delivered, and a steer's are steered. */
   const read = Effect.fn("inbox.read")(function* (deliveryId: string) {
     const found = yield* movable(deliveryId, "read");
@@ -961,6 +988,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     offer,
     deliver,
     requeue,
+    holdScheduled,
     read,
     late,
     interruptSettled,

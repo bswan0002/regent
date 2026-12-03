@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { RequestedBy } from "../attach/operations.ts";
 import { eventDefinition } from "../engine/Event.ts";
+import type { NewEffect } from "../engine/Module.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as ReadModel from "./readModel.ts";
 import { TurnFailure } from "./turnFailure.ts";
@@ -272,6 +273,59 @@ export const ATTACH_ABORT = "attach.abort";
 export const HEADLESS_SERVE_EFFECT = "headless.serve";
 /** The TUI that shared the Thread's Headless process left it (Codex, #60). */
 export const HEADLESS_TUI_LEFT_EFFECT = "headless.tui-left";
+
+/**
+ * Settles what a gone process was sent (#413, ADR-0017). Replay-safe: a settle a crash cut runs
+ * again after the restart.
+ */
+export const SETTLE_EFFECT = "headless.settle";
+/**
+ * What a settle's verdict does next, as the exit, recovery, or Detach that started it planned
+ * (#413, #414).
+ */
+export const SettlePlan = Schema.Union([
+  Schema.Struct({
+    after: Schema.Literal("exit"),
+    /** Regent stopped the process, so nothing is continued. */
+    stoppedBy: Schema.optionalKey(Schema.Literal("regent")),
+    /** The turn the exit cut. */
+    turnId: Schema.optionalKey(Schema.String),
+    why: Schema.String,
+    detail: Schema.String,
+  }),
+  Schema.Struct({
+    after: Schema.Literal("recovery"),
+    /** A planned stop's: its Continuation is free. */
+    planned: Schema.Boolean,
+    turnId: Schema.optionalKey(Schema.String),
+    why: Schema.String,
+    detail: Schema.String,
+    /** Messages recovery put back, which go again with the settled ones. */
+    resend: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    after: Schema.Literal("detach"),
+    /** The TUI's Lease generation: only what it was handed is settled, as Attached. */
+    generation: Schema.String,
+    /** The turn open when the TUI closed, which the Detach cut. */
+    turnId: Schema.optionalKey(Schema.String),
+    /** The turn the Attach cut to hand the session over, not yet continued. */
+    handoffTurnId: Schema.optionalKey(Schema.String),
+    /** The TUI ran, as opposed to an Attach that never opened it. */
+    ran: Schema.Boolean,
+    /** Ben stopped the open turn: his stop holds the Inbox. */
+    benStopped: Schema.Boolean,
+    /** Messages the Detach put back, which a Continuation it plans does not wait behind. */
+    putBack: Schema.Array(Schema.String),
+    detail: Schema.String,
+  }),
+]);
+export type SettlePlan = typeof SettlePlan.Type;
+export const settleEffect = (commandId: string, plan: SettlePlan): NewEffect => ({
+  id: `effect:settle:${commandId}`,
+  type: SETTLE_EFFECT,
+  payload: { plan },
+});
 
 export const HEADLESS_DELIVER_EFFECT = "headless.deliver";
 export const HEADLESS_STEER_EFFECT = "headless.steer";

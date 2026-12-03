@@ -17,8 +17,6 @@ interface Transition {
   readonly to: DeliveryStatus;
   /** The delivery's Messages go back to the Inbox, in their arrival slots. */
   readonly requeues: boolean;
-  /** A ticket that replaces this row with settling on evidence, and deletes it. */
-  readonly temporaryUntil?: string;
 }
 
 export const DELIVERY_TRANSITIONS = {
@@ -58,7 +56,7 @@ export const DELIVERY_TRANSITIONS = {
   archive: { from: ["scheduled", "sent"], to: "cancelled", requeues: false },
   /**
    * Settling (#413): the Harness's record shows it read the delivery, after its process was
-   * gone.
+   * gone or its TUI closed (#414).
    */
   "settled-read": { from: ["sent"], to: "done", requeues: false },
   /** Settling: the Harness's record shows it never read the delivery. */
@@ -68,13 +66,6 @@ export const DELIVERY_TRANSITIONS = {
    * repeat.
    */
   "settled-unknown": { from: ["sent"], to: "cancelled", requeues: true },
-  /** A Detach puts back what the TUI's Adapter was handed, read or not. */
-  "blind-requeue-on-detach": {
-    from: ["sent"],
-    to: "cancelled",
-    requeues: true,
-    temporaryUntil: "#414",
-  },
 } as const satisfies Record<string, Transition>;
 
 export type DeliveryCause = keyof typeof DELIVERY_TRANSITIONS;
