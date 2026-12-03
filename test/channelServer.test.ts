@@ -160,6 +160,12 @@ describe("the Claude channel server", () => {
 /** The plugin as Claude Code's cache holds it: a copy of the directory, away from the repo. */
 const PLUGIN = NodePath.resolve(import.meta.dirname, "../plugins/regent");
 
+/** The launcher as it was before #398, which an unpulled checkout still holds (#471). */
+const PRE_398_LAUNCHER = NodePath.resolve(
+  import.meta.dirname,
+  "fixtures/claude-plugin-pre-398/regent-channel.pl",
+);
+
 const cachedPlugin = Effect.gen(function* () {
   const dir = NodePath.join(yield* tempStateDir, "cache", "regent", "0.0.0");
   NodeFS.cpSync(PLUGIN, dir, { recursive: true });
@@ -236,6 +242,25 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
       });
       const { tools } = yield* Effect.promise(() => client.listTools());
       expect(tools.map((tool) => tool.name)).toContain("regent_send");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts with regent's tools from an older checkout's launcher, from before #398", () =>
+    Effect.gen(function* () {
+      const { wake, verbs } = yield* setupMessaging;
+      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const processA = yield* wake(a.id);
+      const plugin = yield* cachedPlugin;
+      NodeFS.copyFileSync(PRE_398_LAUNCHER, NodePath.join(plugin, "channel", "regent-channel.pl"));
+      const { client, stderr } = yield* startFromPlugin(plugin, {
+        ...processA.spec.env,
+        CLAUDE_CODE_SESSION_ID: processA.sessionRef,
+      });
+      const { tools } = yield* Effect.promise(() => client.listTools());
+      expect(
+        tools.map((tool) => tool.name),
+        stderr(),
+      ).toContain("regent_send");
     }).pipe(Effect.scoped),
   );
 
