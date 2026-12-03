@@ -159,32 +159,50 @@ describe("a Headless Codex Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("raises an Attention item for a Codex Approval while Headless", () =>
-    Effect.gen(function* () {
-      const { regent, verbs, wake, notifier } = yield* setupMessaging;
-      const cx = (yield* verbs.ben.create({
-        where: { project: "alpha" },
-        name: "cx",
-        ...CODEX,
-        permissionMode: "manual",
-      })).thread;
-      const process = yield* wake(cx.id);
-      expect(process.spec.permissionMode).toBe("manual");
-      yield* process.startTurn;
-      yield* process.requestApproval({
-        requestId: "1000",
-        tool: "command",
-        input: { command: "rm -rf build", cwd: "/w" },
-        title: "Codex wants to run: rm -rf build",
-      });
-      yield* process.handled;
-      expect(yield* notifier.next).toMatchObject({
-        kind: "approval-pending",
-        threadId: cx.id,
-        summary: expect.stringContaining("command: rm -rf build"),
-      });
-      expect((yield* regent.show(cx.id)).turnState).toBe("blocked-on-approval");
-    }).pipe(Effect.scoped),
+  // Codex settles a pending request when a turn ends, and the Driver reports it withdrawn, so
+  // the Turn ledger leaves Codex's Approvals to it (#93, story 18). codexDriver.test owns the
+  // report.
+  it.effect(
+    "raises an Attention item for a Codex Approval while Headless, and expires it when withdrawn",
+    () =>
+      Effect.gen(function* () {
+        const { regent, verbs, wake, notifier, drain } = yield* setupMessaging;
+        const cx = (yield* verbs.ben.create({
+          where: { project: "alpha" },
+          name: "cx",
+          ...CODEX,
+          permissionMode: "manual",
+        })).thread;
+        const process = yield* wake(cx.id);
+        expect(process.spec.permissionMode).toBe("manual");
+        yield* process.startTurn;
+        yield* process.requestApproval({
+          requestId: "1000",
+          tool: "command",
+          input: { command: "rm -rf build", cwd: "/w" },
+          title: "Codex wants to run: rm -rf build",
+        });
+        yield* process.handled;
+        expect(yield* notifier.next).toMatchObject({
+          kind: "approval-pending",
+          threadId: cx.id,
+          summary: expect.stringContaining("command: rm -rf build"),
+        });
+        expect((yield* regent.show(cx.id)).turnState).toBe("blocked-on-approval");
+
+        yield* process.withdrawApproval("1000");
+        yield* process.endTurn("interrupted");
+        yield* process.handled;
+        yield* drain();
+        const detail = yield* regent.show(cx.id);
+        expect(detail.recentTurns[0]?.status).toBe("interrupted");
+        expect(detail.turnState).not.toBe("blocked-on-approval");
+        const items = yield* regent.attention();
+        expect(items.find((item) => item.kind === "approval-expired")).toMatchObject({
+          threadId: cx.id,
+        });
+        expect(items.some((item) => item.kind === "approval-pending")).toBe(false);
+      }).pipe(Effect.scoped),
   );
 });
 

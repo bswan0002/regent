@@ -21,14 +21,10 @@
  *   `SessionStart` hook (#52), and its Request stays open.
  * - An agent in one Project calls `regent_delegate` with `parent` naming a Thread in another
  *   (#226): the Child is created there, and its Reply Wakes that Parent, not the caller.
- * - Delegated in a scratch folder outside every Project (#240), a Thread has no Project, runs
- *   there, and its Reply reaches Ben's Inbox.
- * - A Thread outside any Project Attaches (#241): the default Layout opens its TUI right after the
- *   Origin's tab, in the Origin's own Rex session, in the Thread's folder.
+ *
+ * `projectless.test.ts` owns a Thread outside any Project, and `rexLayout.test.ts` where the
+ * default Layout opens its TUI.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Makes a scratch folder under ~/Dev, which Claude trusts.
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
   CLEANUP_TIMEOUT,
@@ -282,90 +278,6 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect((await live.regent("requests")).requests).toEqual([
         expect.objectContaining({ id: delegated.requestId, state: "open" }),
       ]);
-    },
-    SCENARIO_TIMEOUT,
-  );
-
-  it(
-    "runs outside any Project in a scratch folder, and Replies",
-    async () => {
-      const scratch = live.scratch();
-      const delegated = await live.regentIn(
-        scratch,
-        "delegate",
-        "--harness",
-        "claude",
-        "--model",
-        CLAUDE_MODEL,
-        "--name",
-        "loose",
-        "Reply with just: hello from nowhere",
-      );
-      expect(delegated.thread).toMatchObject({ project: "~", name: "loose", cwd: scratch });
-      const replied = async () =>
-        (await live.regent("requests", "--all")).requests.find(
-          (request: any) => request.id === delegated.requestId,
-        )?.state;
-      await expect.poll(replied, POLL).toBe("replied");
-      const inbox = (await live.regent("inbox", "--all")).messages;
-      expect(inbox).toContainEqual(
-        expect.objectContaining({
-          from: "~/loose",
-          body: expect.stringContaining("hello from nowhere"),
-        }),
-      );
-      const shown = await live.show("~/loose");
-      expect(shown).toMatchObject({ project: "~", cwd: scratch, harness: "claude" });
-      expect(rexSessionsFor(delegated.thread.id)).toEqual([]);
-    },
-    SCENARIO_TIMEOUT,
-  );
-
-  it(
-    "Attaches a Thread outside any Project right after its Origin, in the Origin's Rex session",
-    async () => {
-      // Under ~/Dev, which Claude trusts, so no trust dialog stands in front of the TUI.
-      const scratch = live.scratch(NodePath.join(NodeOS.homedir(), "Dev"));
-      const origin = live.origin();
-      const created = await live.regentIn(
-        scratch,
-        "new",
-        "--harness",
-        "claude",
-        "--model",
-        CLAUDE_MODEL,
-        "--name",
-        "adrift",
-        "Reply with just: adrift",
-      );
-      expect(created).toMatchObject({ project: "~", cwd: scratch });
-      const ref = "~/adrift";
-      await live.turnEnded(ref, undefined);
-
-      const dryRun = await live.regent("attach", ref, "--rex-block", origin, "--dry-run");
-      expect(dryRun).toMatchObject({
-        layout: { kind: "default" },
-        request: { project: null, cwd: scratch, origin: { block: origin } },
-      });
-      expect(await live.regent("attach", ref, "--rex-block", origin)).toMatchObject({
-        outcome: "attaching",
-        rexSession: null,
-      });
-      const attached = await live.attached(ref);
-      const placeOf = (block: string) =>
-        JSON.parse(rex("block", "inspect", "-s", block, block, "--json"));
-      const tui = placeOf(attached.attach.block);
-      const originPlace = placeOf(origin);
-      expect(tui.session_id).toBe(originPlace.session_id);
-      const windows: Array<string> = JSON.parse(
-        rex("window", "ls", "-s", originPlace.session_id, "--json"),
-      ).windows.map((window: { window_id: string }) => window.window_id);
-      expect(windows.indexOf(tui.block.window_id)).toBe(
-        windows.indexOf(originPlace.block.window_id) + 1,
-      );
-
-      typeInto(attached.attach.block, "/exit");
-      await expect.poll(async () => (await live.show(ref)).mode, POLL).toBe("headless");
     },
     SCENARIO_TIMEOUT,
   );
