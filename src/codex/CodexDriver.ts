@@ -48,8 +48,6 @@
  * - regent's instructions go as `developerInstructions`, which persist with the thread, in
  *   place of t3code's per-turn `additionalContext`.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins the Adapter's path once, at module load.
-import * as NodePath from "node:path";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -72,7 +70,7 @@ import {
   type StartSpec,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import { REGENT_ROOT } from "../paths.ts";
+import { entryFile } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import * as CodexError from "./appServer/errors.ts";
 import type {
@@ -80,7 +78,6 @@ import type {
   CodexAppServerIncomingRequest,
 } from "./appServer/protocol.ts";
 import { type AppServer, type AppServerOptions, startAppServer } from "./appServer/transport.ts";
-import { CODEX_ADAPTER } from "./doctor.ts";
 import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
 import { codexPolicy, parseCodexModel } from "./policy.ts";
@@ -89,7 +86,7 @@ import { codexPolicy, parseCodexModel } from "./policy.ts";
 export const CODEX_MCP_SERVER = "regent";
 
 /** regent's Codex Adapter, a stdio MCP server, run by the Daemon's own Node. */
-const CODEX_ADAPTER_SERVER = NodePath.join(REGENT_ROOT, CODEX_ADAPTER);
+const CODEX_ADAPTER_SERVER = entryFile("codexAdapter");
 
 /** The `clientUserMessageId` prefix that marks regent's own prompts. */
 const REGENT_INPUT_PREFIX = "regent:";
