@@ -1,23 +1,22 @@
 /**
- * Paused Accounts (#418, #421; GLOSSARY "Account", "Paused account"). A turn that fails at its
- * Account's usage limit, with a reset time its Harness reported, pauses the Account until then.
- * While it is paused, the Inbox of each Thread on it waits (`inbox.ts` `holdOf`), Headless and
- * Attached alike; turns already running carry on. A timer due at the reset, an outbox effect
- * that belongs to no Thread, lifts the pause, and Ben hears of it through one Attention item per
- * Account. Each Thread then delivers again, under its own lock, and a Headless one whose latest
- * turn failed at the limit is continued first (`continuations.ts` `afterUsageLimit`).
+ * Paused Accounts (#418, #421, #425; GLOSSARY "Account", "Paused account"). A turn that fails at
+ * its Account's usage limit pauses the Account until the reset its Harness reported. With no reset
+ * time, the pause lasts a fallback period that doubles with each fallback pause in a row on the
+ * Account. While it is paused, the Inbox of each Thread on it waits (`inbox.ts` `holdOf`),
+ * Headless and Attached alike, but for Ben's own Messages; turns already running carry on. Ben
+ * hears of it through one Attention item per Account.
+ *
+ * A timer, an outbox effect that belongs to no Thread, lifts the pause at its end; a reset too
+ * far away gets none. A turn that completes on the Account is evidence the limit is gone: it
+ * lifts the pause too, and the fallback starts over. Either way, each Thread then delivers
+ * again, under its own lock, and a Headless one whose latest turn failed at the limit is
+ * continued first (`continuations.ts` `afterUsageLimit`).
  *
  * The hold is derived, as a missing directory's is: a Thread on a paused Account waits, however
  * it came to be on it, and lifting the pause releases them all at once. A recorded hold (Ben's
  * stop, the crash-loop cap) still needs Ben.
  *
  * Reads read models and returns events and effects. Never writes.
- *
- * When the Harness gives no reset time, the pause lasts a fallback period that doubles with each
- * fallback pause in a row on the Account (#425). A reset more than 8 days away pauses it with no
- * timer. Either way, Ben's own Message still gets through (`inbox.ts` `deliverNow`), and a turn
- * that completes on the Account is evidence the limit is gone: it lifts the pause, as the timer
- * would, and the fallback starts over.
  *
  * Prior art, t3code at commit 73c1866: `O2/UsageLimitRecoveryWorker.ts` resumes a thread whose
  * latest run failed at the usage limit once its reset passes, with "Continue where you left off."
@@ -35,7 +34,7 @@ import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
 import { scrubbedEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
-import { AccountCleared, AccountLifted, AccountPaused } from "./decisions.ts";
+import { AccountTurnCompleted, AccountLifted, AccountPaused } from "./decisions.ts";
 import type { AccountPause } from "./operations.ts";
 import type { TurnFailure } from "./turnFailure.ts";
 
@@ -47,6 +46,7 @@ export const ACCOUNT_RESUME_EFFECT = "account.resume";
 export interface PausedAccountRow {
   readonly account: string;
   readonly harness: string;
+  /** When the pause took its current end: it began, or a later reset extended it. */
   readonly paused_at: number;
   readonly paused_until: number;
   readonly reported: number;
@@ -67,8 +67,9 @@ interface LaunchRow {
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
 
 const HOUR_MS = 60 * 60_000;
-/** A reset further from its pause's start than this gets no timer (#418). */
-const FAR_MS = 8 * 24 * HOUR_MS;
+/** A reset more than this many days away gets no timer (#418). */
+const FAR_DAYS = 8;
+const FAR_MS = FAR_DAYS * 24 * HOUR_MS;
 /** The longest a fallback pause grows, however many come in a row. */
 const FALLBACK_CAP_MS = 5 * HOUR_MS;
 
@@ -85,6 +86,8 @@ const fallbackMs = (configDir: string, streak: number) => {
       : settings.usageLimitFallbackSeconds);
   return Math.max(base, Math.min(base * 2 ** streak, FALLBACK_CAP_MS));
 };
+
+const nothing = () => ({ events: [] as Array<NewEvent>, effects: [] as Array<NewEffect> });
 
 /** Why a pause lasts until it does, as `AccountPause.basis` names it. */
 const basisOf = (pause: {
@@ -169,11 +172,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return (yield* liveThreads).filter((row) => keyOf(row) === account);
   });
 
-  /** The fallback pauses in a row the Account has had, since a turn on it last completed. */
-  const streakOf = (account: string) =>
-    sql<{ readonly fallback_streak: number }>`
-      SELECT fallback_streak FROM paused_accounts WHERE account = ${account}
-    `.pipe(Effect.map((rows) => rows[0]?.fallback_streak ?? 0));
+  /** The Account's latest pause, running or lifted, which keeps its fallback streak. */
+  const latestPause = (account: string) =>
+    sql<PausedAccountRow>`SELECT * FROM paused_accounts WHERE account = ${account}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
 
   /** What the Account's Attention item says, by why the pause lasts until it does. */
   const pauseText = (
@@ -195,7 +198,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         };
       case "far":
         return {
-          summary: `Account ${account} hit its usage limit, which resets at ${iso(until)}, more than 8 days away, so its Threads wait with no automatic resume: ${waiting}.`,
+          summary: `Account ${account} hit its usage limit, which resets at ${iso(until)}, more than ${FAR_DAYS} days away, so its Threads wait with no automatic resume: ${waiting}.`,
           hint: `Send one of its Threads a Message when you think the limit has lifted: your Message is delivered during the pause. ${early}`,
         };
       default:
@@ -210,8 +213,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    * A turn of the Thread failed. At the usage limit, its Account pauses until the reset the
    * Harness reported, or a running pause is extended to it; a pause is never shortened. With no
    * reset ahead, a pause already running holds, and otherwise the Account pauses for the
-   * fallback period. The timer is the outbox's, so it survives a Daemon restart, and belongs to
-   * no Thread, so archiving or stopping this one leaves it be. A reset past 8 days gets none.
+   * fallback period. The timer, the outbox's, survives a Daemon restart and belongs to no Thread.
    */
   const failed = Effect.fn("accounts.failed")(function* (
     commandId: string,
@@ -219,7 +221,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     now: number,
     failure: TurnFailure | undefined,
   ) {
-    const none = { events: [] as Array<NewEvent>, effects: [] as Array<NewEffect> };
+    const none = nothing();
     if (failure?.class !== "usage-limit") return none;
     const row = yield* launchOf(threadId);
     const account = row === undefined ? undefined : keyOf(row);
@@ -233,11 +235,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       if (running !== undefined && running.paused_until >= until) return none;
     } else {
       if (running !== undefined) return none;
-      const streak = yield* streakOf(account);
+      const streak = (yield* latestPause(account))?.fallback_streak ?? 0;
       until = now + fallbackMs(configDir, streak);
       fallbackStreak = streak + 1;
     }
-    const basis = basisOf({ reported, pausedAt: running?.paused_at ?? now, until });
+    const basis = basisOf({ reported, pausedAt: now, until });
     const replaced =
       running === undefined
         ? []
@@ -314,9 +316,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     pausedUntil: number,
   ) {
     const running = yield* pauseRow(account);
-    if (running?.paused_until !== pausedUntil) {
-      return { events: [] as Array<NewEvent>, effects: [] as Array<NewEffect> };
-    }
+    if (running?.paused_until !== pausedUntil) return nothing();
     const released = yield* release(
       commandId,
       running,
@@ -336,7 +336,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     commandId: string,
     threadId: string,
   ) {
-    const none = { events: [] as Array<NewEvent>, effects: [] as Array<NewEffect> };
+    const none = nothing();
     // Most of the time no Account has anything to clear: skip the Thread's key.
     const any = yield* sql`
       SELECT 1 FROM paused_accounts WHERE lifted_at IS NULL OR fallback_streak > 0 LIMIT 1
@@ -344,18 +344,16 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (any.length === 0) return none;
     const account = yield* accountOf(threadId);
     if (account === undefined) return none;
-    const row = (yield* sql<PausedAccountRow>`
-      SELECT * FROM paused_accounts WHERE account = ${account}
-    `)[0];
+    const row = yield* latestPause(account);
     if (row === undefined || (row.lifted_at !== null && row.fallback_streak === 0)) return none;
-    const cleared = newEvent(AccountCleared, { account });
-    if (row.lifted_at !== null) return { events: [cleared], effects: [] as Array<NewEffect> };
+    const turnCompleted = newEvent(AccountTurnCompleted, { account });
+    if (row.lifted_at !== null) return { events: [turnCompleted], effects: [] as Array<NewEffect> };
     const released = yield* release(
       commandId,
       row,
       "A turn on the Account completed, so regent lifted the pause.",
     );
-    return { events: [cleared, ...released.events], effects: released.effects };
+    return { events: [turnCompleted, ...released.events], effects: released.effects };
   });
 
   return planners({ pauseOf, pauseView, failed, lift, completed });

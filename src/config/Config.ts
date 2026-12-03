@@ -102,10 +102,7 @@ export interface DaemonSettings {
    * Off, the pause still holds their Inboxes until the reset.
    */
   readonly resumeAfterUsageLimit: boolean;
-  /**
-   * How long a usage limit with no reset time pauses its Account (#425). Each fallback pause in a
-   * row on the Account doubles it, up to 5 hours.
-   */
+  /** How long a usage limit with no reset time pauses its Account (#425), before back-off. */
   readonly usageLimitFallbackSeconds: number;
 }
 

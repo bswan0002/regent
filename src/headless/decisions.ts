@@ -232,7 +232,7 @@ export const AccountLifted = eventDefinition("account.lifted", {
  * the next fallback pause starts again from `usage_limit_fallback_seconds`. Recorded on the
  * Thread whose turn completed.
  */
-export const AccountCleared = eventDefinition("account.cleared", {
+export const AccountTurnCompleted = eventDefinition("account.turn-completed", {
   payload: Schema.Struct({ account: Schema.String }),
 });
 /** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */

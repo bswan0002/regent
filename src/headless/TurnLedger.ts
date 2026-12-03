@@ -365,26 +365,19 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
     return { effects: started.effects };
   });
 
-  /** A turn that failed at its Account's usage limit pauses the Account (#421). */
-  const turnFailed = Effect.fn("TurnLedger.turnFailed")(function* (
-    commandId: string,
-    threadId: string,
-    now: number,
-    failure: TurnFailure | undefined,
+  /**
+   * Stages what a turn's end does to its Account: a usage limit pauses it (#421), and a completed
+   * turn lifts its pause (#425). Returns the effects.
+   */
+  const staged = Effect.fn("TurnLedger.staged")(function* (
+    planned: Effect.Effect<
+      { readonly events: ReadonlyArray<NewEvent>; readonly effects: ReadonlyArray<NewEffect> },
+      SqlError
+    >,
   ) {
-    const paused = yield* accounts.failed(commandId, threadId, now, failure);
-    yield* stage(paused.events);
-    return paused.effects;
-  });
-
-  /** A turn that completed lifts its Account's pause, and resets its fallback (#425). */
-  const turnCompleted = Effect.fn("TurnLedger.turnCompleted")(function* (
-    commandId: string,
-    threadId: string,
-  ) {
-    const cleared = yield* accounts.completed(commandId, threadId);
-    yield* stage(cleared.events);
-    return cleared.effects;
+    const { events, effects } = yield* planned;
+    yield* stage(events);
+    return effects;
   });
 
   /**
@@ -446,12 +439,12 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
       ]);
       // Before the delivery below, which then waits for the reset as the Account's do. A source
       // whose check follows may yet report the reset time, so with none the check decides.
-      const deferred = source.endCheckedLater && input.failure?.resetsAt === undefined;
-      if (input.outcome === "failed" && !deferred) {
-        effects.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
+      const checkDecides = source.endCheckedLater && input.failure?.resetsAt === undefined;
+      if (input.outcome === "failed" && !checkDecides) {
+        effects.push(...(yield* staged(accounts.failed(commandId, threadId, now, input.failure))));
       }
       if (input.outcome === "completed" && !source.endCheckedLater) {
-        effects.push(...(yield* turnCompleted(commandId, threadId)));
+        effects.push(...(yield* staged(accounts.completed(commandId, threadId))));
       }
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
@@ -529,19 +522,19 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
           ...(input.failure === undefined ? {} : { failure: input.failure }),
         }),
       ]);
-      paused.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
+      paused.push(...(yield* staged(accounts.failed(commandId, threadId, now, input.failure))));
     } else if (turn.status === "failed" && input.outcome === "failed") {
       // The failure stands as the first report gave it, which deferred its pause to this check.
-      const stood =
+      const firstReport =
         turn.failure_class === null
           ? undefined
           : {
               class: turn.failure_class,
               ...(turn.failure_resets_at === null ? {} : { resetsAt: turn.failure_resets_at }),
             };
-      paused.push(...(yield* turnFailed(commandId, threadId, now, stood)));
+      paused.push(...(yield* staged(accounts.failed(commandId, threadId, now, firstReport))));
     } else if (turn.status === "completed" && input.outcome === "completed") {
-      paused.push(...(yield* turnCompleted(commandId, threadId)));
+      paused.push(...(yield* staged(accounts.completed(commandId, threadId))));
     }
     const reply =
       turn.status === "completed" && input.outcome === "completed"
