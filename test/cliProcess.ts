@@ -101,13 +101,11 @@ const lockHeld = (stateDir: string) => {
 };
 
 /**
- * SIGKILLs the Daemons of `stateDir` until none holds its lock, for a test's cleanup. Each pid
- * comes from the runtime record (`daemon.json`), signalled only if it still runs a regent Daemon,
- * as in `src/client/stopDaemon.ts`. A Daemon that is starting has no record yet, so this waits
- * for it, checking every 100ms up to `checks` times; one shutting down has removed its record and
- * exits by itself.
+ * SIGKILLs `stateDir`'s Daemons until none holds its lock: each pid from `daemon.json`, if it still
+ * runs a regent Daemon (as `src/client/stopDaemon.ts` checks). A starting Daemon has no record yet,
+ * so this polls every 100ms, `checks` times at most, inside an afterEach hook's 10s limit.
  */
-export const killDaemonsIn = async (stateDir: string, checks = 150): Promise<void> => {
+export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void> => {
   for (let left = checks; left > 0 && lockHeld(stateDir); left--) {
     const pid = RuntimeRecord.read(statePaths(stateDir).runtime)?.pid;
     if (pid !== undefined && isAlive(pid)) {
