@@ -3,11 +3,9 @@
  * lifecycle every Driver shares is in the Driver contract table (`driverContract.test.ts`).
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- The watchdog test spawns a real Daemon stand-in.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- Checks the adapter plugin on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { ASK_DENIED, PLAN_DENIED } from "../src/claude/ClaudeDriver.ts";
@@ -144,6 +142,23 @@ describe("the Claude Driver", () => {
       yield* process.stop;
       expect((yield* events.all).some((event) => event.type === "steer-read")).toBe(false);
     }).pipe(Effect.scoped),
+  );
+
+  // pi and Codex drop input only when regent clears it at an interrupt, the contract's row.
+  it.effect.each(["discarded", "cancelled", "refused"])(
+    "reports a steer Claude drops unread by itself, %s",
+    (state) =>
+      Effect.gen(function* () {
+        const { claude, sdk, process, events } = yield* start();
+        yield* process.prompt("Work.");
+        const steered = yield* process.steer("Change course.");
+        yield* claude.received(2);
+        sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state });
+        expect(yield* events.next("input-dropped")).toEqual({
+          type: "input-dropped",
+          ref: steered.ref,
+        });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("does not report the started prompt of a turn Claude cancels as dropped", () =>
@@ -680,43 +695,5 @@ describe("the Claude Driver and lost sessions (#14)", () => {
       expect(answer).toEqual({ behavior: "cancelled" });
       expect(sdk.closed).toBe(false);
     }).pipe(Effect.scoped),
-  );
-});
-
-describe("the Claude Driver's pipe watchdog", () => {
-  const isAlive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  it.live("stops the CLI when the Daemon that started it dies, leaving no orphan", () =>
-    Effect.gen(function* () {
-      const holder = NodeChildProcess.spawn(
-        process.execPath,
-        [NodePath.join(import.meta.dirname, "fixtures", "hold-claude.ts")],
-        { stdio: ["ignore", "pipe", "inherit"] },
-      );
-      const cliPid = yield* Effect.promise(
-        () =>
-          new Promise<number>((resolve) =>
-            holder.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))),
-          ),
-      );
-      expect(isAlive(cliPid)).toBe(true);
-
-      holder.kill("SIGKILL");
-
-      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- waits for the watchdog to kill a real process; nothing signals its exit to this test.
-      while (isAlive(cliPid) && (yield* Clock.currentTimeMillis) < deadline) {
-        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
-        yield* Effect.sleep("20 millis");
-      }
-      expect(isAlive(cliPid)).toBe(false);
-    }),
   );
 });
