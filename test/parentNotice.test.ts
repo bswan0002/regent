@@ -12,7 +12,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, hooksOf, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 
 const BETA = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-beta"\n`;
 
@@ -44,7 +43,7 @@ describe("the quiet notice to a named Parent", () => {
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
       expect(reply.isError, reply.text).toBe(false);
       const requestId = requestIdOf(reply.text);
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(1);
       const waiting = yield* fixture.regent.show(lead.thread.id);
       expect(waiting).toMatchObject({
@@ -56,9 +55,11 @@ describe("the quiet notice to a named Parent", () => {
       // The Child's Reply Wakes the Parent, and the notice comes with it.
       const child = yield* fixture.regent.show("beta/general-1");
       const childProcess = yield* fixture.processOf(fixture.pi, child.id);
-      yield* waitFor(() => childProcess.prompts.length === 1);
+      yield* fixture.drain();
+      expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "Fixed.");
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       const prompt = lead.process.prompts[1]!;
       expect(prompt).toContain(NOTICE(requestId));
       expect(prompt).toContain("Fix the bug.");
@@ -78,18 +79,20 @@ describe("the quiet notice to a named Parent", () => {
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       yield* lead.process.startTurn;
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
       expect(reply.isError, reply.text).toBe(false);
       yield* lead.process.endTurn("completed", "Kept going.");
       yield* lead.process.handled;
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
 
       // Ben's next Message starts a turn, and the notice comes with it.
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "What's new?" });
-      yield* waitFor(() => lead.process.prompts.length === 3);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(3);
       expect(lead.process.prompts[2]).toContain(NOTICE(requestIdOf(reply.text)));
       expect(lead.process.prompts[2]).toContain("What's new?");
     }).pipe(Effect.scoped),
@@ -109,12 +112,13 @@ describe("the quiet notice to a named Parent", () => {
         yield* lead.process.startTurnByBen;
         yield* lead.process.endTurn("completed", "Done.");
         yield* lead.process.handled;
-        yield* settle;
+        yield* fixture.drain();
         expect(lead.process.steers).toHaveLength(0);
         expect(lead.process.prompts).toHaveLength(1);
 
         yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "What's new?" });
-        yield* waitFor(() => lead.process.prompts.length === 2);
+        yield* fixture.drain();
+        expect(lead.process.prompts).toHaveLength(2);
         expect(lead.process.prompts[1]).toContain(NOTICE(requestIdOf(reply.text)));
       }).pipe(Effect.scoped),
   );
@@ -134,10 +138,11 @@ describe("the quiet notice to a named Parent", () => {
       expect(reply.isError, reply.text).toBe(false);
       const batchId = /batch_id: (\S+)/.exec(reply.text)![1]!;
       const [first, second] = [...reply.text.matchAll(/request_id: (\S+)/g)].map((m) => m[1]!);
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(1);
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Status?" });
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain(
         `[regent: Thread "impl" in Project "alpha" created 2 Children under you, in Batch ${batchId}. You are their Parent, so their Replies come to you, once all 2 have ended, not to "alpha/impl". Nothing is needed from you until then. Their tasks follow.]`,
       );
@@ -152,7 +157,7 @@ describe("the quiet notice to a named Parent", () => {
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({ task: "Go.", parent: "impl" });
       expect(reply.isError, reply.text).toBe(false);
-      yield* settle;
+      yield* fixture.drain();
       expect(yield* fixture.regent.show(impl.thread.id)).toMatchObject({ inboxCount: 0 });
     }).pipe(Effect.scoped),
   );
@@ -177,7 +182,7 @@ describe("the quiet notice to a Claude Parent", () => {
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
       expect(reply.isError, reply.text).toBe(false);
-      yield* settle;
+      yield* fixture.drain();
       expect(leadProcess.prompts).toHaveLength(1);
 
       // A turn the session started itself, as an Attached TUI's typed prompt does.
@@ -207,7 +212,7 @@ describe("the quiet notice to an Attached pi Parent", () => {
       const link = yield* fixture.linkOf(impl.process);
       const reply = yield* link.delegate({ task: "Fix the bug.", parent: lead.thread.name });
       expect(reply.isError, reply.text).toBe(false);
-      yield* settle;
+      yield* fixture.drain();
       expect(pi.sent).toHaveLength(0);
 
       yield* pi.benTypes;
@@ -221,11 +226,8 @@ describe("the quiet notice to an Attached pi Parent", () => {
 
       // No turn follows Ben's, and the next turn carries nothing more.
       yield* pi.settles();
-      yield* eventually(
-        fixture.regent.show(lead.thread.id),
-        (detail) => detail.turnState === "waiting",
-      );
-      yield* settle;
+      yield* fixture.drain();
+      expect((yield* fixture.regent.show(lead.thread.id)).turnState).toBe("waiting");
       expect(pi.sent).toHaveLength(1);
       yield* pi.benTypes;
       expect(pi.sent).toHaveLength(1);

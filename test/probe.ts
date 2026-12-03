@@ -285,33 +285,3 @@ export const waitFor = (
       if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
     }
   });
-
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-
-/**
- * Reads until the value passes `check`, as `waitFor` does for a plain condition. With `advance`,
- * also moves the TestClock forward that much on each poll.
- */
-export const eventually = <A, E>(
-  read: Effect.Effect<A, E>,
-  check: (value: A) => boolean,
-  options: { readonly advance?: Duration.Input; readonly timeoutMs?: number } = {},
-): Effect.Effect<A, E> =>
-  Effect.gen(function* () {
-    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
-    while (true) {
-      const value = yield* read;
-      if (check(value)) return value;
-      if ((yield* realNow) > deadline) {
-        const shown = yield* encodeJson(value).pipe(Effect.orElseSucceed(() => String(value)));
-        return yield* Effect.die(new Error(`eventually timed out; last value ${shown}`));
-      }
-      yield* realPause;
-      if (options.advance !== undefined) yield* TestClock.adjust(options.advance);
-    }
-  });
-
-/** Lets the Daemon run with no clock movement, to show that something does not happen. */
-export const settle: Effect.Effect<void> = Effect.gen(function* () {
-  for (let i = 0; i < 10; i++) yield* realPause;
-});

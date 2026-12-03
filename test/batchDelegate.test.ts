@@ -11,7 +11,6 @@ import {
   setupDelegate,
   single,
 } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
 
 /** A pi Parent with a live process and Adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
@@ -37,7 +36,8 @@ const childProcess = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
     const process = yield* fixture.processOf(fixture.pi, child.id);
-    yield* waitFor(() => process.prompts.length === 1);
+    yield* fixture.drain();
+    expect(process.prompts).toHaveLength(1);
     return process;
   });
 
@@ -317,13 +317,15 @@ describe("the each Wake policy", () => {
       const b = yield* childProcess(fixture, "b");
 
       yield* piTurn(a, "Result A.");
-      yield* waitFor(() => parent.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toBe(
         `[regent: Thread "a" replied to your Request ${first} ("Task A."). Its Reply follows.]\n\nResult A.`,
       );
       yield* piTurn(parent.process, "Noted A.");
       yield* piTurn(b, "Result B.");
-      yield* waitFor(() => parent.process.prompts.length === 3);
+      yield* fixture.drain();
+      expect(parent.process.prompts).toHaveLength(3);
       expect(parent.process.prompts[2]).toContain(`replied to your Request ${second}`);
       expect(parent.process.prompts[2]).toContain("Result B.");
     }).pipe(Effect.scoped),

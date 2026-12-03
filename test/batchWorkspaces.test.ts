@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
-import { settle, waitFor } from "./probe.ts";
 
 /** Field `key` of a tool reply's `key: value` lines, every one. */
 const fields = (text: string, key: string) =>
@@ -63,7 +62,8 @@ const childProcess = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
     const process = yield* fixture.processOf(fixture.pi, child.id);
-    yield* waitFor(() => process.prompts.length === 1);
+    yield* fixture.drain();
+    expect(process.prompts).toHaveLength(1);
     return process;
   });
 
@@ -125,11 +125,12 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       const before = lead.process.prompts.length;
 
       yield* piTurn(a, "Result A.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* piTurn(c, "Result C.");
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(
         `[regent: Your Batch ${batchId} is complete: all 3 of its Requests have ended. Their endings follow.]`,
@@ -139,7 +140,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       expect(prompt).toContain(`to Thread "b" ("Task b.") failed.`);
       expect(prompt).toContain(FAILED_B);
       yield* piTurn(lead.process, "All in.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
     }).pipe(Effect.scoped),
   );
@@ -152,11 +153,12 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       expect(reply.isError, reply.text).toBe(false);
       const [a] = yield* workingChildren(fixture);
       const before = lead.process.prompts.length;
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* piTurn(a, "Result A.");
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       expect(lead.process.prompts[before]).toContain("Result A.");
       expect(lead.process.prompts[before]).not.toContain(FAILED_B);
     }).pipe(Effect.scoped),
