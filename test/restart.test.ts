@@ -47,11 +47,16 @@ const restartable = (next: Versions) =>
     return { stateDir, oldScope, paths: statePaths(stateDir), launcher, log };
   });
 
-/** An old Daemon with no modules, and a launcher that replaces it with one on `next`. */
-const oldDaemon = (options: { readonly next: Versions }) =>
+/**
+ * An old Daemon with no modules, on `old` versions (OLD by default), and a launcher that replaces
+ * it with one on `next`.
+ */
+const oldDaemon = (options: { readonly next: Versions; readonly old?: Versions }) =>
   Effect.gen(function* () {
     const { stateDir, oldScope, ...rest } = yield* restartable(options.next);
-    const old = yield* bootDaemon({ stateDir, versions: OLD }).pipe(Scope.provide(oldScope));
+    const old = yield* bootDaemon({ stateDir, versions: options.old ?? OLD }).pipe(
+      Scope.provide(oldScope),
+    );
     return { ...rest, socketPath: old.socketPath };
   });
 
@@ -257,6 +262,87 @@ describe("a CLI newer than the Daemon", () => {
   );
 });
 
+/** Installed builds, which carry the version the build stamped (#399). */
+describe("a CLI and a Daemon from installs", () => {
+  const install = (build: string): Versions => ({ protocol: PROTOCOL_VERSION, build });
+
+  it.live("restarts an idle Daemon from an older version, as after `npm i -g`", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* oldDaemon({
+        old: install("0.1.0"),
+        next: install("0.2.0"),
+      });
+
+      const connection = yield* connectOrStart(
+        paths,
+        { client: "cli", ...install("0.2.0") },
+        launcher,
+      );
+
+      expect(log).toEqual(["stop", "spawn"]);
+      expect(yield* statusOf(connection)).toMatchObject({ build: "0.2.0" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("restarts a local build's Daemon for a release", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* oldDaemon({
+        old: install("0.0.0-local.1900000000+abc1234"),
+        next: install("0.1.0"),
+      });
+
+      yield* connectOrStart(paths, { client: "cli", ...install("0.1.0") }, launcher);
+
+      expect(log).toEqual(["stop", "spawn"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("never moves a Daemon from a newer version to an older one", () =>
+    Effect.gen(function* () {
+      const { paths, launcher, log } = yield* oldDaemon({
+        old: install("0.2.0"),
+        next: install("0.1.0"),
+      });
+
+      const connection = yield* connectOrStart(
+        paths,
+        { client: "cli", ...install("0.1.0") },
+        launcher,
+      );
+      expect(connection.welcome).toMatchObject({ build: "0.2.0" });
+      const refused = yield* Effect.flip(
+        restartDaemon(paths, { client: "cli", ...install("0.1.0") }, () => Effect.void, launcher),
+      );
+      expect(refused).toMatchObject({ _tag: "DaemonRestartRefused" });
+      expect(log).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "leaves an installed Daemon to a checkout's CLI, and a checkout's Daemon to an install's",
+    () =>
+      Effect.gen(function* () {
+        const installed = yield* oldDaemon({ old: install("0.1.0"), next: NEW_BUILD });
+        const fromCheckout = yield* connectOrStart(
+          installed.paths,
+          { client: "cli", ...NEW_BUILD },
+          installed.launcher,
+        );
+        expect(fromCheckout.welcome).toMatchObject({ build: "0.1.0" });
+        expect(installed.log).toEqual([]);
+
+        const checkout = yield* oldDaemon({ next: install("9.0.0") });
+        const fromInstall = yield* connectOrStart(
+          checkout.paths,
+          { client: "cli", ...install("9.0.0") },
+          checkout.launcher,
+        );
+        expect(fromInstall.welcome).toMatchObject({ build: "aaaaaaa@1000" });
+        expect(checkout.log).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+});
+
 describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
   it.effect(
     "counts as Attached in the handshake, so a CLI on another protocol cannot restart it",
@@ -363,7 +449,7 @@ describe("regent daemon restart against a Daemon on another protocol", () => {
 
       expect((yield* restart({ protocol: OLD.protocol, build: "ccccccc@999" })).message).toBe(
         "regent did not restart the Daemon, which keeps running: it runs a newer version (protocol " +
-          `${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build ccccccc (committed 1970-01-01T00:16:39Z)). Run \`regent daemon restart\` from its checkout.`,
+          `${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build ccccccc (committed 1970-01-01T00:16:39Z)). Run \`regent daemon restart\` from the checkout or install that runs it.`,
       );
       expect(yield* restart({ protocol: OLD.protocol - 1, build: "ddddddd@9000" })).toMatchObject({
         _tag: "DaemonRestartRefused",

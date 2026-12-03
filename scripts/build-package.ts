@@ -3,19 +3,33 @@
  * that keeps `private: true` (so `npm publish` refuses it) and drops what only a checkout uses.
  * Deviation from t3code, which packs `apps/server` with `files: ["dist"]`: regent's modules keep
  * the checkout's layout, so the manifest is written into the output and packs from there.
+ *
+ * `vp run build:package --version 1.2.3` stamps that version into the manifest, which an installed
+ * regent reports as its build (#399). Without `--version` it stamps a local build's version, which
+ * orders below every release (src/buildIdentity.ts).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A repo script, not part of the CLI; plain Node keeps it short.
 // @effect-diagnostics globalConsole:off -- Its only output is the tarball's path.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 import packageJson from "../package.json" with { type: "json" };
+import { isVersion, localVersion, readCommitBuild } from "../src/buildIdentity.ts";
 import { ENTRIES } from "../src/regentFiles.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
 const DIST = NodePath.join(REPO, "dist");
 const PACKAGE = NodePath.join(DIST, "package");
 const LICENCES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
+
+const { values } = NodeUtil.parseArgs({ options: { version: { type: "string" } } });
+// A tag's leading `v` is not part of its version.
+const given = values.version?.replace(/^v/, "");
+if (given !== undefined && !isVersion(given)) {
+  throw new Error(`--version ${values.version} is not a semver version, such as 1.2.3.`);
+}
+const version = given ?? localVersion(readCommitBuild(REPO));
 
 const bin = `${ENTRIES.cli}.js`;
 if (!NodeFS.existsSync(NodePath.join(PACKAGE, bin))) {
@@ -24,7 +38,7 @@ if (!NodeFS.existsSync(NodePath.join(PACKAGE, bin))) {
 
 const manifest = {
   name: packageJson.name,
-  version: packageJson.version,
+  version,
   private: true,
   description: packageJson.description,
   license: packageJson.license,
