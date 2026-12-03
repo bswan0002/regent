@@ -6,7 +6,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { runCli } from "./cliProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 
 /** A pi agent with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
@@ -47,7 +46,8 @@ const batchOfThree = (fixture: DelegateFixture) =>
       Effect.gen(function* () {
         const thread = yield* fixture.regent.show(name);
         const process = yield* fixture.processOf(fixture.pi, thread.id);
-        yield* waitFor(() => process.prompts.length === 1);
+        yield* fixture.drain();
+        expect(process.prompts).toHaveLength(1);
         yield* process.startTurn;
         yield* process.handled;
         return process;
@@ -64,7 +64,8 @@ describe("regent_request with a Batch id", () => {
       const [a] = children;
       yield* a!.endTurn("completed", "Result A.");
       yield* a!.handled;
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Noted A.");
 
       const shown = yield* lead.link.request({ request_id: batchId });
@@ -106,7 +107,8 @@ describe("regent_request with a Batch id", () => {
         yield* child.endTurn("completed", `Result ${index}.`);
         yield* child.handled;
       }
-      yield* eventually(fixture.regent.batch(batchId), (view) => view.complete);
+      yield* fixture.drain();
+      expect((yield* fixture.regent.batch(batchId)).complete).toBe(true);
       const shown = yield* lead.link.request({ request_id: batchId });
       expect(shown.text.split("\n")[0]).toBe(
         `Batch ${batchId} from you, wake each: complete, every Request in it has ended.`,
@@ -169,7 +171,8 @@ describe("regent_cancel with a Batch id", () => {
         const [a, b, c] = children;
         yield* a!.endTurn("completed", "Result A.");
         yield* a!.handled;
-        yield* waitFor(() => lead.process.prompts.length === 2);
+        yield* fixture.drain();
+        expect(lead.process.prompts).toHaveLength(2);
         yield* piTurn(lead.process, "Noted A.");
 
         const cancelled = yield* lead.link.cancel({ request_id: batchId, reason: "Enough" });
@@ -185,12 +188,13 @@ describe("regent_cancel with a Batch id", () => {
             "Result A.",
           ].join("\n"),
         );
-        yield* waitFor(() => b!.interrupts === 1 && c!.interrupts === 1);
+        yield* fixture.drain();
+        expect([b!.interrupts, c!.interrupts]).toEqual([1, 1]);
         yield* b!.endTurn("interrupted", "Half of B.");
         yield* b!.handled;
         yield* c!.endTurn("interrupted", "Half of C.");
         yield* c!.handled;
-        yield* settle;
+        yield* fixture.drain();
         expect(a!.interrupts).toBe(0);
         for (const requestId of requestIds.slice(1)) {
           expect(yield* fixture.regent.request(requestId)).toMatchObject({
@@ -222,8 +226,8 @@ describe("regent_cancel with a Batch id", () => {
       const [a, b, c] = children;
       const cancelled = yield* lead.link.cancel({ request_id: requestIds[1] });
       expect(field(cancelled.text, "status")).toBe("cancelled");
-      yield* waitFor(() => b!.interrupts === 1);
-      yield* settle;
+      yield* fixture.drain();
+      expect(b!.interrupts).toBe(1);
       expect(a!.interrupts + c!.interrupts).toBe(0);
       expect((yield* fixture.regent.requests()).map((request) => request.id)).toEqual([
         requestIds[0],
@@ -233,7 +237,8 @@ describe("regent_cancel with a Batch id", () => {
       // The rest still reply.
       yield* a!.endTurn("completed", "Result A.");
       yield* a!.handled;
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain("Result A.");
     }).pipe(Effect.scoped),
   );
@@ -247,7 +252,7 @@ describe("regent_cancel with a Batch id", () => {
         isError: true,
         text: `No Batch ${batchId} that you sent. Only a Batch's requester may cancel it; regent_request lists yours.`,
       });
-      yield* settle;
+      yield* fixture.drain();
       expect(children.map((child) => child.interrupts)).toEqual([0, 0, 0]);
       expect(yield* fixture.regent.requests()).toHaveLength(3);
     }).pipe(Effect.scoped),

@@ -12,7 +12,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { runCli } from "./cliProcess.ts";
 import { type DelegateFixture, gitIn, initRepo, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { settle, waitFor } from "./probe.ts";
 
 const BETA_MODEL = "openai-codex/gpt-6.2-beta";
 
@@ -48,7 +47,8 @@ const childProcess = (fixture: DelegateFixture, ref: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(ref);
     const process = yield* fixture.processOf(fixture.pi, child.id);
-    yield* waitFor(() => process.prompts.length === 1);
+    yield* fixture.drain();
+    expect(process.prompts).toHaveLength(1);
     return { child, process };
   });
 
@@ -87,7 +87,8 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
 
         const implPrompts = impl.process.prompts.length;
         yield* piTurn(process, "Fixed.");
-        yield* waitFor(() => lead.process.prompts.length === 2);
+        yield* fixture.drain();
+        expect(lead.process.prompts).toHaveLength(2);
         expect(lead.process.prompts[1]).toContain(`replied to your Request ${requestId}`);
         expect(lead.process.prompts[1]).toContain("Fixed.");
         expect(yield* fixture.regent.request(requestId)).toMatchObject({
@@ -95,7 +96,7 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
           requester: "beta/lead",
           responder: "beta/implementor-1",
         });
-        yield* settle;
+        // The drain above saw every effect: none Woke the caller.
         expect(impl.process.prompts.length).toBe(implPrompts);
       }).pipe(Effect.scoped),
   );
@@ -153,14 +154,15 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
       const one = yield* childProcess(fixture, "beta/one");
       const two = yield* childProcess(fixture, "beta/two");
       yield* piTurn(one.process, "One done.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts.length).toBe(1);
       yield* piTurn(two.process, "Two done.");
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain("One done.");
       expect(lead.process.prompts[1]).toContain("Two done.");
       expect(yield* fixture.regent.batch(batchId)).toMatchObject({ complete: true });
-      yield* settle;
+      // The drain above saw every effect: none Woke the caller.
       expect(impl.process.prompts.length).toBe(implPrompts);
     }).pipe(Effect.scoped),
   );

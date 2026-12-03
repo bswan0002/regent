@@ -10,7 +10,6 @@ import * as Scope from "effect/Scope";
 import { startedBatch, type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 
 const ALL_NEXT =
   "Their Replies Wake you once, when all 3 have ended. Do not poll or wait. Continue other work, and end your turn when none is left.";
@@ -40,7 +39,8 @@ const childProcess = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
     const process = yield* fixture.processOf(fixture.pi, child.id);
-    yield* waitFor(() => process.prompts.length === 1);
+    yield* fixture.drain();
+    expect(process.prompts).toHaveLength(1);
     return process;
   });
 
@@ -69,15 +69,22 @@ const fanOut = (
     };
   });
 
-/** Waits until `count` endings from Children wait in the Thread's Inbox, not yet delivered. */
-const endingsWaiting = (fixture: DelegateFixture, threadId: string, count: number) =>
-  eventually(
-    fixture.regent.show(threadId),
-    (detail) =>
+/** Drains, then checks that `count` endings from Children wait in the Thread's Inbox, undelivered. */
+const endingsWaiting = (
+  fixture: DelegateFixture,
+  threadId: string,
+  count: number,
+  options: { readonly held?: number } = {},
+) =>
+  Effect.gen(function* () {
+    yield* fixture.drain(options);
+    const detail = yield* fixture.regent.show(threadId);
+    expect(
       detail.recentMessages.filter(
         (message) => message.senderThreadId !== null && message.status === "pending",
-      ).length === count,
-  );
+      ),
+    ).toHaveLength(count);
+  });
 
 /** The prompts a process has been handed since `from`. */
 const since = (process: FakeProcess, from: number) => process.prompts.slice(from);
@@ -105,12 +112,13 @@ describe("the all Wake policy", () => {
       yield* piTurn(b, "Result B.", "failed");
       yield* fixture.regent.archive((yield* fixture.regent.show("b")).id);
       yield* endingsWaiting(fixture, lead.thread.id, 2);
-      yield* settle;
+      yield* fixture.drain();
       expect(since(lead.process, before)).toEqual([]);
       expect((yield* fixture.regent.show(lead.thread.id)).turnState).toBe("waiting");
 
       yield* piTurn(c, "Result C.");
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(
         `[regent: Your Batch ${batchId} is complete: all 3 of its Requests have ended. Their endings follow.]`,
@@ -123,7 +131,7 @@ describe("the all Wake policy", () => {
       expect(prompt).toContain(`replied to your Request ${requestIds[2]}`);
       expect(prompt).toContain("Result C.");
       yield* piTurn(lead.process, "All in.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       // Endings never spend the Wake budget.
       expect((yield* fixture.regent.show(lead.thread.id)).wakeBudgetLeft).toBe(1);
@@ -141,7 +149,8 @@ describe("the all Wake policy", () => {
         const bLink = yield* fixture.linkOf(b);
         let seen = lead.process.prompts.length;
         const next = Effect.gen(function* () {
-          yield* waitFor(() => lead.process.prompts.length === seen + 1);
+          yield* fixture.drain();
+          expect(lead.process.prompts).toHaveLength(seen + 1);
           seen += 1;
           return lead.process.prompts[seen - 1]!;
         });
@@ -181,7 +190,8 @@ describe("the all Wake policy", () => {
         yield* piTurn(lead.process, "Noted X.");
 
         // b gets its answer, then replies: the Batch completes.
-        yield* waitFor(() => b.prompts.length === 2);
+        yield* fixture.drain();
+        expect(b.prompts).toHaveLength(2);
         yield* piTurn(b, "Result B.");
         const whole = yield* next;
         expect(whole).toContain(`Your Batch ${batchId} is complete`);
@@ -198,12 +208,14 @@ describe("the all Wake policy", () => {
       yield* piTurn(children[0]!, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
-      yield* waitFor(() => lead.process.prompts.at(-1) === "Keep going.");
+      yield* fixture.drain();
+      expect(lead.process.prompts.at(-1)).toBe("Keep going.");
       yield* lead.process.startTurn;
       yield* lead.process.handled;
 
       yield* piTurn(children[1]!, "Result B.");
-      yield* waitFor(() => lead.process.steers.length === 1);
+      yield* fixture.drain();
+      expect(lead.process.steers).toHaveLength(1);
       const steered = lead.process.steers[0]!.text;
       expect(steered).toContain(`Your Batch ${batchId} is complete`);
       expect(steered).toContain("Result A.");
@@ -223,7 +235,8 @@ describe("the all Wake policy", () => {
       yield* piTurn(a, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Wait for them." });
-      yield* waitFor(() => lead.process.prompts.at(-1) === "Wait for them.");
+      yield* fixture.drain();
+      expect(lead.process.prompts.at(-1)).toBe("Wait for them.");
       yield* lead.process.startTurn;
       yield* lead.process.handled;
       yield* fixture.verbs.ben.send({
@@ -231,15 +244,16 @@ describe("the all Wake policy", () => {
         body: "Hold on.",
         mode: "steer",
       });
-      yield* waitFor(() => lead.process.steers.length === 1);
+      yield* lead.process.steered(1);
 
       // b's Reply completes the Batch while the endings delivery waits; then a steers.
       yield* piTurn(b, "Result B.");
-      yield* endingsWaiting(fixture, lead.thread.id, 2);
+      yield* endingsWaiting(fixture, lead.thread.id, 2, { held: 1 });
+      expect(lead.process.steers).toHaveLength(1);
       const sent = yield* aLink.send({ to: "lead", body: "One more thing.", mode: "steer" });
       expect(sent.isError, sent.text).toBe(false);
       yield* lead.process.releaseSteer;
-      yield* waitFor(() => lead.process.steers.length === 2);
+      yield* lead.process.steered(2);
       yield* lead.process.releaseSteer;
       const steered = lead.process.steers[1]!.text;
       expect(steered).toContain(`Your Batch ${batchId} is complete`);
@@ -248,7 +262,7 @@ describe("the all Wake policy", () => {
       expect(steered).toContain("One more thing.");
       yield* lead.process.endTurn("completed", "Got it all.");
       yield* lead.process.handled;
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.steers).toHaveLength(2);
       expect(lead.process.prompts.at(-1)).toBe("Wait for them.");
     }).pipe(Effect.scoped),
@@ -264,9 +278,10 @@ describe("the all Wake policy", () => {
       yield* Effect.all([piTurn(children[1]!, "Result B."), piTurn(children[2]!, "Result C.")], {
         concurrency: "unbounded",
       });
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       yield* piTurn(lead.process, "Done.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       for (const text of ["Result A.", "Result B.", "Result C."]) {
         expect(lead.process.prompts[before]).toContain(text);
@@ -285,7 +300,8 @@ describe("the all Wake policy", () => {
       yield* piTurn(a, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Wait for them." });
-      yield* waitFor(() => lead.process.prompts.at(-1) === "Wait for them.");
+      yield* fixture.drain();
+      expect(lead.process.prompts.at(-1)).toBe("Wait for them.");
       yield* lead.process.startTurn;
       yield* lead.process.handled;
       yield* b.startTurn;
@@ -295,7 +311,7 @@ describe("the all Wake policy", () => {
         body: "Wrap up.",
         mode: "steer",
       });
-      yield* waitFor(() => b.steers.length === 1);
+      yield* b.steered(1);
 
       // b's Reply commits; its ending waits behind the steer. The lead's turn ends meanwhile.
       yield* b.endTurn("completed", "Result B.");
@@ -304,11 +320,12 @@ describe("the all Wake policy", () => {
       const before = lead.process.prompts.length;
       yield* lead.process.endTurn("completed", "Still waiting.");
       yield* lead.process.handled;
-      yield* settle;
+      yield* fixture.drain({ held: 1 });
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* b.releaseSteer;
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(`Your Batch ${batchId} is complete`);
       expect(prompt).toContain("Result A.");
@@ -332,9 +349,10 @@ describe("the all Wake policy", () => {
         ],
         { concurrency: "unbounded" },
       );
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       yield* piTurn(lead.process, "Done.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       expect(lead.process.prompts[before]).toContain("Result A.");
     }).pipe(Effect.scoped),
@@ -352,7 +370,8 @@ describe("endings of an all Batch from elsewhere", () => {
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       const cancelled = yield* lead.link.cancel({ request_id: requestIds[1]! });
       expect(cancelled.isError, cancelled.text).toBe(false);
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(
         `[regent: Your Batch ${batchId} is complete: all 2 of its Requests have ended. 1 ending follows; you already know how the other 1 ended.]`,
@@ -369,9 +388,10 @@ describe("endings of an all Batch from elsewhere", () => {
       const { requestIds } = yield* fanOut(fixture, lead, ["a", "b"]);
       const before = lead.process.prompts.length;
       for (const requestId of requestIds) yield* lead.link.cancel({ request_id: requestId });
-      yield* settle;
+      yield* fixture.drain();
       yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Anything?" });
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       expect(lead.process.prompts[before]).toBe("Anything?");
     }).pipe(Effect.scoped),
   );
@@ -384,14 +404,15 @@ describe("endings of an all Batch from elsewhere", () => {
       const before = lead.process.prompts.length;
       const cancelled = yield* lead.link.cancel({ request_id: whole.batchId });
       expect(cancelled.isError, cancelled.text).toBe(false);
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before);
 
       const part = yield* fanOut(fixture, lead, ["c", "d", "e"]);
       yield* piTurn(part.children[0]!, "Result C.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       yield* lead.link.cancel({ request_id: part.batchId });
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(
         `Your Batch ${part.batchId} is complete: all 3 of its Requests have ended. 1 ending follows; you already know how the other 2 ended.`,
@@ -399,7 +420,7 @@ describe("endings of an all Batch from elsewhere", () => {
       expect(prompt).toContain("Result C.");
       expect(prompt).not.toContain(whole.batchId);
       yield* piTurn(lead.process, "Noted.");
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
     }).pipe(Effect.scoped),
   );
@@ -435,7 +456,8 @@ describe("endings of an all Batch from elsewhere", () => {
       expect(leadProcess.prompts).toHaveLength(before);
 
       yield* piTurn(children[2]!, "Result C.");
-      yield* waitFor(() => leadProcess.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(leadProcess.prompts).toHaveLength(before + 1);
       const prompt = leadProcess.prompts[before]!;
       expect(prompt).toContain(`Your Batch ${batchId} is complete`);
       expect(prompt).toContain(
@@ -459,25 +481,31 @@ describe("endings of an all Batch from elsewhere", () => {
       const worker = (yield* fixture.regent.show("worker")).id;
       yield* piTurn(children[1]!, "Found the bug in parser.ts.", "interrupted");
       yield* fixture.verbs.ben.send({ to: { ref: worker }, body: "Keep going." });
-      yield* waitFor(() => children[1]!.prompts.length === 2);
+      yield* fixture.drain();
+      expect(children[1]!.prompts).toHaveLength(2);
       yield* children[1]!.startTurn;
       yield* children[1]!.handled;
       const processes = () => fixture.pi.processes.filter((p) => p.spec.threadId === worker);
       for (let i = 0; i < 3; i++) {
         const count = processes().length;
-        yield* processes().at(-1)!.exit(1);
-        yield* waitFor(
-          () => processes().length === count + 1 && processes().at(-1)!.prompts.length > 0,
-        );
+        const exiting = processes().at(-1)!;
+        yield* exiting.exit(1);
+        yield* exiting.released;
+        yield* fixture.drain();
+        expect(processes()).toHaveLength(count + 1);
+        expect(processes().at(-1)!.prompts.length).toBeGreaterThan(0);
         yield* processes().at(-1)!.startTurn;
         yield* processes().at(-1)!.handled;
       }
-      yield* processes().at(-1)!.exit(1);
+      const last = processes().at(-1)!;
+      yield* last.exit(1);
+      yield* last.released;
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* piTurn(children[0]!, "Result A.");
-      yield* waitFor(() => lead.process.prompts.length === before + 1);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(`Your Batch ${batchId} is complete`);
       expect(prompt).toContain("alpha/worker lost its process 4 times within 5 minutes");
@@ -498,11 +526,12 @@ describe("endings of an all Batch from elsewhere", () => {
         yield* endingsWaiting(fixture, lead.thread.id, 1);
 
         yield* fixture.dispatch("thread.stop", {}, lead.thread.id);
-        yield* settle;
+        yield* fixture.drain();
         expect(lead.process.prompts).toHaveLength(before);
 
         yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Where are we?" });
-        yield* waitFor(() => lead.process.prompts.length === before + 1);
+        yield* fixture.drain();
+        expect(lead.process.prompts).toHaveLength(before + 1);
         const prompt = lead.process.prompts[before]!;
         expect(prompt).toContain(
           `Your Batch ${batchId} is complete: all 3 of its Requests have ended. 1 ending follows; you already know how the other 2 ended.`,
@@ -524,7 +553,7 @@ describe("endings of an all Batch from elsewhere", () => {
       yield* piTurn(a, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
       yield* fixture.regent.archive(lead.thread.id);
-      yield* settle;
+      yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before);
       for (const requestId of requestIds) {
         expect((yield* fixture.regent.request(requestId)).state).not.toBe("open");
@@ -549,7 +578,7 @@ describe("the human's all Batch", () => {
       );
       yield* piTurn(processes[0]!, "Done A.");
       yield* fixture.regent.archive(result.children[1]!.thread.id);
-      yield* settle;
+      yield* fixture.drain();
       const items = () =>
         fixture.regent
           .attention()
@@ -557,7 +586,10 @@ describe("the human's all Batch", () => {
       expect(yield* items()).toEqual([]);
 
       yield* piTurn(processes[2]!, "Done C.");
-      const [item] = yield* eventually(items(), (list) => list.length === 1);
+      yield* fixture.drain();
+      const listed = yield* items();
+      expect(listed).toHaveLength(1);
+      const item = listed[0];
       expect(item!.summary).toContain(`your Batch ${result.batchId}`);
       const inbox = yield* fixture.regent.inbox();
       expect(inbox).toHaveLength(1);
@@ -569,7 +601,7 @@ describe("the human's all Batch", () => {
       expect(body).toContain(`Request ${result.children[1]!.requestId}`);
       expect(body).toContain("failed");
       expect(body).toContain("Done C.");
-      yield* settle;
+      yield* fixture.drain();
       expect(yield* items()).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -587,7 +619,9 @@ describe("the human's all Batch", () => {
       );
       yield* fixture.dispatch("thread.stop", {}, result.children[0]!.thread.id);
       yield* piTurn(processes[1]!, "Done B.");
-      const inbox = yield* eventually(fixture.regent.inbox(), (list) => list.length === 1);
+      yield* fixture.drain();
+      const inbox = yield* fixture.regent.inbox();
+      expect(inbox).toHaveLength(1);
       expect(inbox[0]!.body).toBe(
         `Batch ${result.batchId} is complete: all 2 of its Requests have ended. 1 ending follows; you already know how the other 1 ended.\n\nReply to Request ${result.children[1]!.requestId} ("Task B."):\n\nDone B.`,
       );
@@ -610,13 +644,13 @@ describe("an all Batch across a Daemon crash", () => {
     return { first, scope, crash };
   });
 
-  /** The latest process of a Thread on `fixture`'s fake pi, once it was handed `count` prompts. */
+  /** Drains, then the latest process of a Thread on `fixture`'s fake pi, checked to have `count` prompts or more. */
   const latest = (fixture: DelegateFixture, threadId: string, count: number) =>
     Effect.gen(function* () {
-      yield* waitFor(() =>
-        fixture.pi.processes.some((p) => p.spec.threadId === threadId && p.prompts.length >= count),
-      );
-      return fixture.pi.processes.findLast((p) => p.spec.threadId === threadId)!;
+      yield* fixture.drain();
+      const process = fixture.pi.processes.findLast((p) => p.spec.threadId === threadId);
+      expect(process?.prompts.length ?? 0).toBeGreaterThanOrEqual(count);
+      return process!;
     });
 
   it.effect("keeps held endings held across a restart, and delivers them once on completion", () =>
@@ -632,7 +666,7 @@ describe("an all Batch across a Daemon crash", () => {
 
       // b's Request was being served when the Daemon died: b is Woken again to finish it.
       const b = yield* latest(next, (yield* next.regent.show("b")).id, 1);
-      yield* settle;
+      yield* next.drain();
       const leadPrompts = () =>
         next.pi.processes
           .filter((p) => p.spec.threadId === lead.thread.id)
@@ -644,7 +678,7 @@ describe("an all Batch across a Daemon crash", () => {
       expect(parent.prompts[0]).toContain("Result A.");
       expect(parent.prompts[0]).toContain("Result B.");
       yield* piTurn(parent, "Both in.");
-      yield* settle;
+      yield* next.drain();
       expect(parent.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -660,7 +694,8 @@ describe("an all Batch across a Daemon crash", () => {
       yield* endingsWaiting(first, lead.thread.id, 1);
       // A prompt on its way, whose turn has not started, keeps the completed Batch waiting.
       yield* first.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
-      yield* waitFor(() => lead.process.prompts.at(-1) === "Keep going.");
+      yield* first.drain();
+      expect(lead.process.prompts.at(-1)).toBe("Keep going.");
       const before = lead.process.prompts.length;
       yield* piTurn(children[1]!, "Result B.");
       yield* endingsWaiting(first, lead.thread.id, 2);
@@ -674,7 +709,7 @@ describe("an all Batch across a Daemon crash", () => {
       expect(prompt).toContain("Result A.");
       expect(prompt).toContain("Result B.");
       yield* piTurn(parent, "Both in.");
-      yield* settle;
+      yield* next.drain();
       expect(
         next.pi.processes
           .filter((p) => p.spec.threadId === lead.thread.id)
