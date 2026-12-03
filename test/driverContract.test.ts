@@ -13,11 +13,13 @@ import { ASK_REDIRECT } from "../src/headless/Driver.ts";
 import {
   CLAUDE_FACTS,
   type DriverEntry,
+  PI_FACTS,
   type HarnessFacts,
   scriptFake,
   watchEvents,
 } from "./driverContract.ts";
 import { scriptClaude } from "./scriptedClaude.ts";
+import { scriptPi } from "./scriptedPi.ts";
 
 /** The fake Driver with none of a Harness's traits, as the Daemon tests make it by default. */
 const FAKE_DEFAULTS: HarnessFacts = {
@@ -40,6 +42,18 @@ const ENTRIES: ReadonlyArray<DriverEntry> = [
     facts: CLAUDE_FACTS,
     roleArgs: ["--effort", "high"],
     script: scriptFake(CLAUDE_FACTS),
+  },
+  {
+    name: "the pi Driver",
+    facts: PI_FACTS,
+    roleArgs: ["--thinking", "high"],
+    script: scriptPi,
+  },
+  {
+    name: "the fake Driver as pi",
+    facts: PI_FACTS,
+    roleArgs: ["--thinking", "high"],
+    script: scriptFake(PI_FACTS),
   },
   {
     name: "the fake Driver with no traits",

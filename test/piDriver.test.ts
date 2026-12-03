@@ -1,21 +1,293 @@
 /**
- * The real pi Driver and RPC transport, against a scripted fake `pi` (`fixtures/fake-pi.ts`)
- * so no model runs. These run on the live clock: they spawn real processes.
+ * What only the pi Driver does, against a scripted pi connection (`scriptedPi.ts`). The lifecycle
+ * every Driver shares is in the Driver contract table (`driverContract.test.ts`). The transport
+ * tests at the end spawn `fixtures/fake-pi.ts`, for JSONL framing, stop, and the watchdog.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns and kills real fake-pi and holder processes, and reads their log files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Stream from "effect/Stream";
-import type { DriverEvent, HeadlessProcess } from "../src/headless/Driver.ts";
+import type { DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { PI_ADAPTER_EXTENSION } from "../src/pi/launch.ts";
 import { makePiDriver } from "../src/pi/PiDriver.ts";
+import { watchEvents } from "./driverContract.ts";
 import { tempStateDir } from "./harness.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
+import { type PiState, scriptPiWith } from "./scriptedPi.ts";
+
+const start = (spec: Partial<StartSpec> = {}, initial: Partial<PiState> = {}) =>
+  Effect.gen(function* () {
+    const scripted = yield* scriptPiWith(initial);
+    const process = yield* scripted.start(spec);
+    const events = yield* watchEvents(process);
+    return { scripted, pi: scripted.pi, process, events };
+  });
+
+/** A run's closing records, as pi writes them. */
+const settled = (text: string, options: { stopReason?: string; aborted?: boolean } = {}) => {
+  const reply = {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    stopReason: options.stopReason ?? "stop",
+  };
+  return [
+    { type: "message_end", message: reply },
+    { type: "turn_end", message: reply, toolResults: [] },
+    { type: "agent_end", messages: [] },
+    {
+      type: "agent_settled",
+      ...(options.aborted === undefined ? {} : { aborted: options.aborted }),
+    },
+  ];
+};
+
+const turnEvents = (events: ReadonlyArray<DriverEvent>) =>
+  events.filter((event) => event.type === "turn-started" || event.type === "turn-ended");
+
+describe("the pi Driver", () => {
+  it.effect("launches pi in RPC mode: regent's flags, then the Role's args, then its Adapter", () =>
+    Effect.gen(function* () {
+      const { scripted, pi } = yield* start({
+        model: "openai-codex/gpt-6.2-sol",
+        launchArgs: ["--thinking", "high"],
+      });
+      expect(pi.launch).toMatchObject({
+        command: "pi",
+        args: [
+          "--mode",
+          "rpc",
+          "--model",
+          "openai-codex/gpt-6.2-sol",
+          "--thinking",
+          "high",
+          // Every session loads regent's pi Adapter from the repo.
+          "-e",
+          PI_ADAPTER_EXTENSION,
+        ],
+        cwd: scripted.dir,
+        env: { REGENT_THREAD: "thread-1" },
+      });
+
+      yield* scripted.seedSession(scripted.sessionRef);
+      yield* scripted.start({ sessionRef: scripted.sessionRef, model: undefined });
+      expect(scripted.pi.launch.args).toEqual([
+        "--mode",
+        "rpc",
+        "--session",
+        scripted.sessionRef,
+        "-e",
+        PI_ADAPTER_EXTENSION,
+      ]);
+
+      // Attached, pi takes the same flags in the same order.
+      const attach = PI_HARNESS.attach!.command({
+        cwd: "/w",
+        model: "m",
+        permissionMode: "auto",
+        sessionRef: "/s.jsonl",
+        launchArgs: ["--thinking", "high"],
+      });
+      expect(attach.args).toEqual([
+        "--session",
+        "/s.jsonl",
+        "--model",
+        "m",
+        "--thinking",
+        "high",
+        "-e",
+        PI_ADAPTER_EXTENSION,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a prompt to follow the running run, and a steer into it", () =>
+    Effect.gen(function* () {
+      const { scripted, process, pi } = yield* start();
+      yield* process.prompt("Work.");
+      yield* scripted.harness.beginTurn;
+      yield* process.steer("Change course.");
+      expect(pi.commands.filter((command) => command["type"] === "prompt")).toEqual([
+        { type: "prompt", message: "Work.", streamingBehavior: "followUp" },
+        { type: "prompt", message: "Change course.", streamingBehavior: "steer" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports pi's tool calls and text as activity, and its last text as the result", () =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      yield* process.prompt("hello");
+      yield* scripted.harness.beginTurn;
+      pi.state.isStreaming = false;
+      yield* pi.write(
+        {
+          type: "tool_execution_start",
+          toolCallId: "c1",
+          toolName: "bash",
+          args: { command: "echo hi" },
+        },
+        { type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false },
+        { type: "message_end", message: { role: "assistant", content: "thinking aloud" } },
+        ...settled("echo: hello"),
+      );
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      expect((yield* events.all).filter((event) => event.type !== "model-reported")).toEqual([
+        { type: "turn-started" },
+        {
+          type: "activity",
+          activity: { kind: "tool-started", tool: "bash", summary: '{"command":"echo hi"}' },
+        },
+        { type: "activity", activity: { kind: "tool-ended", tool: "bash", isError: false } },
+        { type: "activity", activity: { kind: "text", text: "thinking aloud" } },
+        { type: "activity", activity: { kind: "text", text: "echo: hello" } },
+        { type: "turn-ended", outcome: "completed", finalText: "echo: hello" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the turn open across a settle that leaves work pending", () =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      yield* process.prompt("follow-up");
+      yield* scripted.harness.beginTurn;
+      // agent_settled means "won't continue on its own", not idle: pi still holds a message.
+      pi.state.isStreaming = false;
+      pi.state.pendingMessageCount = 1;
+      yield* pi.write(...settled("first"));
+      yield* pi.next("get_state");
+      pi.state.pendingMessageCount = 0;
+      yield* pi.write({ type: "agent_start" }, ...settled("second"));
+      expect(yield* events.next("turn-ended")).toMatchObject({ finalText: "second" });
+      yield* process.stop;
+      expect(turnEvents(yield* events.all)).toEqual([
+        { type: "turn-started" },
+        { type: "turn-ended", outcome: "completed", finalText: "second" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { stopReason: "aborted", outcome: "interrupted" },
+    { stopReason: "error", outcome: "failed" },
+  ])("reads the turn's outcome from the assistant's stop reason $stopReason", (row) =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      yield* process.prompt("Work.");
+      yield* scripted.harness.beginTurn;
+      pi.state.isStreaming = false;
+      // pi sometimes omits agent_settled's `aborted`.
+      yield* pi.write(...settled("", { stopReason: row.stopReason }));
+      expect(yield* events.next("turn-ended")).toMatchObject({ outcome: row.outcome });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "interrupts with clear_queue before abort, drops the unread steer, and ends the turn interrupted",
+    () =>
+      Effect.gen(function* () {
+        const { scripted, process, pi, events } = yield* start();
+        yield* process.prompt("hang");
+        yield* scripted.harness.beginTurn;
+        yield* events.next("turn-started");
+        const steered = yield* process.steer("Never read.");
+        yield* process.interrupt;
+        expect(
+          pi.commands
+            .map((command) => command["type"])
+            .filter((type) => type === "clear_queue" || type === "abort"),
+        ).toEqual(["clear_queue", "abort"]);
+        expect(yield* events.next("input-dropped")).toEqual({
+          type: "input-dropped",
+          ref: steered.ref,
+        });
+        // agent_settled carries no `aborted`: the abort regent sent decides it.
+        pi.state.isStreaming = false;
+        yield* pi.write(
+          { type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: true },
+          ...settled(""),
+        );
+        expect(yield* events.next("turn-ended")).toEqual({
+          type: "turn-ended",
+          outcome: "interrupted",
+          finalText: undefined,
+        });
+
+        // The process is kept, and its next turn is not taken for an aborted one.
+        yield* process.prompt("after");
+        yield* scripted.harness.beginTurn;
+        yield* scripted.harness.endTurn("Done.");
+        expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("answers an extension dialog as cancelled so Headless pi never hangs", () =>
+    Effect.gen(function* () {
+      const { pi, events } = yield* start();
+      yield* pi.write({
+        type: "extension_ui_request",
+        id: "d1",
+        method: "confirm",
+        title: "Sure?",
+      });
+      expect(yield* pi.next("extension_ui_response")).toEqual({
+        type: "extension_ui_response",
+        id: "d1",
+        cancelled: true,
+      });
+      expect(yield* events.next("dialog-cancelled")).toEqual({
+        type: "dialog-cancelled",
+        method: "confirm",
+        title: "Sure?",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("follows a session switch pi reports at settle", () =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      expect(process.sessionRef).toBe(pi.state.sessionFile);
+      yield* process.prompt("/new");
+      yield* scripted.harness.beginTurn;
+      pi.state.sessionFile = NodePath.join(scripted.dir, "sessions", "switched.jsonl");
+      yield* scripted.harness.endTurn("Switched.");
+      expect(yield* events.next("session-changed")).toEqual({
+        type: "session-changed",
+        sessionRef: pi.state.sessionFile,
+      });
+      expect(process.sessionRef).toBe(pi.state.sessionFile);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to run pi with no session file, and stops it", () =>
+    Effect.gen(function* () {
+      const scripted = yield* scriptPiWith({ sessionFile: undefined });
+      expect(yield* Effect.flip(scripted.start())).toMatchObject({
+        _tag: "DriverError",
+        detail: expect.stringContaining("--no-session"),
+      });
+      expect(scripted.pi.stopped).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a session with turns whose file is empty, naming when it changed (#14)", () =>
+    Effect.gen(function* () {
+      const scripted = yield* scriptPiWith();
+      NodeFS.writeFileSync(scripted.sessionRef, "");
+      expect(
+        yield* Effect.flip(scripted.start({ sessionRef: scripted.sessionRef, mustResume: true })),
+      ).toMatchObject({
+        _tag: "SessionLost",
+        sessionRef: scripted.sessionRef,
+        detail: "its session file is empty",
+        modifiedAt: expect.any(Number),
+      });
+    }).pipe(Effect.scoped),
+  );
+});
 
 const FAKE_PI = NodePath.join(import.meta.dirname, "fixtures", "fake-pi.ts");
 
@@ -38,327 +310,76 @@ const groupAlive = (pid: number) => {
   }
 };
 
-const start = (
-  sessionRef?: string,
-  launchArgs: ReadonlyArray<string> = [],
-  /** `model: undefined`: pi's own default (#245). */
-  options: { readonly model?: string | undefined } = {},
-) =>
-  Effect.gen(function* () {
-    const dir = yield* tempStateDir;
-    const logFile = NodePath.join(dir, "pi.log");
-    const driver = makePiDriver({ command: FAKE_PI });
-    const spawned = yield* driver.start({
-      threadId: "thread-1",
-      cwd: dir,
-      model: "model" in options ? options.model : "openai-codex/gpt-6.2-sol",
-      permissionMode: "auto",
-      sessionRef,
-      mustResume: false,
-      launchArgs,
-      env: {
-        ...(process.env as Record<string, string>),
-        FAKE_PI_LOG: logFile,
-        REGENT_THREAD: "thread-1",
-      },
-    });
-    const events: Array<DriverEvent> = [];
-    /** The models the Driver reported (#245), kept apart from the turn's events. */
-    const models: Array<string> = [];
-    const pump = yield* spawned.events.pipe(
-      Stream.runForEach((event) =>
-        Effect.sync(() =>
-          event.type === "model-reported" ? models.push(event.model) : events.push(event),
-        ),
-      ),
-      Effect.forkScoped,
-    );
-    const logged = () =>
-      NodeFS.readFileSync(logFile, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as Record<string, any>);
-    return { spawned, events, models, pump, logged, dir };
+/** The real transport: fake-pi spawned under the watchdog, with its log of what it was sent. */
+const spawnFakePi = Effect.gen(function* () {
+  const dir = yield* tempStateDir;
+  const logFile = NodePath.join(dir, "pi.log");
+  const process_ = yield* makePiDriver({ command: FAKE_PI }).start({
+    threadId: "thread-1",
+    cwd: dir,
+    model: "openai-codex/gpt-6.2-sol",
+    permissionMode: "auto",
+    sessionRef: undefined,
+    mustResume: false,
+    launchArgs: [],
+    env: { ...(process.env as Record<string, string>), FAKE_PI_LOG: logFile },
   });
+  const logged = () =>
+    NodeFS.readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, any>);
+  return { process: process_, events: yield* watchEvents(process_), logged, dir };
+});
 
-/** Waits until `count` events pass `check`. */
-const untilEvents = (
-  events: Array<DriverEvent>,
-  check: (event: DriverEvent) => boolean,
-  count = 1,
-) =>
-  Effect.gen(function* () {
-    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- events arrive from a real subprocess into a plain array, which signals nothing to await.
-    while (events.filter(check).length < count) {
-      if ((yield* Clock.currentTimeMillis) > deadline) {
-        return yield* Effect.die(new Error("the awaited events never arrived"));
-      }
-      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
-      yield* Effect.sleep("5 millis");
-    }
-  });
-
-/** Waits until the Driver has reported a model. */
-const untilModelReported = (models: Array<string>) =>
-  Effect.gen(function* () {
-    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- reports arrive from a real subprocess into a plain array, which signals nothing to await.
-    while (models.length === 0) {
-      if ((yield* Clock.currentTimeMillis) > deadline) {
-        return yield* Effect.die(new Error("the Driver reported no model"));
-      }
-      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
-      yield* Effect.sleep("5 millis");
-    }
-  });
-
-const untilTurnEnds = (events: Array<DriverEvent>, count = 1) =>
-  untilEvents(events, (event) => event.type === "turn-ended", count);
-
-const untilToolStarts = (events: Array<DriverEvent>) =>
-  untilEvents(
-    events,
-    (event) => event.type === "activity" && event.activity.kind === "tool-started",
-  );
-
-const turnEvents = (events: Array<DriverEvent>) =>
-  events.filter((event) => event.type !== "activity");
-
-describe("the pi Driver", () => {
-  it.live(
-    "starts pi in RPC mode, learns the session file, and reads a turn from the event stream",
-    () =>
-      Effect.gen(function* () {
-        const { spawned, events, logged, dir } = yield* start();
-
-        expect(spawned.sessionRef).toBe(`/fake-pi/sessions/${spawned.pid}.jsonl`);
-        expect(logged()[0]).toMatchObject({
-          // Every session loads regent's pi Adapter from the repo.
-          argv: [
-            "--mode",
-            "rpc",
-            "--model",
-            "openai-codex/gpt-6.2-sol",
-            "-e",
-            PI_ADAPTER_EXTENSION,
-          ],
-          cwd: NodeFS.realpathSync(dir),
-          thread: "thread-1",
-        });
-
-        expect(yield* spawned.prompt("hello")).toMatchObject({ disposition: "started" });
-        yield* untilTurnEnds(events);
-
-        expect(events).toEqual([
-          { type: "turn-started" },
-          {
-            type: "activity",
-            activity: { kind: "tool-started", tool: "bash", summary: '{"command":"echo hi"}' },
-          },
-          { type: "activity", activity: { kind: "tool-ended", tool: "bash", isError: false } },
-          { type: "activity", activity: { kind: "text", text: "echo: hello" } },
-          { type: "turn-ended", outcome: "completed", finalText: "echo: hello" },
-        ]);
-        expect(logged().find((entry) => entry.command?.type === "prompt")?.command).toMatchObject({
-          message: "hello",
-          streamingBehavior: "followUp",
-        });
-      }).pipe(Effect.scoped),
-  );
-
-  it.live("reports the model pi runs: the one passed, else pi's own default (#245)", () =>
+describe("the pi RPC transport, against fake-pi", () => {
+  it.live("frames a turn's JSONL both ways, and stops pi, resolving once it has exited", () =>
     Effect.gen(function* () {
-      const named = yield* start();
-      yield* untilModelReported(named.models);
-      expect(named.models).toEqual(["openai-codex/gpt-6.2-sol"]);
-
-      const unnamed = yield* start(undefined, [], { model: undefined });
-      expect(unnamed.logged()[0]!.argv).toEqual(["--mode", "rpc", "-e", PI_ADAPTER_EXTENSION]);
-      yield* untilModelReported(unnamed.models);
-      expect(unnamed.models).toEqual(["fake/default-model"]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.live("resumes the given session file", () =>
-    Effect.gen(function* () {
-      const { spawned, logged } = yield* start("/fake-pi/sessions/existing.jsonl");
-      expect(spawned.sessionRef).toBe("/fake-pi/sessions/existing.jsonl");
-      expect(logged()[0]!.argv).toEqual([
-        "--mode",
-        "rpc",
-        "--session",
-        "/fake-pi/sessions/existing.jsonl",
-        "--model",
-        "openai-codex/gpt-6.2-sol",
-        "-e",
-        PI_ADAPTER_EXTENSION,
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.live("passes a Role's [launch] args after regent's flags and before its Adapter", () =>
-    Effect.gen(function* () {
-      const { logged } = yield* start("/fake-pi/sessions/existing.jsonl", ["--thinking", "high"]);
-      expect(logged()[0]!.argv).toEqual([
-        "--mode",
-        "rpc",
-        "--session",
-        "/fake-pi/sessions/existing.jsonl",
-        "--model",
-        "openai-codex/gpt-6.2-sol",
-        "--thinking",
-        "high",
-        "-e",
-        PI_ADAPTER_EXTENSION,
-      ]);
-      const attach = PI_HARNESS.attach!.command({
-        cwd: "/w",
-        model: "m",
-        permissionMode: "auto",
-        sessionRef: "/s.jsonl",
-        launchArgs: ["--thinking", "high"],
+      const { process: pi, events, logged, dir } = yield* spawnFakePi;
+      expect(pi.sessionRef).toBe(`/fake-pi/sessions/${pi.pid}.jsonl`);
+      expect(logged()[0]).toMatchObject({
+        argv: ["--mode", "rpc", "--model", "openai-codex/gpt-6.2-sol", "-e", PI_ADAPTER_EXTENSION],
+        cwd: NodeFS.realpathSync(dir),
       });
-      expect(attach.args).toEqual([
-        "--session",
-        "/s.jsonl",
-        "--model",
-        "m",
-        "--thinking",
-        "high",
-        "-e",
-        PI_ADAPTER_EXTENSION,
-      ]);
-    }).pipe(Effect.scoped),
-  );
+      expect(yield* events.next("model-reported")).toMatchObject({
+        model: "openai-codex/gpt-6.2-sol",
+      });
 
-  it.live("keeps the turn open across a settle that leaves work pending", () =>
-    Effect.gen(function* () {
-      const { spawned, events, pump } = yield* start();
-      yield* spawned.prompt("follow-up");
-      yield* untilTurnEnds(events);
-      // Every event pi will ever send, so an extra turn-ended cannot arrive after the check.
-      yield* spawned.stop;
-      yield* Fiber.join(pump);
-      expect(turnEvents(events)).toEqual([
-        { type: "turn-started" },
-        { type: "turn-ended", outcome: "completed", finalText: "echo: follow-up" },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.live("reads an aborted turn from the assistant stop reason when agent_settled omits it", () =>
-    Effect.gen(function* () {
-      const { spawned, events } = yield* start();
-      yield* spawned.prompt("abort-me");
-      yield* untilTurnEnds(events);
-      expect(turnEvents(events).at(-1)).toMatchObject({
+      expect(yield* pi.prompt("hello")).toMatchObject({ disposition: "started" });
+      expect(yield* events.next("turn-ended")).toEqual({
         type: "turn-ended",
-        outcome: "interrupted",
+        outcome: "completed",
+        finalText: "echo: hello",
       });
-    }).pipe(Effect.scoped),
-  );
+      expect(logged().find((entry) => entry.command?.type === "prompt")?.command).toMatchObject({
+        message: "hello",
+        streamingBehavior: "followUp",
+      });
 
-  it.live("steers into the running turn and reports when pi reads the steer", () =>
-    Effect.gen(function* () {
-      const { spawned, events, logged } = yield* start();
-      yield* spawned.prompt("wait-for-steer");
-      yield* untilToolStarts(events);
-      const steered = yield* spawned.steer("Change course.");
-      expect(steered.disposition).toBe("queued");
-      yield* untilTurnEnds(events);
-      expect(turnEvents(events)).toEqual([
-        { type: "turn-started" },
-        { type: "steer-read", ref: steered.ref },
-        { type: "turn-ended", outcome: "completed", finalText: "echo: Change course." },
-      ]);
-      expect(
-        logged().filter((entry) => entry.command?.type === "prompt")[1]?.command,
-      ).toMatchObject({ message: "Change course.", streamingBehavior: "steer" });
-    }).pipe(Effect.scoped),
-  );
-
-  it.live(
-    "interrupts with clear_queue before abort, drops the unread steer, and ends the turn interrupted",
-    () =>
-      Effect.gen(function* () {
-        const { spawned, events, logged } = yield* start();
-        yield* spawned.prompt("hang");
-        yield* untilToolStarts(events);
-        const steered = yield* spawned.steer("Never read.");
-        yield* spawned.interrupt;
-        yield* untilTurnEnds(events);
-        // agent_settled carried no `aborted`: the abort regent sent decides it.
-        expect(turnEvents(events)).toEqual([
-          { type: "turn-started" },
-          { type: "input-dropped", ref: steered.ref },
-          { type: "turn-ended", outcome: "interrupted", finalText: undefined },
-        ]);
-        // The abort's own tool_execution_end still reaches Peek; the Supervisor ignores it.
-        expect(events).toContainEqual({
-          type: "activity",
-          activity: { kind: "tool-ended", tool: "bash", isError: true },
-        });
-        const commands = logged()
-          .map((entry) => entry.command?.type)
-          .filter((type) => type === "clear_queue" || type === "abort");
-        expect(commands).toEqual(["clear_queue", "abort"]);
-
-        // The process is kept, and its next turn is not taken for an aborted one.
-        yield* spawned.prompt("after");
-        yield* untilTurnEnds(events, 2);
-        expect(turnEvents(events).at(-1)).toMatchObject({ outcome: "completed" });
-      }).pipe(Effect.scoped),
-  );
-
-  it.live(
-    "answers an extension dialog as cancelled so Headless pi never hangs, and reports it",
-    () =>
-      Effect.gen(function* () {
-        const { spawned, events } = yield* start();
-        yield* spawned.prompt("dialog");
-        yield* untilTurnEnds(events);
-        expect(turnEvents(events).at(-1)).toMatchObject({
-          finalText: expect.stringContaining('"cancelled":true'),
-        });
-        expect(events).toContainEqual({
-          type: "dialog-cancelled",
-          method: "confirm",
-          title: "Sure?",
-        });
-      }).pipe(Effect.scoped),
-  );
-
-  it.live("stops pi and resolves only once it has exited", () =>
-    Effect.gen(function* () {
-      const { spawned, pump } = yield* start();
-      const exit = yield* spawned.stop;
-      expect(isAlive(spawned.pid)).toBe(false);
+      const exit = yield* pi.stop;
+      expect(isAlive(pi.pid)).toBe(false);
       expect(exit.detail).toMatch(/exit/);
       // The event stream ends with the process.
-      yield* Fiber.join(pump);
+      yield* events.all;
     }).pipe(Effect.scoped),
   );
 
-  it.live("reports a process that exits by itself, and ends its watchdog", () =>
+  // `it.effect`: `waitOutsideDaemon` waits on real time under the TestClock.
+  it.effect("reports a process that exits by itself, and ends its watchdog", () =>
     Effect.gen(function* () {
-      const { spawned }: { spawned: HeadlessProcess } = yield* start();
-      process.kill(spawned.pid, "SIGKILL");
-      const exit = yield* spawned.exited;
+      const { process: pi } = yield* spawnFakePi;
+      process.kill(pi.pid, "SIGKILL");
+      const exit = yield* pi.exited;
       expect(exit.detail).toBeTypeOf("string");
       // A signal ends pi as an exit code does. While the watchdog outlived it, every stop of pi
       // waited out its whole termination grace (#258).
-      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- the watchdog is a real process outside this test's reach; nothing signals its exit.
-      while (groupAlive(spawned.pid) && (yield* Clock.currentTimeMillis) < deadline) {
-        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
-        yield* Effect.sleep("20 millis");
-      }
-      expect(groupAlive(spawned.pid)).toBe(false);
+      yield* waitOutsideDaemon("pi's watchdog exits", () => !groupAlive(pi.pid), {
+        timeoutMs: 10_000,
+      });
     }).pipe(Effect.scoped),
   );
 
-  it.live("stops pi when the Daemon that started it dies (pipe watchdog)", () =>
+  it.effect("stops pi when the Daemon that started it dies (pipe watchdog)", () =>
     Effect.gen(function* () {
       const holder = NodeChildProcess.spawn(
         process.execPath,
@@ -374,45 +395,9 @@ describe("the pi Driver", () => {
       expect(isAlive(piPid)).toBe(true);
 
       holder.kill("SIGKILL");
-
-      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- waits for the watchdog to kill a real pi process; nothing signals its exit to this test.
-      while (isAlive(piPid) && (yield* Clock.currentTimeMillis) < deadline) {
-        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
-        yield* Effect.sleep("20 millis");
-      }
-      expect(isAlive(piPid)).toBe(false);
+      yield* waitOutsideDaemon("the watchdog stops pi", () => !isAlive(piPid), {
+        timeoutMs: 10_000,
+      });
     }),
-  );
-});
-
-describe("the pi Driver and lost sessions (#14)", () => {
-  const startOn = (sessionRef: string) =>
-    makePiDriver({ command: FAKE_PI }).start({
-      threadId: "thread-1",
-      cwd: NodePath.dirname(sessionRef),
-      model: "fake/model",
-      permissionMode: "auto",
-      sessionRef,
-      mustResume: true,
-      launchArgs: [],
-      env: { ...(process.env as Record<string, string>), REGENT_THREAD: "thread-1" },
-    });
-
-  it.effect("refuses to start a session with turns whose file is missing or empty", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const file = NodePath.join(dir, "session.jsonl");
-      expect(yield* Effect.flip(startOn(file))).toMatchObject({
-        _tag: "SessionLost",
-        sessionRef: file,
-        detail: "its session file is missing",
-      });
-      NodeFS.writeFileSync(file, "");
-      expect(yield* Effect.flip(startOn(file))).toMatchObject({
-        _tag: "SessionLost",
-        detail: "its session file is empty",
-      });
-    }).pipe(Effect.scoped),
   );
 });

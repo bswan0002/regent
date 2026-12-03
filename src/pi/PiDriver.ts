@@ -41,6 +41,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
   DriverError,
@@ -57,7 +58,10 @@ import {
   piRecordField,
   piRecordNumber,
   piRecordString,
+  type PiRpcConnection,
+  type PiRpcError,
   type PiRpcRecord,
+  type PiRpcSpawnOptions,
 } from "./rpc.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -116,11 +120,22 @@ const isIdle = (state: unknown) =>
   piRecordField(state, "isCompacting") !== true &&
   (piRecordNumber(state, "pendingMessageCount") ?? 0) === 0;
 
+/** Opens pi's RPC connection: `makePiRpcConnection`'s shape. */
+export type PiConnect = (
+  options: PiRpcSpawnOptions,
+) => Effect.Effect<PiRpcConnection, PiRpcError, Scope.Scope>;
+
+/** Spawns `pi --mode rpc` under its watchdog. */
+const spawnPi: PiConnect = (options) =>
+  makePiRpcConnection(options).pipe(Effect.provide(NodeServices.layer));
+
 export interface PiDriverOptions {
   /** The pi launcher. Defaults to `pi` on PATH, Ben's normal launcher. */
   readonly command?: string;
   /** The Adapter extension. Defaults to the repo's. */
   readonly extensionPath?: string;
+  /** Opens pi's RPC connection. Defaults to spawning pi; tests pass a scripted connection. */
+  readonly connect?: PiConnect;
 }
 
 export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => ({
@@ -142,7 +157,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
         });
       }
     }
-    const connection = yield* makePiRpcConnection({
+    const connection = yield* (options.connect ?? spawnPi)({
       command: options.command ?? "pi",
       args: buildPiRpcLaunch({
         sessionPath: spec.sessionRef,
@@ -152,7 +167,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       }),
       cwd: spec.cwd,
       env: spec.env,
-    }).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toDriverError("start")));
+    }).pipe(Effect.mapError(toDriverError("start")));
 
     const initial = yield* connection
       .request({ type: "get_state" }, START_STATE_TIMEOUT_MS)
