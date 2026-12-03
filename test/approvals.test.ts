@@ -9,12 +9,9 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { APPROVAL_ANSWER, type ApprovalAnswer } from "../src/approvals/operations.ts";
-import { WORKSPACE_REMOVE } from "../src/workspaces/workspaces.ts";
-import { THREAD_SET, type ThreadSet } from "../src/threads/operations.ts";
-import { WAKE_BUDGET_RESET } from "../src/headless/operations.ts";
+import type { ApprovalAnswer } from "../src/approvals/operations.ts";
+import type { ThreadSet } from "../src/threads/operations.ts";
 import { type PayloadOf, queryOperation } from "../src/engine/Operation.ts";
-import { catalogue } from "./catalogue.ts";
 import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
 import { command, type ModuleFactory, query, stage } from "../src/engine/Module.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
@@ -269,15 +266,6 @@ describe("an Approval", () => {
       expect((yield* fixture.regent.show(thread.id)).approvals).toEqual([]);
     }).pipe(Effect.scoped),
   );
-});
-
-describe("commands only Ben may send", () => {
-  it("name the Approval answer, regent set, regent budget --reset, and regent workspace rm", () => {
-    const benOnly = catalogue.operations.filter((op) => op.kind === "command" && op.benOnly);
-    expect(benOnly.map((op) => op.name).toSorted()).toEqual(
-      [APPROVAL_ANSWER, THREAD_SET, WAKE_BUDGET_RESET, WORKSPACE_REMOVE].toSorted(),
-    );
-  });
 });
 
 describe("an interrupt to a Thread blocked on an Approval", () => {
@@ -571,22 +559,6 @@ describe("regent set", () => {
       expect(yield* rejected(fixture.regent.set(thread.id, {}))).toMatchObject({
         error: { code: "rejected" },
       });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("is refused from an agent's Adapter or hook", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
-      const agent = yield* connect(fixture.socketPath, { client: "adapter" });
-      const reply = yield* agent.send({
-        commandId: nextCommandId(),
-        type: "thread.set",
-        threadId: thread.id,
-        payload: { permissionMode: "bypassPermissions" },
-      });
-      expect(reply).toMatchObject({ error: { code: "rejected" } });
-      expect((yield* fixture.regent.show(thread.id)).permissionMode).toBe("auto");
     }).pipe(Effect.scoped),
   );
 

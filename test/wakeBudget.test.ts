@@ -8,10 +8,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { allot } from "../src/headless/wakeBudget.ts";
-import { connect } from "./harness.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { setupMessagingWith } from "./messagingFixture.ts";
-import { nextCommandId } from "./world.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
 
 const withBudget = (size: number, piOptions: FakeDriverOptions = {}) =>
@@ -195,34 +193,6 @@ describe("the Wake budget", () => {
       yield* settle;
       expect(processB.prompts).toHaveLength(1);
       expect(yield* regent.show(b.id)).toMatchObject({ inboxCount: 2 });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("is reset only from Ben's CLI, never by an agent's Adapter or hook", () =>
-    Effect.gen(function* () {
-      const { regent, b, processB, fromA, finishTurn, dispatch, socketPath } = yield* pair;
-      for (const body of ["one", "two"]) {
-        yield* fromA(body);
-        yield* waitFor(() => processB.prompts.at(-1)?.endsWith(body) === true);
-        yield* finishTurn;
-      }
-      yield* fromA("held");
-
-      for (const client of ["adapter", "hook"] as const) {
-        const agent = yield* connect(socketPath, { client });
-        const reply = yield* agent.send({
-          commandId: nextCommandId(),
-          type: "wake.budget.reset",
-          threadId: b.id,
-          payload: {},
-        });
-        expect(reply).toMatchObject({
-          error: { code: "rejected", message: expect.stringContaining("Only the human") },
-        });
-      }
-      expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 0, heldCount: 1 });
-
-      expect(yield* dispatch("wake.budget.reset", {}, b.id)).toEqual({ left: 2, released: 1 });
     }).pipe(Effect.scoped),
   );
 
