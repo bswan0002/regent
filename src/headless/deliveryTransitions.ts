@@ -36,6 +36,11 @@ export const DELIVERY_TRANSITIONS = {
   "retries-exhausted": { from: ["scheduled"], to: "failed", requeues: false },
   /** Evidence of not reading: the Harness, or the TUI's Adapter, dropped it unread. */
   "input-dropped": { from: ["scheduled", "sent"], to: "cancelled", requeues: true },
+  /**
+   * Evidence of not reading: the Harness answered the write with a refusal (pi `success:false`,
+   * a Codex error reply).
+   */
+  refused: { from: ["sent"], to: "cancelled", requeues: true },
   /** An Attach takes the session: what Headless never sent goes to the TUI. */
   attach: { from: ["scheduled"], to: "cancelled", requeues: true },
   /** A Thread stop cancels what is not yet claimed; a claimed one finishes and is interrupted. */

@@ -12,6 +12,9 @@
  * - The maximum record size is a fixed 64 MiB, since t3code's image budget constants are not
  *   ported.
  * - Request ids are `regent-N`, not `t3-N`.
+ * - A `success:false` reply fails its request with `PiRpcRefusedError`, not `PiRpcError`: pi
+ *   answered and holds nothing of it, which a delivery's send must tell from no answer
+ *   (ADR-0017).
  */
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -31,6 +34,20 @@ export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
 }) {
   override get message(): string {
     return `Pi RPC ${this.operation} failed${this.detail === undefined ? "" : `: ${this.detail}`}.`;
+  }
+}
+
+/** pi answered the request `success:false`. */
+export class PiRpcRefusedError extends Schema.TaggedError<PiRpcRefusedError>()(
+  "PiRpcRefusedError",
+  {
+    operation: Schema.String,
+    detail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Pi RPC ${this.operation} was refused: ${this.detail}`;
   }
 }
 
@@ -75,7 +92,7 @@ export interface PiRpcConnection {
   readonly request: (
     record: PiRpcRecord,
     timeoutMs?: number,
-  ) => Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError>;
+  ) => Effect.Effect<unknown, PiRpcError | PiRpcRefusedError | PiRpcTimeoutError>;
   readonly events: Queue.Queue<PiRpcRecord, PiRpcError>;
   readonly exited: Effect.Effect<number, PiRpcError>;
   readonly terminate: Effect.Effect<void>;
@@ -84,7 +101,7 @@ export interface PiRpcConnection {
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 interface PendingPiRequest {
-  readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
+  readonly deferred: Deferred.Deferred<unknown, PiRpcError | PiRpcRefusedError>;
 }
 
 const MAX_PI_RECORD_CHARS = 64 * 1024 * 1024;
@@ -208,7 +225,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
           } else {
             yield* Deferred.fail(
               pending.deferred,
-              new PiRpcError({
+              new PiRpcRefusedError({
                 operation: String(record["command"] ?? "request"),
                 detail: summarizePiError(record["error"]),
                 ...(record["error"] === undefined ? {} : { cause: record["error"] }),
@@ -330,9 +347,9 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const request = Effect.fn("PiRpc.request")(function* (
     record: PiRpcRecord,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
-  ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
+  ): Effect.fn.Return<unknown, PiRpcError | PiRpcRefusedError | PiRpcTimeoutError> {
     const id = `regent-${nextRequestId++}`;
-    const deferred = yield* Deferred.make<unknown, PiRpcError>();
+    const deferred = yield* Deferred.make<unknown, PiRpcError | PiRpcRefusedError>();
     pendingRequests.set(id, { deferred });
     yield* send({ ...record, id }).pipe(
       Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),

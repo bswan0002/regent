@@ -159,7 +159,7 @@ import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts"
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
-import { DriverError, lostReport } from "./Driver.ts";
+import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
@@ -267,6 +267,8 @@ const ORPHAN_EXIT_WAIT_MS = 5_000;
 // Commands the deliver effect reports with.
 const DELIVERY_CONFIRM = "delivery.confirm";
 const DELIVERY_FAIL = "delivery.fail";
+/** The Harness refused a prompt after its send (ADR-0017). */
+const DELIVERY_REFUSED = "delivery.refused";
 /** A settle's verdict on what a gone process was sent (#413, ADR-0017). */
 const DELIVERY_SETTLE = "delivery.settle";
 const HEADLESS_RECOVER = "headless.recover";
@@ -402,6 +404,10 @@ const MessageRelease = commandOperation(MESSAGE_RELEASE, {
   result: NoResult,
 });
 const DeliveryFail = commandOperation(DELIVERY_FAIL, {
+  payload: DeliveryFailedPayload,
+  result: NoResult,
+});
+const DeliveryRefused = commandOperation(DELIVERY_REFUSED, {
   payload: DeliveryFailedPayload,
   result: NoResult,
 });
@@ -1199,11 +1205,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         attempt,
       }) {
         if (threadId === undefined) return;
-        // A failure after the send is never retried: the prompt may be in the process (ADR-0017).
+        // A failure after the send is never retried (ADR-0017). The Harness's refusal puts the
+        // delivery back; after any other, the Supervisor stopped the process, whose exit settles it.
         const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
-          failure: DriverError,
+          failure: DriverError | InputRefused,
         ) {
           const after = yield* inbox.unfinished(payload.deliveryId);
+          if (after?.delivery.status === "sent" && failure._tag === "InputRefused") {
+            return {
+              type: DELIVERY_REFUSED,
+              threadId,
+              payload: { deliveryId: payload.deliveryId, error: failure.message },
+            };
+          }
           if (after?.delivery.status !== "scheduled") return undefined;
           if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
           return {
@@ -1567,6 +1581,27 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
           yield* stage(next.events);
           return { effects: next.effects };
+        }),
+      ),
+      // The Harness refused the prompt it was sent (ADR-0017): its Messages go back to the Inbox,
+      // in their arrival slots, and go out with the next delivery, not at once, so a Harness that
+      // refuses every prompt cannot loop. Ben sees why until a delivery reaches the Thread.
+      [DELIVERY_REFUSED]: command(DeliveryRefused, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          const requeued = yield* inbox.requeue("refused", [payload.deliveryId]);
+          if (requeued.deliveryIds.size === 0) return {};
+          yield* stage(requeued.events);
+          if (threadId === undefined) return {};
+          const thread = yield* threadById(threadId);
+          const raised = yield* openAttention(sql, commandId, now, {
+            kind: "headless-failure",
+            threadId,
+            causeKey: `headless-failure:${threadId}`,
+            summary: `${thread === undefined ? threadId : describe(thread)} refused ${requeued.messageIds.size} Message(s): ${payload.error}`,
+            hint: "The Messages are back in the Thread's Inbox and go out with its next delivery. Check `regent show` and the Daemon log. This clears when a delivery reaches the Thread.",
+          });
+          yield* stage(raised.events);
+          return {};
         }),
       ),
       // The Harness read a steer into its running turn: its Messages are delivered.

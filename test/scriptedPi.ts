@@ -17,6 +17,8 @@ import { type PiConnect, makePiDriver } from "../src/pi/PiDriver.ts";
 import {
   type PiRpcConnection,
   PiRpcError,
+  PiRpcRefusedError,
+  PiRpcTimeoutError,
   type PiRpcRecord,
   type PiRpcSpawnOptions,
 } from "../src/pi/rpc.ts";
@@ -57,6 +59,11 @@ export interface ScriptedPi {
   readonly stopped: boolean;
   /** Drops the commands `next` has not taken, so it takes only what the Driver sends later. */
   readonly forget: Effect.Effect<void>;
+  /**
+   * How pi answers its next `prompt`: `refused` is `success:false`; `withheld` is never, so the
+   * request times out, as the real transport's does, unless the transport goes down first.
+   */
+  nextPrompt: "refused" | "withheld" | undefined;
 }
 
 /** How the run's last reply ended. */
@@ -130,13 +137,18 @@ const makeScriptedPi = (
     const commands: Array<PiRpcRecord> = [];
     const started: Array<string> = [];
     let down: PiRpcError | undefined;
+    const wentDown = yield* Deferred.make<never, PiRpcError>();
 
     /** The transport goes down: the Driver's requests fail and its events end. */
     const goDown = (error: PiRpcError) =>
       Effect.suspend(() => {
         if (down !== undefined) return Effect.void;
         down = error;
-        return Queue.fail(events, error).pipe(Effect.andThen(Queue.end(sent)), Effect.asVoid);
+        return Deferred.fail(wentDown, error).pipe(
+          Effect.andThen(Queue.fail(events, error)),
+          Effect.andThen(Queue.end(sent)),
+          Effect.asVoid,
+        );
       });
 
     const record = (command: PiRpcRecord) =>
@@ -203,10 +215,29 @@ const makeScriptedPi = (
       pid: process.pid,
       send: record,
       // pi answers from its state when the command arrives, before the test can change it.
-      request: (command) =>
-        Effect.exit(answer(command)).pipe(
+      request: (command, timeoutMs = 30_000) => {
+        const scripted = command["type"] === "prompt" ? pi.nextPrompt : undefined;
+        if (scripted !== undefined) pi.nextPrompt = undefined;
+        if (scripted === "refused") {
+          return record(command).pipe(
+            Effect.andThen(
+              Effect.fail(new PiRpcRefusedError({ operation: "prompt", detail: "pi is busy" })),
+            ),
+          );
+        }
+        if (scripted === "withheld") {
+          return record(command).pipe(
+            Effect.andThen(Deferred.await(wentDown)),
+            Effect.timeoutOrElse({
+              duration: timeoutMs,
+              orElse: () => Effect.fail(new PiRpcTimeoutError({ operation: "prompt", timeoutMs })),
+            }),
+          );
+        }
+        return Effect.exit(answer(command)).pipe(
           Effect.flatMap((answered) => record(command).pipe(Effect.andThen(answered))),
-        ),
+        );
+      },
       events,
       exited: Deferred.await(exited),
       terminate,
@@ -222,6 +253,7 @@ const makeScriptedPi = (
       );
 
     const pi: ScriptedPi = {
+      nextPrompt: undefined,
       get stopped() {
         return down !== undefined;
       },
@@ -359,6 +391,18 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
         () => latest().commands.filter((command) => command["type"] === "abort").length,
       ),
       harness: {
+        answers: {
+          refuseNext: play((pi) =>
+            Effect.sync(() => {
+              pi.nextPrompt = "refused";
+            }),
+          ),
+          withholdNext: play((pi) =>
+            Effect.sync(() => {
+              pi.nextPrompt = "withheld";
+            }),
+          ),
+        },
         beginTurn: play((pi) => {
           pi.state.isStreaming = true;
           const echoes = pi.started.splice(0).flatMap((text) => [

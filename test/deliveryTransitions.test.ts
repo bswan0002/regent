@@ -41,6 +41,7 @@ describe("the delivery transition table", () => {
     });
     expect(requeuesSent).toEqual([
       "input-dropped",
+      "refused",
       "session-lost",
       "settled-unread",
       "settled-unknown",
