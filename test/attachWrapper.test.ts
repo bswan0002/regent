@@ -15,7 +15,7 @@ import * as Fiber from "effect/Fiber";
 import { setupAttach } from "./attachFixture.ts";
 import { isAlive, runCli } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
-import { eventually, waitFor } from "./probe.ts";
+import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 
 /**
  * Starts a command line with no terminal and returns it running, with its exit code. It is killed
@@ -57,7 +57,7 @@ describe("the attached-run wrapper", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const envFile = NodePath.join(dir, "tui-env.json");
-      const { layout, regent, verbs, idleThread, socketPath } = yield* setupAttach({
+      const { layout, regent, verbs, idleThread, socketPath, drain } = yield* setupAttach({
         tui: (spec) => ({
           command: process.execPath,
           args: [
@@ -71,7 +71,7 @@ describe("the attached-run wrapper", () => {
       });
       const { thread, process: headless } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
       // The env of the pane the Layout opened: its own REX_*, and a tmux pane as a Layout script
@@ -103,10 +103,9 @@ describe("the attached-run wrapper", () => {
       expect(recorded.env.CLAUDECODE).toBeUndefined();
       // The token reached the TUI over the socket, never through the command or the request.
       expect(JSON.stringify(request)).not.toContain(recorded.env.REGENT_TOKEN);
-      const detail = yield* eventually(
-        regent.show(thread.id),
-        (detail) => detail.mode === "headless",
-      );
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
       expect(detail.lease).toBeNull();
     }).pipe(Effect.scoped),
   );
@@ -132,7 +131,7 @@ describe("the attached-run wrapper", () => {
       });
       const { thread, process: headless } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
       // Rex's bare PATH, as a pane `session.new_layer` opens has.
@@ -169,7 +168,7 @@ describe("the attached-run wrapper", () => {
       });
       const { thread } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
       const panePath = [paneOnly, "/usr/bin", "/bin", shared].join(":");
@@ -197,7 +196,7 @@ describe("the attached-run wrapper", () => {
       });
       const { thread } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
       const pane = {
@@ -224,7 +223,7 @@ describe("the attached-run wrapper", () => {
       const first = yield* Effect.promise(() => runCli(["attach", thread.id, "--json"], env));
       expect(first.stderr).toBe("");
       expect(JSON.parse(first.stdout)).toMatchObject({ outcome: "attaching" });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       expect(layout.opens[0]!.request.origin).toEqual({ block: "block:typed-in" });
       expect((yield* regent.show(thread.id)).attach?.origin).toBe("block:typed-in");
 
@@ -232,7 +231,7 @@ describe("the attached-run wrapper", () => {
       yield* Effect.promise(() =>
         runCli(["attach", other.thread.id, "--rex-block", "block:focused"], env),
       );
-      yield* waitFor(() => layout.opens.length === 2);
+      yield* layout.opened(2);
       expect(layout.opens[1]!.request.origin).toEqual({ block: "block:focused" });
     }).pipe(Effect.scoped),
   );
@@ -265,10 +264,9 @@ describe("the attached-run wrapper", () => {
       expect(run.stdout).toMatch(/Created Thread alpha\/here/);
       const [sessionRef, how] = JSON.parse(NodeFS.readFileSync(argvFile, "utf8"));
       expect(how).toBe("new");
-      const detail = yield* eventually(
-        fixture.regent.show("alpha/here"),
-        (detail) => detail.mode === "headless",
-      );
+      yield* fixture.drain();
+      const detail = yield* fixture.regent.show("alpha/here");
+      expect(detail.mode).toBe("headless");
       expect(detail.session.current).toBe(sessionRef);
       expect(fixture.layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
@@ -296,15 +294,21 @@ describe("the attached-run wrapper", () => {
       const { layout, regent, verbs, idleThread } = fixture;
       const { thread } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const { request } = layout.opens[0]!;
       const wrapper = yield* run(request.command, request.cwd, {
         ...process.env,
         REGENT_THREAD: "",
         REGENT_TOKEN: "",
       }).pipe(Effect.forkScoped);
-      yield* eventually(regent.show(thread.id), (detail) => detail.attach?.status === "running");
-      yield* waitFor(() => NodeFS.existsSync(startedFile));
+      yield* readOutsideDaemon(
+        "the wrapper reports the TUI running",
+        regent.show(thread.id),
+        (detail) => detail.attach?.status === "running",
+      );
+      yield* waitOutsideDaemon("the TUI writes its started file", () =>
+        NodeFS.existsSync(startedFile),
+      );
 
       const env = { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
       const detached = yield* Effect.promise(() => runCli(["detach", thread.id, "--json"], env));
@@ -312,7 +316,8 @@ describe("the attached-run wrapper", () => {
       expect(JSON.parse(detached.stdout)).toMatchObject({ outcome: "closing" });
       expect(yield* Fiber.join(wrapper)).toBe(129);
       expect(NodeFS.readFileSync(hupFile, "utf8")).toBe("hup");
-      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+      yield* fixture.drain();
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
 
       const again = yield* Effect.promise(() => runCli(["detach", thread.id], env));
       expect(again.code).toBe(0);
@@ -351,7 +356,7 @@ describe("the attached-run wrapper", () => {
         const { layout, regent, verbs, idleThread } = fixture;
         const { thread } = yield* idleThread;
         yield* verbs.ben.attach({ thread: { ref: thread.id } });
-        yield* waitFor(() => layout.opens.length === 1);
+        yield* layout.opened(1);
         const { request } = layout.opens[0]!;
         const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
         const env = {
@@ -364,11 +369,12 @@ describe("the attached-run wrapper", () => {
         };
         const wrapper = yield* start(request.command, request.cwd, env);
         if (when === "while the TUI runs") {
-          yield* eventually(
+          yield* readOutsideDaemon(
+            "the wrapper reports the TUI running",
             regent.show(thread.id),
             (detail) => detail.attach?.status === "running",
           );
-          yield* waitFor(() => NodeFS.existsSync(pidFile));
+          yield* waitOutsideDaemon("the TUI writes its pid file", () => NodeFS.existsSync(pidFile));
           wrapper.child.kill("SIGTERM");
         }
 

@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { ThreadCreate } from "../src/threads/operations.ts";
 import { rejected } from "./harness.ts";
-import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const project = (extra = "") => `${extra}\n[defaults]\nharness = "pi"\nmodel = "pi-model"\n`;
@@ -38,10 +37,8 @@ const setup = Effect.gen(function* () {
       const thread = yield* create(payload);
       yield* dispatch("message.send", { body: "Start." }, thread.id);
       // Its first prompt arrives only once its Lease is held, so the token is the Lease's.
-      const processOf = () =>
-        fake.processes.find((candidate) => candidate.spec.threadId === thread.id);
-      yield* waitFor(() => (processOf()?.prompts.length ?? 0) > 0);
-      const process = processOf()!;
+      const process = yield* world.processOf(fake, thread.id);
+      expect(process.prompts.length).toBeGreaterThan(0);
       return {
         thread,
         from: {
@@ -472,11 +469,12 @@ describe("the Permission cap from an agent's shell", () => {
 describe("Role instructions", () => {
   it.effect("open the first delivered prompt as a <regent-role> block, and only the first", () =>
     Effect.gen(function* () {
-      const { create, writeRole, dispatch, fake } = yield* setup;
+      const { create, writeRole, dispatch, fake, world } = yield* setup;
       writeRole("reviewer", `instructions = """\nReview carefully.\nBe brief.\n"""\n`);
       const thread = yield* create({ role: "reviewer" });
       yield* dispatch("message.send", { body: "Review PR 7." }, thread.id);
-      yield* waitFor(() => fake.prompts.length === 1);
+      yield* world.drain();
+      expect(fake.prompts).toHaveLength(1);
       expect(fake.prompts[0]).toBe(
         `<regent-role name="reviewer">\nReview carefully.\nBe brief.\n</regent-role>\n\nReview PR 7.`,
       );
@@ -485,7 +483,8 @@ describe("Role instructions", () => {
       yield* process.endTurn("completed", "Done.");
       yield* process.handled;
       yield* dispatch("message.send", { body: "And PR 8." }, thread.id);
-      yield* waitFor(() => fake.prompts.length === 2);
+      yield* world.drain();
+      expect(fake.prompts).toHaveLength(2);
       expect(fake.prompts[1]).toBe("And PR 8.");
     }),
   );

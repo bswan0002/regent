@@ -11,7 +11,6 @@ import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
 import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
 import { connect, rejected, type TestClient } from "./harness.ts";
-import { settle, waitFor } from "./probe.ts";
 import { single } from "./delegateFixture.ts";
 
 describe("an Attach's dry run", () => {
@@ -20,7 +19,7 @@ describe("an Attach's dry run", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
-        const { fake, layout, regent, verbs, idleThread, attachRunning, dispatch } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, dispatch, drain } = fixture;
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
         const child = single(
@@ -31,10 +30,11 @@ describe("an Attach's dry run", () => {
             parent: { ref: parent.id },
           })).delegated,
         );
-        yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === child.thread.id));
+        yield* drain();
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
         yield* process.startTurn;
         yield* process.handled;
+        yield* drain();
         const before = yield* regent.show(child.thread.id);
         const asAgent = {
           threadId: parent.id,
@@ -51,7 +51,7 @@ describe("an Attach's dry run", () => {
         expect(dryRun.instead).toBeUndefined();
 
         // Mid-turn, and the dry run neither interrupted it nor recorded an Attach or a Lease.
-        yield* settle;
+        expect(yield* drain()).toBe(0);
         expect(process.interrupts).toBe(0);
         expect(process.stopRequested).toBe(false);
         expect(layout.opens).toHaveLength(1);
@@ -64,7 +64,7 @@ describe("an Attach's dry run", () => {
           { origin: "block:parent-agent", from: asAgent },
           child.thread.id,
         );
-        yield* waitFor(() => layout.opens.length === 2);
+        yield* layout.opened(2);
         expect(dryRun.request).toEqual(layout.opens[1]!.request);
         // The agent's own block, whatever it named (#160).
         expect(dryRun.request).toMatchObject({
@@ -106,7 +106,7 @@ describe("an Attach's dry run", () => {
             ).pipe(Effect.orDie),
       );
       yield* verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const [dryRun] = asked as ReadonlyArray<typeof AttachDryRun.result.Type>;
       expect(dryRun!.request).toEqual(layout.opens[0]!.request);
       expect(dryRun!.request).toMatchObject({ requestedBy: "hook:opener", focus: false });
@@ -144,7 +144,7 @@ describe("an Attach's dry run", () => {
 describe("the Layout a dry run names", () => {
   it.effect("is the Thread's own from its Role, ahead of the Project's from its file", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs } = yield* setupAttach({
+      const { fake, regent, verbs, drain } = yield* setupAttach({
         projectKeys: `layout = ["rex-tab"]\n`,
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
       });
@@ -153,7 +153,8 @@ describe("the Layout a dry run names", () => {
           const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: role }))
             .thread;
           yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
-          yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
+          yield* drain();
+          expect(fake.latest.spec.threadId).toBe(thread.id);
           yield* fake.latest.startTurn;
           yield* fake.latest.endTurn("completed", "Done.");
           yield* fake.latest.handled;
