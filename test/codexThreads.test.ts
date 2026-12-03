@@ -10,15 +10,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { DeliveryMode } from "../src/headless/operations.ts";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
-import { makeCodexDriver } from "../src/codex/CodexDriver.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 import { eventually, waitFor } from "./probe.ts";
-import { makeWorld } from "./world.ts";
 
 const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/main.ts");
 
@@ -156,89 +153,51 @@ describe("a Headless Codex Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("raises an Attention item for a Codex Approval while Headless", () =>
-    Effect.gen(function* () {
-      const { regent, verbs, wake, notifier } = yield* setupMessaging;
-      const cx = (yield* verbs.ben.create({
-        where: { project: "alpha" },
-        name: "cx",
-        ...CODEX,
-        permissionMode: "manual",
-      })).thread;
-      const process = yield* wake(cx.id);
-      expect(process.spec.permissionMode).toBe("manual");
-      yield* process.startTurn;
-      yield* process.requestApproval({
-        requestId: "1000",
-        tool: "command",
-        input: { command: "rm -rf build", cwd: "/w" },
-        title: "Codex wants to run: rm -rf build",
-      });
-      yield* process.handled;
-      expect(yield* notifier.next).toMatchObject({
-        kind: "approval-pending",
-        threadId: cx.id,
-        summary: expect.stringContaining("command: rm -rf build"),
-      });
-      expect((yield* regent.show(cx.id)).turnState).toBe("blocked-on-approval");
-    }).pipe(Effect.scoped),
-  );
-});
-
-/** Reads until `check` passes, on the live clock: the real Codex Driver runs a real process. */
-const liveEventually = <A, E>(read: Effect.Effect<A, E>, check: (value: A) => boolean) =>
-  Effect.gen(function* () {
-    const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-    // oxlint-disable-next-line regent/no-polling-loop-in-tests -- the fake app-server is a real subprocess, which signals nothing to await.
-    while (true) {
-      const value = yield* read;
-      if (check(value)) return value;
-      if ((yield* Clock.currentTimeMillis) > deadline) {
-        return yield* Effect.die(new Error("the awaited state never came"));
-      }
-      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real subprocess (see above).
-      yield* Effect.sleep("10 millis");
-    }
-  });
-
-describe("a Headless Codex Thread on the real Codex Driver", () => {
   // Codex settles a pending request when a turn ends, and the Driver reports it withdrawn, so
-  // the Turn ledger leaves Codex's Approvals to it (#93, story 18).
-  it.live("expires an Approval still pending when its turn is interrupted", () =>
-    Effect.gen(function* () {
-      const world = yield* makeWorld({
-        projects: { alpha: "" },
-        drivers: (fakes) => ({
-          pi: fakes.pi.driver,
-          claude: fakes.claude.driver,
-          codex: makeCodexDriver({
-            command: NodePath.join(import.meta.dirname, "fixtures", "fake-codex.ts"),
-            adapter: { command: "/usr/bin/true", args: [] },
-          }),
-        }),
-      });
-      const cx = yield* world.dispatch("thread.create", {
-        project: "alpha",
-        name: "cx",
-        ...CODEX,
-        permissionMode: "manual",
-      });
-      yield* world.verbs.ben.send({ to: { ref: cx.id }, body: "approve-cut" });
-      yield* liveEventually(
-        world.regent.show(cx.id),
-        (detail) => detail.turnState === "blocked-on-approval",
-      );
-      const detail = yield* liveEventually(
-        world.regent.show(cx.id),
-        (detail) => detail.recentTurns[0]?.status === "interrupted",
-      );
-      expect(detail.turnState).not.toBe("blocked-on-approval");
-      const items = yield* world.regent.attention();
-      expect(items.find((item: any) => item.kind === "approval-expired")).toMatchObject({
-        threadId: cx.id,
-      });
-      expect(items.some((item: any) => item.kind === "approval-pending")).toBe(false);
-    }).pipe(Effect.scoped),
+  // the Turn ledger leaves Codex's Approvals to it (#93, story 18). codexDriver.test owns the
+  // report.
+  it.effect(
+    "raises an Attention item for a Codex Approval while Headless, and expires it when withdrawn",
+    () =>
+      Effect.gen(function* () {
+        const { regent, verbs, wake, notifier } = yield* setupMessaging;
+        const cx = (yield* verbs.ben.create({
+          where: { project: "alpha" },
+          name: "cx",
+          ...CODEX,
+          permissionMode: "manual",
+        })).thread;
+        const process = yield* wake(cx.id);
+        expect(process.spec.permissionMode).toBe("manual");
+        yield* process.startTurn;
+        yield* process.requestApproval({
+          requestId: "1000",
+          tool: "command",
+          input: { command: "rm -rf build", cwd: "/w" },
+          title: "Codex wants to run: rm -rf build",
+        });
+        yield* process.handled;
+        expect(yield* notifier.next).toMatchObject({
+          kind: "approval-pending",
+          threadId: cx.id,
+          summary: expect.stringContaining("command: rm -rf build"),
+        });
+        expect((yield* regent.show(cx.id)).turnState).toBe("blocked-on-approval");
+
+        yield* process.withdrawApproval("1000");
+        yield* process.endTurn("interrupted");
+        yield* process.handled;
+        const detail = yield* eventually(
+          regent.show(cx.id),
+          (detail) => detail.recentTurns[0]?.status === "interrupted",
+        );
+        expect(detail.turnState).not.toBe("blocked-on-approval");
+        const items = yield* regent.attention();
+        expect(items.find((item) => item.kind === "approval-expired")).toMatchObject({
+          threadId: cx.id,
+        });
+        expect(items.some((item) => item.kind === "approval-pending")).toBe(false);
+      }).pipe(Effect.scoped),
   );
 });
 
