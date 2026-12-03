@@ -27,6 +27,8 @@ import type { ThreadDetail } from "../src/threads/operations.ts";
 const MODEL = "claude-opus-5-5";
 
 const TEST_PATH = process.env["PATH"] ?? "";
+/** 2026-12-03T16:00:00Z, in epoch ms. */
+const RESET_MS = 1_796_313_600_000;
 
 const setupWith = (
   wrapEngine: (engine: EngineHandle) => EngineHandle = (engine) => engine,
@@ -348,6 +350,36 @@ describe("a Headless Claude Thread", () => {
         ["regent", "completed", "Hello."],
       ]);
       expect(detail.recentMessages.every((message) => message.status === "delivered")).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { first: "the StopFailure hook", hookFirst: true },
+    { first: "the SDK result", hookFirst: false },
+  ])("keeps a usage limit's reset time when $first ends the turn (#424)", ({ hookFirst }) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { thread, process, hooks } = yield* woken(fixture);
+      yield* hooks.prompt("p1", "Say hello.");
+      const stopFailure = hooks.fire("StopFailure", { prompt_id: "p1", error: "rate_limit" });
+      const result = process.result({
+        outcome: "failed",
+        promptRefs: process.promptRefs,
+        failure: { class: "usage-limit", resetsAt: RESET_MS, label: "rate_limit" },
+      });
+      if (hookFirst) yield* stopFailure;
+      yield* result;
+      yield* process.handled;
+      if (!hookFirst) yield* stopFailure;
+      yield* fixture.drain();
+      expect((yield* fixture.regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        status: "failed",
+        failure: {
+          class: "usage-limit",
+          resetsAt: "2026-12-03T16:00:00.000Z",
+          label: "rate_limit",
+        },
+      });
     }).pipe(Effect.scoped),
   );
 
