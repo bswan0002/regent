@@ -106,6 +106,7 @@
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -195,9 +196,11 @@ import {
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
+  HeadlessIdleArmed,
   HeadlessSessionChanged,
   HeadlessStarted,
   HeadlessStopping,
+  IdleArmedPayload,
   InputDropped,
   SteerLate,
   SteerRead,
@@ -243,6 +246,8 @@ const HEADLESS_RECOVER = "headless.recover";
 const INTERRUPT_SETTLED = "interrupt.settled";
 const HEADLESS_STOP_EFFECT = "headless.stop";
 const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
+/** A process's idle timer: it stops the process if it is still quiet (`Supervisor.ts`). */
+const HEADLESS_IDLE_EFFECT = "headless.idle";
 /** A delivery's start found the Thread's session lost (#14). */
 const SESSION_LOST = "session.lost";
 /** A delivery's start found the directory of a Thread outside any Project missing (#242). */
@@ -1414,6 +1419,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       ...translated,
+      [Reports.HEADLESS_IDLE_ARMED]: command(HeadlessIdleArmed, ({ payload }) =>
+        Effect.succeed({
+          effects: [
+            {
+              id: `effect:idle:${payload.generation}:${payload.arm}`,
+              type: HEADLESS_IDLE_EFFECT,
+              payload,
+              delayMs: Duration.toMillis(Supervisor.idleTimeout(options.configDir)),
+            },
+          ],
+        }),
+      ),
       // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
       // about to cut is continued by the next start, free (#13).
       [Reports.HEADLESS_STOPPING]: command(HeadlessStopping, ({ threadId }) =>
@@ -1868,6 +1885,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload: { messageId: payload.messageId, result },
           };
         }),
+      }),
+      // Process-bound: the timer of a process the Daemon's end took with it.
+      [HEADLESS_IDLE_EFFECT]: effect(IdleArmedPayload, {
+        processBound: true,
+        execute: ({ threadId, payload }) =>
+          threadId === undefined ? Effect.void : supervisor.idleCheck(threadId, payload),
       }),
       // Process-bound: after a crash the process is gone, and the next launch reads the Thread.
       [HEADLESS_APPLY_SETTINGS_EFFECT]: effect(ApplySettingsPayload, {

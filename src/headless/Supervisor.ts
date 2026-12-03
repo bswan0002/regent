@@ -6,6 +6,9 @@
  * Follows t3code's `ProviderSessionManager` (`apps/server/src/orchestration-v2/ProviderSessionManager.ts`,
  * commit 73c1866): a 2-minute idle timer reset by activity (`:93-99,1754-1847`), and release on
  * observed exit (prior-art comment on #1, section 6). Deviations:
+ * - The idle timer is an outbox timer, not a fiber's sleep (#343): arming it reports
+ *   `headless.idle-armed`, whose effect is due at the timeout and calls `idleCheck`. A reset
+ *   leaves the old timer to find itself stale; only the latest arm may stop the process.
  * - t3code releases its own session entry on idle; regent's Lease is a read model, so release
  *   is an engine command dispatched when the exit is observed, never on idleness.
  * - Idle release is pinned while the process reports pending work (Claude background tasks and
@@ -60,7 +63,9 @@ import {
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
+  HeadlessIdleArmed,
   HeadlessModelReported,
+  type IdleArmedPayload,
   HeadlessSessionChanged,
   HeadlessStarted,
   HeadlessStopping,
@@ -98,7 +103,10 @@ interface Live {
   /** Turn, delivery, and steer bookkeeping: changed only by `track`. */
   tracker: Tracker.State;
   readonly interrupter: Interrupter;
-  idleTimer: Fiber.Fiber<void> | undefined;
+  /** How many idle timers this process has armed. */
+  idleArmCount: number;
+  /** The arm of the idle timer that may stop it, if one runs. */
+  idleArmed: number | undefined;
   stopping: boolean;
   /** The Daemon is stopping: the exit report says so, and the next start continues the turn. */
   shuttingDown: boolean;
@@ -142,9 +150,19 @@ const STOP_ALL_TIMEOUT = Duration.seconds(10);
 /** On Daemon shutdown, how long a running turn's interrupt may take before the stop. */
 const SHUTDOWN_INTERRUPT_GRACE = Duration.seconds(2);
 
+/** How long a quiet process runs before it is stopped: the setting, or its default. */
+export const idleTimeout = (configDir: string): Duration.Duration => {
+  const settings = Config.load(configDir).settings;
+  return Duration.seconds(
+    "problem" in settings
+      ? Config.DEFAULT_SETTINGS.headlessIdleTimeoutSeconds
+      : settings.headlessIdleTimeoutSeconds,
+  );
+};
+
 export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorOptions) {
   const { sql, engine, harnesses } = options;
-  // Pumps, exit watchers, and idle timers live here. It closes after the stop-all finalizer
+  // Pumps and exit watchers live here. It closes after the stop-all finalizer
   // below (finalizers run in reverse), so stopping processes can still report their exits.
   const fibers = yield* Scope.make();
   yield* Effect.addFinalizer((exit) => Scope.close(fibers, exit));
@@ -190,11 +208,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     payload: PayloadOf<Op>,
   ) => reportOrWarn(threadId, reportOf(operation, commandId, payload));
 
-  const idleTimeout = Effect.sync(() => {
-    const settings = Config.load(options.configDir).settings;
-    return Duration.seconds("problem" in settings ? 120 : settings.headlessIdleTimeoutSeconds);
-  });
-
   /** No turn, no prompt on its way, and no TUI on it: the process may be stopped. */
   const isQuiet = (entry: Live) => !entry.tuiAttached && Tracker.isQuiet(entry.tracker);
   /**
@@ -212,10 +225,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         );
 
   const cancelIdle = (entry: Live) =>
-    Effect.suspend(() => {
-      const timer = entry.idleTimer;
-      entry.idleTimer = undefined;
-      return timer === undefined ? Effect.void : Fiber.interrupt(timer);
+    Effect.sync(() => {
+      entry.idleArmed = undefined;
     });
 
   /** Waits for the process's exit to be reported, so the Lease is released before returning. */
@@ -225,43 +236,35 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     yield* Deferred.await(entry.exitReported);
   });
 
-  const armIdle: (entry: Live) => Effect.Effect<void> = Effect.fn("Supervisor.armIdle")(function* (
-    entry: Live,
+  /** Starts the idle timer anew: its outbox effect is due at the timeout. */
+  const armIdle = Effect.fn("Supervisor.armIdle")(function* (entry: Live) {
+    const arm = ++entry.idleArmCount;
+    entry.idleArmed = arm;
+    yield* report(HeadlessIdleArmed, `${entry.generation}:idle:${arm}`, entry.threadId, {
+      generation: entry.generation,
+      arm,
+    });
+  });
+
+  /** The idle timer is due: stops the process if this timer is still its latest, and it is quiet. */
+  const idleCheck = Effect.fn("Supervisor.idleCheck")(function* (
+    threadId: string,
+    timer: IdleArmedPayload,
   ) {
-    yield* cancelIdle(entry);
-    const timeout = yield* idleTimeout;
-    entry.idleTimer = yield* Effect.sleep(timeout).pipe(
-      Effect.andThen(
-        lock.withLock(
-          entry.threadId,
-          Effect.gen(function* () {
-            if (live.get(entry.threadId) !== entry) return;
-            if (!Tracker.isQuiet(entry.tracker)) return;
-            // An attached TUI runs on this process; its Detach arms the timer again.
-            if (entry.tuiAttached) return;
-            // A delivery the worker has not run yet keeps the process warm for it.
-            if ((yield* readModel.unfinishedDeliveries(entry.threadId)).length > 0) return;
-            entry.idleTimer = undefined;
-            // Background work would die with the process: wait for it, up to the cap.
-            const pending =
-              entry.process.pendingWork === undefined ? false : yield* entry.process.pendingWork;
-            const idleFor = (yield* Clock.currentTimeMillis) - entry.tracker.lastActiveAt;
-            if (pending && idleFor < Duration.toMillis(PENDING_WORK_CAP)) {
-              return yield* armIdle(entry);
-            }
-            yield* stopEntry(entry);
-          }),
-        ),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Idle teardown failed", {
-          threadId: entry.threadId,
-          cause: String(cause),
-        }),
-      ),
-      // Started at once, so the timer counts from now even before this fiber yields.
-      Effect.forkIn(fibers, { startImmediately: true }),
-    );
+    const entry = live.get(threadId);
+    if (entry?.generation !== timer.generation || entry.idleArmed !== timer.arm) return;
+    if (!Tracker.isQuiet(entry.tracker)) return;
+    // An attached TUI runs on this process; its Detach arms the timer again.
+    if (entry.tuiAttached) return;
+    // A delivery the worker has not run yet keeps the process warm for it.
+    if ((yield* readModel.unfinishedDeliveries(threadId).pipe(Effect.orDie)).length > 0) return;
+    entry.idleArmed = undefined;
+    // Background work would die with the process: wait for it, up to the cap.
+    const pending =
+      entry.process.pendingWork === undefined ? false : yield* entry.process.pendingWork;
+    const idleFor = (yield* Clock.currentTimeMillis) - entry.tracker.lastActiveAt;
+    if (pending && idleFor < Duration.toMillis(PENDING_WORK_CAP)) return yield* armIdle(entry);
+    yield* stopEntry(entry);
   });
 
   /**
@@ -477,7 +480,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         // Waits until the exit is recorded: the exit cuts the turn and requeues unread prompts.
         kill: Effect.suspend(() => stopEntry(entry)),
       }),
-      idleTimer: undefined,
+      idleArmCount: 0,
+      idleArmed: undefined,
       stopping: false,
       shuttingDown: false,
       staleSettings: false,
@@ -763,6 +767,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           yield* armIdle(entry);
         }),
       ),
+    /** An idle timer is due (`armIdle`). Under the Thread's lock, as a delivery is. */
+    idleCheck: (threadId: string, timer: IdleArmedPayload): Effect.Effect<void> =>
+      lock.withLock(threadId, idleCheck(threadId, timer)),
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */
     stop: (threadId: string) =>
       lock.withLock(

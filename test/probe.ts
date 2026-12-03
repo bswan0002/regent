@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition, newEvent } from "../src/engine/Event.ts";
 import {
+  again,
   command,
   CommandRejected,
   effect,
@@ -54,6 +55,9 @@ const EffectPayload = Schema.Struct({
   chain: Schema.optionalKey(Schema.Number),
 });
 const ChainPayload = Schema.Struct({ key: Schema.String, chain: Schema.Number });
+/** A watch every second: `changes` runs each pass the next a new payload, then the rest find nothing. */
+const WatchPayload = Schema.Struct({ key: Schema.String, changes: Schema.Number });
+export const PROBE_WATCH_INTERVAL_MS = 1_000;
 
 const DonePayload = Schema.Struct({ key: Schema.String, attempt: Schema.Number });
 
@@ -205,6 +209,18 @@ export const makeProbe = () => {
             }),
           ),
         ),
+        "probe.watch": command(WatchPayload, ({ commandId, payload }) =>
+          Effect.succeed({
+            effects: [
+              {
+                id: `probe:${commandId}`,
+                type: "probe.watch",
+                payload,
+                delayMs: PROBE_WATCH_INTERVAL_MS,
+              },
+            ],
+          }),
+        ),
         "probe.done": command(DonePayload, ({ payload }) =>
           stage([newEvent(ProbeDone, payload)]).pipe(Effect.as({})),
         ),
@@ -237,6 +253,23 @@ export const makeProbe = () => {
       effects: {
         "probe.effect": effect(EffectPayload, { processBound: false, execute }),
         "probe.bound-effect": effect(EffectPayload, { processBound: true, execute }),
+        "probe.watch": effect(WatchPayload, {
+          processBound: false,
+          execute: ({ id, type, attempt, payload }) =>
+            Effect.gen(function* () {
+              calls.push({
+                effectId: id,
+                effectType: type,
+                key: payload.key,
+                attempt,
+                at: yield* Clock.currentTimeMillis,
+                sawCommit: true,
+              });
+              return payload.changes > 0
+                ? again(PROBE_WATCH_INTERVAL_MS, { ...payload, changes: payload.changes - 1 })
+                : again(PROBE_WATCH_INTERVAL_MS);
+            }),
+        }),
       },
       queries: {
         "probe.count-twice": query(ProbeCountTwice, ({ threadId }) =>

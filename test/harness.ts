@@ -35,8 +35,9 @@ export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.ac
 
 export interface TestDrainOptions {
   /**
-   * Steps the TestClock to each waiting effect's claimable time and keeps draining, so retries
-   * and timers run. The clock is left at the last one's time.
+   * Steps the TestClock to each waiting effect's claimable time and keeps draining, so retries,
+   * timers, and watches run. The clock is left at the last one's time. It stops at a watch that
+   * found nothing since the last command committed, such as the pid watch of a TUI still running.
    */
   readonly advance?: boolean;
   /** How many effects may run before the drain fails with `DrainCeilingReached`. */

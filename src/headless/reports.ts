@@ -22,6 +22,8 @@ export const HEADLESS_CONTEXT_COMPACTED = "headless.context-compacted";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
 /** The Daemon is stopping as planned: the Thread's running turn is about to be cut (#13). */
 export const HEADLESS_STOPPING = "headless.stopping";
+/** The process went quiet: its idle timer starts, as an outbox timer (#343). */
+export const HEADLESS_IDLE_ARMED = "headless.idle-armed";
 /** A tool call waits for Ben's answer (#12). */
 export const APPROVAL_REQUEST = "approval.request";
 /** The Harness withdrew a pending Approval's request. */
@@ -104,6 +106,13 @@ export const HeadlessDialogCancelled = commandOperation(HEADLESS_DIALOG_CANCELLE
 });
 export const HeadlessStopping = commandOperation(HEADLESS_STOPPING, {
   payload: Schema.Struct({}),
+  result: NoResult,
+});
+/** `arm` counts the process's idle timers: only the latest one may stop it. */
+export const IdleArmedPayload = Schema.Struct({ generation: Schema.String, arm: Schema.Number });
+export type IdleArmedPayload = typeof IdleArmedPayload.Type;
+export const HeadlessIdleArmed = commandOperation(HEADLESS_IDLE_ARMED, {
+  payload: IdleArmedPayload,
   result: NoResult,
 });
 /** The Supervisor records a held tool call. */

@@ -9,7 +9,7 @@ import { statePaths } from "../src/paths.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { attentionModule } from "../src/attention/AttentionModule.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
-import { makeProbe, ProbeCountTwice, ProbeHistory } from "./probe.ts";
+import { makeProbe, PROBE_WATCH_INTERVAL_MS, ProbeCountTwice, ProbeHistory } from "./probe.ts";
 import { AttentionList } from "../src/attention/operations.ts";
 
 const bootWithProbe = Effect.gen(function* () {
@@ -85,6 +85,44 @@ describe("engine drain", () => {
         ceiling: 10,
         effectTypes: ["probe.effect"],
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs a watch again as the same row, and stops advancing once it finds nothing", () =>
+    Effect.gen(function* () {
+      const { probe, client, drain } = yield* bootWithProbe;
+      const start = yield* Clock.currentTimeMillis;
+      yield* client.send({
+        commandId: "w-1",
+        type: "probe.watch",
+        threadId: "t-1",
+        payload: { key: "w", changes: 2 },
+      });
+
+      // Two runs pass the next a new payload. The third finds nothing, and no command commits
+      // after it, so the drain does not move the clock to a fourth.
+      expect(yield* drain({ advance: true })).toBe(3);
+      const runs = () => probe.calls.map((call) => [call.effectId, call.attempt, call.at - start]);
+      expect(runs()).toEqual([
+        ["probe:w-1", 1, PROBE_WATCH_INTERVAL_MS],
+        ["probe:w-1", 1, 2 * PROBE_WATCH_INTERVAL_MS],
+        ["probe:w-1", 1, 3 * PROBE_WATCH_INTERVAL_MS],
+      ]);
+      expect(yield* Clock.currentTimeMillis).toBe(start + 3 * PROBE_WATCH_INTERVAL_MS);
+
+      // A command commits, so the watch may find something: the drain runs it once more.
+      yield* client.send({
+        commandId: "c-1",
+        type: "probe.cancel",
+        threadId: "t-2",
+        payload: {},
+      });
+      expect(yield* drain({ advance: true })).toBe(1);
+      expect(runs().at(-1)).toEqual(["probe:w-1", 1, 4 * PROBE_WATCH_INTERVAL_MS]);
+      // Without advance, a watch not yet due runs only once the clock reaches it.
+      yield* TestClock.adjust(PROBE_WATCH_INTERVAL_MS);
+      expect(yield* drain()).toBe(1);
+      expect(runs()).toHaveLength(5);
     }).pipe(Effect.scoped),
   );
 

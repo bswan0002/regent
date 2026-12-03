@@ -41,10 +41,8 @@
  * and asks the Headless module to serve it (`headless.serve`: start the process if none runs,
  * which makes the session if there is none yet), and `attach.served` opens the Layout on the
  * process's endpoint. The Headless process keeps the Lease, its turns, and the Thread's
- * deliveries throughout, so the Attach's row holds the wrapper's token and the TUI's pid, and
- * the open effect does not wait for the TUI (the Outbox runs a Thread's effects one at a time):
- * the pid watch gives up a TUI that never started. While attached, the Driver leaves Approvals
- * and dialogs to Ben in the TUI. Detach is the TUI exiting: the process runs on, and what the
+ * deliveries throughout, so the Attach's row holds the wrapper's token and the TUI's pid. While
+ * attached, the Driver leaves Approvals and dialogs to Ben in the TUI. Detach is the TUI exiting: the process runs on, and what the
  * TUI never answered goes back to regent (`headless.tui-left`).
  *
  * t3code has no TUI handoff (ADR-0003), so this module follows #1 and the shapes of t3code's
@@ -55,7 +53,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script for the Layout's command.
 import * as NodePath from "node:path";
-import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -76,7 +74,9 @@ import {
   effect,
   HookPrincipal,
   hookSenderOf,
+  again,
   type ModuleFactory,
+  type NewEffect,
   type NewEvent,
   projector,
   query,
@@ -121,6 +121,7 @@ import {
 import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
+import { REQUEST_STALL_WATCH_EFFECT } from "../requests/requests.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { launchPath } from "../headless/launchEnv.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
@@ -151,6 +152,12 @@ const ATTACH_OPEN_EFFECT = "attach.open";
 const ATTACH_AFTER_START_EFFECT = "attach.after-start";
 const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
+/** Gives up an Attach whose TUI is not running `OPEN_TIMEOUT` after it began to open. */
+const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
+/** Watches a running Attach's TUI pid, every `PID_WATCH_INTERVAL`, until the Attach ends. */
+const ATTACH_WATCH_EFFECT = "attach.watch";
+/** At Daemon start, watches every running Attach, including one an older build left unwatched. */
+const ATTACH_WATCH_ALL = "attach.watch-all";
 
 const AttachRequested = eventDefinition("attach.requested", {
   payload: Schema.Struct({
@@ -207,6 +214,31 @@ const OPEN_TIMEOUT = Duration.seconds(60);
 const REGENT_BIN = NodePath.join(REGENT_ROOT, "bin", "regent.ts");
 
 const AttachIdPayload = Schema.Struct({ attachId: Schema.String });
+/** `missed`: the last run found the TUI gone. */
+const WatchPayload = Schema.Struct({ attachId: Schema.String, missed: Schema.Boolean });
+const AttachWatchAll = commandOperation(ATTACH_WATCH_ALL, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+
+/** The open effect, and the timer that gives the Attach up if its TUI is not running in time. */
+const openEffects = (attachId: string): ReadonlyArray<NewEffect> => [
+  { id: `effect:open:${attachId}`, type: ATTACH_OPEN_EFFECT, payload: { attachId } },
+  {
+    id: `effect:open-timeout:${attachId}`,
+    type: ATTACH_OPEN_TIMEOUT_EFFECT,
+    payload: { attachId },
+    delayMs: Duration.toMillis(OPEN_TIMEOUT),
+  },
+];
+
+const watchEffect = (attachId: string, threadId?: string): NewEffect => ({
+  id: `effect:watch:${attachId}`,
+  type: ATTACH_WATCH_EFFECT,
+  payload: { attachId, missed: false },
+  delayMs: Duration.toMillis(PID_WATCH_INTERVAL),
+  ...(threadId === undefined ? {} : { threadId }),
+});
 const HandedOffPayload = Schema.Struct({
   attachId: Schema.String,
   /** How the yield's interrupt went, when the Headless turn was running. */
@@ -417,27 +449,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return next.effects;
   });
 
-  /** Waits until the wrapper reports the TUI running, or `within` passes. */
-  const awaitRunning = Effect.fn("AttachModule.awaitRunning")(function* (
-    threadId: string,
-    attachId: string,
-    within: Duration.Duration,
-  ) {
-    const committed = yield* engine.subscribe;
-    const current = yield* attachmentById(threadId, attachId);
-    if (current === undefined || current.status === "running") return true;
-    return yield* committed.pipe(
-      Stream.filter(
-        (event) =>
-          event.threadId === threadId &&
-          (isEvent(AttachRunning, event) || isEvent(AttachEnded, event)),
-      ),
-      Stream.runHead,
-      Effect.timeoutOption(within),
-      Effect.map((seen) => seen._tag === "Some" && seen.value._tag === "Some"),
-    );
-  }, Effect.scoped);
-
   /**
    * Who asks for an Attach, and so whether it takes focus by default. An agent proves itself
    * with its credentials.
@@ -549,11 +560,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           payload: { attachId, atToolBoundary: superseded.length === 0 },
         },
       ],
-      // A pre-start Hook that asked for this Attach finishes first (`HooksModule`), and the
-      // after-start effect that asked for this handoff is still running.
+      // A pre-start Hook that asked for this Attach finishes first (`HooksModule`), the
+      // after-start effect that asked for this handoff is still running, and a Request's stall
+      // watch outlasts the handoff.
       cancelUnsettledEffects: {
         reason: "The Thread is being Attached.",
-        spareEffectTypes: [HOOK_RUN_EFFECT, ATTACH_AFTER_START_EFFECT],
+        spareEffectTypes: [HOOK_RUN_EFFECT, ATTACH_AFTER_START_EFFECT, REQUEST_STALL_WATCH_EFFECT],
       },
     } satisfies Decision;
   });
@@ -646,93 +658,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   });
 
   /**
-   * Watches the pids of running Attaches. Closing a Rex block hangs up its processes and then
-   * kills them, wrapper included, so the wrapper's exit report can be lost; a TUI seen gone on
-   * two polls in a row Detaches its Thread (#1: "the wrapper's exit report, or a dead pid").
-   * Two polls leave the wrapper's own report, which carries the exit code, time to arrive first.
-   */
-  const watchPids = Effect.gen(function* () {
-    const missing = new Set<string>();
-    while (true) {
-      yield* Effect.sleep(PID_WATCH_INTERVAL);
-      // A shared Attach whose TUI never started: the open effect does not wait for it.
-      const stale = yield* sql<{
-        readonly thread_id: string;
-        readonly attach_id: string;
-        readonly here: number;
-      }>`
-        SELECT thread_id, attach_id, here FROM attachments
-        WHERE shared = 1 AND status = 'opening'
-          AND created_at <= ${(yield* Clock.currentTimeMillis) - Duration.toMillis(OPEN_TIMEOUT)}
-      `.pipe(Effect.orElseSucceed(() => []));
-      for (const row of stale) {
-        yield* engine
-          .dispatch({
-            commandId: `open-timeout:${row.attach_id}`,
-            type: ATTACH_ABORT,
-            threadId: row.thread_id,
-            payload: {
-              attachId: row.attach_id,
-              reason: `the Layout did not start the TUI within ${Duration.format(OPEN_TIMEOUT)}`,
-              ...(row.here === 0 ? { layoutFailed: true } : {}),
-            },
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("A TUI that never started was not Detached", {
-                threadId: row.thread_id,
-                cause: String(cause),
-              }),
-            ),
-          );
-      }
-      const rows = yield* sql<{
-        readonly thread_id: string;
-        readonly attach_id: string;
-        readonly pid: number;
-        readonly process_start: string;
-      }>`
-        SELECT a.thread_id, a.attach_id, l.pid, l.process_start FROM attachments a
-        JOIN leases l ON l.thread_id = a.thread_id AND l.generation = a.attach_id
-        WHERE a.status = 'running' AND a.shared = 0
-        UNION ALL
-        SELECT thread_id, attach_id, pid, process_start FROM attachments
-        WHERE status = 'running' AND shared = 1 AND pid IS NOT NULL AND process_start IS NOT NULL
-      `.pipe(Effect.orElseSucceed(() => []));
-      for (const row of rows) {
-        if (isSameProcess(row.pid, row.process_start)) {
-          missing.delete(row.attach_id);
-          continue;
-        }
-        if (!missing.has(row.attach_id)) {
-          missing.add(row.attach_id);
-          continue;
-        }
-        missing.delete(row.attach_id);
-        yield* engine
-          .dispatch({
-            commandId: `watch:${row.attach_id}`,
-            type: ATTACH_ABORT,
-            threadId: row.thread_id,
-            payload: {
-              attachId: row.attach_id,
-              reason: `the TUI (pid ${row.pid}) is gone, and its wrapper reported no exit`,
-            },
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("A gone TUI's Detach was not recorded", {
-                threadId: row.thread_id,
-                cause: String(cause),
-              }),
-            ),
-          );
-      }
-    }
-  });
-  yield* Effect.forkScoped(watchPids);
-
-  /**
    * Why a Hook's or an agent's Detach must leave the TUI open (ADR-0015): Ben asked for it, or
    * he has typed in it, so it is his.
    */
@@ -751,7 +676,31 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   return {
     name: "attach",
+    // Watches every running Attach, as an Attach that ran on across a Daemon restart has none
+    // from an older build. A watch already enqueued is kept, its id being the Attach's.
+    recover: engine
+      .dispatch({
+        commandId: `attach-watch-all:${SecureRandom.uuidV4Unsafe()}`,
+        type: ATTACH_WATCH_ALL,
+        payload: {},
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not watch the running Attaches", {
+            cause: Cause.pretty(cause),
+          }),
+        ),
+        Effect.asVoid,
+      ),
     commands: {
+      [ATTACH_WATCH_ALL]: command(AttachWatchAll, () =>
+        Effect.gen(function* () {
+          const running = yield* sql<{ readonly thread_id: string; readonly attach_id: string }>`
+            SELECT thread_id, attach_id FROM attachments WHERE status = 'running'
+          `;
+          return { effects: running.map((row) => watchEffect(row.attach_id, row.thread_id)) };
+        }),
+      ),
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
@@ -974,15 +923,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             attachedLease(payload.attachId, { pid: 0, processStart: "", tokenHash: null }),
             newEvent(AttachOpening, { cutTurnId: cut?.turn_id ?? null }),
           ]);
-          return {
-            effects: [
-              {
-                id: `effect:open:${payload.attachId}`,
-                type: ATTACH_OPEN_EFFECT,
-                payload: { attachId: payload.attachId },
-              },
-            ],
-          } satisfies Decision;
+          return { effects: openEffects(payload.attachId) } satisfies Decision;
         }),
       ),
       // The Thread never left Headless, so an Attach given up here only ends: its turn and
@@ -1021,15 +962,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row?.shared !== 1 || row.endpoint !== null) return {};
           yield* stage([newEvent(AttachServing, { endpoint: payload.endpoint })]);
-          return {
-            effects: [
-              {
-                id: `effect:open:${payload.attachId}`,
-                type: ATTACH_OPEN_EFFECT,
-                payload: { attachId: payload.attachId },
-              },
-            ],
-          } satisfies Decision;
+          return { effects: openEffects(payload.attachId) } satisfies Decision;
         }),
       ),
       [ATTACH_WRAPPER_READY]: command(AttachWrapperReady, ({ threadId, payload }) =>
@@ -1107,9 +1040,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           );
           // A shared Attach has no Adapter of its own to wait for: the Headless process keeps
           // delivering.
+          const watch = watchEffect(row.attach_id);
           if (row.shared === 1) {
             yield* stage([running, ...failureResolved]);
-            return {};
+            return { effects: [watch] };
           }
           yield* stage([
             attachedLease(row.attach_id, {
@@ -1122,8 +1056,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ]);
           // The Adapter can register before the start is recorded. This is the Attach's first
           // go-live, so nothing is under way.
-          if (row.adapter === null) return {};
-          return { effects: yield* onceLive(commandId, row, {}) };
+          if (row.adapter === null) return { effects: [watch] };
+          return { effects: [watch, ...(yield* onceLive(commandId, row, {}))] };
         }),
       ),
       [ATTACH_EXITED]: command(AttachExited, ({ commandId, threadId, payload }, { now }) =>
@@ -1286,8 +1220,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               ...(ifUnclaimed ? { ifUnclaimed } : {}),
             },
           });
-          // The Layout and the wait for its `--here` share one open timeout.
-          const started = yield* Clock.currentTimeMillis;
           if (row.here === 0) {
             const thread = (yield* threadById(threadId))!;
             const project = projectOf(thread);
@@ -1312,18 +1244,77 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               return abort(opened.failure.message, true);
             }
           }
-          // A shared Attach's Thread keeps working Headless, and the Outbox runs one effect per
-          // Thread at a time, so its deliveries must not wait here: `watchPids` times it out.
-          if (row.shared === 1) return;
-          const elapsed = (yield* Clock.currentTimeMillis) - started;
-          const left = Duration.millis(Math.max(0, Duration.toMillis(OPEN_TIMEOUT) - elapsed));
-          if (yield* awaitRunning(threadId, payload.attachId, left)) return;
-          return abort(
-            row.here === 1
-              ? `regent attach --here did not start the TUI within ${Duration.format(OPEN_TIMEOUT)}`
-              : `the Layout did not start the TUI within ${Duration.format(OPEN_TIMEOUT)}`,
-          );
         }),
+      }),
+      // Replay-safe: it reads the Attach first. Enqueued with the open effect, so the Layout and
+      // the wait for its `--here` share one timeout.
+      [ATTACH_OPEN_TIMEOUT_EFFECT]: effect(AttachIdPayload, {
+        processBound: false,
+        execute: Effect.fn("AttachModule.executeOpenTimeout")(function* ({ threadId, payload }) {
+          if (threadId === undefined) return;
+          const row = yield* attachmentById(threadId, payload.attachId);
+          if (row === undefined || row.status === "running") return;
+          const within = Duration.format(OPEN_TIMEOUT);
+          return {
+            type: ATTACH_ABORT,
+            threadId,
+            payload: {
+              attachId: payload.attachId,
+              reason:
+                row.here === 1
+                  ? `regent attach --here did not start the TUI within ${within}`
+                  : `the Layout did not start the TUI within ${within}`,
+              ...(row.here === 0 ? { layoutFailed: true } : {}),
+            },
+          };
+        }),
+      }),
+      // Closing a Rex block hangs up its processes and then kills them, wrapper included, so the
+      // wrapper's exit report can be lost: a TUI seen gone on two runs in a row Detaches its
+      // Thread (#1: "the wrapper's exit report, or a dead pid"). Two runs leave the wrapper's own
+      // report, which carries the exit code, time to arrive first.
+      [ATTACH_WATCH_EFFECT]: effect(WatchPayload, {
+        processBound: false,
+        execute: Effect.fn("AttachModule.executeWatch")(
+          function* ({ threadId, payload }) {
+            if (threadId === undefined) return;
+            const row = yield* attachmentById(threadId, payload.attachId);
+            if (row?.status !== "running") return;
+            const watched = (yield* sql<{
+              readonly pid: number;
+              readonly process_start: string;
+            }>`
+              SELECT l.pid, l.process_start FROM attachments a
+              JOIN leases l ON l.thread_id = a.thread_id AND l.generation = a.attach_id
+              WHERE a.thread_id = ${threadId} AND a.attach_id = ${payload.attachId}
+                AND a.shared = 0
+              UNION ALL
+              SELECT pid, process_start FROM attachments
+              WHERE thread_id = ${threadId} AND attach_id = ${payload.attachId} AND shared = 1
+                AND pid IS NOT NULL AND process_start IS NOT NULL
+            `)[0];
+            if (watched === undefined || isSameProcess(watched.pid, watched.process_start)) {
+              return payload.missed
+                ? again(PID_WATCH_INTERVAL, { ...payload, missed: false })
+                : again(PID_WATCH_INTERVAL);
+            }
+            if (!payload.missed) return again(PID_WATCH_INTERVAL, { ...payload, missed: true });
+            return {
+              type: ATTACH_ABORT,
+              threadId,
+              payload: {
+                attachId: payload.attachId,
+                reason: `the TUI (pid ${watched.pid}) is gone, and its wrapper reported no exit`,
+              },
+            };
+          },
+          // A watch that failed would stop for good after its retries: watch on.
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not check an Attached TUI's pid", {
+              cause: Cause.pretty(cause),
+            }).pipe(Effect.as(again(PID_WATCH_INTERVAL))),
+          ),
+        ),
       }),
       [ATTACH_FOCUS_EFFECT]: effect(Schema.Struct({ block: Schema.String }), {
         processBound: false,

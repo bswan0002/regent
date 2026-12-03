@@ -34,9 +34,10 @@
  * `question.answer` runs under the asker's lock too, so of two answers the first wins and the
  * second is refused with who answered. Only the Parent asked, or Ben, may answer.
  *
- * `request-stalled` (#44, "Requests"): a fiber checks every minute for Requests open longer than
- * `request_attention_after_seconds` whose responder is idle with nothing holding its Reply, and
- * dispatches `REQUEST_STALLED_CHECK` only when it finds one, so a quiet Daemon writes nothing.
+ * `request-stalled` (#44, "Requests"): each Request a Thread serves gets a watch (an outbox
+ * effect that runs again, #343) once it is `request_attention_after_seconds` old, and every minute
+ * after while it is open. A watch that finds its Request open past the threshold, with a responder
+ * idle and nothing holding its Reply, dispatches `REQUEST_STALLED_CHECK`, which opens its item.
  * The item resolves when the Request ends (`endRequest`) or the responder starts a turn
  * (`responderStarted`, called where the Headless module starts turns).
  *
@@ -77,9 +78,12 @@ import {
   effect,
   type HookPrincipal,
   hookSenderOf,
+  again,
   type ModuleFactory,
+  type NewEffect,
   projector,
   query,
+  reaction,
   stage,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -103,6 +107,7 @@ import {
   BatchOpened,
   RequestOpened,
   REQUEST_SEND_EFFECT,
+  REQUEST_STALL_WATCH_EFFECT,
   type RequestRow,
   requestById,
 } from "./requests.ts";
@@ -132,8 +137,10 @@ const REQUEST_ENDINGS_DELIVER = "request.endings.deliver";
 const REQUEST_ENDINGS_EFFECT = "request.endings";
 /** Opens `request-stalled` for each Request that has stalled. */
 const REQUEST_STALLED_CHECK = "request.stalled.check";
-/** How often the Daemon looks for stalled Requests. */
+/** How often a Request's watch looks again once it is past the threshold. */
 const STALLED_CHECK_INTERVAL = Duration.minutes(1);
+/** At Daemon start, watches every open Request, including one an older build left unwatched. */
+const REQUEST_STALL_WATCH_ALL = "request.stall-watch-all";
 
 const DeliverPayload = Schema.Struct({ requestId: Schema.String });
 const OverduePayload = Schema.Struct({ requestId: Schema.String });
@@ -150,6 +157,10 @@ const RequestEndingsDeliver = commandOperation(REQUEST_ENDINGS_DELIVER, {
   result: NoResult,
 });
 const RequestStalledCheck = commandOperation(REQUEST_STALLED_CHECK, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
+const RequestStallWatchAll = commandOperation(REQUEST_STALL_WATCH_ALL, {
   payload: Schema.Struct({}),
   result: NoResult,
 });
@@ -284,32 +295,41 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     return { effects: received.effects };
   });
 
-  const stalledAt = (now: number) => stalledRequests(sql, now, stalledAfterMs(options.configDir));
-
-  /** Every minute: dispatches the check when a Request has stalled, so it opens its item. */
-  const watchStalled = Effect.gen(function* () {
-    while (true) {
-      yield* Effect.sleep(STALLED_CHECK_INTERVAL);
-      const now = yield* Clock.currentTimeMillis;
-      yield* stalledAt(now).pipe(
-        Effect.flatMap((found) =>
-          found.length === 0
-            ? Effect.void
-            : engine.dispatch({
-                commandId: `request-stalled:${now}`,
-                type: REQUEST_STALLED_CHECK,
-                payload: {},
-              }),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not check for stalled Requests", {
-            cause: Cause.pretty(cause),
-          }),
-        ),
-      );
-    }
+  /** A Request's watch, first due once the Request is the threshold old. */
+  const stallWatch = (
+    request: { readonly requestId: string; readonly responder: string; readonly createdAt: number },
+    now: number,
+  ): NewEffect => ({
+    id: `effect:stall-watch:${request.requestId}`,
+    type: REQUEST_STALL_WATCH_EFFECT,
+    payload: { requestId: request.requestId },
+    delayMs: Math.max(0, request.createdAt + stalledAfterMs(options.configDir) - now),
+    threadId: request.responder,
   });
-  yield* Effect.forkScoped(watchStalled);
+
+  /** Dispatches the check when the watched Request has stalled, so it opens its item. */
+  const executeStallWatch = Effect.fn("RequestsModule.executeStallWatch")(
+    function* (requestId: string) {
+      const request = yield* requestById(sql, requestId);
+      if (request?.state !== "open") return;
+      const now = yield* Clock.currentTimeMillis;
+      const stalled = yield* stalledRequests(sql, now, stalledAfterMs(options.configDir));
+      if (stalled.some((row) => row.request_id === requestId)) {
+        yield* engine.dispatch({
+          commandId: `request-stalled:${requestId}:${now}`,
+          type: REQUEST_STALLED_CHECK,
+          payload: {},
+        });
+      }
+      return again(STALLED_CHECK_INTERVAL);
+    },
+    // A watch that failed would stop for good after its retries: watch on.
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not check a Request for a stall", {
+        cause: Cause.pretty(cause),
+      }).pipe(Effect.as(again(STALLED_CHECK_INTERVAL))),
+    ),
+  );
   /** The Daemon settings, or the defaults while `config.toml` is invalid. */
   const loadSettings = () => {
     const settings = Config.load(options.configDir).settings;
@@ -445,7 +465,50 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
 
   return {
     name: "requests",
+    // Watches every open Request, as one open across a Daemon restart has none from an older
+    // build. A watch already enqueued is kept, its id being the Request's.
+    recover: engine
+      .dispatch({
+        commandId: `request-stall-watch-all:${SecureRandom.uuidV4Unsafe()}`,
+        type: REQUEST_STALL_WATCH_ALL,
+        payload: {},
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not watch the open Requests", { cause: Cause.pretty(cause) }),
+        ),
+        Effect.asVoid,
+      ),
+    reactions: [
+      reaction(RequestOpened, (event) =>
+        Effect.succeed(
+          event.payload.responder === "ben"
+            ? []
+            : [stallWatch({ ...event.payload, createdAt: event.occurredAt }, event.occurredAt)],
+        ),
+      ),
+    ],
     commands: {
+      [REQUEST_STALL_WATCH_ALL]: command(RequestStallWatchAll, (_command, { now }) =>
+        Effect.gen(function* () {
+          const open = yield* sql<{
+            readonly request_id: string;
+            readonly responder: string;
+            readonly created_at: number;
+          }>`
+            SELECT request_id, responder, created_at FROM requests
+            WHERE state = 'open' AND responder != 'ben'
+          `;
+          return {
+            effects: open.map((row) =>
+              stallWatch(
+                { requestId: row.request_id, responder: row.responder, createdAt: row.created_at },
+                now,
+              ),
+            ),
+          };
+        }),
+      ),
       /**
        * Stops a Thread and its subtree (#44, "Cancel and stop"). Ben may stop any Thread; an
        * agent only one below it in the Parent chain (stories 53-54).
@@ -810,6 +873,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             ...(threadId === undefined ? {} : { threadId }),
             payload: { requestId: payload.requestId },
           }),
+      }),
+      // Replay-safe: it reads the Request, and the check it dispatches opens an item once.
+      [REQUEST_STALL_WATCH_EFFECT]: effect(Schema.Struct({ requestId: Schema.String }), {
+        processBound: false,
+        execute: ({ payload }) => executeStallWatch(payload.requestId),
       }),
       [REQUEST_SEND_EFFECT]: effect(SendEffectPayload, {
         processBound: false,

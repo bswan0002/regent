@@ -5,6 +5,9 @@
  * database file. A planned stop is the first Daemon's scope closing, as `regent daemon stop`
  * closes it.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- A child plays a TUI the test ends by its pid, and the database loses an older build's missing watch.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -16,6 +19,8 @@ import { claudeSession, startChannel } from "./claudeSession.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
+import { processStart } from "../src/headless/processIdentity.ts";
+import { statePaths } from "../src/paths.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
@@ -241,6 +246,42 @@ describe("a Daemon that crashed", () => {
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.latest.spec.sessionRef).toBe(headless.sessionRef);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("watches a running Attach that a build without its watch left behind", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { first } = daemons;
+      const { thread } = yield* first.idleThread;
+      const before = first.layout.opens.length;
+      yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* first.layout.opened(before + 1);
+      const wrapper = first.wrapperFor(first.layout.opens.at(-1)!.request);
+      yield* wrapper.ready();
+      // A TUI of the test's own: a child it can end once the next Daemon runs.
+      const tui = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeChildProcess.spawn("sleep", ["60"], { stdio: "ignore" })),
+        (child) => Effect.sync(() => child.kill()),
+      );
+      yield* wrapper.startedAs(tui.pid!, processStart(tui.pid!)!);
+      yield* first.drain();
+      // An older build enqueued no watch.
+      const db = new NodeSqlite.DatabaseSync(statePaths(first.dirs.stateDir).database);
+      try {
+        db.exec("DELETE FROM effect_outbox WHERE effect_type = 'attach.watch'");
+      } finally {
+        db.close();
+      }
+
+      const next = yield* daemons.crash();
+      expect((yield* next.regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      yield* Effect.callback<void>((resume) => {
+        tui.once("exit", () => resume(Effect.void));
+        tui.kill();
+      });
+      yield* next.drain({ advance: true });
+      expect((yield* next.regent.show(thread.id)).attach).toBeNull();
     }).pipe(Effect.scoped),
   );
 

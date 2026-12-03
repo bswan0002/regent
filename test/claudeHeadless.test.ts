@@ -7,10 +7,10 @@ import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
@@ -404,9 +404,7 @@ describe("a Headless Claude Thread", () => {
   it.effect("stays warm while background work is pending, for up to 4 hours", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
-      // An idle timeout that divides the 4-hour cap: each step of the clock below brings exactly
-      // one idle check due, at exactly 1:20, 2:40 and 4:00. A shorter timeout lets one step run
-      // a load-dependent number of checks, as each re-arms only after a database read.
+      // An idle timeout that divides the 4-hour cap, so the checks fall at 1:20, 2:40 and 4:00.
       NodeFS.writeFileSync(
         NodePath.join(NodePath.dirname(fixture.alpha), "config", "config.toml"),
         "headless_idle_timeout_seconds = 4800\n",
@@ -414,27 +412,22 @@ describe("a Headless Claude Thread", () => {
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Start the build in the background.");
       yield* hooks.stop("p1", "Started.");
-      // Each idle check asks the process for pending work: the answer marks that the check ran.
-      // It stops the process, or arms the timer again, before it next yields.
-      const checks = yield* Queue.unbounded<void>();
+      // Each idle check asks the process for pending work: the answer counts the checks.
+      let checks = 0;
       Object.defineProperty(process, "pendingWork", {
         get: () => {
-          Queue.offerUnsafe(checks, undefined);
+          checks += 1;
           return true;
         },
       });
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
+      const idleFrom = yield* Clock.currentTimeMillis;
 
-      for (let step = 0; step < 2; step++) {
-        yield* TestClock.adjust("80 minutes");
-        yield* Queue.take(checks);
-        expect(process.stopRequested).toBe(false);
-      }
       // The check at 4:00 finds the work pending for the whole cap, and stops the process.
-      yield* TestClock.adjust("80 minutes");
-      yield* Queue.take(checks);
-      expect(process.stopRequested).toBe(true);
+      yield* fixture.drain({ advance: true });
+      expect(checks).toBe(3);
+      expect(yield* process.stopRequest).toBe(idleFrom + 4 * 60 * 60_000);
       yield* process.released;
       yield* fixture.drain();
       expect((yield* fixture.regent.show(thread.id)).lease).toBeNull();
@@ -449,10 +442,10 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.stop("p1", "Hello.");
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
-      // `handled` means the turn's end armed the timer, so the whole timeout passes at once.
-      yield* TestClock.adjust("120 seconds");
+      const idleFrom = yield* Clock.currentTimeMillis;
+      yield* fixture.drain({ advance: true });
       yield* process.released;
-      expect(process.stopRequested).toBe(true);
+      expect(yield* process.stopRequest).toBe(idleFrom + 120_000);
     }).pipe(Effect.scoped),
   );
 
@@ -466,6 +459,8 @@ describe("a Headless Claude Thread", () => {
       yield* hooks.stop("p1", "Hello.");
       yield* process.result({ outcome: "completed", promptRefs: process.promptRefs });
       yield* process.handled;
+      // A timer armed after the report would not be due yet.
+      yield* fixture.drain();
       yield* process.released;
       expect(process.stopRequested).toBe(true);
     }).pipe(Effect.scoped),

@@ -5,10 +5,10 @@
  * and Detach leaves it running.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
-import { advanceOutsideOutbox } from "./realWait.ts";
 
 /**
  * A Codex Thread whose TUI runs on its idle Headless process. A shared Attach's open effect does
@@ -136,23 +136,24 @@ describe("Attach for Codex", () => {
   it.effect("never stops the shared process for idleness while the TUI is on it", () =>
     Effect.gen(function* () {
       const { regent, thread, process, wrapper, drain } = yield* attachedThread;
-      // The idle timer fires inside this move and takes the Thread's lock before it reads
-      // anything. The Detach below waits on that lock, so a stop it made would show after it.
-      yield* TestClock.adjust("10 minutes");
+      // A turn's end arms the idle timer even with the TUI on the process: it runs, and finds the
+      // TUI there.
+      yield* process.startTurn;
+      yield* process.endTurn();
+      yield* process.handled;
+      const ended = yield* Clock.currentTimeMillis;
       yield* drain({ advance: true });
+      expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(ended + 120_000);
       expect(process.stopRequested).toBe(false);
 
-      // Detached, it times out as any idle Headless process. The Detach arms the idle timer
-      // before its effect ends, so the drain leaves it set for the next move.
+      // Detached, it times out as any idle Headless process, counted from the Detach.
       yield* wrapper.exited(0);
       yield* drain();
       expect(process.tui).toEqual([true, false]);
       expect(process.stopRequested).toBe(false);
-      // Past the idle timeout. The stop comes after the timer's database read, so the process is
-      // released after the move, not within it.
-      yield* TestClock.adjust("10 minutes");
-      yield* process.released;
-      yield* drain();
+      const detached = yield* Clock.currentTimeMillis;
+      yield* drain({ advance: true });
+      expect(yield* process.stopRequest).toBe(detached + 120_000);
       expect((yield* regent.show(thread.id)).lease).toBeNull();
     }).pipe(Effect.scoped),
   );
@@ -178,13 +179,8 @@ describe("Attach for Codex", () => {
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* drain();
       expect(layout.opens).toHaveLength(1);
-      yield* TestClock.adjust("61 seconds");
-      // The pid watch's next poll may be set after that move, behind a database read.
-      yield* advanceOutsideOutbox(
-        "the pid watch finds the Attach still opening past its timeout and gives it up",
-        () => process.tui.length === 2,
-        "2 seconds",
-      );
+      // Not with advance: the Detach arms the idle timer, which would then stop the process.
+      yield* TestClock.adjust("60 seconds");
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toBeNull();
       expect(process.tui).toEqual([true, false]);

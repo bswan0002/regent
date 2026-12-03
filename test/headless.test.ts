@@ -187,6 +187,14 @@ describe("a Headless pi Thread", () => {
       expect(fake.prompts).toHaveLength(2);
       expect(fake.processes).toHaveLength(1);
       expect(fake.latest.stopRequested).toBe(false);
+
+      // The first turn's timer, due 20 s on, is stale: the stop counts from the second turn's end.
+      yield* fake.latest.startTurn;
+      yield* fake.latest.endTurn();
+      yield* fake.latest.handled;
+      const idleFrom = yield* Clock.currentTimeMillis;
+      yield* drain({ advance: true });
+      expect(yield* fake.latest.stopRequest).toBe(idleFrom + 120_000);
     }).pipe(Effect.scoped),
   );
 
@@ -208,14 +216,11 @@ describe("a Headless pi Thread", () => {
         // The idle timer is armed as the turn end is handled, so it counts from here.
         const idleFrom = yield* Clock.currentTimeMillis;
 
-        yield* TestClock.adjust("119 seconds");
-        expect(first.stopRequested).toBe(false);
-        yield* TestClock.adjust("1 second");
+        // The drain moves the clock to the timer, which waits for the held stop.
+        yield* drain({ advance: true, held: 1 });
         // The timer counts from the turn's end, and asks at the timeout to the millisecond.
         expect(yield* first.stopRequest).toBe(idleFrom + 120_000);
-
         // Asked to stop, but not exited: the Lease stays held.
-        yield* drain();
         expect((yield* regent.show(thread.id)).lease).toMatchObject({ pid: first.pid });
 
         yield* first.exit(0);
@@ -253,8 +258,9 @@ describe("a Headless pi Thread", () => {
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn();
       yield* fake.latest.handled;
-      // A timer armed after the report would never fire, and this would never resolve.
-      yield* fake.latest.stopRequest;
+      // A timer armed after the report would not be due yet.
+      yield* drain();
+      expect(fake.latest.stopRequested).toBe(true);
     }).pipe(Effect.scoped),
   );
 

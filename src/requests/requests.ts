@@ -54,6 +54,11 @@ import { RequestKind } from "./operations.ts";
 export const REQUEST_DELIVER = "request.deliver";
 /** Asks a Thread to queue a Request or its ending: dispatches `REQUEST_DELIVER` on it. */
 export const REQUEST_SEND_EFFECT = "request.send";
+/**
+ * Watches an open Request for `request-stalled`, on its responder's Thread: first when it is
+ * `request_attention_after_seconds` old, then every minute until it ends.
+ */
+export const REQUEST_STALL_WATCH_EFFECT = "request.stall-watch";
 
 const EndedState = Schema.Literals(["replied", "failed", "cancelled"]);
 export type RequestState = "open" | typeof EndedState.Type;
