@@ -648,6 +648,72 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "holds a Message the channel pushed but Claude never showed, when Ben pressed Esc before it closed (#414)",
+    () =>
+      Effect.gen(function* () {
+        const transcripts = yield* tempStateDir;
+        const session = (env: Readonly<Record<string, string>>, sessionId: string) =>
+          claudeSession({ env, sessionId, dir: transcripts });
+        const daemons = yield* restartable({
+          harness: "claude",
+          transcriptOf: (sessionRef) => session({}, sessionRef).transcriptPath(),
+          // The real reader reads the transcript the test writes.
+          settle: () => undefined,
+        });
+        const { first } = daemons;
+        const thread = (yield* first.verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+        yield* first.drain();
+        const headless = first.fake.latest;
+        const hooks = session(headless.spec.env, headless.sessionRef);
+        yield* headless.startTurn;
+        yield* hooks.prompt("p1", "[regent: from ben]\nFirst task.", undefined);
+        yield* hooks.stop("p1", "Did it.");
+        yield* headless.result({
+          outcome: "completed",
+          finalText: "Did it.",
+          promptRefs: headless.promptRefs,
+        });
+        yield* headless.handled;
+        yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
+        yield* first.layout.opened(1);
+        const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
+        yield* wrapper.ready();
+        yield* wrapper.startedAs(process.pid, "Thu Jan  1 00:00:00 1970");
+        const sessionId = (yield* first.regent.show(thread.id)).session.current as string;
+        const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
+        const channel = yield* startChannel(env);
+        yield* readOutsideDaemon(
+          "the channel server registers as the Thread's Adapter",
+          first.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Pushed, then Esc." });
+        yield* first.drain();
+        yield* waitOutsideDaemon(
+          "the channel server pushes the delivery to Claude Code",
+          () => channel.pushes.length === 1,
+        );
+        // Ben's prompt took the turn first, then he pressed Esc; Claude never showed the push.
+        const tui = session(env, sessionId);
+        yield* tui.prompt("p2", "Refactor the parser.");
+        yield* tui.escape("p2");
+        yield* first.drain();
+
+        const next = yield* daemons.crash();
+
+        yield* next.drain({ advance: true });
+        expect(next.fake.processes).toEqual([]);
+        const detail = yield* next.regent.show(thread.id);
+        expect(detail.mode).toBe("headless");
+        expect(detail.turnState).toBe("cut-off");
+        expect(detail.recentMessages.find((m) => m.body === "Pushed, then Esc.")).toMatchObject({
+          status: "pending",
+        });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves the Thread idle, its Inbox held, when Ben pressed Esc before it closed", () =>
     Effect.gen(function* () {
       const { daemons, thread, tui } = yield* attachedClaude(false);

@@ -881,3 +881,82 @@ const rawAdapter = (
         }),
     };
   });
+
+describe("Detach settles what the TUI's Adapter was handed (#414)", () => {
+  /** An Attached pi Thread whose TUI was pushed `body`, which the session never shows read. */
+  const handed = (body: string) =>
+    Effect.gen(function* () {
+      const setup = yield* setupAttach();
+      const { thread } = yield* setup.idleThread;
+      const { pi, wrapper } = yield* setup.attachRunning(thread.id);
+      yield* setup.verbs.ben.send({ to: { ref: thread.id }, body });
+      yield* pi.received(1);
+      yield* setup.drain();
+      const asked: Array<string> = [];
+      return { ...setup, thread, pi, wrapper, asked };
+    });
+
+  it.effect("delivers once, Headless, a Message the TUI was handed and never showed", () =>
+    Effect.gen(function* () {
+      const { fake, regent, thread, pi, wrapper, settleWith, asked, drain } =
+        yield* handed("Not shown yet.");
+      settleWith((delivery) => {
+        asked.push(delivery.text);
+        return "unread";
+      });
+
+      expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "settling" } });
+      yield* drain();
+      expect(asked).toEqual(["Not shown yet."]);
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.prompts).toEqual(["Not shown yet."]);
+      expect(pi.sent).toHaveLength(1);
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not deliver again a Message the TUI read, and continues the turn it began", () =>
+    Effect.gen(function* () {
+      const { fake, regent, thread, wrapper, settleWith, drain } = yield* handed("Read it.");
+      // pi wrote the delivery's row, but its report of the turn was lost with the TUI.
+      settleWith(() => "read");
+
+      yield* wrapper.exited(129);
+      yield* drain();
+      expect(fake.prompts.filter((prompt) => prompt.includes("Read it."))).toEqual([]);
+      expect(fake.latest.prompts).toHaveLength(1);
+      expect(fake.latest.prompts[0]).toMatch(/TUI the human had open on this session closed/);
+      expect(yield* regent.messages(thread.id)).toContainEqual([
+        "Read it.",
+        expect.any(String),
+        "delivered",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("delivers nothing new to the Thread until the verdict, then all in arrival order", () =>
+    Effect.gen(function* () {
+      const { fake, verbs, thread, wrapper, settleWith, drain } = yield* handed("First, unread.");
+      const asked = yield* Deferred.make<void>();
+      const verdict = yield* Deferred.make<void>();
+      settleWith(() =>
+        Deferred.succeed(asked, undefined).pipe(
+          Effect.andThen(Deferred.await(verdict)),
+          Effect.as("unread" as const),
+        ),
+      );
+
+      yield* wrapper.exited(0);
+      yield* Deferred.await(asked);
+      expect(
+        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." })).sent.outcome,
+      ).toBe("queued");
+      expect(fake.processes).toHaveLength(1);
+      yield* Deferred.succeed(verdict, undefined);
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.prompts).toHaveLength(1);
+      expect(fake.latest.prompts[0]).toMatch(/First, unread\.[\s\S]*Second\./);
+    }).pipe(Effect.scoped),
+  );
+});

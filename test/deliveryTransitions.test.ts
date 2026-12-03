@@ -34,25 +34,17 @@ describe("the delivery transition table", () => {
     expect(DELIVERY_TRANSITIONS.send.from).toEqual(["scheduled"]);
   });
 
-  it("requeues a sent delivery only on evidence it was not read, as a possible repeat, or on a temporary row", () => {
+  it("requeues a sent delivery only on evidence it was not read, or as a possible repeat", () => {
     const requeuesSent = CAUSES.filter((cause) => {
       const transition = DELIVERY_TRANSITIONS[cause];
       return transition.requeues && allows(cause, "sent");
     });
-    expect(
-      requeuesSent.filter((cause) => !("temporaryUntil" in DELIVERY_TRANSITIONS[cause])),
-    ).toEqual(["input-dropped", "refused", "session-lost", "settled-unread", "settled-unknown"]);
-  });
-
-  it("names the temporary blind requeues and the tickets that remove them", () => {
-    const temporary = Object.fromEntries(
-      CAUSES.flatMap((cause) => {
-        const transition = DELIVERY_TRANSITIONS[cause];
-        return "temporaryUntil" in transition ? [[cause, transition.temporaryUntil]] : [];
-      }),
-    );
-    expect(temporary).toEqual({
-      "blind-requeue-on-detach": "#414",
-    });
+    expect(requeuesSent).toEqual([
+      "input-dropped",
+      "refused",
+      "session-lost",
+      "settled-unread",
+      "settled-unknown",
+    ]);
   });
 });
