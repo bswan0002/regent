@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { commandOperation, streamOperation } from "../engine/Operation.ts";
+import { FailureView } from "./turnFailure.ts";
 
 export const MESSAGE_SEND = "message.send";
 /** `regent budget --reset`: Ben resets a Thread's Wake budget (ticket #7). */
@@ -176,6 +177,8 @@ export const PeekEvent = Schema.Union([
     turnId: Schema.optionalKey(Schema.String),
     outcome: Schema.optionalKey(Schema.String),
     finalText: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /** Why a failed turn failed. */
+    failure: Schema.optionalKey(FailureView),
   }),
   Schema.Struct({
     type: Schema.Literal("process-started"),

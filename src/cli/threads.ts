@@ -48,8 +48,10 @@ import {
   ThreadSet,
   ThreadShow,
   type ThreadView,
+  type TurnView,
   WakePolicy,
 } from "../threads/operations.ts";
+import type { FailureClass, FailureView } from "../headless/turnFailure.ts";
 import {
   AttachDryRun,
   type AttachResult,
@@ -142,6 +144,40 @@ class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHer
     return "--here opens no Layout, so --dry-run has no Layout request to show. Leave out --here.";
   }
 }
+
+/** A text given as `-` found stdin empty or unreadable, or `-` came with other text. */
+class InvalidStdinText extends Schema.TaggedError<InvalidStdinText>()("InvalidStdinText", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+/** A text or file given as this is read from stdin, in full (#390). */
+const FROM_STDIN = "-";
+
+/** All of stdin, as text. */
+const readStdin = Effect.gen(function* () {
+  return yield* (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString);
+});
+
+/** `text`, or stdin in full when it is `-`. `what` names the text, as a sentence starts it. */
+const textOrStdin = Effect.fn("cli/threads.textOrStdin")(function* (text: string, what: string) {
+  if (text !== FROM_STDIN) return text;
+  const read = yield* readStdin.pipe(
+    Effect.mapError(
+      (error) =>
+        new InvalidStdinText({ reason: `${what} is -, but stdin is unreadable: ${error.message}` }),
+    ),
+  );
+  if (read.trim() === "") {
+    return yield* new InvalidStdinText({
+      reason: `${what} is -, which reads it from stdin, but stdin is empty.`,
+    });
+  }
+  return read;
+});
 
 /** `regent attach`'s `--dry-run` and `--here`: not both, and `--here` only in Ben's shell. */
 const checkDryRun = (
@@ -317,7 +353,9 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
 
 const newCommand = Command.make("new", {
   message: Argument.String("message").pipe(
-    Argument.withDescription("A first Message, from you. The Thread runs its first turn on it."),
+    Argument.withDescription(
+      "A first Message, from you, or - to read it from stdin. The Thread runs its first turn on it.",
+    ),
     Argument.optional,
   ),
   project: projectFlag,
@@ -368,6 +406,9 @@ const newCommand = Command.make("new", {
     // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
       Effect.gen(function* () {
+        const message = Option.isSome(flags.message)
+          ? yield* textOrStdin(flags.message.value, "The Message")
+          : undefined;
         const origin = yield* originOf(flags.rexBlock);
         // Its connection closes before `--here` runs the TUI on one of its own.
         const { thread, sent, attached } = yield* Effect.scoped(
@@ -378,7 +419,7 @@ const newCommand = Command.make("new", {
             model: Option.getOrUndefined(flags.model),
             permissionMode: Option.getOrUndefined(flags.permissionMode),
             role: Option.getOrUndefined(flags.role),
-            message: Option.getOrUndefined(flags.message),
+            message,
             attach: flags.attach ? { origin, ...(flags.here ? { here: true } : {}) } : undefined,
           }),
         );
@@ -476,10 +517,6 @@ const showCommand = Command.make("show", {
         const thread = yield* daemon.query(ThreadShow, { ...where, ref });
         if (flags.json) return yield* printJson(thread);
         const none = "(none)";
-        const firstLine = (text: string) => {
-          const line = text.split("\n")[0]!;
-          return line.length > 100 ? `${line.slice(0, 99)}…` : line;
-        };
         yield* Console.log(
           [
             `Thread ${qualified(thread)}${thread.archivedAt === null ? "" : " (archived)"}`,
@@ -526,10 +563,7 @@ const showCommand = Command.make("show", {
                     : [`    closing        asked by ${party(thread.attach.closingBy)}`]),
                 ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
-            ...thread.recentTurns.map(
-              (turn) =>
-                `    ${turn.startedAt}  ${turn.status} (${party(turn.origin)})${turn.finalText === null ? "" : `: ${firstLine(turn.finalText)}`}`,
-            ),
+            ...thread.recentTurns.map((turn) => `    ${formatTurn(turn, party)}`),
             `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
             ...thread.recentMessages.map(
               (message) =>
@@ -881,7 +915,9 @@ const detachCommand = Command.make("detach", {
 
 const sendCommand = Command.make("send", {
   thread: threadArgument,
-  text: Argument.String("text").pipe(Argument.withDescription("The Message.")),
+  text: Argument.String("text").pipe(
+    Argument.withDescription("The Message, or - to read it from stdin."),
+  ),
   mode: Flag.Literals("mode", DeliveryMode.literals).pipe(
     Flag.withDescription(
       "Delivery mode for a busy Thread. queue (the default) delivers at its next turn; steer delivers into the running turn; interrupt stops the running turn, then delivers.",
@@ -905,25 +941,71 @@ const sendCommand = Command.make("send", {
     "Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, to]) =>
-      verbs
-        .send({
-          to,
-          body: flags.text,
-          mode: Option.getOrUndefined(flags.mode),
-          afterMs: Option.getOrUndefined(flags.after),
-        })
-        .pipe(
-          asCommand,
-          Effect.flatMap(({ thread, sent }) =>
-            flags.json
-              ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
-              : Console.log(describeSend(thread, sent)),
+    Effect.flatMap(
+      Effect.all([textOrStdin(flags.text, "The Message"), verbsOn(flags.thread, flags.project)]),
+      ([body, [verbs, to]]) =>
+        verbs
+          .send({
+            to,
+            body,
+            mode: Option.getOrUndefined(flags.mode),
+            afterMs: Option.getOrUndefined(flags.after),
+          })
+          .pipe(
+            asCommand,
+            Effect.flatMap(({ thread, sent }) =>
+              flags.json
+                ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
+                : Console.log(describeSend(thread, sent)),
+            ),
           ),
-        ),
     ),
   ),
 );
+
+const firstLine = (text: string) => {
+  const line = text.split("\n")[0]!;
+  return line.length > 100 ? `${line.slice(0, 99)}…` : line;
+};
+
+const FAILURE_CLASS: Record<FailureClass, string> = {
+  "usage-limit": "usage limit",
+  credentials: "credentials",
+  billing: "billing",
+  thread: "Thread-specific",
+  transient: "transient error",
+  unknown: "unknown error",
+};
+
+/**
+ * Why a turn failed, or undefined when nothing is known. The reset time is UTC, as every time
+ * the CLI prints, and dated only when it falls on another day than `at`.
+ */
+const formatFailure = (failure: FailureView | null | undefined, at: string) => {
+  if (failure == null) return undefined;
+  // Claude names an error it cannot class `unknown` too.
+  const label = failure.label === failure.class ? null : failure.label;
+  if (failure.class === "unknown" && label === null) return undefined;
+  const { resetsAt } = failure;
+  const reset =
+    resetsAt === null
+      ? ""
+      : `, resets ${resetsAt.slice(0, 10) === at.slice(0, 10) ? "" : `${resetsAt.slice(0, 10)} `}${resetsAt.slice(11, 16)}`;
+  return `${FAILURE_CLASS[failure.class]}${label === null ? "" : ` (${label})`}${reset}`;
+};
+
+/** Why a turn failed, and its final text's first line. */
+const turnSummary = (failure: string | undefined, line: string | undefined) =>
+  [failure, line].filter((part) => part !== undefined).join("; ");
+
+/** One of `regent show`'s recent turns. */
+export const formatTurn = (turn: TurnView, party: (id: string | undefined) => string) => {
+  const summary = turnSummary(
+    formatFailure(turn.failure, turn.endedAt ?? turn.startedAt),
+    turn.finalText === null ? undefined : firstLine(turn.finalText),
+  );
+  return `${turn.startedAt}  ${turn.status} (${party(turn.origin)})${summary === "" ? "" : `: ${summary}`}`;
+};
 
 const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
@@ -968,8 +1050,13 @@ export const formatPeek = (
       return `${time} ${count(event.messageIds)} Message(s) failed: ${event.reason}`;
     case "turn-started":
       return `${time} turn started (${party(event.origin)})`;
-    case "turn-ended":
-      return `${time} turn ${event.outcome}${typeof event.finalText === "string" ? `: ${event.finalText.split("\n")[0]}` : ""}`;
+    case "turn-ended": {
+      const summary = turnSummary(
+        formatFailure(event.failure, event.at),
+        typeof event.finalText === "string" ? event.finalText.split("\n")[0] : undefined,
+      );
+      return `${time} turn ${event.outcome}${summary === "" ? "" : `: ${summary}`}`;
+    }
     case "process-started":
       return `${time} Headless process started, pid ${event.pid}`;
     case "process-exited":
@@ -1153,8 +1240,8 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string) {
   const { cwd } = yield* CliHost;
   const text = yield* (
-    path === "-"
-      ? (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString)
+    path === FROM_STDIN
+      ? readStdin
       : (yield* FileSystem.FileSystem).readFileString((yield* Path.Path).resolve(cwd, path))
   ).pipe(
     Effect.catchTags({
@@ -1174,7 +1261,7 @@ const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string
 const delegateCommand = Command.make("delegate", {
   tasks: Argument.String("task").pipe(
     Argument.withDescription(
-      "The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch.",
+      "The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. A single task of - is read from stdin.",
     ),
     Argument.variadic(),
   ),
@@ -1240,6 +1327,20 @@ const delegateCommand = Command.make("delegate", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      // stdin can be read once, for one text.
+      if (flags.tasks.includes(FROM_STDIN)) {
+        if (flags.tasks.length > 1) {
+          return yield* new InvalidStdinText({
+            reason: "A task of - is read from stdin, so it must be the only task.",
+          });
+        }
+        if (Option.isSome(flags.targets) && flags.targets.value === FROM_STDIN) {
+          return yield* new InvalidStdinText({
+            reason:
+              "--targets - and a task of - both read stdin, which holds one. Give the targets in a file, or the task as text.",
+          });
+        }
+      }
       const listed = Option.isSome(flags.targets)
         ? parseDelegateArgs({ targets: yield* readTargets(flags.targets.value) }, "--targets")
         : undefined;
@@ -1255,6 +1356,8 @@ const delegateCommand = Command.make("delegate", {
       if (listed === undefined && flags.tasks.length === 0) {
         return yield* new InvalidTargets({ reason: "Give a task, or --targets." });
       }
+      const task =
+        flags.tasks.length === 1 ? yield* textOrStdin(flags.tasks[0]!, "The task") : undefined;
       const targets =
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
@@ -1267,7 +1370,7 @@ const delegateCommand = Command.make("delegate", {
           parent: Option.isSome(flags.parent)
             ? yield* threadRef(flags.parent.value, flags.project)
             : undefined,
-          task: flags.tasks.length === 1 ? flags.tasks[0] : undefined,
+          task,
           targets,
           wake: Option.getOrUndefined(flags.wake),
           role: Option.getOrUndefined(flags.role),
@@ -1409,7 +1512,7 @@ const answerCommand = Command.make("answer", {
     ),
   ),
   answer: Argument.String("answer").pipe(
-    Argument.withDescription("The answer, sent to the Child."),
+    Argument.withDescription("The answer, sent to the Child, or - to read it from stdin."),
   ),
   json: jsonFlag,
 }).pipe(
@@ -1418,21 +1521,23 @@ const answerCommand = Command.make("answer", {
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, it answers as that agent, which must be the Parent asked.
-    Effect.flatMap(Effect.all([shellVerbs, CliHost]), ([verbs, { env }]) =>
-      verbs.answer({ questionId: flags.question, answer: flags.answer }).pipe(
-        Effect.scoped,
-        Effect.catchTags({
-          WrongSpeaker: (error) => Effect.fail(answerRefusal(env, error)),
-          NoSuchQuestion: (error) => Effect.fail(answerRefusal(env, error)),
-        }),
-        Effect.flatMap((result) =>
-          flags.json
-            ? printJson(result)
-            : Console.log(
-                `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
-              ),
+    Effect.flatMap(
+      Effect.all([textOrStdin(flags.answer, "The answer"), shellVerbs, CliHost]),
+      ([answer, verbs, { env }]) =>
+        verbs.answer({ questionId: flags.question, answer }).pipe(
+          Effect.scoped,
+          Effect.catchTags({
+            WrongSpeaker: (error) => Effect.fail(answerRefusal(env, error)),
+            NoSuchQuestion: (error) => Effect.fail(answerRefusal(env, error)),
+          }),
+          Effect.flatMap((result) =>
+            flags.json
+              ? printJson(result)
+              : Console.log(
+                  `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+                ),
+          ),
         ),
-      ),
     ),
   ),
 );
