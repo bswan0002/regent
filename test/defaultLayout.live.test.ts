@@ -11,6 +11,7 @@ import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
+import { DEFAULT_LAYOUT_CASES } from "./defaultLayoutCases.ts";
 import { waitFor } from "./probe.ts";
 
 const LIVE = process.env["REGENT_LIVE"] === "1";
@@ -73,43 +74,23 @@ const request = (rexSession: string, origin: string | null, focus: boolean): Lay
 });
 
 describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
-  it.effect("opens the Thread's tab right after the Origin's tab, leaving focus alone", () =>
+  // The table rexLayout.test.ts runs against the fake rex.
+  it.effect.each(DEFAULT_LAYOUT_CASES)("$name", (row) =>
     Effect.gen(function* () {
-      const project = yield* scratchSession(["orchestrator", "tests", "logs"]);
-      yield* makeRexLayout().open(request(project.label, project.firstBlock, false), undefined);
-      expect(windows(project.id)).toEqual({
-        labels: ["orchestrator", "worker", "tests", "logs"],
-        active: "orchestrator",
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("focuses the tab when the request says to", () =>
-    Effect.gen(function* () {
-      const project = yield* scratchSession(["orchestrator", "tests"]);
-      yield* makeRexLayout().open(request(project.label, project.firstBlock, true), undefined);
-      expect(windows(project.id)).toEqual({
-        labels: ["orchestrator", "worker", "tests"],
-        active: "worker",
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("appends the tab when the Origin is in another session", () =>
-    Effect.gen(function* () {
-      const project = yield* scratchSession(["orchestrator", "tests"]);
-      const elsewhere = yield* scratchSession(["elsewhere"]);
-      yield* makeRexLayout().open(request(project.label, elsewhere.firstBlock, false), undefined);
-      expect(windows(project.id).labels).toEqual(["orchestrator", "tests", "worker"]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("creates the Project's session when it is missing", () =>
-    Effect.gen(function* () {
-      const label = yield* scratchLabel;
-      yield* makeRexLayout().open(request(label, null, false), undefined);
-      const id = sessionId(label)!;
-      expect(windows(id).labels).toEqual(["worker"]);
+      const project =
+        row.project === null
+          ? { label: yield* scratchLabel, firstBlock: undefined }
+          : yield* scratchSession(row.project);
+      const origin =
+        row.origin === "project"
+          ? project.firstBlock!
+          : row.origin === "elsewhere"
+            ? (yield* scratchSession(["elsewhere"])).firstBlock
+            : null;
+      yield* makeRexLayout().open(request(project.label, origin, row.focus), undefined);
+      const tabs = windows(sessionId(project.label)!);
+      expect(tabs.labels).toEqual(row.tabs.labels);
+      if (row.tabs.active !== undefined) expect(tabs.active).toBe(row.tabs.active);
     }).pipe(Effect.scoped),
   );
 });

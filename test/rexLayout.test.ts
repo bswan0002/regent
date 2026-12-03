@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
+import { DEFAULT_LAYOUT_CASES } from "./defaultLayoutCases.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -53,45 +54,37 @@ const windowNew = (focus: boolean) =>
   `window new -s session:alpha-rex worker -c /tmp/alpha --focus=${focus} --json -- ${request.command.join(" ")}`;
 
 describe("the Rex Layout", () => {
-  it.effect("opens a new tab named after the Thread right after the Origin's tab", () =>
+  // The default Layout's table, which defaultLayout.live.test.ts runs against real Rex.
+  it.effect.each(DEFAULT_LAYOUT_CASES)("$name", (row) =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, ["other", "alpha-rex"], {
-        "block:origin": { session: "alpha-rex", window: "window:orchestrator" },
-      });
-      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
-      expect(rex.calls()).toEqual([
-        "block inspect -s block:origin block:origin --json",
-        "ls --json",
-        windowNew(true),
-        "window move -s session:alpha-rex window:new --after window:orchestrator",
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("leaves the focus alone unless the request asks for it", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, ["alpha-rex"], {
-        "block:origin": { session: "alpha-rex", window: "window:orchestrator" },
-      });
-      yield* makeRexLayout({ rex: rex.path }).open({ ...request, focus: false }, undefined);
-      expect(rex.calls()[2]).toBe(windowNew(false));
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("appends the tab to the Project's session when the Origin is in another", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, ["other", "alpha-rex"], {
-        "block:origin": { session: "other", window: "window:elsewhere" },
-      });
-      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
-      expect(rex.calls()).toEqual([
-        "block inspect -s block:origin block:origin --json",
-        "ls --json",
-        windowNew(true),
-      ]);
+      const firstTab = `window:${row.project?.[0]}`;
+      const rex = fakeRex(
+        dir,
+        [
+          ...(row.project === null ? [] : ["alpha-rex"]),
+          ...(row.origin === "elsewhere" ? ["other"] : []),
+        ],
+        row.origin === null
+          ? {}
+          : {
+              "block:origin":
+                row.origin === "project"
+                  ? { session: "alpha-rex", window: firstTab }
+                  : { session: "other", window: "window:elsewhere" },
+            },
+      );
+      yield* makeRexLayout({ rex: rex.path }).open(
+        { ...request, focus: row.focus, origin: row.origin === null ? null : request.origin },
+        undefined,
+      );
+      expect(rex.calls()).toEqual(
+        row.calls({
+          windowNew: windowNew(row.focus),
+          sessionNew: `new alpha-rex --window worker -c /tmp/alpha -- ${request.command.join(" ")}`,
+          firstTab,
+        }),
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -183,19 +176,6 @@ describe("the Rex Layout", () => {
       const [arg, json] = NodeFS.readFileSync(got, "utf8").split("\n");
       expect(arg).toBe("tab");
       expect(JSON.parse(json!)).toEqual({ ...peekRequest, origin: null });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("creates the Project's Rex session when it does not exist", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, ["other"]);
-      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
-      expect(rex.calls()).toEqual([
-        "block inspect -s block:origin block:origin --json",
-        "ls --json",
-        `new alpha-rex --window worker -c /tmp/alpha -- ${request.command.join(" ")}`,
-      ]);
     }).pipe(Effect.scoped),
   );
 
