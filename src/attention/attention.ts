@@ -133,6 +133,12 @@ const AttentionKind = Schema.Literals([
    * Account, on the Thread whose failure paused it. Resolved when the pause lifts.
    */
   "usage-limit",
+  /**
+   * A Thread's turn failed at its Account's usage limit right after each of three known resets in
+   * a row, with no completed turn between, so regent stopped continuing it (#426). Resolved when
+   * Ben next messages the Thread.
+   */
+  "usage-limit-loop",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 

@@ -23,6 +23,7 @@ import {
   type ThreadRow,
 } from "./decisions.ts";
 import { type ContinueOptions, type DeliverIntent, deliverable, type Inbox } from "./inbox.ts";
+import { isKnownReset } from "./turnFailure.ts";
 
 /**
  * The crash-loop cap (amendment 10 of #1; t3code `MAX_CONTINUATION_CHAIN = 3` within 5 minutes,
@@ -31,6 +32,13 @@ import { type ContinueOptions, type DeliverIntent, deliverable, type Inbox } fro
  */
 const CONTINUATION_CAP = 3;
 const CONTINUATION_WINDOW_MS = 5 * 60_000;
+
+/**
+ * The loop bound on a paused Account's resume (#418, #426): a Thread whose turn fails at the
+ * usage limit right after a known reset this many times in a row, with no completed turn
+ * between, stops as the crash-loop cap stops one. A wrong reset time cannot loop forever.
+ */
+const USAGE_LIMIT_LOOP_CAP = 3;
 
 const NOTHING = () => ({ events: [] as Array<NewEvent>, effects: [] as Array<never> });
 
@@ -104,24 +112,29 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
 
   /**
-   * The crash-loop cap stops a Thread: its Inbox is held until Ben speaks to it, and Ben hears
-   * why. `what` says what happened too often.
+   * The crash-loop cap, or the usage limit's loop bound (`kind`), stops a Thread: its Inbox is
+   * held until Ben speaks to it, and Ben hears why. `what` says what happened too often.
    */
   const crashLoopStop = Effect.fn("continuations.crashLoopStop")(function* (
     commandId: string,
     now: number,
     thread: ThreadRow,
     what: string,
+    kind: "crash-loop" | "usage-limit-loop" = "crash-loop",
   ) {
     const threadId = thread.thread_id;
     const label = `${thread.project}/${thread.name}`;
     const held = yield* inbox.hold(threadId, { reason: "crash-loop" });
+    const check =
+      kind === "crash-loop"
+        ? `Check \`regent show ${label}\` and the Daemon log for why it keeps failing`
+        : `The reset times its Harness reported may be wrong: check the Account's usage, and \`regent show ${label}\``;
     const raised = yield* openAttention(sql, commandId, now, {
-      kind: "crash-loop",
+      kind,
       threadId,
-      causeKey: `crash-loop:${threadId}`,
+      causeKey: `${kind}:${threadId}`,
       summary: `${label} ${what}, so regent stopped continuing it. Its cut-off turn and waiting Messages stay where they are.`,
-      hint: `Check \`regent show ${label}\` and the Daemon log for why it keeps failing, then send it a Message (\`regent send ${label} "..."\`), which clears this and lets it run again.`,
+      hint: `${check}, then send it a Message (\`regent send ${label} "..."\`), which clears this and lets it run again.`,
     });
     // A dead responder ends the Requests it serves: their requesters hear why (#44, story 35).
     const failed = yield* failServedRequests(
@@ -319,7 +332,64 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     };
   });
 
-  return planners({ continuation, resumeAfterLoss, servingContinuation, afterUsageLimit });
+  /**
+   * The Thread's turn failed at its Account's usage limit (#426). Counts the Thread's
+   * `usage-limit` failures since its last completed turn that each came right after a known reset:
+   * after an earlier `usage-limit` failure whose Harness reported a reset still ahead and within
+   * the horizon. A failure after one with no reset, or a far one, does not count: the fallback
+   * pause's back-off bounds those. Ben's own turn starts the count again, and is never counted.
+   * At the bound, the Thread stops as the crash-loop cap stops one.
+   */
+  const usageLimitFailed = Effect.fn("continuations.usageLimitFailed")(function* (
+    commandId: string,
+    threadId: string,
+    now: number,
+  ) {
+    const turns = yield* sql<{
+      readonly origin: string;
+      readonly status: string;
+      readonly ended_at: number | null;
+      readonly failure_class: string | null;
+      readonly failure_resets_at: number | null;
+    }>`
+      SELECT origin, status, ended_at, failure_class, failure_resets_at FROM turns
+      WHERE thread_id = ${threadId}
+        AND rowid > (
+          SELECT COALESCE(MAX(rowid), 0) FROM turns
+          WHERE thread_id = ${threadId} AND status = 'completed'
+        )
+      ORDER BY rowid
+    `;
+    let inRow = 0;
+    let afterKnownReset = false;
+    for (const turn of turns) {
+      if (turn.origin === "ben") inRow = 0;
+      if (turn.status !== "failed" || turn.failure_class !== "usage-limit") continue;
+      if (turn.origin !== "ben" && afterKnownReset) inRow++;
+      afterKnownReset =
+        turn.ended_at !== null &&
+        turn.failure_resets_at !== null &&
+        isKnownReset(turn.failure_resets_at, turn.ended_at);
+    }
+    if (inRow < USAGE_LIMIT_LOOP_CAP) return NOTHING();
+    const thread = yield* threadById(threadId);
+    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    return yield* crashLoopStop(
+      commandId,
+      now,
+      thread,
+      `hit its Account's usage limit right after each of ${USAGE_LIMIT_LOOP_CAP} resets in a row`,
+      "usage-limit-loop",
+    );
+  });
+
+  return planners({
+    continuation,
+    resumeAfterLoss,
+    servingContinuation,
+    afterUsageLimit,
+    usageLimitFailed,
+  });
 };
 
 export type Continuations = ReturnType<typeof make>;

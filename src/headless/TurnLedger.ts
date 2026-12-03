@@ -40,6 +40,7 @@ import {
   TurnStartedEvent,
 } from "./decisions.ts";
 import type { Accounts } from "./accounts.ts";
+import type { Continuations } from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
@@ -186,7 +187,12 @@ const NO_BEN: BenConfirmed = {
 
 type EndingTurn = Pick<TurnRow, "turn_id" | "origin" | "prompt_id">;
 
-export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts) => {
+export const make = (
+  sql: SqlClient.SqlClient,
+  inbox: Inbox,
+  accounts: Accounts,
+  continuations: Continuations,
+) => {
   const { readModel, threadById } = Decisions.make(sql);
 
   /** A delivery's Messages still on their way, if it is unfinished. */
@@ -365,7 +371,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
     return { effects: started.effects };
   });
 
-  /** A turn that failed at its Account's usage limit pauses the Account (#421). */
+  /**
+   * A turn that failed at its Account's usage limit pauses the Account (#421), and stops a Thread
+   * that keeps failing at it right after each reset (#426).
+   */
   const turnFailed = Effect.fn("TurnLedger.turnFailed")(function* (
     commandId: string,
     threadId: string,
@@ -374,7 +383,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
   ) {
     const paused = yield* accounts.failed(commandId, threadId, now, failure);
     yield* stage(paused.events);
-    return paused.effects;
+    if (failure?.class !== "usage-limit") return paused.effects;
+    const stopped = yield* continuations.usageLimitFailed(commandId, threadId, now);
+    yield* stage(stopped.events);
+    return [...paused.effects, ...stopped.effects];
   });
 
   /**
