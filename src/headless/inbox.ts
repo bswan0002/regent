@@ -30,6 +30,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
+import { resolveAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -54,6 +55,8 @@ import {
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
+import { realDirectory } from "../config/Config.ts";
+import { NO_PROJECT } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
@@ -152,22 +155,45 @@ export interface Unfinished {
   readonly messages: ReadonlyArray<ReadModel.MessageRow>;
 }
 
-const holdFallback = (hold: InboxHoldReason) =>
-  hold === "crash-loop"
-    ? "the Thread kept losing its process, so regent stopped it, and Messages wait until the human next speaks to it"
-    : hold === "stopped"
-      ? "the Thread was stopped, so Messages wait until the human next speaks to it"
-      : "the human stopped the Thread's last turn, so Messages wait until the human next speaks to it";
+/** A recorded hold, or a missing directory outside any Project (#242), which is never recorded. */
+type Hold = InboxHoldReason | "directory-missing";
+
+const HOLD_CAUSE: Record<Hold, string> = {
+  "crash-loop": "the Thread kept losing its process, so regent stopped it, and",
+  stopped: "the Thread was stopped, so",
+  "directory-missing": "the Thread's directory is missing, so",
+  "ben-stopped": "the human stopped the Thread's last turn, so",
+};
+
+const holdFallback = (hold: Hold) =>
+  `${HOLD_CAUSE[hold]} Messages wait until the human next speaks to it`;
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
-  /** Why the Thread's Inbox is held until Ben next speaks to it, if it is. */
-  const holdOf = (threadId: string) =>
+  /** The hold recorded on the Thread's Inbox, which only Ben's speaking releases. */
+  const storedHold = (threadId: string) =>
     sql<{ readonly reason: InboxHoldReason }>`
       SELECT reason FROM inbox_holds WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]?.reason));
+
+  /**
+   * Why the Thread's Inbox is held until Ben next speaks to it, if it is. A missing directory
+   * (#242) is not recorded: it holds while its Attention item is open and the directory is still
+   * gone, so whatever comes once it is back delivers, and Ben's speaking resolves the item.
+   */
+  const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
+    const stored = yield* storedHold(threadId);
+    if (stored !== undefined) return stored;
+    const thread = yield* threadById(threadId);
+    if (thread?.project !== NO_PROJECT || realDirectory(thread.cwd) !== undefined) return undefined;
+    const open = yield* sql`
+      SELECT 1 FROM attention_items
+      WHERE cause_key = ${`directory-missing:${threadId}`} AND resolved_at IS NULL
+    `;
+    return open.length > 0 ? ("directory-missing" as const) : undefined;
+  });
 
   /**
    * An Attach that took the session from Headless and has no live Adapter yet: a handoff in
@@ -447,13 +473,20 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return { ...reset, released: new Set(reset.released) } satisfies Reset;
   });
 
-  /** Ben spoke to the Thread: a hold his stop put on its Inbox is released (amendment 11). */
-  const releaseHold = (threadId: string) =>
-    holdOf(threadId).pipe(
-      Effect.map((hold): Array<NewEvent> =>
-        hold === undefined ? [] : [newEvent(InboxReleased, {})],
-      ),
+  /**
+   * Ben spoke to the Thread: a hold his stop put on its Inbox is released (amendment 11), and so is
+   * one a missing directory put on it, by resolving its item. If the directory is still gone, the
+   * next delivery finds it so again.
+   */
+  const releaseHold = Effect.fn("inbox.releaseHold")(function* (threadId: string) {
+    const stored = yield* storedHold(threadId);
+    const missing = yield* resolveAttention(
+      sql,
+      { threadId, kinds: ["directory-missing"] },
+      "The human spoke to the Thread, so regent tries it again.",
     );
+    return [...(stored === undefined ? [] : [newEvent(InboxReleased, {})]), ...missing];
+  });
 
   /**
    * Ben is sending the Thread a Message: its Wake budget resets, what the budget and his stop held
@@ -715,7 +748,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     threadId: string,
     options: { readonly reason?: InboxHoldReason } = {},
   ) {
-    if ((yield* holdOf(threadId)) !== undefined) return [];
+    if ((yield* storedHold(threadId)) !== undefined) return [];
     const { reason } = options;
     return [newEvent(InboxHeld, reason === undefined ? {} : { reason })] satisfies Array<NewEvent>;
   });
