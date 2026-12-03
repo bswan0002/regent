@@ -824,13 +824,18 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
      * `next` goes into it at the next tool boundary (a steer).
      */
     const offer = Effect.fn("ClaudeDriver.offer")(function* (
-      { deliveryId, text }: PromptInput,
+      { deliveryId, text, handOver }: PromptInput,
       priority: "later" | "next",
     ) {
       const operation = priority === "next" ? "steer" : "deliver a prompt";
-      if (stopping || (yield* Deferred.isDone(exitDeferred))) {
-        return yield* new DriverError({ operation, detail: "claude has exited" });
-      }
+      const gone = Effect.gen(function* () {
+        return stopping || (yield* Deferred.isDone(exitDeferred));
+      });
+      if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
+      // The send is recorded just before the offer onto the input stream (#412). It can take a
+      // moment, so the process is checked again after it, and the turn read only then.
+      yield* handOver;
+      if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
       const ref = claudePromptUuid(deliveryId) as NonNullable<SDKUserMessage["uuid"]>;
       const disposition = inTurn ? ("queued" as const) : ("started" as const);
       // Registered before the offer: Claude can start the steer before the offer returns.

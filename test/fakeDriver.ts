@@ -185,6 +185,12 @@ export interface FakeDriverOptions {
   readonly promptId?: (deliveryId: string) => string;
 }
 
+/**
+ * Where the test holds or fails a prompt or steer: before its send is recorded, or after the send
+ * is recorded and the process has the prompt, before the Driver's call returns.
+ */
+export type WritePoint = "before-send" | "after-send";
+
 /** An event, and what resolves once the Supervisor has handled it. */
 interface Emitted {
   readonly event: DriverEvent;
@@ -197,6 +203,47 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let sessions = 0;
   /** Fails this many starts before succeeding. */
   let failStarts = 0;
+  /** Fails this many prompts and steers, at this point, before succeeding. */
+  let failWrites: { count: number; at: WritePoint } = { count: 0, at: "before-send" };
+  /** Holds this many prompts and steers, at this point, until `releaseWrites`. */
+  let holdWrites: { count: number; at: WritePoint } = { count: 0, at: "before-send" };
+  /** Writes that have waited under `holdNextWrites`. */
+  let writesWaiting = 0;
+  const writeHeld = Deferred.makeUnsafe<void>();
+  let writeGate = Deferred.makeUnsafe<void>();
+  /**
+   * Runs a prompt's or steer's write as a Driver does: the send (`handOver`) just before it,
+   * nothing written when the send is refused, and the test's holds and failures around it.
+   */
+  const write = <A>(
+    operation: string,
+    handOver: Effect.Effect<void, DriverError>,
+    record: Effect.Effect<A>,
+  ): Effect.Effect<A, DriverError> =>
+    Effect.gen(function* () {
+      const failure = failWrites.count > 0 ? failWrites.at : undefined;
+      if (failure !== undefined) failWrites.count--;
+      const held = holdWrites.count > 0 ? holdWrites.at : undefined;
+      if (held !== undefined) holdWrites.count--;
+      const hold = Effect.gen(function* () {
+        // Taken before the test hears of the hold: its release swaps in the next gate.
+        const gate = writeGate;
+        writesWaiting++;
+        yield* Deferred.succeed(writeHeld, undefined);
+        yield* Deferred.await(gate);
+      });
+      if (held === "before-send") yield* hold;
+      if (failure === "before-send") {
+        return yield* new DriverError({ operation, detail: "fake failure before the send" });
+      }
+      yield* handOver;
+      const recorded = yield* record;
+      if (held === "after-send") yield* hold;
+      if (failure === "after-send") {
+        return yield* new DriverError({ operation, detail: "fake failure after the send" });
+      }
+      return recorded;
+    });
   /** Starts waiting under `holdStarts`. */
   let startsWaiting = 0;
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
@@ -396,41 +443,50 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               ? (processStart(fake.pid) ?? "")
               : `fake-start-${fake.pid}`,
           sessionRef,
-          prompt: ({ deliveryId, text }: PromptInput) =>
+          prompt: ({ deliveryId, text, handOver }: PromptInput) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "deliver a prompt", detail: "exited" }))
-              : Effect.gen(function* () {
-                  fake.prompts.push(text);
-                  const ref =
-                    options.promptId?.(deliveryId) ?? `ref-${fake.pid}-${fake.prompts.length}`;
-                  fake.promptRefs.push(ref);
-                  if (fake.handlesPrompts) return { disposition: "handled" as const, ref };
-                  if (options.dropsQueuedPromptsOnInterrupt === true && inTurn) {
-                    queued.push(ref);
-                    return { disposition: "queued" as const, ref };
-                  }
-                  // As the Claude Driver does: a prompt starts the Harness working.
-                  if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
-                    yield* fake.startTurn;
-                  }
-                  return { disposition: "started" as const, ref };
-                }),
-          steer: ({ deliveryId, text }: PromptInput) =>
+              : write(
+                  "deliver a prompt",
+                  handOver,
+                  Effect.gen(function* () {
+                    fake.prompts.push(text);
+                    const ref =
+                      options.promptId?.(deliveryId) ?? `ref-${fake.pid}-${fake.prompts.length}`;
+                    fake.promptRefs.push(ref);
+                    if (fake.handlesPrompts) return { disposition: "handled" as const, ref };
+                    if (options.dropsQueuedPromptsOnInterrupt === true && inTurn) {
+                      queued.push(ref);
+                      return { disposition: "queued" as const, ref };
+                    }
+                    // As the Claude Driver does: a prompt starts the Harness working.
+                    if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
+                      yield* fake.startTurn;
+                    }
+                    return { disposition: "started" as const, ref };
+                  }),
+                ),
+          steer: ({ deliveryId, text, handOver }: PromptInput) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "steer", detail: "exited" }))
-              : Effect.gen(function* () {
-                  const ref =
-                    options.promptId?.(deliveryId) ?? `steer-${fake.pid}-${fake.steers.length + 1}`;
-                  fake.steers.push({ text, ref });
-                  if (options.echoSteersEarly === true) {
-                    yield* fake.readSteer(ref);
-                    // After the echo, so `handled` after `steered` waits for it.
-                    steerCount.check();
-                    yield* Deferred.await(steerRelease);
-                    steerRelease = yield* Deferred.make<void>();
-                  } else steerCount.check();
-                  return { disposition: "queued" as const, ref };
-                }),
+              : write(
+                  "steer",
+                  handOver,
+                  Effect.gen(function* () {
+                    const ref =
+                      options.promptId?.(deliveryId) ??
+                      `steer-${fake.pid}-${fake.steers.length + 1}`;
+                    fake.steers.push({ text, ref });
+                    if (options.echoSteersEarly === true) {
+                      yield* fake.readSteer(ref);
+                      // After the echo, so `handled` after `steered` waits for it.
+                      steerCount.check();
+                      yield* Deferred.await(steerRelease);
+                      steerRelease = yield* Deferred.make<void>();
+                    } else steerCount.check();
+                    return { disposition: "queued" as const, ref };
+                  }),
+                ),
           interrupt: Effect.gen(function* () {
             fake.interrupts++;
             for (const ref of queued.splice(0)) yield* emit({ type: "input-dropped", ref });
@@ -513,6 +569,29 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     failNextStarts: (count: number) => {
       failStarts = count;
     },
+    /** Fails the next `count` prompts and steers, before their send or after it. */
+    failNextWrites: (count: number, at: WritePoint) => {
+      failWrites = { count, at };
+    },
+    /**
+     * Holds the next `count` prompts and steers, before their send or after it, until
+     * `releaseWrites`. The delivery's effect stays running meanwhile, so `drain` would wait on it.
+     */
+    holdNextWrites: (count: number, at: WritePoint) => {
+      holdWrites = { count, at };
+    },
+    /** Waits until the first write waits under `holdNextWrites`. */
+    writeHeld: Deferred.await(writeHeld),
+    /** How many writes have waited under `holdNextWrites`. */
+    get writesWaiting(): number {
+      return writesWaiting;
+    },
+    /** Lets every write waiting under `holdNextWrites` go on. */
+    releaseWrites: Effect.suspend(() => {
+      const gate = writeGate;
+      writeGate = Deferred.makeUnsafe<void>();
+      return Deferred.succeed(gate, undefined);
+    }).pipe(Effect.asVoid),
     /** The real processes `realProcesses` started. */
     survivors,
     /** Ends the real processes `realProcesses` started that still run. */

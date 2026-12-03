@@ -39,6 +39,12 @@ export const STEER_READ = "steer.read";
 export const STEER_LATE = "steer.late";
 /** The Harness dropped a delivery's prompt or steer unread: its Messages go back to the Inbox. */
 export const INPUT_DROPPED = "input.dropped";
+/**
+ * The send (#412, ADR-0017): a Driver, or the Attached path, is about to write a delivery's
+ * prompt to the process that holds the Lease as `generation`. From its commit the delivery is
+ * sent.
+ */
+export const DELIVERY_SEND = "delivery.send";
 
 const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
 
@@ -169,6 +175,17 @@ export const SteerLate = commandOperation(STEER_LATE, {
 });
 export const InputDropped = commandOperation(INPUT_DROPPED, {
   payload: DeliveryPayload,
+  result: NoResult,
+});
+export const SendPayload = Schema.Struct({
+  deliveryId: Schema.String,
+  /** The exact prompt text the process is given. */
+  text: Schema.String,
+  /** The Lease generation of the process about to receive it. */
+  generation: Schema.String,
+});
+export const DeliverySend = commandOperation(DELIVERY_SEND, {
+  payload: SendPayload,
   result: NoResult,
 });
 

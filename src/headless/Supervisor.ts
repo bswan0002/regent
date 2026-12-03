@@ -60,6 +60,7 @@ import * as ReadModel from "./readModel.ts";
 import {
   ApprovalRequest,
   ApprovalWithdrawn,
+  DeliverySend,
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
@@ -81,6 +82,38 @@ export interface HandOff {
   readonly disposition: "started" | "queued" | "handled";
   readonly late: boolean;
 }
+
+/**
+ * Records a delivery's send (#412, ADR-0017) for the process that holds the Lease as
+ * `generation`: the effect a Driver runs, and waits for, immediately before its write. It
+ * commits only while the delivery is scheduled and that generation holds the Lease; a refusal
+ * fails it, and the Driver then writes nothing. The command id is the generation's, so running it
+ * twice for one process (a Codex steer that goes as a prompt) replays the first answer.
+ */
+export const recordSend = (
+  engine: EngineHandle,
+  input: {
+    readonly threadId: string;
+    readonly deliveryId: string;
+    readonly text: string;
+    readonly generation: string;
+  },
+): Effect.Effect<void, DriverError> => {
+  const { threadId, deliveryId, text, generation } = input;
+  return engine
+    .dispatch({
+      commandId: `${generation}:send:${deliveryId}`,
+      type: DeliverySend.name,
+      threadId,
+      payload: { deliveryId, text, generation } satisfies PayloadOf<typeof DeliverySend>,
+    })
+    .pipe(
+      Effect.asVoid,
+      Effect.mapError(
+        (error) => new DriverError({ operation: "record the send", detail: error.message }),
+      ),
+    );
+};
 
 /** How long pending background work may keep an idle process warm (amendment 12 of #1). */
 const PENDING_WORK_CAP = Duration.hours(4);
@@ -580,6 +613,18 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }).pipe(Effect.timeoutOption(STOP_ALL_TIMEOUT), Effect.asVoid),
   );
 
+  /** A prompt or steer for the entry's process, whose send records this process's generation. */
+  const promptInput = (entry: Live, deliveryId: string, text: string) => ({
+    deliveryId,
+    text,
+    handOver: recordSend(engine, {
+      threadId: entry.threadId,
+      deliveryId,
+      text,
+      generation: entry.generation,
+    }),
+  });
+
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
@@ -597,7 +642,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const entry = live.get(threadId) ?? (yield* start(threadId));
     yield* track(entry, { type: "prompt-writing", deliveryId });
     const accepted = yield* entry.process
-      .prompt({ deliveryId, text: prompt })
+      .prompt(promptInput(entry, deliveryId, prompt))
       .pipe(Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })));
     yield* track(entry, {
       type: "prompt-written",
@@ -657,7 +702,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
-          const accepted = yield* entry.process.steer({ deliveryId, text: prompt });
+          const accepted = yield* entry.process.steer(promptInput(entry, deliveryId, prompt));
           yield* track(entry, {
             type: "steer-returned",
             deliveryId,

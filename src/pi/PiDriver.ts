@@ -48,6 +48,7 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   type ProcessExit,
+  type PromptInput,
   SessionLost,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
@@ -225,22 +226,27 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
 
     /**
      * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
-     * (`steer`). Registered before the request: pi can echo a steer before its reply is read.
+     * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412).
+     * Registered before the request: pi can echo a steer before its reply is read.
      */
-    const offer = (text: string, streamingBehavior: "followUp" | "steer") => {
+    const offer = ({ text, handOver }: PromptInput, streamingBehavior: "followUp" | "steer") => {
       const ref = SecureRandom.uuidV4Unsafe();
       const pending = streamingBehavior === "steer" ? pendingSteers : pendingPrompts;
-      pending.set(ref, text);
-      return connection.request({ type: "prompt", message: text, streamingBehavior }).pipe(
-        Effect.map((data) => {
-          const accepted = disposition(data);
-          if (accepted !== "queued") pending.delete(ref);
-          return { disposition: accepted, ref };
+      return handOver.pipe(
+        Effect.andThen(() => {
+          pending.set(ref, text);
+          return connection.request({ type: "prompt", message: text, streamingBehavior }).pipe(
+            Effect.map((data) => {
+              const accepted = disposition(data);
+              if (accepted !== "queued") pending.delete(ref);
+              return { disposition: accepted, ref };
+            }),
+            Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
+            Effect.mapError(
+              toDriverError(streamingBehavior === "steer" ? "steer" : "deliver a prompt"),
+            ),
+          );
         }),
-        Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
-        Effect.mapError(
-          toDriverError(streamingBehavior === "steer" ? "steer" : "deliver a prompt"),
-        ),
       );
     };
 
@@ -354,8 +360,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       get sessionRef() {
         return sessionRef!;
       },
-      prompt: ({ text }) => offer(text, "followUp"),
-      steer: ({ text }) => offer(text, "steer"),
+      prompt: (input) => offer(input, "followUp"),
+      steer: (input) => offer(input, "steer"),
       interrupt: Effect.gen(function* () {
         abortRequested = true;
         // pi before 0.84.4 rejects clear_queue; then the abort alone still stops the turn.

@@ -563,6 +563,7 @@ describe("regent peek", () => {
         "delivering",
         "process-started",
         "session-changed",
+        "sent",
         "accepted",
         "turn-started",
         "activity:tool-started",
@@ -573,9 +574,12 @@ describe("regent peek", () => {
       expect(seen[1]).toMatchObject({ sender: "ben", body: "Look around.", outcome: "woke" });
       expect(seen[3]).toMatchObject({ pid: process.pid });
       expect(seen[4]).toMatchObject({ sessionRef: process.sessionRef });
-      expect(seen[6]).toMatchObject({ origin: "regent" });
-      expect(seen[7]).toMatchObject({ tool: "bash", summary: '{"command":"ls"}' });
-      expect(seen[10]).toMatchObject({ outcome: "completed", finalText: "Two files." });
+      expect(seen[5]).toMatchObject({
+        messageIds: [seen[1]!.type === "message" && seen[1]!.messageId],
+      });
+      expect(seen[7]).toMatchObject({ origin: "regent" });
+      expect(seen[8]).toMatchObject({ tool: "bash", summary: '{"command":"ls"}' });
+      expect(seen[11]).toMatchObject({ outcome: "completed", finalText: "Two files." });
     }).pipe(Effect.scoped),
   );
 

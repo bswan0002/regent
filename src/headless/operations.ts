@@ -125,6 +125,12 @@ export const PeekEvent = Schema.Union([
     type: Schema.Literals(["delivering", "steering", "delivered", "held"]),
     ...ids,
   }),
+  /** The delivery's send was recorded: its prompt is being written to the Harness (#412). */
+  Schema.Struct({
+    type: Schema.Literal("sent"),
+    ...ids,
+    deliveryId: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("accepted"),
     ...at,

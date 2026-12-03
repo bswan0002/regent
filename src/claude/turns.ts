@@ -258,9 +258,9 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           if (promptId === undefined) return {};
           const finalText = hookString(input, "last_assistant_message");
           // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`) took the
-          // delivery regent sent, if one waited.
+          // delivery Claude accepted, if one waited.
           const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
-            (delivery) => delivery.status === "sent",
+            (delivery) => delivery.status === "sent" && delivery.accepted_at !== null,
           );
           return yield* record({
             type: "turn-ended",
