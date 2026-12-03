@@ -37,6 +37,7 @@ export const setupMessagingWith = (piOptions: FakeDriverOptions = {}) =>
       notifier: world.notifier,
       regent,
       verbs: world.verbs,
+      drain: world.drain,
       dispatch,
       wake,
       linkOf: world.linkOf,
