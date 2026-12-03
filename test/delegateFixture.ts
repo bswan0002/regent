@@ -176,6 +176,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       dispatch,
       query,
       subscribe: world.subscribe,
+      drain: world.drain,
       socketPath: world.socketPath,
       wake: world.wake,
       processOf: world.processOf,

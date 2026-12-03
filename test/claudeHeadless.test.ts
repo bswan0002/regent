@@ -34,7 +34,7 @@ const setupWith = (
   Effect.gen(function* () {
     const world = yield* makeWorld({
       projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n` },
-      claude: { ...fakeOptions, startsTurnOnPrompt: true },
+      claude: fakeOptions,
       drivers: ({ claude }) => ({ claude: claude.driver }),
       instrument: (modules) => ({
         ...modules,

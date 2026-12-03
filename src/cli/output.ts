@@ -1,11 +1,18 @@
 /** Output helpers every CLI command shares. */
 import { Flag } from "effect/cli";
 import * as Console from "effect/Console";
+import * as Schema from "effect/Schema";
 
 export const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Print JSON instead of human-readable output. Off by default."),
   Flag.withDefault(false),
 );
+
+/**
+ * A command that has printed its outcome, and exits with `code` instead of 0, such as
+ * `archive --if-idle` leaving a busy Thread live. The runner prints nothing more for it.
+ */
+export class ExitCode extends Schema.TaggedError<ExitCode>()("ExitCode", { code: Schema.Number }) {}
 
 export const printJson = (value: unknown) => Console.log(JSON.stringify(value));
 

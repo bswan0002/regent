@@ -65,6 +65,8 @@ export interface Outbox {
     now: number,
   ) => Effect.Effect<OutboxRow | undefined, SqlError>;
   readonly nextClaimableAt: Effect.Effect<number | undefined, SqlError>;
+  /** The types of the effects running, or pending and due at `now`, for a drain's error. */
+  readonly dueEffectTypes: (now: number) => Effect.Effect<ReadonlyArray<string>, SqlError>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   readonly status: (effectId: string) => Effect.Effect<EffectStatus | undefined, SqlError>;
@@ -237,6 +239,15 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         NodeSqliteClient.readOnly,
         Effect.map((rows) => rows[0]?.available_at ?? undefined),
       ),
+      dueEffectTypes: (now) =>
+        sql<{ readonly effect_type: string }>`
+          SELECT DISTINCT effect_type FROM effect_outbox
+          WHERE status = 'running' OR (status = 'pending' AND available_at <= ${now})
+          ORDER BY effect_type
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows.map((row) => row.effect_type)),
+        ),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) => Effect.sync(() => cancellationSignals.delete(effectId)),
       status: (effectId) =>

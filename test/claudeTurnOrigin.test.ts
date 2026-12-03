@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+/** Who started a Claude turn, as its hooks report it (`src/claude/turnOrigin.ts`). */
+import { describe, expect, it } from "@effect/vitest";
 import {
   CONTINUATION_TEXT,
   claudeTurnOrigin,

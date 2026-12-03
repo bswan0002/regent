@@ -7,9 +7,13 @@
  * raced against cancellation, backoff `min(30 s, 100 ms · 2^(n-1))` up to 5 attempts, and
  * slots that wake on notify or at the next claimable time. regent adds the final-failure
  * command `effect.failed` with id `<effect id>:failed`; t3code only marks the row failed.
+ * `drain` keeps t3code's name, but waits on the slots instead of claiming work itself. It wakes
+ * when a slot's claim starts or ends, not on the outbox's notification: that is a queue the slots
+ * take from, so a drain waiting on it would take their wakeups.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -26,6 +30,33 @@ const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const EFFECT_FAILED_COMMAND = "effect.failed";
 /** How many times an effect runs before it is failed for good. */
 export const MAX_EFFECT_ATTEMPTS = 5;
+
+/** A drain saw more effects run than its ceiling: the Daemon did not go idle. */
+export class DrainCeilingReached extends Schema.TaggedError<DrainCeilingReached>()(
+  "DrainCeilingReached",
+  {
+    ceiling: Schema.Number,
+    /** The types of the effects still running or due when the drain gave up. */
+    effectTypes: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `The effect worker ran more than ${this.ceiling} effects without going idle; still due: ${this.effectTypes.join(", ") || "none"}.`;
+  }
+}
+
+export interface DrainOptions {
+  /**
+   * Moves the clock to a time when a waiting effect becomes claimable, so the drain goes on
+   * through retries and timers. Tests pass `TestClock.setTime`. Without it, the drain stops at
+   * the first effect that is not yet due.
+   */
+  readonly advance?: (to: number) => Effect.Effect<void>;
+  /** How many effects may run before the drain fails. */
+  readonly maxEffects?: number;
+}
+
+const DEFAULT_DRAIN_CEILING = 1_000;
 
 const backoffMs = (attempt: number): number =>
   Math.min(30_000, 100 * 2 ** Math.max(0, attempt - 1));
@@ -103,7 +134,18 @@ export const make = (engine: Engine, options: WorkerOptions) => {
             Effect.asVoid,
           );
 
-  const runOnce = Effect.gen(function* () {
+  // What `drain` watches: claims in progress, effects run, and a signal for each change to them.
+  let inFlight = 0;
+  let ran = 0;
+  let drained = 0;
+  let changed = Deferred.makeUnsafe<void>();
+  const signalChange = Effect.sync(() => {
+    const previous = changed;
+    changed = Deferred.makeUnsafe<void>();
+    Deferred.doneUnsafe(previous, Exit.void);
+  });
+
+  const claimAndRun = Effect.gen(function* () {
     const row = yield* outbox.claimNext(workerId, yield* Clock.currentTimeMillis);
     if (row === undefined) return false;
 
@@ -172,6 +214,70 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     return true;
   });
 
+  const runOnce = Effect.acquireUseRelease(
+    Effect.suspend(() => {
+      inFlight += 1;
+      return signalChange;
+    }),
+    () =>
+      claimAndRun.pipe(
+        Effect.tap((worked) =>
+          Effect.sync(() => {
+            if (worked) ran += 1;
+          }),
+        ),
+      ),
+    () =>
+      Effect.suspend(() => {
+        inFlight -= 1;
+        return signalChange;
+      }),
+  );
+
+  /**
+   * Waits until no effect is running in this worker and none is due, and returns how many ran
+   * since the last drain. It never claims work itself; the `run` loop does. Effects a running
+   * effect's report enqueues are waited for too. An effect enqueued by a command that commits
+   * after the drain found the worker idle is not. Run one drain at a time: each resets the count.
+   */
+  const drain: (options?: DrainOptions) => Effect.Effect<number, DrainCeilingReached> = Effect.fn(
+    "Worker.drain",
+  )(
+    function* (options: DrainOptions = {}) {
+      const ceiling = options.maxEffects ?? DEFAULT_DRAIN_CEILING;
+      while (true) {
+        if (ran - drained > ceiling) {
+          const effectTypes = yield* outbox
+            .dueEffectTypes(yield* Clock.currentTimeMillis)
+            .pipe(Effect.orDie);
+          return yield* new DrainCeilingReached({ ceiling, effectTypes });
+        }
+        const seen = changed;
+        if (inFlight > 0) {
+          yield* Deferred.await(seen);
+          continue;
+        }
+        const next = yield* outbox.nextClaimableAt.pipe(Effect.orDie);
+        const now = yield* Clock.currentTimeMillis;
+        // A claim began or ended during the read, so the read may be stale.
+        if (changed !== seen) continue;
+        if (next === undefined) return ran - drained;
+        if (next > now) {
+          if (options.advance === undefined) return ran - drained;
+          yield* options.advance(next);
+        }
+        // Wakes a slot whose sleep was set before the clock moved, or that missed the commit's notification.
+        yield* outbox.notifyAvailable;
+        yield* Deferred.await(seen);
+      }
+    },
+    Effect.ensuring(
+      Effect.sync(() => {
+        drained = ran;
+      }),
+    ),
+  );
+
   /** Runs until interrupted. Fork it in the Daemon's scope. */
   const run: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     const scope = yield* Effect.scope;
@@ -213,5 +319,5 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     );
   });
 
-  return { runOnce, run };
+  return { runOnce, run, drain };
 };

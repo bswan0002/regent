@@ -15,6 +15,7 @@ import { processStart } from "../src/headless/processIdentity.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
+  ASK_REDIRECT,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -50,6 +51,11 @@ export interface FakeProcess {
    * on the state from before it.
    */
   readonly handled: Effect.Effect<void>;
+  /**
+   * Waits until the Supervisor has let go of the process: its exit is recorded, or its Lease was
+   * refused. The Supervisor closes the process's scope only after it reports the exit.
+   */
+  readonly released: Effect.Effect<void>;
   readonly startTurn: Effect.Effect<void>;
   /** A turn Ben typed, in a TUI that shares the process (Codex, ADR-0012). */
   readonly startTurnByBen: Effect.Effect<void>;
@@ -78,6 +84,12 @@ export interface FakeProcess {
   readonly reportModel: (model: string) => Effect.Effect<void>;
   /** The Harness compacted its context, as the Codex Driver reports it. */
   readonly compact: Effect.Effect<void>;
+  /**
+   * The Harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
+   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`,
+   * and anyone else's question is cancelled and reported.
+   */
+  readonly ask: (question: string) => Effect.Effect<string>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
   readonly dialog: (method: string, title: string, detail?: string) => Effect.Effect<void>;
   /** Holds a tool call for Ben, as the Claude Driver's `canUseTool` does. */
@@ -188,6 +200,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             yield* Queue.offer(events, { event, handled });
           });
         const exitDeferred = yield* Deferred.make<ProcessExit>();
+        const releasedDeferred = yield* Deferred.make<void>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
@@ -223,6 +236,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           handled: Effect.suspend(() =>
             lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
           ),
+          released: Deferred.await(releasedDeferred),
           startTurn: emit({ type: "turn-started" }),
           startTurnByBen: emit({ type: "turn-started", byBen: true }),
           endTurn: (outcome = "completed", finalText) =>
@@ -245,6 +259,12 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
           reportModel: (model) => emit({ type: "model-reported", model }),
           compact: emit({ type: "context-compacted" }),
+          ask: (question) =>
+            spec.hasParent === true
+              ? Effect.succeed(ASK_REDIRECT)
+              : emit({ type: "dialog-cancelled", method: "AskUserQuestion", title: question }).pipe(
+                  Effect.as("No one is here to answer; the question went to the human."),
+                ),
           dialog: (method, title, detail) =>
             emit({
               type: "dialog-cancelled",
@@ -274,7 +294,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
         processes.push(fake);
-        yield* Effect.addFinalizer(() => exit(0));
+        yield* Effect.addFinalizer(() =>
+          exit(0).pipe(Effect.andThen(Deferred.succeed(releasedDeferred, undefined))),
+        );
         return {
           pid: fake.pid,
           processStart:
