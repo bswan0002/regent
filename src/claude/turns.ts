@@ -116,19 +116,25 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     `.pipe(Effect.map((rows) => rows[0]));
 
   /**
-   * The delivery a Claude prompt carries: one regent sent whose stored text it holds (#383). The
-   * text is the send's, not a render from today's tables, so a sender renamed or a Request ended
-   * since then still matches. A delivery not yet sent has no text, and no prompt can carry it.
+   * The delivery a Claude prompt carries: one regent sent whose stored text it holds (#383), or
+   * else the sent one its channel wrapper names (#463). Stored text, not a render from today's
+   * tables, survives a sender renamed or a Request ended since the send; the wrapper survives
+   * Claude Code changing the text. A delivery not yet sent matches neither.
    */
   const deliveryForPrompt = Effect.fn("claudeTurns.deliveryForPrompt")(function* (
     threadId: string,
     prompt: string,
   ) {
-    const carried = (yield* readModel.unfinishedDeliveries(threadId)).find((delivery) => {
+    const unfinished = yield* readModel.unfinishedDeliveries(threadId);
+    const carried = unfinished.find((delivery) => {
       const text = delivery.sent_text?.trim();
       return text !== undefined && text !== "" && prompt.includes(text);
     });
-    return carried?.delivery_id;
+    if (carried !== undefined) return carried.delivery_id;
+    const named = channelDeliveryId(prompt);
+    return unfinished.find(
+      (delivery) => delivery.status === "sent" && delivery.delivery_id === named,
+    )?.delivery_id;
   });
 
   /**
@@ -437,6 +443,27 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       threadId === undefined ? Effect.succeed({}) : decideResult(commandId, threadId, payload, now),
     ),
   };
+};
+
+/**
+ * The `delivery_id` of the `<channel source="regent" …>` wrapper opening a prompt, which Claude
+ * Code writes from the channel server's meta (`channelServer.ts`). Ben's prompts carry no regent
+ * token; one he pastes can name only a delivery already sent to his own Thread.
+ */
+const channelDeliveryId = (prompt: string) => {
+  const attributes = /^<channel\s([^>]*)>/.exec(prompt.trimStart())?.[1];
+  if (attributes === undefined || !/(^|\s)source="regent"/.test(attributes)) return undefined;
+  const value = /(^|\s)delivery_id="([^"]+)"/.exec(attributes)?.[2];
+  // An id holds an agent's client_request_id, whose `&` or `"` Claude Code may escape.
+  return value?.replace(/&(quot|apos|lt|gt|amp);/g, (_, name: string) => XML_ENTITIES[name]!);
+};
+
+const XML_ENTITIES: Record<string, string> = {
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  amp: "&",
 };
 
 const withTypedBy = (payload: typeof HookPayload.Type) => {
