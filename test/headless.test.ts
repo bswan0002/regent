@@ -187,6 +187,14 @@ describe("a Headless pi Thread", () => {
       expect(fake.prompts).toHaveLength(2);
       expect(fake.processes).toHaveLength(1);
       expect(fake.latest.stopRequested).toBe(false);
+
+      // The first turn's timer, due 20 s on, is stale: the stop counts from the second turn's end.
+      yield* fake.latest.startTurn;
+      yield* fake.latest.endTurn();
+      yield* fake.latest.handled;
+      const idleFrom = yield* Clock.currentTimeMillis;
+      yield* drain({ advance: true });
+      expect(yield* fake.latest.stopRequest).toBe(idleFrom + 120_000);
     }).pipe(Effect.scoped),
   );
 
