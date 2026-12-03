@@ -1,7 +1,6 @@
-import { ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-manual-effect-runtime-in-tests.ts";
 
-const TEST_FILE = "fixture.test.ts";
 const runnerMessage = (runner: string) =>
   `Do not use ${runner} in tests. Use @effect/vitest with it.effect(...) and test layers instead.`;
 
@@ -42,8 +41,8 @@ ruleTester.run("no-manual-effect-runtime-in-tests", rule, {
   `,
     },
     {
-      name: "allows occurrences up to the maxOccurrences ceiling",
-      filename: TEST_FILE,
+      name: "allows occurrences up to the ceiling",
+      filename: "legacy.test.ts",
       options: [{ maxOccurrences: 2 }],
       code: `
       import * as Effect from "effect/Effect";
@@ -80,8 +79,8 @@ ruleTester.run("no-manual-effect-runtime-in-tests", rule, {
       errors: [{ message: runnerMessage("ManagedRuntime.make") }],
     },
     {
-      name: "reports occurrences beyond the maxOccurrences ceiling",
-      filename: TEST_FILE,
+      name: "reports occurrences beyond the ceiling",
+      filename: "legacy.test.ts",
       options: [{ maxOccurrences: 2 }],
       code: `
       import * as Effect from "effect/Effect";

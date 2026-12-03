@@ -1,7 +1,6 @@
-import { ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-real-time-wait-in-tests.ts";
 
-const TEST_FILE = "fixture.test.ts";
 // Anchored at both ends, so a real-clock message with the mixed-clock sentence appended does not match.
 const REAL_CLOCK = /^Real-clock wait in a test\. .* not for sleeping\.$/;
 const MIXED =

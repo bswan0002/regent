@@ -1,7 +1,6 @@
-import { ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-test-timeout-or-unreasoned-skip.ts";
 
-const TEST_FILE = "fixture.test.ts";
 const LIVE_FILE = "Provider.live.test.ts";
 const TIMEOUT = /^Per-test timeouts and retries .* the project timeout is the ceiling\./;
 const SKIP = /^A skipped test needs a tracking issue .*`\/\/ quarantine: #1234 <why>`/;

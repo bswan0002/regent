@@ -14,9 +14,8 @@
  * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
  *   `test/utils.ts` spawns oxlint once per case: here that was about 65 s of CI time, and it checked
  *   only the exit code and a regex over oxlint's text output. RuleTester checks each case's error
- *   count and messages, and locations where a case gives them, with no other rules enabled. Each
- *   t3code case is converted one for one, though `no-em-dash-copy`'s fixture path is now a regent
- *   one. `index.test.ts` is the one test that spawns oxlint, to check that the plugin loads and
+ *   count and messages, and locations where a case gives them, with no other rules enabled. Every
+ *   case is converted one for one, though `no-em-dash-copy`'s fixture path is now a regent one. `index.test.ts` is the one test that spawns oxlint, to check that the plugin loads and
  *   registers every rule under `regent/`.
  * - It ports 13 of t3code's 37 rules. The rest are left out. Most check code regent lacks:
  *   - React: `no-hookless-use-function`, `no-manual-memo`, `no-unreasoned-state-sync`,

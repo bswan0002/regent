@@ -1,7 +1,6 @@
-import { ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-wall-clock-in-tests.ts";
 
-const TEST_FILE = "fixture.test.ts";
 const WALL_CLOCK = /^Wall-clock reading in a test;/;
 
 ruleTester.run("no-wall-clock-in-tests", rule, {

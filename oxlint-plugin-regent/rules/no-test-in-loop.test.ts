@@ -1,7 +1,6 @@
-import { ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-test-in-loop.ts";
 
-const TEST_FILE = "fixture.test.ts";
 const useEach = (name: string) =>
   `Do not call ${name}(…) inside a for loop. Use ${name}.each(cases)(name, …) instead.`;
 

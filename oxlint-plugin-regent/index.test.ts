@@ -10,9 +10,6 @@ import * as NodeModule from "node:module";
 
 import plugin from "./index.ts";
 
-// The rules' own tests run in-process through RuleTester (`test/ruleTester.ts`). This is the one
-// test that runs the real oxlint binary on the plugin, as `vp lint` does.
-
 // oxlint is a transitive dependency (via vite-plus), so resolve it through vite-plus.
 const oxlintBin = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("vite-plus/package.json"),
@@ -25,14 +22,6 @@ const OxlintReport = Schema.fromJsonString(
     diagnostics: Schema.Array(Schema.Struct({ code: Schema.String })),
   }),
 );
-class OxlintReportMissing extends Schema.TaggedError<OxlintReportMissing>()("OxlintReportMissing", {
-  output: Schema.String,
-}) {
-  override get message() {
-    return `oxlint did not report JSON:\n${this.output}`;
-  }
-}
-
 const decodeOxlintReport = Schema.decodeUnknownEffect(OxlintReport);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -90,9 +79,8 @@ it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
       // A config oxlint refuses also exits 1, with its error in place of the JSON report.
       const output = `exit code ${exitCode}\n${stdout}${stderr}`;
       assert.strictEqual(Number(exitCode), 1, output);
-      const report = yield* decodeOxlintReport(stdout).pipe(
-        Effect.mapError(() => new OxlintReportMissing({ output })),
-      );
+      assert.match(stdout, /^\s*\{/, output);
+      const report = yield* decodeOxlintReport(stdout);
       assert.deepStrictEqual(
         report.diagnostics.filter((d) => d.code.startsWith("regent(")).map((d) => d.code),
         ["regent(no-em-dash-copy)"],

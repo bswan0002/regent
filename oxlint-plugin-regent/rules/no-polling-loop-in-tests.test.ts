@@ -1,7 +1,6 @@
-import { ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-polling-loop-in-tests.ts";
 
-const TEST_FILE = "fixture.test.ts";
 const POLLING = /^Polling loop in a test\..*Await the `Deferred`/;
 
 ruleTester.run("no-polling-loop-in-tests", rule, {
