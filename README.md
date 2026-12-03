@@ -4,7 +4,7 @@ regent orchestrates coding agents across Harnesses. Each agent is a durable Thre
 
 **Docs:** <https://regent.benswanson.dev>, built from [`docs/user/`](docs/user/). Read them to learn how to use regent. This README is for contributors.
 
-**Status:** pre-release. regent has no package or installer, so it runs from a clone of this repository. Claude Code, pi, and Codex Threads run Headless and Attach in Rex. The vocabulary is in [`GLOSSARY.md`](GLOSSARY.md), the decisions are in [`docs/adr/`](docs/adr/), and the spike results are in [`docs/research/`](docs/research/).
+**Status:** pre-release. To use regent, install a release with npm, as the [Install page](https://regent.benswanson.dev/get-started/install) says. To work on it, follow [Development](#development) below. Claude Code, pi, and Codex Threads run Headless and Attach in Rex. The vocabulary is in [`GLOSSARY.md`](GLOSSARY.md), the decisions are in [`docs/adr/`](docs/adr/), and the spike results are in [`docs/research/`](docs/research/).
 
 ## Development
 

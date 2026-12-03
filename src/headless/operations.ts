@@ -119,6 +119,11 @@ export const AccountPause = Schema.Struct({
   account: Schema.String,
   /** When the pause lifts, as an ISO time. */
   until: Schema.String,
+  /**
+   * Why `until` is not simply the reset the Harness reported (#425): `fallback`, an estimate, as
+   * the Harness gave none; `far`, a reset more than 8 days away, which no timer waits for.
+   */
+  basis: Schema.optionalKey(Schema.Literals(["fallback", "far"])),
 });
 export type AccountPause = typeof AccountPause.Type;
 

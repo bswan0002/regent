@@ -5,6 +5,8 @@
  * channel server are the real ones, run as Claude Code runs them.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -888,7 +890,7 @@ describe("Detach for Claude", () => {
         expect(again.channel.pushes).toHaveLength(0);
         // Ben typed while Stop hooks ran: only the turn's end fires, and the row says human.
         yield* again.session.queued("p3", "Try another way.");
-        yield* again.session.fire("StopFailure", { prompt_id: "p3", error: "rate_limit" });
+        yield* again.session.fire("StopFailure", { prompt_id: "p3", error: "server_error" });
         yield* pushed(again.channel);
         expect(again.channel.pushes[0]!.content).toContain("Waiting note.");
         const detail = yield* regent.show(thread.id);
@@ -912,6 +914,28 @@ describe("Detach for Claude", () => {
         },
       ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "pauses the Account for the fallback period at a StopFailure's usage limit, and types nothing into the TUI at the lift (#425)",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, drain, thread, session, channel } = yield* attachedMidTurn;
+        const now = yield* Clock.currentTimeMillis;
+        yield* session.fire("StopFailure", { prompt_id: "p2", error: "rate_limit" });
+        yield* drain();
+        const paused = (yield* regent.show(thread.id)).paused;
+        expect(paused).toMatchObject({
+          basis: "fallback",
+          until: DateTime.formatIso(DateTime.makeUnsafe(now + 30 * 60_000)),
+        });
+
+        yield* drain({ advance: true });
+
+        expect((yield* regent.show(thread.id)).paused).toBeUndefined();
+        expect(channel.pushes).toHaveLength(0);
+        expect(fake.processes).toHaveLength(1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("leaves the Thread idle when the TUI closed between turns", () =>

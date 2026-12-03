@@ -12,6 +12,9 @@
  * - A prompt still queued when the process is killed leaves only a `queue-operation` `enqueue`
  *   row, with no uuid and no `user` row, and a resume doesn't run it.
  *
+ * Each uuid is derived from a delivery id, as the Claude Driver derives it, and each case also
+ * asks the evidence reader (`src/claude/evidence.ts`) for its verdict on the real transcript.
+ *
  * It drives `query()` itself, as `ClaudeDriver.ts` does, with no Daemon: the facts are Claude's,
  * not regent's, and an assertion on the Driver would hide which side a failure came from.
  *
@@ -29,6 +32,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it } from "@effect/vitest";
+import { claudeEvidence } from "../src/claude/evidence.ts";
+import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import { scrubbedEnv } from "../src/env.ts";
 import { CLAUDE_MODEL, CLEANUP_TIMEOUT, LIVE, POLL, SCENARIO_TIMEOUT } from "./liveFixture.ts";
@@ -42,7 +47,14 @@ const env = scrubbedEnv(process.env);
 const claudePath = () =>
   NodeChildProcess.execFileSync("which", ["claude"], { encoding: "utf8" }).trim();
 
-const newUuid = () => NodeCrypto.randomUUID() as Uuid;
+/** Each uuid's delivery id: the uuid is derived from it, as the Claude Driver derives it. */
+const deliveryIds = new Map<string, string>();
+const newUuid = () => {
+  const deliveryId = NodeCrypto.randomUUID();
+  const uuid = claudePromptUuid(deliveryId) as Uuid;
+  deliveryIds.set(uuid, deliveryId);
+  return uuid;
+};
 
 /** A Bash call that holds the turn open for `seconds`, so prompts can queue behind it. */
 const holdTurn = (seconds: number, then: string) =>
@@ -168,6 +180,14 @@ const startClaude = (options: { readonly cwd?: string; readonly resume?: string 
       wake?.();
       await reading;
     },
+    /** The evidence reader's verdict on each prompt, by its uuid, from the transcript. */
+    verdicts: (...uuids: ReadonlyArray<string>) => {
+      const read = claudeEvidence(
+        claudeTranscriptPath(env, cwd, session),
+        uuids.map((uuid) => ({ deliveryId: deliveryIds.get(uuid)!, text: "", sentAt: 0 })),
+      );
+      return uuids.map((uuid) => read?.[deliveryIds.get(uuid)!]);
+    },
     rows: (): Array<Row> => {
       const file = claudeTranscriptPath(env, cwd, session);
       if (!NodeFS.existsSync(file)) return [];
@@ -207,6 +227,7 @@ describe.skipIf(!LIVE)("Claude delivery evidence, live (#407)", () => {
       await claude.end();
       const rows = userRows(claude.rows()).filter((row) => row.uuid === ref);
       expect(rows.map(textOf)).toEqual(["Reply with exactly: ONE"]);
+      expect(claude.verdicts(ref)).toEqual(["read"]);
     },
     SCENARIO_TIMEOUT,
   );
@@ -235,6 +256,7 @@ describe.skipIf(!LIVE)("Claude delivery evidence, live (#407)", () => {
       const row = rows.find((candidate) => candidate.uuid === third);
       expect(row?.mergedSendUuids).toEqual([second]);
       expect(textOf(row!)).toBe("Reply with exactly: B\nReply with exactly: C");
+      expect(claude.verdicts(first, second, third)).toEqual(["read", "read", "read"]);
     },
     SCENARIO_TIMEOUT,
   );
@@ -261,6 +283,7 @@ describe.skipIf(!LIVE)("Claude delivery evidence, live (#407)", () => {
       // Absorbed, it never becomes a user row of its own.
       expect(userRows(rows).filter((row) => row.uuid === steer)).toEqual([]);
       expect(claude.results()).toHaveLength(1);
+      expect(claude.verdicts(prompt, steer)).toEqual(["read", "read"]);
     },
     SCENARIO_TIMEOUT,
   );
@@ -283,6 +306,7 @@ describe.skipIf(!LIVE)("Claude delivery evidence, live (#407)", () => {
       expect(
         killed.filter((row) => row.type === "queue-operation" && row.content?.includes("QUEUED-B")),
       ).toMatchObject([{ operation: "enqueue" }]);
+      expect(claude.verdicts(running, queued)).toEqual(["read", "unread"]);
 
       const resumed = startClaude({ cwd: claude.cwd, resume: claude.session });
       const next = newUuid();

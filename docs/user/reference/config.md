@@ -15,18 +15,19 @@ A [Thread outside any Project](../concepts/projects-and-workspaces.md#threads-ou
 
 ## `config.toml`
 
-| Key                                | Default | What it sets                                                                                                 |
-| ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
-| `wake_budget`                      | `20`    | How many times other Threads' Messages can Wake a Thread before you next speak to it                         |
-| `headless_idle_timeout_seconds`    | `120`   | How long a Headless Thread's Harness process stays running after a turn. `0` stops it when the turn ends     |
-| `max_delegate_depth`               | `4`     | How many levels of Children can sit below a Thread with no Parent                                            |
-| `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                                   |
-| `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                                  |
-| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle          |
-| `turn_silent_after_seconds`        | `300`   | How long a turn regent runs can go without a sign of its Harness working before it becomes an Attention item |
-| `turn_silent_tool_after_seconds`   | `1800`  | The same, while a tool runs                                                                                  |
-| `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its Account's usage limit continues by itself once the limit resets              |
-| `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                           |
+| Key                                | Default | What it sets                                                                                                   |
+| ---------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `wake_budget`                      | `20`    | How many times other Threads' Messages can Wake a Thread before you next speak to it                           |
+| `headless_idle_timeout_seconds`    | `120`   | How long a Headless Thread's Harness process stays running after a turn. `0` stops it when the turn ends       |
+| `max_delegate_depth`               | `4`     | How many levels of Children can sit below a Thread with no Parent                                              |
+| `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                                     |
+| `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                                    |
+| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle            |
+| `turn_silent_after_seconds`        | `300`   | How long a turn regent runs can go without a sign of its Harness working before it becomes an Attention item   |
+| `turn_silent_tool_after_seconds`   | `1800`  | The same, while a tool runs                                                                                    |
+| `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its Account's usage limit continues by itself once the limit resets                |
+| `usage_limit_fallback_seconds`     | `1800`  | How long an Account waits at its usage limit when its Harness gives no reset time. It grows if the limit holds |
+| `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                             |
 
 The two delegation limits apply to agents' Delegates only. Your own Delegates aren't limited.
 

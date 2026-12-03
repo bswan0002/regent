@@ -247,10 +247,23 @@ export const AccountPaused = eventDefinition("account.paused", {
     pausedUntil: Schema.Number,
     /** The Harness reported the reset time; false for a fallback period. */
     reported: Schema.Boolean,
+    /**
+     * A fallback pause's place in the Account's run of them (#425), counting this one. A
+     * reported pause leaves the run as it was.
+     */
+    fallbackStreak: Schema.optionalKey(Schema.Number),
   }),
 });
 /** The Account's pause lifted: its Threads' Inboxes deliver again. */
 export const AccountLifted = eventDefinition("account.lifted", {
+  payload: Schema.Struct({ account: Schema.String }),
+});
+/**
+ * A turn on the Account completed (#425): a pause still running lifts, as its timer would, and
+ * the next fallback pause starts again from `usage_limit_fallback_seconds`. Recorded on the
+ * Thread whose turn completed.
+ */
+export const AccountTurnCompleted = eventDefinition("account.turn-completed", {
   payload: Schema.Struct({ account: Schema.String }),
 });
 /** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */
