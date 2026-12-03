@@ -5,8 +5,8 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { defaultConfigDir } from "../config/Config.ts";
 import { type Check, currentHost, type Report, runDoctor } from "../doctor/doctor.ts";
-import { defaultStateDir } from "../paths.ts";
-import { jsonFlag, printJson } from "./output.ts";
+import { CliHost } from "./CliHost.ts";
+import { ExitCode, jsonFlag, printJson } from "./output.ts";
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -44,20 +44,17 @@ export const doctorCommand = Command.make("doctor", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
+      const { env, paths } = yield* CliHost;
       const host = yield* currentHost({
-        env: process.env,
+        env,
         home: NodeOS.homedir(),
         nodeVersion: process.versions.node,
-        stateDir: defaultStateDir(),
-        configDir: defaultConfigDir(),
+        stateDir: paths.stateDir,
+        configDir: defaultConfigDir(env),
       });
       const report = yield* runDoctor(host);
       yield* json ? printJson(report) : Console.log(formatReport(report));
-      if (!report.ok) {
-        yield* Effect.sync(() => {
-          process.exitCode = 1;
-        });
-      }
+      if (!report.ok) return yield* new ExitCode({ code: 1 });
     }),
   ),
 );
