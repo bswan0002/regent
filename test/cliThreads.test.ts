@@ -290,7 +290,7 @@ describe("regent text given as -", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses empty stdin before it asks the Daemon", () =>
+  it.effect("refuses empty stdin, and creates nothing", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: OPUS } });
       const { run, json } = makeCli(world);

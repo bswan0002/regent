@@ -143,27 +143,33 @@ class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHer
 }
 
 /** A text given as `-` found stdin empty or unreadable, or `-` came with other text. */
-class StdinText extends Schema.TaggedError<StdinText>()("StdinText", { reason: Schema.String }) {
+class InvalidStdinText extends Schema.TaggedError<InvalidStdinText>()("InvalidStdinText", {
+  reason: Schema.String,
+}) {
   override get message(): string {
     return this.reason;
   }
 }
 
-/** A command's text given as this is read from stdin, in full (#390). */
-const STDIN = "-";
+/** A text or file given as this is read from stdin, in full (#390). */
+const FROM_STDIN = "-";
 
-/** `text`, or stdin in full when it is `-`. `what` names the text in a refusal. */
+/** All of stdin, as text. */
+const readStdin = Effect.gen(function* () {
+  return yield* (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString);
+});
+
+/** `text`, or stdin in full when it is `-`. `what` names the text, as a sentence starts it. */
 const textOrStdin = Effect.fn("cli/threads.textOrStdin")(function* (text: string, what: string) {
-  if (text !== STDIN) return text;
-  const read = yield* (yield* Stdio.Stdio).stdin.pipe(
-    Stream.decodeText,
-    Stream.mkString,
+  if (text !== FROM_STDIN) return text;
+  const read = yield* readStdin.pipe(
     Effect.mapError(
-      (error) => new StdinText({ reason: `Cannot read ${what} from stdin: ${error.message}` }),
+      (error) =>
+        new InvalidStdinText({ reason: `${what} is -, but stdin is unreadable: ${error.message}` }),
     ),
   );
   if (read.trim() === "") {
-    return yield* new StdinText({
+    return yield* new InvalidStdinText({
       reason: `${what} is -, which reads it from stdin, but stdin is empty.`,
     });
   }
@@ -1172,8 +1178,8 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string) {
   const { cwd } = yield* CliHost;
   const text = yield* (
-    path === "-"
-      ? (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString)
+    path === FROM_STDIN
+      ? readStdin
       : (yield* FileSystem.FileSystem).readFileString((yield* Path.Path).resolve(cwd, path))
   ).pipe(
     Effect.catchTags({
@@ -1260,14 +1266,14 @@ const delegateCommand = Command.make("delegate", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       // stdin can be read once, for one text.
-      if (flags.tasks.includes(STDIN)) {
+      if (flags.tasks.includes(FROM_STDIN)) {
         if (flags.tasks.length > 1) {
-          return yield* new StdinText({
+          return yield* new InvalidStdinText({
             reason: "A task of - is read from stdin, so it must be the only task.",
           });
         }
-        if (Option.isSome(flags.targets) && flags.targets.value === STDIN) {
-          return yield* new StdinText({
+        if (Option.isSome(flags.targets) && flags.targets.value === FROM_STDIN) {
+          return yield* new InvalidStdinText({
             reason:
               "--targets - and a task of - both read stdin, which holds one. Give the targets in a file, or the task as text.",
           });
