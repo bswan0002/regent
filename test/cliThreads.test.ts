@@ -83,10 +83,9 @@ describe("regent exit codes", () => {
 
   it.effect("exit 2 when detach keeps a TUI Ben opened, after printing why", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupFamily();
-      const { attachRunning, child, asParent } = fixture;
+      const { attachRunning, child, asParent, dirs, alpha } = yield* setupFamily();
       yield* attachRunning(child.id);
-      const { run } = makeCli(fixture.dirs);
+      const { run } = makeCli(dirs);
       // The Parent agent's shell: it may Detach its Child, but not a TUI Ben opened.
       const shell = {
         env: {
@@ -94,17 +93,17 @@ describe("regent exit codes", () => {
           REGENT_TOKEN: asParent.token,
           PI_SESSION_FILE: asParent.session,
         },
-        cwd: fixture.alpha,
+        cwd: alpha,
       };
-      const name = `alpha/${child.name}`;
-      const reason = `you opened ${name}'s TUI, so an agent cannot close it.`;
+      const thread = `alpha/${child.name}`;
+      const reason = `you opened ${thread}'s TUI, so an agent cannot close it.`;
 
       const asJson = yield* run(["detach", child.id, "--json"], shell);
       expect(asJson).toMatchObject({ code: 2, stderr: "" });
-      expect(JSON.parse(asJson.stdout)).toEqual({ outcome: "kept", thread: name, reason });
+      expect(JSON.parse(asJson.stdout)).toEqual({ outcome: "kept", thread, reason });
       expect(yield* run(["detach", child.id], shell)).toEqual({
         code: 2,
-        stdout: `Left ${name}'s TUI open: ${reason}\n`,
+        stdout: `Left ${thread}'s TUI open: ${reason}\n`,
         stderr: "",
       });
     }).pipe(Effect.scoped),
