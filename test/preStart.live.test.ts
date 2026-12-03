@@ -9,8 +9,12 @@
  *
  * pi follows the same recipe (#215): the Parent is born in its TUI with `regent new --attach`,
  * and the Child in its own, each on a session file regent names where pi keeps its sessions.
+ *
+ * `preStart.test.ts` owns the birth logic: the Hook's payload, its Attach as hook:<name>, the
+ * Origin, and the Reply. These keep what only the real Harness shows: the first turn ran in its
+ * TUI.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Writes the Hook script and reads its log.
+// @effect-diagnostics nodeBuiltinImport:off -- Writes the Hook script.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
@@ -26,17 +30,15 @@ import {
   piChain,
   piDefaultModel,
   piSessionDir,
-  POLL,
   SCENARIO_TIMEOUT,
 } from "./liveFixture.ts";
 
 /** The recipe as a Node script, so it needs neither jq nor a `regent` on PATH. */
-const followScript = (log: string) => `
-import { appendFileSync, readFileSync } from "node:fs";
+const followScript = () => `
+import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 const input = JSON.parse(readFileSync(0, "utf8"));
 const attach = input.parent?.attach ?? null;
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ thread: input.thread.id, parent: attach }) + "\\n");
 if (attach?.status === "running" && attach.block) {
   execFileSync(process.execPath, [${JSON.stringify(BIN)}, "attach", input.thread.id, "--rex-block", attach.block], { stdio: "inherit" });
 }
@@ -53,22 +55,18 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
     "births a Child in its visible TUI beside its Attached Parent, through the Hook's Attach",
     async () => {
       live.project("prestart", { harness: "claude", model: CLAUDE_MODEL });
-      const log = NodePath.join(live.configDir, "pre-start.log");
       const script = NodePath.join(live.configDir, "follow.mjs");
-      NodeFS.writeFileSync(script, followScript(log));
+      NodeFS.writeFileSync(script, followScript());
       // A Project Hook, so the pi scenario's Threads do not run it.
       live.appendProject(
         "prestart",
         `[hooks.pre-start]\nfollow = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
       );
 
-      // Ben opens the Parent; its own pre-start finds no Parent and leaves it alone.
-      const lead = await live.regent("new", "--project", "prestart", "--name", "lead", "--attach");
-      const parent = await live.attached("prestart/lead");
-      const parentBlock: string = parent.attach.block;
-      expect(parent.attach).toMatchObject({ requestedBy: "ben" });
+      await live.regent("new", "--project", "prestart", "--name", "lead", "--attach");
+      const parentBlock: string = (await live.attached("prestart/lead")).attach.block;
 
-      const delegated = await live.regent(
+      await live.regent(
         "delegate",
         "--project",
         "prestart",
@@ -80,10 +78,7 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
       );
       const ref = "prestart/review";
       const child = await live.attached(ref);
-      expect(child.attach).toMatchObject({
-        requestedBy: "hook:follow",
-        origin: parentBlock,
-      });
+      expect(child.attach).toMatchObject({ requestedBy: "hook:follow", origin: parentBlock });
       // Its first turn, the Request, runs in that TUI: born there, not Headless.
       const first = await live.turnEnded(ref, undefined);
       expect(first).toMatchObject({ status: "completed", origin: "regent" });
@@ -94,25 +89,6 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
         claudeRows(shown.cwd, shown.session.current).find((row) => row.type === "api-request")
           ?.querySource,
       ).toBe("repl_main_thread");
-      await expect
-        .poll(async () => (await live.regent("requests", "--all")).requests, POLL)
-        .toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ responderId: delegated.thread.id, state: "replied" }),
-          ]),
-        );
-
-      const runs = NodeFS.readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      expect(runs).toEqual([
-        { thread: lead.id, parent: null },
-        {
-          thread: delegated.thread.id,
-          parent: expect.objectContaining({ status: "running", block: parentBlock }),
-        },
-      ]);
     },
     SCENARIO_TIMEOUT,
   );
@@ -121,27 +97,18 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
     "births a pi Child in its visible TUI beside its Attached pi Parent, through the Hook's Attach",
     async () => {
       const cwd = live.project("prestartpi", { harness: "pi", model: piDefaultModel() });
-      const log = NodePath.join(live.configDir, "pre-start-pi.log");
       const script = NodePath.join(live.configDir, "follow-pi.mjs");
-      NodeFS.writeFileSync(script, followScript(log));
+      NodeFS.writeFileSync(script, followScript());
       live.appendProject(
         "prestartpi",
         `[hooks.pre-start]\nfollow = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
       );
 
       // Ben opens a new pi Parent: born in its TUI, before any turn.
-      const lead = await live.regent(
-        "new",
-        "--project",
-        "prestartpi",
-        "--name",
-        "lead",
-        "--attach",
-      );
-      const parent = await live.attached("prestartpi/lead");
-      const parentBlock: string = parent.attach.block;
+      await live.regent("new", "--project", "prestartpi", "--name", "lead", "--attach");
+      const parentBlock: string = (await live.attached("prestartpi/lead")).attach.block;
 
-      const delegated = await live.regent(
+      await live.regent(
         "delegate",
         "--project",
         "prestartpi",
@@ -163,25 +130,6 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
       const session: string = shown.session.current;
       expect(NodePath.dirname(session)).toBe(piSessionDir(cwd));
       expect(piChain(session)).toEqual({ ...LINEAR, headers: 1 });
-      await expect
-        .poll(async () => (await live.regent("requests", "--all")).requests, POLL)
-        .toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ responderId: delegated.thread.id, state: "replied" }),
-          ]),
-        );
-
-      const runs = NodeFS.readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      expect(runs).toEqual([
-        { thread: lead.id, parent: null },
-        {
-          thread: delegated.thread.id,
-          parent: expect.objectContaining({ status: "running", block: parentBlock }),
-        },
-      ]);
     },
     SCENARIO_TIMEOUT,
   );
