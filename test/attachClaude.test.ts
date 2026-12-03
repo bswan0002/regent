@@ -625,9 +625,9 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is matched after the Request it carries ends", () =>
+  it.effect("is matched after the Question it carries ends", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, drain, idleThread, attachRunning, linkOf, processOf } =
+      const { pushed, fake, regent, verbs, drain, idleThread, attachRunning, linkOf, processOf } =
         yield* setupClaude();
       const { thread, process } = yield* idleThread;
       const parentLink = yield* linkOf(process, { harness: "claude" });
@@ -642,11 +642,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       // cancels the Question, before the Parent's TUI starts its turn.
       const asked = yield* kidLink.ask({ question: "Which branch?" });
       const questionId = /^question_id: (.+)$/m.exec(asked.text)![1]!;
-      yield* drain();
-      yield* waitOutsideDaemon(
-        "the channel server pushes the Question to Claude Code",
-        () => channel.pushes.length > 0,
-      );
+      yield* pushed(channel);
       const question = channel.pushes[0]!;
       expect(question.content).toContain("Which branch?");
       yield* verbs.ben.archive({ thread: { ref: kid.id } });
