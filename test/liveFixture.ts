@@ -7,6 +7,8 @@
  * that its Projects' `rex_session` names. `cleanup` (each suite's `afterAll`) stops the Daemon,
  * which stops its Headless processes; kills the scratch Rex session, which hangs up any
  * Attached TUI; and removes the temp folders and the Harnesses' transcripts of them. It runs on failure too.
+ * When it cannot run, because the run was stopped or its worker killed, the scratch Rex session
+ * still closes when the test process exits (`rexScratch.ts`, #358).
  *
  * Prior art: t3code has no live suite. It tests its provider adapters by replaying recorded
  * provider transcripts (`packages/provider-testing/src/replayTranscript.ts`, commit 73c1866).
@@ -24,6 +26,7 @@ import { expect } from "@effect/vitest";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { BIN, runCli } from "./cliProcess.ts";
+import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -43,8 +46,7 @@ export const piDefaultModel = (): string => {
   return `${settings.defaultProvider}/${settings.defaultModel}`;
 };
 
-export const rex = (...args: Array<string>) =>
-  NodeChildProcess.execFileSync("rex", args, { encoding: "utf8" });
+export { rex };
 
 const rexLabels = () =>
   rex("ls")
@@ -271,14 +273,11 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     REGENT_BUILD: BUILD_VERSION,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
-  /** The first block of the scratch Rex session, once it is started. */
-  let firstBlock: string | undefined;
+  /** The scratch Rex session, once it is started. It closes when this process exits (#358). */
+  let started: ScratchRexSession | undefined;
   const startRex = (cwd: string) => {
-    if (firstBlock === undefined) {
-      const created = JSON.parse(rex("new", rexSession, "--cwd", cwd, "--json"));
-      firstBlock = created.initial_windows[0].block_ids[0] as string;
-    }
-    return firstBlock;
+    started ??= newScratchRexSession(rexSession, ["--cwd", cwd]);
+    return started.firstBlock;
   };
 
   const regentIn = async (cwd: string | undefined, ...args: Array<string>) => {
@@ -462,9 +461,11 @@ export const makeLiveFixture = (label: string): LiveFixture => {
         }
       };
       await attempt("daemon stop", () => runCli(["daemon", "stop"], env));
+      // By the id it recorded, never by label or pattern (#358).
+      const session = started;
       await attempt("rex ls", async () => {
-        if (rexLabels().includes(rexSession)) {
-          await attempt(`rex kill ${rexSession}`, () => rex("kill", rexSession));
+        if (session !== undefined && rexSessionIds().includes(session.id)) {
+          await attempt(`rex kill ${session.id}`, () => rex("kill", session.id));
         }
       });
       for (const dir of made) {
@@ -478,7 +479,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
         });
       }
       expect(failures).toEqual([]);
-      expect(rexLabels()).not.toContain(rexSession);
+      if (session !== undefined) expect(rexSessionIds()).not.toContain(session.id);
     },
   };
 };
