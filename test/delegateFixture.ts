@@ -181,6 +181,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       wake: world.wake,
       processOf: world.processOf,
       linkOf: world.linkOf,
+      root,
       configDir: world.configDir,
       stateDir: world.stateDir,
       alpha,

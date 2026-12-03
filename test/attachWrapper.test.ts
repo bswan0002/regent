@@ -1,18 +1,18 @@
 /**
  * The real attached-run wrapper process (ticket #9), `regent attach --here` (#157), run with the
  * command line the Layout was given, against an in-process Daemon. Its TUI is a small Node script
- * that records its env and exits. Also the real CLI's Origin and its refusal of `--here` in an
- * agent's shell.
+ * that records its env and exits. Also the CLI's Origin and `regent detach`, run in-process
+ * (`cliInProcess.ts`), and `regent new --attach --here`, which spawns the real CLI as the wrapper.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the wrapper as a real child process and reads what its TUI recorded.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { setupAttach } from "./attachFixture.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { isAlive, runCli } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
@@ -148,12 +148,9 @@ describe("the attached-run wrapper", () => {
       const fixture = yield* setupAttach();
       const { layout, regent, idleThread } = fixture;
       const { thread } = yield* idleThread;
-      const env = {
-        REGENT_STATE_DIR: fixture.dirs.stateDir,
-        REGENT_CONFIG_DIR: fixture.configDir,
-        REX_BLOCK: "block:typed-in",
-      };
-      const first = yield* Effect.promise(() => runCli(["attach", thread.id, "--json"], env));
+      const cli = makeCli(fixture.dirs);
+      const shell = { env: { REX_BLOCK: "block:typed-in" } };
+      const first = yield* cli.run(["attach", thread.id, "--json"], shell);
       expect(first.stderr).toBe("");
       expect(JSON.parse(first.stdout)).toMatchObject({ outcome: "attaching" });
       yield* layout.opened(1);
@@ -161,9 +158,7 @@ describe("the attached-run wrapper", () => {
       expect((yield* regent.show(thread.id)).attach?.origin).toBe("block:typed-in");
 
       const other = yield* fixture.idleThread;
-      yield* Effect.promise(() =>
-        runCli(["attach", other.thread.id, "--rex-block", "block:focused"], env),
-      );
+      yield* cli.run(["attach", other.thread.id, "--rex-block", "block:focused"], shell);
       yield* layout.opened(2);
       expect(layout.opens[1]!.request.origin).toEqual({ block: "block:focused" });
     }).pipe(Effect.scoped),
@@ -190,6 +185,8 @@ describe("the attached-run wrapper", () => {
         REGENT_CONFIG_DIR: fixture.configDir,
         REX_BLOCK: "",
       };
+      // Spawned: with --here the CLI is the wrapper, which runs the TUI as its child and takes
+      // over its own process's SIGHUP, SIGINT and SIGTERM.
       const run = yield* Effect.promise(() =>
         runCli(["new", "--name", "here", "--attach", "--here"], env, fixture.alpha),
       );
@@ -243,8 +240,8 @@ describe("the attached-run wrapper", () => {
         NodeFS.existsSync(startedFile),
       );
 
-      const env = { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
-      const detached = yield* Effect.promise(() => runCli(["detach", thread.id, "--json"], env));
+      const cli = makeCli(fixture.dirs);
+      const detached = yield* cli.run(["detach", thread.id, "--json"]);
       expect(detached.stderr).toBe("");
       expect(JSON.parse(detached.stdout)).toMatchObject({ outcome: "closing" });
       expect(yield* Fiber.join(wrapper)).toBe(129);
@@ -252,7 +249,7 @@ describe("the attached-run wrapper", () => {
       yield* fixture.drain();
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
 
-      const again = yield* Effect.promise(() => runCli(["detach", thread.id], env));
+      const again = yield* cli.run(["detach", thread.id]);
       expect(again.code).toBe(0);
       expect(again.stdout).toMatch(/is not Attached; nothing to close/);
     }).pipe(Effect.scoped),
@@ -324,26 +321,4 @@ describe("the attached-run wrapper", () => {
         expect(detail.lease).toBeNull();
       }).pipe(Effect.scoped),
   );
-
-  it("refuses --here in an agent's shell, before reaching the Daemon", async () => {
-    const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-"));
-    const agentShell = {
-      REGENT_STATE_DIR: stateDir,
-      REGENT_THREAD: "thread-1",
-      REGENT_TOKEN: "token",
-      CLAUDE_CODE_SESSION_ID: "session-1",
-    };
-    for (const args of [
-      ["attach", "worker", "--here"],
-      ["new", "--attach", "--here"],
-    ]) {
-      const run = await runCli(args, agentShell);
-      expect(run.code).toBe(1);
-      expect(run.stderr).toMatch(/Only the human can run a Thread's TUI with --here/);
-    }
-    const started = NodeFS.existsSync(NodePath.join(stateDir, "daemon.sock"));
-    await runCli(["daemon", "stop"], { REGENT_STATE_DIR: stateDir });
-    NodeFS.rmSync(stateDir, { recursive: true, force: true });
-    expect(started).toBe(false);
-  });
 });

@@ -1,5 +1,8 @@
 /**
- * Shared by the tests that run the real CLI against a real Daemon process (`cli*.test.ts`).
+ * Shared by the process tests that run the real CLI against a real Daemon process: the Daemon's
+ * spawn, lock race and env (`cliDaemon.test.ts`), and the smoke test of the binary
+ * (`cliBin.test.ts`). A test of a command's output or exit code runs it in-process instead
+ * (`cliInProcess.ts`).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Makes and removes real temporary state directories.
 import * as NodeFS from "node:fs";

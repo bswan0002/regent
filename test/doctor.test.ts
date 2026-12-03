@@ -1,7 +1,7 @@
 /**
  * `regent doctor` (#15), driven through `runDoctor` over a fake machine: a temporary home with
  * Claude's files, a fake regent checkout, a managed-settings file, and fake `claude`, `pi`, and
- * `rex` commands on PATH. The last tests run the real CLI.
+ * `rex` commands on PATH. The last tests run the CLI in-process (`cliInProcess.ts`).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Builds a fake machine in temporary directories.
 import * as NodeFS from "node:fs";
@@ -13,7 +13,7 @@ import type * as Scope from "effect/Scope";
 import { type Check, type DoctorHost, type Report, runDoctor } from "../src/doctor/doctor.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { formatReport } from "../src/cli/doctor.ts";
-import { daemonsFor, runCli } from "./cliProcess.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { bootDaemon, tempStateDir } from "./harness.ts";
 
 const write = (path: string, content: string, mode?: number) => {
@@ -660,16 +660,17 @@ describe("regent doctor CLI", () => {
   it.live("prints JSON, exits nonzero when a check fails, and starts no Daemon", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
-      // The real CLI reads the real checkout and managed settings, but this home has no plugin.
+      // The CLI reads the real checkout and managed settings, but this home has no plugin.
       NodeFS.rmSync(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"));
-      const env = {
-        HOME: machine.host.home,
-        PATH: machine.bin,
-        CLAUDE_CONFIG_DIR: "",
-        REGENT_STATE_DIR: machine.host.stateDir,
-        REGENT_CONFIG_DIR: machine.host.configDir,
+      const cli = makeCli({ root: machine.root, stateDir: machine.host.stateDir });
+      const shell = {
+        env: {
+          HOME: machine.host.home,
+          PATH: machine.bin,
+          REGENT_CONFIG_DIR: machine.host.configDir,
+        },
       };
-      const run = yield* Effect.promise(() => runCli(["doctor", "--json"], env));
+      const run = yield* cli.run(["doctor", "--json"], shell);
       expect(run.code).toBe(1);
       const report = JSON.parse(run.stdout) as Report;
       expect(report.ok).toBe(false);
@@ -677,10 +678,9 @@ describe("regent doctor CLI", () => {
         status: "fail",
       });
       expect(report.checks.find((c) => c.id === "claude")).toMatchObject({ status: "ok" });
-      expect(daemonsFor(machine.host.stateDir)).toEqual([]);
-      expect(NodeFS.existsSync(NodePath.join(machine.host.stateDir, "daemon.sock"))).toBe(false);
+      expect(cli.starts).toEqual([]);
 
-      const human = yield* Effect.promise(() => runCli(["doctor"], env));
+      const human = yield* cli.run(["doctor"], shell);
       expect(human.code).toBe(1);
       expect(human.stdout).toMatch(/^FAIL {2}claude-plugin: .*\n {6}fix: claude plugin/m);
       expect(human.stdout).toMatch(/\n\d+ failed, \d+ warnings?\.\n$/);

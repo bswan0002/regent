@@ -1,14 +1,14 @@
 /**
  * `regent attach --dry-run` (#179), at the Daemon socket: the Layout request an Attach would
  * send and the Layout that would get it, with nothing changed. The real Attach that follows is
- * the source of truth for "the exact request". The real CLI then fills the Origin.
+ * the source of truth for "the exact request". The CLI, run in-process, then fills the Origin.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 import { setupAttach } from "./attachFixture.ts";
-import { runCli } from "./cliProcess.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
 import { connect, rejected, type TestClient } from "./harness.ts";
 import { single } from "./delegateFixture.ts";
@@ -242,22 +242,18 @@ describe("regent attach --dry-run", () => {
         const fixture = yield* setupAttach();
         const { layout, regent, idleThread } = fixture;
         const { thread } = yield* idleThread;
-        const env = {
-          REGENT_STATE_DIR: fixture.dirs.stateDir,
-          REGENT_CONFIG_DIR: fixture.configDir,
-          REX_BLOCK: "block:typed-in",
-        };
-        const typed = yield* Effect.promise(() =>
-          runCli(["attach", thread.id, "--dry-run", "--json"], env),
-        );
+        const { run } = makeCli(fixture.dirs);
+        const shell = { env: { REX_BLOCK: "block:typed-in" } };
+        const typed = yield* run(["attach", thread.id, "--dry-run", "--json"], shell);
         expect(typed.stderr).toBe("");
         expect(JSON.parse(typed.stdout)).toMatchObject({
           layout: { kind: "default" },
           request: { origin: { block: "block:typed-in" }, requestedBy: "ben", focus: true },
         });
 
-        const named = yield* Effect.promise(() =>
-          runCli(["attach", thread.id, "--dry-run", "--rex-block", "block:focused"], env),
+        const named = yield* run(
+          ["attach", thread.id, "--dry-run", "--rex-block", "block:focused"],
+          shell,
         );
         expect(named.code).toBe(0);
         const [first, second, ...json] = named.stdout.trimEnd().split("\n");
@@ -267,9 +263,7 @@ describe("regent attach --dry-run", () => {
         ]);
         expect(JSON.parse(json.join("\n")).origin).toEqual({ block: "block:focused" });
 
-        const both = yield* Effect.promise(() =>
-          runCli(["attach", thread.id, "--dry-run", "--here"], env),
-        );
+        const both = yield* run(["attach", thread.id, "--dry-run", "--here"], shell);
         expect(both.code).not.toBe(0);
         expect(both.stderr).toMatch(/--here opens no Layout/);
 
