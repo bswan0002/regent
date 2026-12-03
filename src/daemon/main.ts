@@ -1,6 +1,7 @@
 /**
  * The Daemon process entry. The CLI starts it detached (see `src/client/ensureDaemon.ts`);
- * it reads its state directory from `REGENT_STATE_DIR`.
+ * it reads its state directory from `REGENT_STATE_DIR`. A test Daemon also stops when its test
+ * runner is gone (`./runnerWatch.ts`).
  */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Duration from "effect/Duration";
@@ -12,6 +13,7 @@ import { defaultStateDir } from "../paths.ts";
 import { composeDaemon, moduleList, productionPorts } from "./composition.ts";
 import * as Daemon from "./Daemon.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
+import { awaitRunnerExit, testRunnerPid } from "./runnerWatch.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
 
 const productionModules = moduleList(composeDaemon(await productionPorts(defaultConfigDir())));
@@ -41,6 +43,7 @@ const program = Effect.scoped(
         }).pipe(Effect.andThen(Effect.logError(error.message))),
       ),
       Effect.ignore,
+      Effect.raceFirst(awaitRunnerExit(testRunnerPid(process.env))),
     );
     yield* Effect.logInfo("regent Daemon stopping");
     armGraceExit();
