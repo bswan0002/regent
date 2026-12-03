@@ -154,7 +154,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
-import { type DriverError, lostReport } from "./Driver.ts";
+import { DriverError, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Continuations from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
@@ -1010,11 +1010,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         attempt,
       }) {
         if (threadId === undefined) return;
-        /**
-         * A failure before the send is retried with backoff, and the last attempt fails the
-         * Messages rather than the effect, so they leave the Inbox with a reason. A failure after
-         * it is never retried: the prompt may be in the process (ADR-0017).
-         */
+        // A failure after the send is never retried: the prompt may be in the process (ADR-0017).
         const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
           failure: DriverError,
         ) {
@@ -1052,6 +1048,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // before the push. If it has no Adapter, the Messages go back to the Inbox, and the
           // next Adapter's registration delivers them.
           const lease = yield* readModel.lease(threadId);
+          if (lease === undefined) {
+            return yield* failedToSend(
+              new DriverError({ operation: "record the send", detail: "no TUI holds the Lease" }),
+            );
+          }
           const pushed = yield* Effect.result(
             adapters.push(
               threadId,
@@ -1065,7 +1066,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 threadId,
                 deliveryId: payload.deliveryId,
                 text: prompt,
-                generation: lease?.generation ?? "none",
+                generation: lease.generation,
               }),
             ),
           );

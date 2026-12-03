@@ -43,7 +43,7 @@ import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
-import type { TurnRow } from "./readModel.ts";
+import { isAccepted, type TurnRow } from "./readModel.ts";
 import type { TurnFailure } from "./turnFailure.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
@@ -267,9 +267,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter(
       (delivery) =>
         Transitions.allows("read", delivery.status) &&
-        (source.idleHoldsNothing
-          ? delivery.status === "sent" && delivery.accepted_at !== null
-          : listed.has(delivery.delivery_id)),
+        (source.idleHoldsNothing ? isAccepted(delivery) : listed.has(delivery.delivery_id)),
     );
     const events: Array<NewEvent> = [];
     for (const delivery of folded) {

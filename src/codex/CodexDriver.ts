@@ -111,9 +111,7 @@ const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
 const toDriverError =
   (operation: string) =>
   (error: CodexError.CodexAppServerError | DriverError): DriverError =>
-    Predicate.isTagged(error, "DriverError")
-      ? (error as DriverError)
-      : new DriverError({ operation, detail: error.message });
+    error._tag === "DriverError" ? error : new DriverError({ operation, detail: error.message });
 
 const isRequestError = (error: unknown): error is CodexError.CodexAppServerRequestError =>
   Predicate.isTagged(error, "CodexAppServerRequestError");
@@ -724,12 +722,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     });
 
     /** `turn/steer` into the running turn, whose send is recorded already. */
-    const steerInto = (
-      turnId: string,
-      text: string,
-      steerRef: string,
-      handOver: Effect.Effect<void, DriverError>,
-    ) =>
+    const steerInto = (turnId: string, text: string, steerRef: string) =>
       server
         .request("turn/steer", {
           threadId: codexThread,
@@ -750,10 +743,9 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           Effect.as({ disposition: "queued" as const, ref: steerRef }),
           Effect.catch((error) => {
             pendingSteers.delete(steerRef);
-            // The turn ended first: the steer goes as the next prompt. Its send is recorded, so
-            // running `handOver` again replays it.
+            // The turn ended first: the steer goes as the next prompt, its send recorded.
             return isNoActiveTurn(error)
-              ? deliverInput(text, steerRef, handOver)
+              ? deliverInput(text, steerRef, Effect.void)
               : Effect.fail(error);
           }),
         );
@@ -787,13 +779,13 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           CodexError.CodexAppServerError | DriverError
         > {
           const steerRef = codexPromptId(deliveryId);
-          // Recorded before `turn/steer`, or before the prompt it goes as without a turn.
+          // Recorded once, before `turn/steer` or the prompt it goes as without a turn.
           yield* handOver;
-          if (activeTurnId === undefined) return yield* deliverInput(text, steerRef, handOver);
+          if (activeTurnId === undefined) return yield* deliverInput(text, steerRef, Effect.void);
           const turnId = activeTurnId;
           // Registered first: Codex can echo the steer before it answers the request.
           pendingSteers.set(steerRef, { turnId, answered: false });
-          return yield* steerInto(turnId, text, steerRef, handOver);
+          return yield* steerInto(turnId, text, steerRef);
         },
         Effect.mapError(toDriverError("steer")),
       ),

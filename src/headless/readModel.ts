@@ -88,6 +88,10 @@ export interface DeliveryRow {
   readonly accepted_at: number | null;
 }
 
+/** Sent, and the Harness said it took it: a delivery a turn may have read without naming it. */
+export const isAccepted = (delivery: DeliveryRow) =>
+  delivery.status === "sent" && delivery.accepted_at !== null;
+
 /** A Message in the Inbox, and the `all` Batch it ends a Request of, if any (#147). */
 export interface InboxRow extends MessageRow {
   /** The `all` Batch, when it is an ending of one of its Requests. */

@@ -5,6 +5,7 @@
  * fake pi Driver, which runs the send before it records a prompt.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
@@ -17,10 +18,11 @@ import { makeWorld } from "./world.ts";
 
 const PROJECT = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n`;
 
-/** A send the Daemon was asked to record, and whether it committed. */
+/** A send the Daemon was asked to record, whether it committed, and why not. */
 interface SendSeen {
   readonly payload: typeof SendPayload.Type;
   readonly committed: boolean;
+  readonly refusal?: string;
 }
 
 const setup = Effect.gen(function* () {
@@ -36,6 +38,7 @@ const setup = Effect.gen(function* () {
             sends.push({
               payload: command.payload as typeof SendPayload.Type,
               committed: Exit.isSuccess(exit),
+              ...(Exit.isFailure(exit) ? { refusal: String(Cause.squash(exit.cause)) } : {}),
             });
           }),
         ),
@@ -88,33 +91,20 @@ describe("a delivery's send", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "is refused once its delivery is not scheduled, or for a process without the Lease",
-    () =>
-      Effect.gen(function* () {
-        const { thread, verbs, sends, dispatch, drain } = yield* setup;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
-        yield* drain();
-        const [first] = sends;
-        expect(first?.committed).toBe(true);
-        const payload = first!.payload;
+  it.effect("is refused once its delivery is not scheduled", () =>
+    Effect.gen(function* () {
+      const { thread, verbs, sends, dispatch, drain } = yield* setup;
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+      yield* drain();
+      const [first] = sends;
+      expect(first?.committed).toBe(true);
+      const payload = first!.payload;
 
-        // The same delivery again, now sent.
-        expect(
-          yield* rejected(dispatch(DeliverySend, payload, thread.id, "send-again")),
-        ).toMatchObject({ error: { message: expect.stringMatching(/not scheduled/) } });
-        // A delivery still scheduled, for a generation that holds no Lease.
-        expect(
-          yield* rejected(
-            dispatch(
-              DeliverySend,
-              { ...payload, deliveryId: "delivery:none", generation: "not-the-holder" },
-              thread.id,
-              "send-unknown",
-            ),
-          ),
-        ).toMatchObject({ error: { message: expect.stringMatching(/not scheduled/) } });
-      }).pipe(Effect.scoped),
+      // The same delivery again, now sent.
+      expect(
+        yield* rejected(dispatch(DeliverySend, payload, thread.id, "send-again")),
+      ).toMatchObject({ error: { message: expect.stringMatching(/not scheduled/) } });
+    }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -136,8 +126,12 @@ describe("a delivery's send", () => {
 
         expect(fake.processes).toHaveLength(2);
         const [old, next] = sends;
-        // The old process's send is refused, so it was given nothing.
-        expect(old).toMatchObject({ committed: false });
+        // The delivery was still scheduled, so the old process's send is refused for its
+        // generation alone, and it was given nothing.
+        expect(old).toMatchObject({
+          committed: false,
+          refusal: expect.stringMatching(/no longer holds the Thread's Lease/),
+        });
         expect(first.prompts).toEqual([]);
         // The next process holds the Lease, and its send commits.
         expect(next).toMatchObject({ committed: true });

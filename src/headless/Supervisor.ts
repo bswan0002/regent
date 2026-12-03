@@ -93,11 +93,9 @@ export interface HandOff {
 }
 
 /**
- * Records a delivery's send (#412, ADR-0017) for the process that holds the Lease as
- * `generation`: the effect a Driver runs, and waits for, immediately before its write. It
- * commits only while the delivery is scheduled and that generation holds the Lease; a refusal
- * fails it, and the Driver then writes nothing. The command id is the generation's, so running it
- * twice for one process (a Codex steer that goes as a prompt) replays the first answer.
+ * Records a delivery's send for the process that holds the Lease as `generation` (ADR-0017): the
+ * `handOver` a Driver runs just before its write. Its command id is per process and delivery, so
+ * running it twice for one process replays the first answer.
  */
 export const recordSend = (
   engine: EngineHandle,
