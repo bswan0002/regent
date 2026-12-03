@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { launchEnv } from "../src/headless/launchEnv.ts";
+import { launchEnv, launchPath } from "../src/headless/launchEnv.ts";
 
 const base = { threadId: "t1", socketPath: "/s.sock", token: "tok" };
 const PANE = {
@@ -80,5 +80,10 @@ describe("launchEnv", () => {
     expect(launchEnv({ ...base, headless: false, roleEnv: { PATH: "/role/bin" } })["PATH"]).toBe(
       "/role/bin",
     );
+  });
+
+  it("gives a Headless launch the Daemon's PATH, or the Role's own (#220)", () => {
+    expect(launchPath({})).toBe(PANE.PATH);
+    expect(launchPath({ PATH: "/role/bin:/bin" })).toBe("/role/bin:/bin");
   });
 });

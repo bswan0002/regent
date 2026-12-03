@@ -87,11 +87,10 @@ describe("stop", () => {
         const { regent } = fixture;
         const { lead, mid, leaf } = yield* tree(fixture);
 
-        const result = yield* fixture.dispatch(
-          "thread.stop",
-          { reason: "Plans changed" },
-          lead.thread.id,
-        );
+        const result = (yield* fixture.verbs.ben.stop({
+          thread: { ref: lead.thread.id },
+          reason: "Plans changed",
+        })).stopped;
         expect(result).toEqual({
           stopped: [
             { id: leaf.thread.id, thread: "alpha/leaf" },
@@ -136,7 +135,7 @@ describe("stop", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
-      yield* fixture.dispatch("thread.stop", { reason: "Plans changed" }, lead.thread.id);
+      yield* fixture.verbs.ben.stop({ thread: { ref: lead.thread.id }, reason: "Plans changed" });
       yield* fixture.drain();
       expect(mid.process.prompts).toHaveLength(1);
 
@@ -164,7 +163,7 @@ describe("stop", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
-      yield* fixture.dispatch("thread.stop", {}, mid.thread.id);
+      yield* fixture.verbs.ben.stop({ thread: { ref: mid.thread.id } });
       // lead is not stopped, but its Messages to mid now wait.
       const sent = yield* lead.link.send({ to: "mid", body: "Status?" });
       expect(sent.text).toContain("the Thread was stopped");

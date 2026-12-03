@@ -14,17 +14,28 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import type { AgentCredentials } from "../src/adapters/agentIdentity.ts";
 import { makeRexLayout } from "../src/attach/Layout.ts";
+import type { DaemonClient } from "../src/client/DaemonClient.ts";
+import * as Verbs from "../src/client/Verbs.ts";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import * as Deferred from "effect/Deferred";
-import { ThreadAttach } from "../src/attach/operations.ts";
 import { fakeRex } from "./fakeRex.ts";
-import { connect, rejected, tempStateDir } from "./harness.ts";
+import { rejected, tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { single } from "./delegateFixture.ts";
 
 const REGENT_BIN = NodePath.resolve(import.meta.dirname, "..", "bin", "regent.ts");
+
+/**
+ * The verbs as an Attached agent, with the credentials its TUI's Adapter presents: the Attach's
+ * launch has its own token, so `verbs.of` the Thread's old Headless process would not do.
+ */
+const asAttached = (client: DaemonClient, from: AgentCredentials) =>
+  Verbs.make({ kind: "agent", threadId: from.threadId, credentials: () => from }, () =>
+    Effect.succeed(client),
+  );
 
 describe("the Layout request", () => {
   it.effect(
@@ -32,7 +43,7 @@ describe("the Layout request", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
-        const { fake, layout, regent, verbs, idleThread, attachRunning, dispatch, drain } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, client, drain } = fixture;
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
         const child = single(
@@ -51,16 +62,12 @@ describe("the Layout request", () => {
 
         // The Attached Parent's agent opens its Child beside itself: its own block is the
         // Origin, whatever block its shell names.
-        const asAgent = {
+        const asAgent = asAttached(client, {
           threadId: parent.id,
           token: wrapper.env.REGENT_TOKEN,
           session: tui.args[1]!,
-        };
-        yield* dispatch(
-          "thread.attach",
-          { origin: "block:elsewhere", from: asAgent },
-          child.thread.id,
-        );
+        });
+        yield* asAgent.attach({ thread: { ref: child.thread.id }, origin: "block:elsewhere" });
         yield* layout.opened(2);
         const { request, layout: command } = layout.opens[1]!;
         expect(command).toBeUndefined();
@@ -102,9 +109,9 @@ describe("the Layout request", () => {
 
   it.effect("tells a Ben's Attach to take focus, and names no Parent or Origin it lacks", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, dispatch } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* dispatch("thread.attach", {}, thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       expect(layout.opens[0]!.request).toMatchObject({
         origin: null,
@@ -118,7 +125,7 @@ describe("the Layout request", () => {
 
   it.effect("runs a Role's Layout command, an argv", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, dispatch, drain } = yield* setupAttach({
+      const { fake, layout, regent, verbs, drain } = yield* setupAttach({
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
       });
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: "floater" }))
@@ -130,7 +137,7 @@ describe("the Layout request", () => {
       yield* fake.latest.endTurn("completed", "Done.");
       yield* fake.latest.handled;
       expect((yield* regent.show(thread.id)).layout).toEqual(["rex-float", "--minimized"]);
-      yield* dispatch("thread.attach", {}, thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       expect(layout.opens[0]!.layout).toEqual(["rex-float", "--minimized"]);
     }).pipe(Effect.scoped),
@@ -156,11 +163,11 @@ describe("the default Layout", () => {
 
   it.effect("opens Ben's Attach in a focused tab right after the Origin's tab", () =>
     Effect.gen(function* () {
-      const { rex, layout, idleThread, dispatch, laidOut } = yield* setupDefault({
+      const { rex, layout, verbs, idleThread, laidOut } = yield* setupDefault({
         "block:orchestrator": { session: "alpha-rex", window: "window:orchestrator" },
       });
       const { thread } = yield* idleThread;
-      yield* dispatch("thread.attach", { origin: "block:orchestrator" }, thread.id);
+      yield* verbs.ben.attach({ thread: { ref: thread.id }, origin: "block:orchestrator" });
       yield* laidOut;
       expect(layout.opens[0]!.layout).toBeUndefined();
       const calls = rex.calls();
@@ -177,11 +184,15 @@ describe("the default Layout", () => {
 
   it.effect("appends an unfocused tab when the Origin is in another session", () =>
     Effect.gen(function* () {
-      const { rex, idleThread, dispatch, laidOut } = yield* setupDefault({
+      const { rex, verbs, idleThread, laidOut } = yield* setupDefault({
         "block:elsewhere": { session: "other", window: "window:elsewhere" },
       });
       const { thread } = yield* idleThread;
-      yield* dispatch("thread.attach", { origin: "block:elsewhere", focus: false }, thread.id);
+      yield* verbs.ben.attach({
+        thread: { ref: thread.id },
+        origin: "block:elsewhere",
+        focus: false,
+      });
       yield* laidOut;
       expect(rex.calls().find((call) => call.startsWith("window new"))).toContain("--focus=false");
       expect(rex.calls().some((call) => call.startsWith("window move"))).toBe(false);
@@ -196,8 +207,8 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
       const scratch = NodePath.join(fixture.dirs.root, "scratch");
       NodeFS.mkdirSync(scratch, { recursive: true });
       const cwd = NodeFS.realpathSync(scratch);
-      const thread = yield* fixture.dispatch("thread.create", {
-        cwd,
+      const { thread } = yield* fixture.verbs.ben.create({
+        where: { cwd },
         harness: "pi",
         model: "openai-codex/scratch-model",
       });
@@ -215,11 +226,10 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread, cwd } = yield* looseThread(fixture);
-      const result = yield* fixture.dispatch(
-        "thread.attach",
-        { origin: "block:origin" },
-        thread.id,
-      );
+      const result = (yield* fixture.verbs.ben.attach({
+        thread: { ref: thread.id },
+        origin: "block:origin",
+      })).attached;
       expect(result).toMatchObject({ outcome: "attaching", thread: `~/${thread.name}` });
       expect(result.rexSession).toBeNull();
       yield* fixture.layout.opened(1);
@@ -245,7 +255,7 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* looseThread(fixture);
-      const result = yield* fixture.dispatch("thread.attach", {}, thread.id);
+      const result = (yield* fixture.verbs.ben.attach({ thread: { ref: thread.id } })).attached;
       expect(result.rexSession).toBe("regent");
     }).pipe(Effect.scoped),
   );
@@ -294,10 +304,14 @@ describe("an agent's Attach (#160)", () => {
 
   it.effect("opens an Attached agent's deeper descendant, with the agent's block as Origin", () =>
     Effect.gen(function* () {
-      const { layout, lead, grandkid, attachRunning, dispatch } = yield* family;
+      const { layout, lead, grandkid, attachRunning, client } = yield* family;
       const { wrapper, tui } = yield* attachRunning(lead.id);
-      const asLead = { threadId: lead.id, token: wrapper.env.REGENT_TOKEN, session: tui.args[1]! };
-      const result = yield* dispatch("thread.attach", { from: asLead }, grandkid.thread.id);
+      const asLead = asAttached(client, {
+        threadId: lead.id,
+        token: wrapper.env.REGENT_TOKEN,
+        session: tui.args[1]!,
+      });
+      const result = (yield* asLead.attach({ thread: { ref: grandkid.thread.id } })).attached;
       expect(result.outcome).toBe("attaching");
       yield* layout.opened(2);
       expect(layout.opens[1]!.request).toMatchObject({
@@ -311,16 +325,16 @@ describe("an agent's Attach (#160)", () => {
 
   it.effect("refuses a Thread that is not the agent's descendant, saying why", () =>
     Effect.gen(function* () {
-      const { layout, regent, lead, kid, idleThread, attachRunning, dispatch } = yield* family;
+      const { layout, regent, lead, kid, idleThread, attachRunning, client } = yield* family;
       const { thread: stranger } = yield* idleThread;
       const { wrapper, tui } = yield* attachRunning(kid.thread.id);
-      const asKid = {
+      const asKid = asAttached(client, {
         threadId: kid.thread.id,
         token: wrapper.env.REGENT_TOKEN,
         session: tui.args[1]!,
-      };
+      });
       for (const target of [stranger.id, lead.id, kid.thread.id]) {
-        const refusal = yield* rejected(dispatch("thread.attach", { from: asKid }, target));
+        const refusal = yield* rejected(asKid.attach({ thread: { ref: target } }));
         expect(refusal.error.message).toMatch(/is not a descendant of .*kid/);
         expect((yield* regent.show(target)).mode).toBe(
           target === kid.thread.id ? "attached" : "headless",
@@ -332,13 +346,10 @@ describe("an agent's Attach (#160)", () => {
 
   it.effect("refuses a Headless agent, saying why", () =>
     Effect.gen(function* () {
-      const { layout, regent, lead, leadProcess, kid, dispatch } = yield* family;
-      const asLead = {
-        threadId: lead.id,
-        token: leadProcess.spec.env["REGENT_TOKEN"]!,
-        session: leadProcess.sessionRef,
-      };
-      const refusal = yield* rejected(dispatch("thread.attach", { from: asLead }, kid.thread.id));
+      const { layout, regent, verbs, leadProcess, kid } = yield* family;
+      const refusal = yield* rejected(
+        verbs.of(leadProcess).attach({ thread: { ref: kid.thread.id } }),
+      );
       expect(refusal.error.message).toMatch(/is Headless/);
       expect((yield* regent.show(kid.thread.id)).mode).toBe("headless");
       expect(layout.opens).toHaveLength(0);
@@ -545,10 +556,9 @@ describe("regent attach --here", () => {
         Effect.scoped(
           Effect.gen(function* () {
             yield* Deferred.await(gate);
-            const client = yield* connect(fixture.socketPath, {
-              hook: { credential: run.credential },
-            });
-            yield* client.tryDispatch(ThreadAttach, {}, { threadId: run.payload.thread!.id });
+            yield* fixture.verbs
+              .hook(run.credential)
+              .attach({ thread: { ref: run.payload.thread!.id } });
             return { ok: true } as const;
           }),
         ).pipe(Effect.orDie),
@@ -566,15 +576,10 @@ describe("regent attach --here", () => {
 
   it.effect("is refused for an agent", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, dispatch } = yield* setupAttach();
+      const { regent, verbs, idleThread } = yield* setupAttach();
       const { thread, process } = yield* idleThread;
-      const asAgent = {
-        threadId: thread.id,
-        token: process.spec.env["REGENT_TOKEN"]!,
-        session: process.sessionRef,
-      };
       const refusal = yield* rejected(
-        dispatch("thread.attach", { here: true, from: asAgent }, thread.id),
+        verbs.of(process).attach({ thread: { ref: thread.id }, here: true }),
       );
       expect(refusal.error.message).toMatch(/an agent cannot ask for it/);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");

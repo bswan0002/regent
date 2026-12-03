@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import { type ChannelPush, claudeSession, startChannel } from "./claudeSession.ts";
-import { tempStateDir } from "./harness.ts";
+import { rejected, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
@@ -237,7 +237,7 @@ describe("Attach for Claude", () => {
 
   it.effect("with an Approval pending, supersedes it and interrupts the call at once", () =>
     Effect.gen(function* () {
-      const { pushed, fake, regent, verbs, layout, drain, headlessSession, playTui } =
+      const { pushed, fake, regent, verbs, layout, drain, dispatch, headlessSession, playTui } =
         yield* setupClaude();
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Write the file." });
@@ -277,8 +277,16 @@ describe("Attach for Claude", () => {
       expect(yield* regent.query("approval.get", { approvalId })).toMatchObject({
         status: "superseded",
       });
+      // The call's withdrawal changes nothing: the Approval neither expires nor blocks.
       const attention = (yield* regent.query("attention.list", { all: false })).items;
-      expect(attention.filter((item) => item.kind === "approval-pending")).toEqual([]);
+      expect(
+        attention.filter(
+          (item) => item.kind === "approval-pending" || item.kind === "approval-expired",
+        ),
+      ).toEqual([]);
+      expect(
+        yield* rejected(dispatch("approval.answer", { approvalId, decision: "allow" }, thread.id)),
+      ).toMatchObject({ error: { message: expect.stringContaining("superseded") } });
       // The TUI asks Ben natively now, and the cut turn is continued there.
       yield* pushed(channel);
       expect(channel.pushes[0]!.content).toMatch(/Continue where you left off/);

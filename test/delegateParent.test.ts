@@ -2,8 +2,7 @@
  * A Delegate that names its Child's Parent (#226, spec #225): the Child is created in the
  * Parent's Project, from that Project's Roles and Workspace provider; the Parent is its requester,
  * so the Reply Wakes the Parent and the caller gets nothing. The Parent's limits apply, the
- * caller is the recorded Creator, and the Permission mode is capped by the narrower of the
- * caller's mode and the Role's default. Driven over the Daemon socket as the Adapters drive it,
+ * caller is the recorded Creator. Driven over the Daemon socket as the Adapters drive it,
  * and through the real CLI from a Claude agent's shell.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Makes the other Project a real git repo.
@@ -215,54 +214,6 @@ describe("the Parent's limits", () => {
       expect(deeper.text).toContain(
         "max_delegate_depth (2) refuses this Delegate: the Child would sit 3 levels below a Thread with no Parent.",
       );
-    }).pipe(Effect.scoped),
-  );
-});
-
-describe("the Permission mode under a named Parent", () => {
-  const ROLES = (mode: string) =>
-    `[defaults]\nharness = "pi"\nmodel = "${BETA_MODEL}"\n[roles.implementor]\ndescription = "Implements."\npermission_mode = "${mode}"\noverridable = ["permission_mode"]\n`;
-
-  it.effect("steps the Role's default down to the caller's mode", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: ROLES("bypassPermissions") } });
-      yield* agent(fixture, "beta", "lead");
-      const impl = yield* agent(fixture, "alpha", "impl", { permissionMode: "manual" });
-      const reply = yield* impl.link.delegate({
-        task: "Go.",
-        role: "implementor",
-        parent: "beta/lead",
-      });
-      expect(reply.isError, reply.text).toBe(false);
-      expect(yield* fixture.regent.show("beta/implementor-1")).toMatchObject({
-        permissionMode: "manual",
-        creator: impl.thread.id,
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("refuses a mode broader than the Role's default, though the caller's allows it", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: ROLES("manual") } });
-      yield* agent(fixture, "beta", "lead");
-      const impl = yield* agent(fixture, "alpha", "impl", { permissionMode: "bypassPermissions" });
-      const refused = yield* impl.link.delegate({
-        task: "Go.",
-        role: "implementor",
-        parent: "beta/lead",
-        overrides: { permission_mode: "auto" },
-      });
-      expect(refused.isError).toBe(true);
-      expect(refused.text).toContain(
-        'Permission mode auto is broader than manual, the narrower of your mode (bypassPermissions) and Role "implementor"\'s default (manual), so it is refused.',
-      );
-      const plain = yield* impl.link.delegate({
-        task: "Go.",
-        role: "implementor",
-        parent: "beta/lead",
-      });
-      expect(plain.isError, plain.text).toBe(false);
-      expect((yield* fixture.regent.show("beta/implementor-1")).permissionMode).toBe("manual");
     }).pipe(Effect.scoped),
   );
 });
