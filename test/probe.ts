@@ -97,6 +97,18 @@ export const makeProbe = () => {
   const deciding = { read: Deferred.makeUnsafe<void>(), resume: Deferred.makeUnsafe<void>() };
   /** An effect with `hang` has started its hanging attempt. */
   const hung = Deferred.makeUnsafe<void>();
+  /** Waiters for `hanging`, each resolved once that many effects hang. */
+  let hangCount = 0;
+  const hangWaiters: Array<{ readonly count: number; readonly reached: Deferred.Deferred<void> }> =
+    [];
+  /** Waits until `count` effects with `hang` have started their hanging attempts. */
+  const hanging = (count: number): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (hangCount >= count) return Effect.void;
+      const reached = Deferred.makeUnsafe<void>();
+      hangWaiters.push({ count, reached });
+      return Deferred.await(reached);
+    });
 
   const module: ModuleFactory = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -123,6 +135,10 @@ export const makeProbe = () => {
         });
         if (claimed.payload.hang === true && claimed.attempt === 1) {
           yield* Deferred.succeed(hung, undefined);
+          hangCount += 1;
+          for (const waiter of hangWaiters) {
+            if (hangCount >= waiter.count) yield* Deferred.succeed(waiter.reached, undefined);
+          }
           return yield* Effect.never;
         }
         if (claimed.attempt <= claimed.payload.failTimes) {
@@ -247,7 +263,7 @@ export const makeProbe = () => {
     };
   });
 
-  return { module, calls, between, deciding, hung };
+  return { module, calls, between, deciding, hung, hanging };
 };
 
 const realPause = TestClock.withLive(Effect.sleep("5 millis"));
