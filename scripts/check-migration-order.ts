@@ -1,11 +1,7 @@
 /**
- * Fails when this tree adds a migration numbered at or below the highest migration on main
- * (#455). effect's Migrator runs only ids above the highest one a database recorded, so a
- * migration merged below one that already ran is skipped without an error.
- *
- * `node scripts/check-migration-order.ts [base]` compares src/daemon/migrations.ts with the
- * base's copy: `origin/main` by default. CI passes `HEAD^1`: on a pull request's merge commit
- * that is main, and on a push to main it is main before the push.
+ * Fails when this tree adds a migration numbered at or below the highest one on the base ref
+ * (default `origin/main`), which the Migrator would skip on a database that ran that one (#455).
+ * t3code has no counterpart: it only refuses such a database at startup, as Database.ts does.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A repo script, not part of the CLI; plain Node keeps it short.
 // @effect-diagnostics globalConsole:off -- Its only output is what failed, for whoever ran it.

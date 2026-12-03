@@ -70,7 +70,8 @@ jobs:
         run: vp run knip:check
 
       # The Migrator skips a migration numbered at or below one a database already ran (#455).
-      # HEAD^1 is main: a pull request runs on its merge commit, whose first parent is main.
+      # On a pull request, HEAD^1 is main: the run is on its merge commit, whose first parent is
+      # main. Branch protection requires an up-to-date branch, so main is current at merge.
       - name: Check migration order
         run: vp run migrations:check HEAD^1
 
