@@ -6,8 +6,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Checks that one file exists.
 import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
-import { type Check, type DoctorHost, probeVersion } from "../doctor/probe.ts";
-import { entryFile, entryPath } from "../regentFiles.ts";
+import { type Check, type DoctorHost, probeVersion, restoreFix } from "../doctor/probe.ts";
+import { entryFile } from "../regentFiles.ts";
 import { compareVersions } from "../version.ts";
 
 /**
@@ -42,7 +42,7 @@ const codexAdapterCheck = (host: DoctorHost): Check => {
         id: "codex-adapter",
         status: "fail",
         summary: `The Codex Adapter is missing from ${adapter}, so Codex Threads get no regent tools.`,
-        fix: `Restore it from git: \`git -C ${JSON.stringify(host.repoRoot)} checkout -- ${JSON.stringify(entryPath("codexAdapter"))}\`.`,
+        fix: restoreFix(host, "codexAdapter"),
       };
 };
 
