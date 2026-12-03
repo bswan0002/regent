@@ -966,14 +966,18 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const snapshot: WaitEvent = { type: "snapshot", requests: yield* views(rows) };
           if (open.size === 0) return Stream.make(snapshot);
           const endings = committed.pipe(
-            Stream.map((event) => (isEvent(RequestEnded, event) ? event.payload.requestId : "")),
-            Stream.filter((id) => open.has(id)),
+            Stream.filter((event) => isEvent(RequestEnded, event)),
+            // The snapshot may already show it ended, and only the first ending of each counts.
+            Stream.filter((event) => open.delete(event.payload.requestId)),
             // A read of a committed row that fails is a broken database, not the wait's to handle.
-            Stream.mapEffect((id) => Effect.orDie(requestById(sql, id))),
-            // The snapshot may already show it ended; whichever ending committed first is its own.
-            Stream.filter((row) => row !== undefined && open.delete(row.request_id)),
-            Stream.mapEffect((row) => Effect.orDie(views([row!]))),
-            Stream.map((ended): WaitEvent => ({ type: "ended", request: ended[0]! })),
+            Stream.mapEffect((event) =>
+              requestById(sql, event.payload.requestId).pipe(
+                Effect.flatMap((row) => views(row === undefined ? [] : [row])),
+                Effect.orDie,
+              ),
+            ),
+            Stream.flatMap((ended) => Stream.fromIterable(ended)),
+            Stream.map((request): WaitEvent => ({ type: "ended", request })),
             Stream.takeUntil(() => open.size === 0),
           );
           return Stream.concat(Stream.make(snapshot), endings);

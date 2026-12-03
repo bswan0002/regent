@@ -1,10 +1,8 @@
 /**
  * `regent wait` (#387): blocks a script until a Request, or every Request in a Batch, has ended,
- * printing each ending as it arrives. It reads the Daemon's `request.wait` stream, never polls.
- *
- * Exit codes: 0 once everything waited on has ended, however; 2 on `--timeout`; 1 for an unknown
- * id, a refusal, or a Daemon that stays unreachable. A Daemon restart does not end the wait:
- * Requests are durable, so it reconnects, without starting a Daemon, and reads a fresh snapshot.
+ * printing each ending as the Daemon's `request.wait` stream brings it. Requests are durable, so a
+ * Daemon restart doesn't end the wait: it reconnects, without starting a Daemon, and reads a fresh
+ * snapshot.
  *
  * Prior art, t3code at commit 73c1866: `waitForRun` (`apps/server/src/cli/thread.ts:690-770`)
  * blocks on one run with the `t3_thread_wait` tool in 15-second slices, reading the thread between
@@ -45,7 +43,7 @@ class InvalidTimeout extends Schema.TaggedError<InvalidTimeout>()("InvalidTimeou
   value: Schema.String,
 }) {
   override get message(): string {
-    return `--timeout ${this.value} is not a duration. Give a number with ms, s, m, or h, such as 30s or 5m.`;
+    return `--timeout ${this.value} is not a duration. Give a number and a unit (ms, s, m, or h), such as 30s or 5m.`;
   }
 }
 
@@ -62,11 +60,12 @@ class DaemonGone extends Schema.TaggedError<DaemonGone>()("DaemonGone", {
 
 const UNITS: Readonly<Record<string, number>> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 };
 
-/** `30s`, `500ms`, `5m`, `1h`; a bare number is seconds. */
-const parseTimeout = (value: string): Duration.Duration | undefined => {
-  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(value.trim());
-  if (match === null) return undefined;
-  return Duration.millis(Number(match[1]) * UNITS[match[2] ?? "s"]!);
+/** `500ms`, `30s`, `5m`, or `1h`. */
+const parseTimeout = (value: string) => {
+  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(value.trim());
+  return match === null
+    ? Effect.fail(new InvalidTimeout({ value }))
+    : Effect.succeed(Duration.millis(Number(match[1]) * UNITS[match[2]!]!));
 };
 
 /** One ending as text: the Reply on the lines after, or why it failed or was cancelled. */
@@ -105,17 +104,15 @@ const waitCommand = Command.make("wait", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const { env, paths } = yield* CliHost;
-      const identity = shellIdentity(env).kind;
-      if (identity === "agent" || identity === "refused") {
+      const identity = shellIdentity(env);
+      if (identity.kind === "agent")
         return yield* new AgentShellRefused({ reason: IN_AGENT_SHELL });
+      if (identity.kind === "refused") {
+        return yield* new AgentShellRefused({ reason: identity.reason });
       }
-      const timeout = Option.map(flags.timeout, (value) => ({
-        value,
-        duration: parseTimeout(value),
-      }));
-      if (Option.isSome(timeout) && timeout.value.duration === undefined) {
-        return yield* new InvalidTimeout({ value: timeout.value.value });
-      }
+      const timeout = Option.isSome(flags.timeout)
+        ? { value: flags.timeout.value, duration: yield* parseTimeout(flags.timeout.value) }
+        : undefined;
       const party = partyNamer(env);
       /** Every Request waited on, from the latest snapshot, in the order they were sent. */
       let waited: ReadonlyArray<RequestView> = [];
@@ -139,10 +136,14 @@ const waitCommand = Command.make("wait", {
               waited = event.requests;
               snapshots++;
               yield* Effect.forEach(event.requests, print, { discard: true });
-              const open = stillOpen();
+              const open = stillOpen().map((request) => request.id);
               if (flags.json || open.length === 0) return;
+              const what =
+                open.length === 1
+                  ? `Request ${open[0]}`
+                  : `${open.length} Requests: ${open.join(", ")}`;
               yield* Console.error(
-                `${snapshots === 1 ? "Waiting" : "Reconnected to the regent Daemon; still waiting"} for ${open.length === 1 ? `Request ${open[0]!.id}` : `${open.length} Requests: ${open.map((request) => request.id).join(", ")}`}. Ctrl-C stops.`,
+                `${snapshots === 1 ? "Waiting" : "Still waiting"} for ${what}. Ctrl-C stops.`,
               );
             });
           }),
@@ -171,22 +172,22 @@ const waitCommand = Command.make("wait", {
       );
       const lost = (error: { readonly _tag: string }) =>
         error._tag === "ConnectionLost" || error._tag === "Resubscribe";
+      // Spaced, so a Daemon that keeps ending the stream early is not asked again at once.
       const resumed = Effect.scoped(Effect.flatMap(reconnect, follow)).pipe(
-        Effect.retry({ while: lost }),
+        Effect.retry({ while: lost, schedule: Schedule.spaced(RECONNECT_EVERY) }),
       );
       const wait = Effect.scoped(Effect.flatMap(daemonClient, follow)).pipe(
         Effect.catchTags({ ConnectionLost: () => resumed, Resubscribe: () => resumed }),
       );
 
-      if (Option.isNone(timeout)) return yield* wait;
-      const ended = yield* Effect.timeoutOption(wait, timeout.value.duration!);
+      if (timeout === undefined) return yield* wait;
+      const ended = yield* Effect.timeoutOption(wait, timeout.duration);
       if (Option.isSome(ended)) return;
-      const open = stillOpen().map((request) => request.id);
+      // Before the first snapshot, only the id given is known to be open.
+      const open = snapshots === 0 ? [flags.id] : stillOpen().map((request) => request.id);
       yield* flags.json
         ? printJson({ timedOut: true, open })
-        : Console.log(
-            `Timed out after ${timeout.value.value}; still open: ${open.length === 0 ? flags.id : open.join(", ")}.`,
-          );
+        : Console.log(`Timed out after ${timeout.value}; still open: ${open.join(", ")}.`);
       return yield* new ExitCode({ code: WAIT_TIMEOUT_EXIT_CODE });
     }),
   ),

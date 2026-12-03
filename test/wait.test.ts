@@ -114,9 +114,12 @@ describe("regent wait", () => {
       yield* piTurn(process, "Done already.");
       yield* fixture.drain();
 
-      expect(yield* makeCli(fixture).run(["wait", requestId, "--json"])).toMatchObject({
-        code: 0,
-        stderr: "",
+      const json = yield* makeCli(fixture).run(["wait", requestId, "--json"]);
+      expect(json).toMatchObject({ code: 0, stderr: "" });
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        id: requestId,
+        state: "replied",
+        outcome: "Done already.",
       });
       expect(yield* makeCli(fixture).run(["wait", requestId])).toEqual({
         code: 0,
@@ -159,7 +162,7 @@ describe("regent wait", () => {
       const after = yield* setupDelegate({ dirs });
       expect(yield* wait.next).toEqual({
         to: "stderr",
-        text: `Reconnected to the regent Daemon; still waiting for Request ${requestId}. Ctrl-C stops.`,
+        text: `Still waiting for Request ${requestId}. Ctrl-C stops.`,
       });
       yield* after.regent.archive(threadId);
       yield* after.drain();
@@ -178,6 +181,19 @@ describe("regent wait", () => {
       expect(result.code).toBe(1);
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain("arrives as a Message that Wakes you once your turn ends");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("exits 1 for a --timeout that is not a duration", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { requestId } = yield* delegated(fixture);
+      expect(yield* makeCli(fixture).run(["wait", requestId, "--timeout", "30"])).toEqual({
+        code: 1,
+        stdout: "",
+        stderr:
+          "regent: --timeout 30 is not a duration. Give a number and a unit (ms, s, m, or h), such as 30s or 5m.\n",
+      });
     }).pipe(Effect.scoped),
   );
 
