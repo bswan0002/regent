@@ -14,7 +14,6 @@ import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { HOOK_TEST_ENV } from "./hookScript.ts";
 import { setupMessaging } from "./messagingFixture.ts";
-import { waitFor } from "./probe.ts";
 
 const SERVER = NodePath.resolve(import.meta.dirname, "../src/adapters/claude/main.ts");
 
@@ -63,7 +62,7 @@ const textOf = (result: unknown) =>
 describe("the Claude channel server", () => {
   it.effect("serves every regent tool, always loaded, to a session regent launched", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, wake, socketPath } = yield* setupMessaging;
+      const { fake, regent, verbs, wake, socketPath, drain } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
@@ -96,8 +95,9 @@ describe("the Claude channel server", () => {
       );
       expect(sent.isError).toBeUndefined();
       expect(textOf(sent)).toMatch(/^Delivered: b was idle and woke/);
-      yield* waitFor(() =>
-        fake.processes.some((p) => p.spec.threadId === b.id && p.prompts.length === 1),
+      yield* drain();
+      expect(fake.processes.some((p) => p.spec.threadId === b.id && p.prompts.length === 1)).toBe(
+        true,
       );
 
       const toBen = yield* Effect.promise(() =>

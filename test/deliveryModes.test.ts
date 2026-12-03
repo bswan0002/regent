@@ -3,16 +3,19 @@
  * Daemon socket as the CLI drives it, with a fake Driver playing the Harness.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
+/** How long a Harness may take to acknowledge an interrupt (`Interrupter.ts`). */
+const ACK_TIMEOUT_MS = 15_000;
 
 const setup = (options: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
@@ -27,25 +30,29 @@ const setup = (options: FakeDriverOptions = {}) =>
       messages: world.regent.messages,
       peek: world.regent.peek,
     };
-    return { fake: world.pi, regent, verbs: world.verbs };
+    return { fake: world.pi, regent, verbs: world.verbs, drain: world.drain };
   });
 
 /** A Thread whose Headless process is in a turn started by a first Message. */
 const busyThread = (options: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
-    const { fake, regent, verbs } = yield* setup(options);
+    const { fake, regent, verbs, drain } = yield* setup(options);
     const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
     yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
-    yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+    yield* drain();
+    expect(fake.processes).toHaveLength(1);
+    expect(fake.latest.prompts).toHaveLength(1);
     yield* fake.latest.startTurn;
-    yield* eventually(regent.show(thread.id), (detail) => detail.recentTurns.length === 1);
-    return { fake, regent, verbs, thread, process: fake.latest };
+    yield* fake.latest.handled;
+    yield* drain();
+    expect((yield* regent.show(thread.id)).recentTurns).toHaveLength(1);
+    return { fake, regent, verbs, drain, thread, process: fake.latest };
   });
 
 describe("steer", () => {
   it.effect("delivers into the running turn and counts as steered once the Harness reads it", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process } = yield* busyThread();
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
 
       const sent = (yield* verbs.ben.send({
         to: { ref: thread.id },
@@ -53,27 +60,29 @@ describe("steer", () => {
         mode: "steer",
       })).sent;
       expect(sent.outcome).toBe("steer-requested");
-      yield* waitFor(() => process.steers.length === 1);
+      yield* drain();
+      expect(process.steers).toHaveLength(1);
       expect(process.steers[0]!.text).toBe("Use the other API.");
       expect(fake.prompts).toHaveLength(1);
-      yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some(
-          (m) =>
-            m[0] === "Use the other API." && m[1] === "steer-requested" && m[2] === "delivering",
-        ),
-      );
+      expect(yield* regent.messages(thread.id)).toContainEqual([
+        "Use the other API.",
+        "steer-requested",
+        "delivering",
+      ]);
 
       yield* process.readSteer(process.steers[0]!.ref);
-      yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some(
-          (m) => m[0] === "Use the other API." && m[1] === "steered" && m[2] === "delivered",
-        ),
-      );
+      yield* process.handled;
+      yield* drain();
+      expect(yield* regent.messages(thread.id)).toContainEqual([
+        "Use the other API.",
+        "steered",
+        "delivered",
+      ]);
 
       // Read, so the turn's end has nothing left to deliver.
       yield* process.endTurn();
       yield* process.handled;
-      yield* settle;
+      yield* drain();
       expect(fake.prompts).toHaveLength(1);
       expect(process.steers).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -81,47 +90,59 @@ describe("steer", () => {
 
   it.effect("goes back to the Inbox when the Harness drops it unread", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process } = yield* busyThread();
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* drain();
+      expect(process.steers).toHaveLength(1);
 
       yield* process.dropInput(process.steers[0]!.ref);
-      yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m) => m[0] === "Steer me." && m[1] === "queued" && m[2] === "pending"),
-      );
+      yield* process.handled;
+      yield* drain();
+      expect(yield* regent.messages(thread.id)).toContainEqual(["Steer me.", "queued", "pending"]);
 
       yield* process.endTurn();
-      yield* waitFor(() => fake.prompts.length === 2);
+      yield* process.handled;
+      yield* drain();
+      expect(fake.prompts).toHaveLength(2);
       expect(fake.prompts[1]).toBe("Steer me.");
     }).pipe(Effect.scoped),
   );
 
   it.effect("is queued for the next turn when the turn ends before the Harness reads it", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, process } = yield* busyThread();
+      const { regent, verbs, drain, thread, process } = yield* busyThread();
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Too late.", mode: "steer" });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* drain();
+      expect(process.steers).toHaveLength(1);
 
       yield* process.endTurn();
-      yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m) => m[0] === "Too late." && m[1] === "queued"),
-      );
+      yield* process.handled;
+      yield* drain();
+      const late = (yield* regent.messages(thread.id)).find((m) => m[0] === "Too late.");
+      expect(late?.[1]).toBe("queued");
     }).pipe(Effect.scoped),
   );
 
   it.effect("counts as steered when the Harness echoes it before the steer's own reply", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, process } = yield* busyThread({ echoSteersEarly: true });
+      const { regent, verbs, drain, thread, process } = yield* busyThread({
+        echoSteersEarly: true,
+      });
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Fast echo.", mode: "steer" });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* process.steered(1);
       // The echo reaches the Supervisor while the steer has not returned yet.
-      yield* settle;
+      yield* process.handled;
+      yield* drain({ held: 1 });
       yield* process.releaseSteer;
-      yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m) => m[0] === "Fast echo." && m[1] === "steered" && m[2] === "delivered"),
-      );
+      yield* drain();
+      expect(yield* regent.messages(thread.id)).toContainEqual([
+        "Fast echo.",
+        "steered",
+        "delivered",
+      ]);
       yield* process.endTurn();
       yield* process.handled;
+      yield* drain();
       expect(yield* regent.messages(thread.id)).toContainEqual([
         "Fast echo.",
         "steered",
@@ -132,22 +153,27 @@ describe("steer", () => {
 
   it.effect("shows the change of outcome in Peek", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, process } = yield* busyThread();
-      const seen: Array<PeekEvent> = [];
+      const { regent, verbs, drain, thread, process } = yield* busyThread();
+      const subscribed = yield* Deferred.make<void>();
+      // Peek's events reach the client over the socket, after the Daemon is done: collect them
+      // until the outcome arrives.
       const peeking = yield* regent.peek(thread.id).pipe(
-        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+        Stream.takeUntil((event: PeekEvent) => event.type === "outcome"),
+        Stream.runCollect,
         Effect.forkScoped,
       );
-      yield* waitFor(() => seen.length > 0);
+      yield* Deferred.await(subscribed);
 
       const sent = (yield* verbs.ben.send({
         to: { ref: thread.id },
         body: "Peek at me.",
         mode: "steer",
       })).sent;
-      yield* waitFor(() => process.steers.length === 1);
+      yield* drain();
+      expect(process.steers).toHaveLength(1);
       yield* process.readSteer(process.steers[0]!.ref);
-      yield* waitFor(() => seen.some((event) => event.type === "outcome"));
+      const seen = yield* Fiber.join(peeking);
       expect(seen).toContainEqual(
         expect.objectContaining({
           type: "message",
@@ -165,26 +191,25 @@ describe("steer", () => {
           outcome: "steered",
         }),
       );
-      yield* Fiber.interrupt(peeking);
     }).pipe(Effect.scoped),
   );
 
   it.effect("Wakes an idle Thread like any Message", () =>
     Effect.gen(function* () {
-      const { fake, verbs } = yield* setup();
+      const { fake, verbs, drain } = yield* setup();
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       expect(
         (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello.", mode: "steer" })).sent
           .outcome,
       ).toBe("woke");
-      yield* waitFor(() => fake.prompts.length === 1);
+      yield* drain();
       expect(fake.prompts).toEqual(["Hello."]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("takes the sender's earlier waiting Messages with it, in order", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, process } = yield* busyThread();
+      const { regent, verbs, drain, thread, process } = yield* busyThread();
       expect(
         (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Queued first." })).sent.outcome,
       ).toBe("queued");
@@ -192,16 +217,18 @@ describe("steer", () => {
         (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steered second.", mode: "steer" }))
           .sent.outcome,
       ).toBe("steer-requested");
-      yield* waitFor(() => process.steers.length === 1);
+      yield* drain();
+      expect(process.steers).toHaveLength(1);
       expect(process.steers[0]!.text).toMatch(
         /\[1\] From the human:\nQueued first\.\n\n\[2\] From the human:\nSteered second\./,
       );
       yield* process.readSteer(process.steers[0]!.ref);
-      yield* eventually(regent.messages(thread.id), (messages) =>
-        messages
-          .filter((m) => m[0] !== "First task.")
-          .every((m) => m[1] === "steered" && m[2] === "delivered"),
-      );
+      yield* process.handled;
+      yield* drain();
+      expect((yield* regent.messages(thread.id)).filter((m) => m[0] !== "First task.")).toEqual([
+        ["Queued first.", "steered", "delivered"],
+        ["Steered second.", "steered", "delivered"],
+      ]);
     }).pipe(Effect.scoped),
   );
 });
@@ -209,7 +236,7 @@ describe("steer", () => {
 describe("interrupt", () => {
   it.effect("stops the running turn, then delivers the Inbox in arrival order", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process } = yield* busyThread();
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       expect(
         (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Earlier." })).sent.outcome,
       ).toBe("queued");
@@ -220,20 +247,22 @@ describe("interrupt", () => {
           mode: "interrupt",
         })).sent.outcome,
       ).toBe("interrupt-requested");
-      yield* waitFor(() => process.interrupts === 1);
+      yield* drain();
+      expect(process.interrupts).toBe(1);
       expect(fake.prompts).toHaveLength(1);
 
       // The Harness ends the turn as it acknowledges.
       yield* process.endTurn("interrupted");
-      yield* waitFor(() => fake.prompts.length === 2);
+      yield* process.handled;
+      yield* drain();
+      expect(fake.prompts).toHaveLength(2);
       expect(fake.prompts[1]).toMatch(
         /\[1\] From the human:\nEarlier\.\n\n\[2\] From the human:\nStop and do this\./,
       );
       expect(fake.processes).toHaveLength(1);
-      const detail = yield* eventually(regent.show(thread.id), (detail) =>
-        detail.recentMessages.some(
-          (m) => m.body === "Stop and do this." && m.outcome === "interrupted",
-        ),
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentMessages).toContainEqual(
+        expect.objectContaining({ body: "Stop and do this.", outcome: "interrupted" }),
       );
       expect(detail.recentTurns[detail.recentTurns.length - 1]).toMatchObject({
         status: "interrupted",
@@ -243,19 +272,25 @@ describe("interrupt", () => {
 
   it.effect("kills a Harness that never acknowledges, and delivers through a new process", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process } = yield* busyThread({ holdInterrupts: true });
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread({
+        holdInterrupts: true,
+      });
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Urgent.", mode: "interrupt" });
-      yield* waitFor(() => process.interrupts === 1);
-      yield* settle;
-      expect(process.stopRequested).toBe(false);
-
-      // The timer may be scheduled after the clock first moves: step on each poll, without overshooting.
-      yield* TestClock.adjust("15 seconds");
-      yield* waitFor(() => process.exited, { advance: "1 second" });
-      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      // The acknowledgement timer starts as the interrupt reaches the Harness.
+      yield* process.interrupted(1);
+      const interruptedAt = yield* Clock.currentTimeMillis;
+      yield* drain({ held: 1 });
+      yield* TestClock.adjust(ACK_TIMEOUT_MS);
+      // The kill waits until the exit is recorded, and the interrupt's effect then settles.
+      yield* drain();
+      // Stopped when the timer ran out, not before.
+      expect(yield* process.stopRequest).toBe(interruptedAt + ACK_TIMEOUT_MS);
+      expect(process.exited).toBe(true);
+      expect(fake.processes).toHaveLength(2);
       expect(fake.latest.prompts).toEqual(["Urgent."]);
-      const detail = yield* eventually(regent.show(thread.id), (detail) =>
-        detail.recentMessages.some((m) => m.body === "Urgent." && m.outcome === "interrupted"),
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentMessages).toContainEqual(
+        expect.objectContaining({ body: "Urgent.", outcome: "interrupted" }),
       );
       expect(detail.recentTurns.at(-1)).toMatchObject({ status: "interrupted" });
     }).pipe(Effect.scoped),
@@ -263,43 +298,49 @@ describe("interrupt", () => {
 
   it.effect("records the Message as queued when the turn ends before the interrupt lands", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process } = yield* busyThread({ holdInterrupts: true });
+      const { fake, regent, verbs, drain, thread, process } = yield* busyThread({
+        holdInterrupts: true,
+      });
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Too slow.", mode: "interrupt" });
-      yield* waitFor(() => process.interrupts === 1);
+      yield* process.interrupted(1);
       yield* process.endTurn("completed", "Done anyway.");
-      yield* eventually(
-        regent.show(thread.id),
-        (detail) => detail.recentTurns[0]!.status === "completed",
-      );
+      yield* process.handled;
+      yield* drain({ held: 1 });
+      expect((yield* regent.show(thread.id)).recentTurns[0]!.status).toBe("completed");
       // The Thread's effects run in order: its next delivery waits for the interrupt to settle.
+      expect(fake.prompts).toHaveLength(1);
       yield* process.ackInterrupt;
-      yield* waitFor(() => fake.prompts.length === 2);
-      const messages = yield* eventually(regent.messages(thread.id), (messages) =>
-        messages.some((m) => m[0] === "Too slow." && m[1] === "queued"),
-      );
-      expect(messages).toContainEqual(["Too slow.", "queued", "delivering"]);
+      yield* drain();
+      expect(fake.prompts).toHaveLength(2);
+      expect(yield* regent.messages(thread.id)).toContainEqual([
+        "Too slow.",
+        "queued",
+        "delivering",
+      ]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("Wakes an idle Thread like any Message", () =>
     Effect.gen(function* () {
-      const { fake, verbs } = yield* setup();
+      const { fake, verbs, drain } = yield* setup();
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       expect(
         (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello.", mode: "interrupt" })).sent
           .outcome,
       ).toBe("woke");
-      yield* waitFor(() => fake.prompts.length === 1);
+      yield* drain();
+      expect(fake.prompts).toEqual(["Hello."]);
       expect(fake.processes[0]!.interrupts).toBe(0);
     }).pipe(Effect.scoped),
   );
 
   it.effect("queues behind a prompt still on its way, when there is no turn to stop yet", () =>
     Effect.gen(function* () {
-      const { fake, verbs } = yield* setup();
+      const { fake, verbs, drain } = yield* setup();
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Start." });
-      yield* waitFor(() => fake.prompts.length === 1);
+      yield* drain();
+      expect(fake.prompts).toEqual(["Start."]);
       // Accepted, but the Harness has not started its turn.
       expect(
         (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Now!", mode: "interrupt" })).sent,

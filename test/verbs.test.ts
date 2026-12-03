@@ -9,7 +9,6 @@ import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import * as Verbs from "../src/client/Verbs.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const BETA = '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n';
@@ -281,7 +280,8 @@ describe("The create verb", () => {
       expect(dispatched).toEqual(["thread.create", "thread.attach", "message.send"]);
       expect(attached).toMatchObject({ outcome: "attaching", midTurn: false });
       expect(sent).toBeDefined();
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
+      expect(layout.opens).toHaveLength(1);
       expect(layout.opens[0]!.request).toMatchObject({
         thread: { id: thread.id },
         origin: { block: "block:origin" },
@@ -305,7 +305,8 @@ describe("The create verb", () => {
         "message.send",
         "thread.attach",
       ]);
-      yield* waitFor(() => world.pi.processes.length === 1);
+      yield* world.drain();
+      expect(world.pi.processes).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
@@ -341,7 +342,8 @@ describe("The attach and detach verbs", () => {
 
       const { attached } = yield* verbs.ben.attach({ thread: { ref: thread.name, where } });
       expect(attached).toMatchObject({ outcome: "attaching" });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
+      expect(layout.opens).toHaveLength(1);
       const { detached } = yield* verbs.ben.detach({ thread: { ref: thread.name, where } });
       expect(detached.outcome).toBe("closing");
     }).pipe(Effect.scoped),
