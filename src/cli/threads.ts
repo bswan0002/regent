@@ -1011,7 +1011,13 @@ export const formatTurn = (turn: TurnView, party: (id: string | undefined) => st
 
 /** Why an Inbox waits for its paused Account (#421), and until when. */
 const accountWait = (paused: AccountPause) =>
-  `waits for Account ${paused.account}, paused at its usage limit until ${paused.until}`;
+  `waits for Account ${paused.account}, paused at its usage limit ${
+    paused.basis === "fallback"
+      ? `until about ${paused.until}`
+      : paused.basis === "far"
+        ? `with no automatic resume (it resets at ${paused.until})`
+        : `until ${paused.until}`
+  }`;
 
 const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;

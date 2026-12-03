@@ -291,7 +291,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * Delivers what waited: one prompt of every pending Message, `extra` included. Not while a lost
    * session that may be live holds the Thread (#14), Ben's stop holds its Inbox, or an Attach
-   * waits for its TUI. The prompt is one Wake, which the budget pays for when it carries
+   * waits for its TUI. A paused Account delivers only Ben's (#425). The prompt is one Wake, which the budget pays for when it carries
    * unsolicited Messages; with no Wake left it holds them.
    */
   const deliverNow = Effect.fn("inbox.deliverNow")(function* (
@@ -314,10 +314,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       if (options.extra !== undefined) waiting.push(options.extra.message_id);
       return { events: [], effects: [], held: waiting };
     }
-    if ((yield* holdOf(threadId)) !== undefined) return none;
+    const hold = yield* holdOf(threadId);
+    if (hold !== undefined && hold !== "usage-limit") return none;
     if (yield* awaitingTui(threadId)) return none;
+    // A paused Account holds others' Messages, but Ben's get through (#425).
     const rows = (yield* readModel.inbox(threadId)).filter(
-      (row) => deliverable(row) && !heldBack(row),
+      (row) => deliverable(row) && !heldBack(row) && (hold === undefined || row.sender === "ben"),
     );
     const waiting: Array<WakeBudget.Candidate> = [...rows];
     if (options.extra !== undefined) waiting.push(options.extra);
@@ -399,8 +401,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       ...(fallback === undefined ? {} : { fallback }),
     });
     // Ben's own Message released the hold his stop put on the Inbox: `benSends`, staged first.
+    // A paused Account's hold lets his Messages through (#425).
     const hold = yield* holdOf(threadId);
-    if (hold !== undefined) return waits(HOLD_FALLBACK[hold]);
+    const bensOnly = [...input.senders].every((sender) => sender === "ben");
+    if (hold !== undefined && !(hold === "usage-limit" && bensOnly)) {
+      return waits(HOLD_FALLBACK[hold]);
+    }
     if (yield* awaitingTui(threadId)) {
       return waits(
         "the Thread is being Attached, so it gets the Message through its TUI once that is up",

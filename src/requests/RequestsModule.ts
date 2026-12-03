@@ -92,6 +92,7 @@ import {
   stage,
 } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import * as Accounts from "../headless/accounts.ts";
 import * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { contextReminder } from "./reminder.ts";
@@ -227,7 +228,19 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   const engine = yield* DaemonEngine;
   const decisions = Decisions.make(sql);
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
+  const accounts = Accounts.make(sql, options.configDir, options.harnesses);
   const { readModel } = decisions;
+
+  /**
+   * The open Requests that have stalled, but for those whose responder waits for its paused
+   * Account (#425): it is not stuck, and its pause has an Attention item of its own.
+   */
+  const stalled = Effect.fn("RequestsModule.stalled")(function* (now: number) {
+    const rows = yield* stalledRequests(sql, now, stalledAfterMs(options.configDir));
+    return yield* Effect.filter(rows, (row) =>
+      accounts.pauseOf(row.responder).pipe(Effect.map((pause) => pause === undefined)),
+    );
+  });
 
   /**
    * Delivers the Request endings waiting in the Thread's Inbox, all at once, as a steer of them
@@ -322,8 +335,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       const request = yield* requestById(sql, requestId);
       if (request?.state !== "open") return;
       const now = yield* Clock.currentTimeMillis;
-      const stalled = yield* stalledRequests(sql, now, stalledAfterMs(options.configDir));
-      if (stalled.some((row) => row.request_id === requestId)) {
+      if ((yield* stalled(now)).some((row) => row.request_id === requestId)) {
         yield* engine.dispatch({
           commandId: `request-stalled:${requestId}:${now}`,
           type: REQUEST_STALLED_CHECK,
@@ -853,14 +865,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ),
       [REQUEST_STALLED_CHECK]: command(RequestStalledCheck, ({ commandId }, { now }) =>
         Effect.gen(function* () {
-          const stalled = yield* openStalled(
-            sql,
-            commandId,
-            now,
-            stalledAfterMs(options.configDir),
-          );
-          yield* stage(stalled.events);
-          return { effects: stalled.effects };
+          const raised = yield* openStalled(sql, commandId, now, yield* stalled(now));
+          yield* stage(raised.events);
+          return { effects: raised.effects };
         }),
       ),
     },

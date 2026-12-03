@@ -724,15 +724,15 @@ export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: 
     ORDER BY r.rowid
   `;
 
-/** Opens a `request-stalled` item for each Request that has stalled. */
+/** Opens a `request-stalled` item for each Request that has stalled (`stalledRequests`). */
 export const openStalled = Effect.fn("requests.openStalled")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
-  afterMs: number,
+  stalled: ReadonlyArray<RequestRow>,
 ) {
   const planned: Planned = { events: [], effects: [] };
-  for (const request of yield* stalledRequests(sql, now, afterMs)) {
+  for (const request of stalled) {
     const names = yield* sql<{
       readonly thread_id: string;
       readonly project: string;

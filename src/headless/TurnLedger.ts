@@ -377,6 +377,16 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
     return paused.effects;
   });
 
+  /** A turn that completed lifts its Account's pause, and resets its fallback (#425). */
+  const turnCompleted = Effect.fn("TurnLedger.turnCompleted")(function* (
+    commandId: string,
+    threadId: string,
+  ) {
+    const cleared = yield* accounts.completed(commandId, threadId);
+    yield* stage(cleared.events);
+    return cleared.effects;
+  });
+
   /**
    * Stages as it goes, so each read after a stage sees what this command did: the deliveries
    * the turn read, Ben speaking, and the dropped ones put back.
@@ -434,9 +444,14 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
             : { backgroundPending: input.backgroundPending }),
         }),
       ]);
-      // Before the delivery below, which then waits for the reset as the Account's do.
-      if (input.outcome === "failed") {
+      // Before the delivery below, which then waits for the reset as the Account's do. A source
+      // whose check follows may yet report the reset time, so with none the check decides.
+      const deferred = source.endCheckedLater && input.failure?.resetsAt === undefined;
+      if (input.outcome === "failed" && !deferred) {
         effects.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
+      }
+      if (input.outcome === "completed" && !source.endCheckedLater) {
+        effects.push(...(yield* turnCompleted(commandId, threadId)));
       }
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
@@ -482,7 +497,8 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
    * The second report of an ended turn (`endCheckedLater`). The first report stands, with two
    * exceptions. Claude reports an API error, a 429 among them, as a success to its hooks, so a
    * check may fail a completed turn (amendment 7 of #1); the Reply waited for this. And a check
-   * may restate a failed turn's failure, with the reset time the hooks lack.
+   * may restate a failed turn's failure, with the reset time the hooks lack. The Account's
+   * pause, or its lift by a completed turn, waits for this report.
    */
   const turnChecked = Effect.fn("TurnLedger.turnChecked")(function* (
     commandId: string,
@@ -514,6 +530,18 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts)
         }),
       ]);
       paused.push(...(yield* turnFailed(commandId, threadId, now, input.failure)));
+    } else if (turn.status === "failed" && input.outcome === "failed") {
+      // The failure stands as the first report gave it, which deferred its pause to this check.
+      const stood =
+        turn.failure_class === null
+          ? undefined
+          : {
+              class: turn.failure_class,
+              ...(turn.failure_resets_at === null ? {} : { resetsAt: turn.failure_resets_at }),
+            };
+      paused.push(...(yield* turnFailed(commandId, threadId, now, stood)));
+    } else if (turn.status === "completed" && input.outcome === "completed") {
+      paused.push(...(yield* turnCompleted(commandId, threadId)));
     }
     const reply =
       turn.status === "completed" && input.outcome === "completed"
