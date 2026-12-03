@@ -323,29 +323,32 @@ describe("request-stalled", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("does not open before the Request is request_attention_after_seconds old", () =>
+  it.effect("opens once the Request is request_attention_after_seconds old, not before", () =>
     Effect.gen(function* () {
-      // The default threshold, 30 minutes.
-      const fixture = yield* setupDelegate();
-      const older = single(
-        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Older." }))
+      const fixture = yield* setupDelegate({ config: "request_attention_after_seconds = 600\n" });
+      const stalled = single(
+        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Stall here." }))
           .delegated,
       );
-      const olderProcess = yield* fixture.processOf(fixture.pi, older.thread.id);
-      expect(olderProcess.prompts).toHaveLength(1);
-      yield* piTurn(olderProcess, "Half.", "interrupted");
-      yield* TestClock.adjust("25 minutes");
-      const newer = single(
-        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Newer." }))
-          .delegated,
-      );
-      const newerProcess = yield* fixture.processOf(fixture.pi, newer.thread.id);
-      expect(newerProcess.prompts).toHaveLength(1);
-      yield* piTurn(newerProcess, "Half.", "interrupted");
+      const process = yield* fixture.processOf(fixture.pi, stalled.thread.id);
+      expect(process.prompts).toHaveLength(1);
+      yield* piTurn(process, "Half.", "interrupted");
+      const request = yield* fixture.regent.request(stalled.requestId);
 
-      // The check that finds the older Request stalled sees the newer one about 5 minutes old.
+      // Just before the threshold: the checks at minutes 1 to 9 find nothing stalled.
+      for (let minute = 1; minute < 10; minute++) {
+        yield* TestClock.adjust("1 minute");
+        yield* fixture.drain();
+        expect(yield* stalledItems(fixture)).toEqual([]);
+      }
+
+      // At or after it: the item opens. A check can run late, never early, so the check that
+      // opened it saw the Request at least 600 s old, and well short of the default 30 minutes.
       const items = yield* untilStalled(fixture);
-      expect(items.map((item) => item.threadId)).toEqual([older.thread.id]);
+      expect(items.map((item) => item.threadId)).toEqual([stalled.thread.id]);
+      const age = Date.parse(items[0]!.createdAt) - Date.parse(request.createdAt);
+      expect(age).toBeGreaterThanOrEqual(600_000);
+      expect(age).toBeLessThan(1_800_000);
     }).pipe(Effect.scoped),
   );
 
