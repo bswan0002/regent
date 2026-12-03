@@ -17,7 +17,7 @@ import { BenInboxRead } from "../src/attention/operations.ts";
 import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
 import { QuestionAnswer } from "../src/requests/operations.ts";
 import { ThreadArchive, ThreadCreate } from "../src/threads/operations.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection, tempStateDir } from "./harness.ts";
 
@@ -420,5 +420,116 @@ describe("lifecycle Hooks", () => {
       const replayed = yield* after.hooks.next;
       expect(replayed.payload).toMatchObject({ event: "post-create", thread: { id: thread.id } });
     }).pipe(Effect.scoped),
+  );
+});
+
+/** Field `key` of a tool reply's `key: value` lines. */
+const field = (text: string, key: string) =>
+  text
+    .split("\n")
+    .find((line) => line.startsWith(`${key}: `))
+    ?.slice(key.length + 2);
+
+/** Each post-attention run's payload, with the kind of item it ran for. */
+const toldOf = (fixture: DelegateFixture) =>
+  runsOf(fixture, "post-attention").map((run) => ({
+    kind: (run.payload["attention"] as { readonly kind: string }).kind,
+    payload: run.payload,
+  }));
+
+describe("post-attention and the Request an item is about", () => {
+  it.effect("a request-stalled item's payload carries the stalled Request", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        config: 'request_attention_after_seconds = 600\n[hooks]\npost-attention = ["told"]',
+      });
+      const stalled = single(
+        (yield* fixture.verbs.ben.delegate({
+          where: { project: "alpha" },
+          task: "Stall here.",
+          name: "kid",
+        })).delegated,
+      );
+      const process = yield* fixture.processOf(fixture.pi, stalled.thread.id);
+      expect(process.prompts).toHaveLength(1);
+      // Cut off: no Reply, and the responder is idle with nothing holding it.
+      yield* piTurn(process, "Half.", "interrupted");
+      yield* fixture.drain({ advance: true });
+
+      const told = toldOf(fixture);
+      expect(told.map((each) => each.kind)).toEqual(["request-stalled"]);
+      const payload = told[0]!.payload;
+      // The same shape post-request-end gives, and the payload is still version 1.
+      expect(payload).toMatchObject({
+        version: 1,
+        thread: { id: stalled.thread.id },
+        request: { id: stalled.requestId, state: "open" },
+      });
+      // Its age is as of the run.
+      expect(payload["request"]).toEqual({
+        ...(yield* fixture.query("request.get", { requestId: stalled.requestId })),
+        ageSeconds: expect.any(Number),
+      });
+
+      // `regent hooks test` shows the same Request.
+      const preview = yield* fixture.query("hook.test", {
+        project: "alpha",
+        event: "post-attention",
+        ref: "kid",
+      });
+      expect(preview.hooks[0]!.input).toMatchObject({
+        request: { ...(payload["request"] as object), ageSeconds: expect.any(Number) },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a question-unanswered item's payload carries the Question, and an item about no Request has none",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({
+          config: 'wake_budget = 1\n[hooks]\npost-attention = ["told"]',
+        });
+        const lead = (yield* fixture.verbs.ben.create({
+          where: { project: "alpha" },
+          name: "lead",
+        })).thread;
+        const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+        const leadLink = yield* fixture.linkOf(leadProcess);
+        yield* leadLink.delegate({ task: "Fix the login bug.", name: "worker" });
+        yield* piTurn(leadProcess, "Delegated.");
+        const worker = yield* fixture.regent.show("worker");
+        const workerProcess = yield* fixture.processOf(fixture.pi, worker.id);
+        expect(workerProcess.prompts).toHaveLength(1);
+        const workerLink = yield* fixture.linkOf(workerProcess);
+        const ask = (question: string) =>
+          Effect.gen(function* () {
+            yield* workerProcess.startTurn;
+            const asked = yield* workerLink.ask({ question });
+            yield* workerProcess.endTurn("completed", "I asked.");
+            yield* workerProcess.handled;
+            yield* fixture.drain();
+            return field(asked.text, "question_id")!;
+          });
+
+        // The first Question spends the Parent's only Wake, so the second opens its item at once.
+        yield* ask("First?");
+        expect(leadProcess.prompts).toHaveLength(2);
+        yield* piTurn(leadProcess, "Not now.");
+        yield* fixture.verbs.ben.send({ to: { ref: worker.id }, body: "Ask again." });
+        yield* fixture.drain();
+        expect(workerProcess.prompts).toHaveLength(2);
+        const second = yield* ask("Second?");
+
+        const told = toldOf(fixture);
+        const question = told.find((each) => each.kind === "question-unanswered");
+        expect(question?.payload).toMatchObject({
+          thread: { id: worker.id },
+          request: { id: second, state: "open" },
+        });
+        const spent = told.find((each) => each.kind === "wake-budget-spent");
+        expect(spent).toBeDefined();
+        expect(spent!.payload).not.toHaveProperty("request");
+      }).pipe(Effect.scoped),
   );
 });
