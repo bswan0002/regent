@@ -1,18 +1,46 @@
 # Install
 
-regent has no supported install path yet. There's no release, package, or installer, so it runs from a clone of its repository.
+Before you install regent, you need these:
 
-To try it now, follow the [development setup in the README](https://github.com/bswan0002/regent#development). You need:
-
-- [Vite+](https://viteplus.dev/guide/) (`vp`), which provides pnpm and the Node version pinned in `.node-version`.
+- Node 24.15 or later, with npm.
+- Perl, which regent's Claude Code plugin runs. macOS ships it.
 - Rex, the terminal regent opens TUIs in.
 - At least one Harness: Claude Code, pi, or Codex.
 
+Install regent from its latest release:
+
 ```sh
-git clone https://github.com/bswan0002/regent
-cd regent
-vp i
-alias regent="$PWD/bin/regent.ts"   # these docs call it regent
+npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 ```
 
-Then [check your setup](/get-started/doctor).
+Then [check your setup](/get-started/doctor). If you use Claude Code, `regent doctor` gives the command that installs regent's plugin for it.
+
+## Upgrade
+
+Run the install command again. The next `regent` command restarts the Daemon on the new build. If a Thread is busy, regent leaves the Daemon running and tells you what to run when you're ready.
+
+To install a specific version, put it in the URL twice. For version 0.1.0:
+
+```sh
+npm i -g https://github.com/bswan0002/regent/releases/download/v0.1.0/regent-0.1.0.tgz
+```
+
+## Uninstall
+
+```sh
+regent daemon stop
+npm uninstall -g regent
+```
+
+If you use Claude Code, also remove regent's plugin:
+
+```sh
+claude plugin uninstall regent@regent
+claude plugin marketplace remove regent
+```
+
+Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.local/state/regent` and `~/.config/regent`, or the directories you set in `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR`.
+
+## Work on regent itself
+
+To run regent from a clone, follow the [development setup in the README](https://github.com/bswan0002/regent#development).
