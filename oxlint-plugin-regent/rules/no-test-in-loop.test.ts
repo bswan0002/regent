@@ -1,26 +1,26 @@
-import { assert, describe } from "@effect/vitest";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
+import rule from "./no-test-in-loop.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const useEach = (name: string) =>
+  `Do not call ${name}(…) inside a for loop. Use ${name}.each(cases)(name, …) instead.`;
 
-const rule = createOxlintRuleHarness("regent/no-test-in-loop", {
-  filename: "fixture.test.ts",
-});
-
-describe("regent/no-test-in-loop", () => {
-  rule.valid(
-    "allows it.each and it.effect.each",
-    `
+ruleTester.run("no-test-in-loop", rule, {
+  valid: [
+    {
+      name: "allows it.each and it.effect.each",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
       it.each([1, 2])("handles %s", (value) => {});
       it.effect.each([1, 2])("handles %s", (value) => Effect.succeed(value));
     `,
-  );
-
-  rule.valid(
-    "allows loops inside a test body",
-    `
+    },
+    {
+      name: "allows loops inside a test body",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
 
       it("checks every value", () => {
@@ -29,36 +29,44 @@ describe("regent/no-test-in-loop", () => {
         }
       });
     `,
-  );
-
-  rule.valid(
-    "ignores node:test files, which have no .each",
-    `
+    },
+    {
+      name: "ignores node:test files, which have no .each",
+      filename: TEST_FILE,
+      code: `
       import { test } from "node:test";
 
       for (const value of [1, 2]) {
         test(\`handles \${value}\`, () => {});
       }
     `,
-  );
-
-  rule.invalid(
-    "reports it inside a for...of loop",
-    `
+    },
+    {
+      name: "ignores non-test files",
+      filename: "src/fixture.ts",
+      code: `
+    const it = (_name: string) => {};
+    for (const value of ["a"]) it(value);
+  `,
+    },
+  ],
+  invalid: [
+    {
+      name: "reports it inside a for...of loop",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
 
       for (const value of [1, 2]) {
         it(\`handles \${value}\`, () => {});
       }
     `,
-    (output) => {
-      assert.match(output, /Use it\.each\(cases\)/);
+      errors: [{ message: useEach("it") }],
     },
-  );
-
-  rule.invalid(
-    "reports it.effect inside a for loop nested in describe",
-    `
+    {
+      name: "reports it.effect inside a for loop nested in describe",
+      filename: TEST_FILE,
+      code: `
       import { describe, it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
@@ -68,25 +76,24 @@ describe("regent/no-test-in-loop", () => {
         }
       });
     `,
-    (output) => {
-      assert.match(output, /Use it\.effect\.each\(cases\)/);
+      errors: [{ message: useEach("it.effect") }],
     },
-  );
-
-  rule.invalid(
-    "reports test inside a for...in loop",
-    `
+    {
+      name: "reports test inside a for...in loop",
+      filename: TEST_FILE,
+      code: `
       import { test } from "vitest";
 
       for (const key in { a: 1 }) {
         test(key, () => {});
       }
     `,
-  );
-
-  rule.invalid(
-    "reports a describe inside a loop once, not the tests inside it",
-    `
+      errors: [{ message: useEach("test") }],
+    },
+    {
+      name: "reports a describe inside a loop once, not the tests inside it",
+      filename: TEST_FILE,
+      code: `
       import { describe, it } from "vitest";
 
       for (const bundle of ["a.js", "b.js"]) {
@@ -96,19 +103,7 @@ describe("regent/no-test-in-loop", () => {
         });
       }
     `,
-    (output) => {
-      assert.match(output, /Use describe\.each\(cases\)/);
-      assert.equal(output.match(/no-test-in-loop/g)?.length, 1);
+      errors: [{ message: useEach("describe"), line: 5 }],
     },
-  );
+  ],
 });
-
-const productionRule = createOxlintRuleHarness("regent/no-test-in-loop");
-
-productionRule.valid(
-  "ignores non-test files",
-  `
-    const it = (_name: string) => {};
-    for (const value of ["a"]) it(value);
-  `,
-);
