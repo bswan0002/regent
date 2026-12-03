@@ -1,9 +1,11 @@
 /**
  * The workflow guide's examples (#168), run as the guide ships them from `docs/user/examples`, so
  * they can't drift from the regent they document. The Layout scripts run against a fake `rex`
- * (`defaultLayout.live.test.ts` and `workflowGuide.live.test.ts` cover real Rex). The Hook
- * recipes and `regent-advisor` run as real processes that call the real `regent` CLI back, against
- * an in-process Daemon whose fake Layout executor records each Layout request.
+ * (`defaultLayout.live.test.ts` and `workflowGuide.live.test.ts` cover real Rex). Each script that
+ * calls `regent` has its branches tested against a fake `regent`, then runs once end to end: as a
+ * real process whose `regent` calls run the CLI in this process, against an in-process Daemon
+ * whose fake Layout executor records each Layout request (#323). The Harness changes only the
+ * shell's session variable, which `shellIdentity.test.ts` covers, so each runs on one Harness.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the example scripts as processes and installs them in a config directory.
 import * as NodeChildProcess from "node:child_process";
@@ -12,41 +14,51 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Stream from "effect/Stream";
-import type { PeekEvent } from "../src/headless/operations.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { type HookRunner, processHookRunner } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { BIN, runCli } from "./cliProcess.ts";
+import { makeCli, regentInProcess } from "./cliInProcess.ts";
 import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { fakeRegent, type FakeRegentReply } from "./fakeRegent.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
-import { waitOutsideDaemon } from "./realWait.ts";
 
 const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
 const example = (...path: ReadonlyArray<string>) => NodePath.join(EXAMPLES, ...path);
-const TEST_PATH = process.env["PATH"] ?? "";
+/** The system's tools, such as `sh` and `jq`, and nothing of this machine's `regent` or `rex`. */
+const SYSTEM_PATH = "/usr/bin:/bin";
 
 interface ScriptRun {
   readonly code: number | null;
+  readonly stdout: string;
   readonly stderr: string;
 }
 
-/** Runs an example script with `input` on stdin and `PATH` as given, as a Layout or Hook runs. */
-const runScript = (script: string, input: string, path: string) =>
+interface ScriptOptions {
+  readonly args?: ReadonlyArray<string>;
+  readonly input?: string;
+  /** Its whole environment beside `PATH`: nothing comes from this process's. */
+  readonly env?: Record<string, string>;
+  readonly cwd?: string;
+}
+
+/** Runs an example script with `PATH` as given, as a Layout or Hook or custom subcommand runs. */
+const runScript = (script: string, path: string, options: ScriptOptions = {}) =>
   Effect.promise(
     () =>
       new Promise<ScriptRun>((resolve, reject) => {
-        const child = NodeChildProcess.spawn(script, [], {
-          env: { ...process.env, PATH: path },
-          stdio: ["pipe", "ignore", "pipe"],
+        const child = NodeChildProcess.spawn(script, options.args ?? [], {
+          env: { ...options.env, PATH: path },
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          stdio: ["pipe", "pipe", "pipe"],
         });
+        let stdout = "";
         let stderr = "";
+        child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
         child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
         child.on("error", reject);
-        child.on("close", (code) => resolve({ code, stderr }));
-        child.stdin.end(input);
+        child.on("close", (code) => resolve({ code, stdout, stderr }));
+        child.stdin.end(options.input ?? "");
       }),
   );
 
@@ -88,12 +100,10 @@ describe("the example Layout scripts", () => {
       const rex = fakeRex(dir, ["alpha"], {
         "block:origin": { session: "alpha", window: "window:origin" },
       });
-      const run = yield* runScript(
-        example("layouts", name),
-        request(origin, focus, project),
-        `${dir}:/usr/bin:/bin`,
-      );
-      return { run, rex };
+      const { code, stderr } = yield* runScript(example("layouts", name), `${dir}:${SYSTEM_PATH}`, {
+        input: request(origin, focus, project),
+      });
+      return { run: { code, stderr }, rex };
     });
 
   /** The floating layer a float Layout asks for. It passes no PATH: regent gives the TUI one (#220). */
@@ -239,16 +249,16 @@ const install = (configDir: string, roles: ReadonlyArray<string>) => {
   }
 };
 
-/** A directory with a `regent` that runs this checkout's CLI, as an installed regent would. */
-const regentOnPath = Effect.gen(function* () {
-  const dir = yield* tempStateDir;
-  NodeFS.writeFileSync(
-    NodePath.join(dir, "regent"),
-    `#!/bin/sh\nexec '${process.execPath}' '${BIN}' "$@"\n`,
-    { mode: 0o755 },
-  );
-  return dir;
-});
+/**
+ * A directory with a `regent` that runs the CLI in this process against the Daemon in `stateDir`,
+ * as an installed regent would run it against Ben's.
+ */
+const regentOnPath = (stateDir: string) =>
+  Effect.gen(function* () {
+    const dir = yield* tempStateDir;
+    yield* regentInProcess(makeCli({ root: dir, stateDir }), dir);
+    return dir;
+  });
 
 /** Runs Hooks as real processes, with `bin`'s `regent` on their PATH. */
 const processHooksWith =
@@ -258,13 +268,261 @@ const processHooksWith =
 
 const roleLayout = (name: string) => example("layouts", name);
 
-describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
-  it.effect.each(["claude", "codex", "pi"] as const)(
-    "opens a new %s Child beside its Attached Parent, and closes it when the Parent closes",
-    (harness) =>
+/** Runs `script` with a fake `regent` that gives `replies`, and a fake `rex`, on its PATH. */
+const againstFakes = (
+  script: string,
+  replies: Record<string, FakeRegentReply>,
+  options: ScriptOptions & { readonly cwds?: Record<string, string> } = {},
+) =>
+  Effect.gen(function* () {
+    const dir = yield* tempStateDir;
+    const regent = fakeRegent(dir, replies);
+    const rex = fakeRex(dir, [], {}, { cwds: options.cwds ?? {} });
+    const run = yield* runScript(script, `${dir}:${SYSTEM_PATH}`, options);
+    return { run, regent, rex };
+  });
+
+describe("follow-parent.sh, against a fake regent", () => {
+  const RUNNING = { id: "a-0", requestedBy: "ben", origin: null, block: "block:parent" };
+  /** The input a Hook reads, for the Child `t-1`, trimmed to what the recipe reads. */
+  const input = (
+    event: string,
+    {
+      parent = null,
+      servedRequest = null,
+      attach,
+    }: {
+      readonly parent?: { readonly attach: unknown } | null;
+      readonly servedRequest?: string | null;
+      readonly attach?: typeof RUNNING;
+    } = {},
+  ) =>
+    JSON.stringify({
+      version: 1,
+      event,
+      hook: "follow",
+      thread: { id: "t-1", servedRequest },
+      parent: parent === null ? null : { id: "t-0", ...parent },
+      ...(attach === undefined ? {} : { attach }),
+      depth: 0,
+    }) + "\n";
+
+  it.effect.each([
+    {
+      when: "pre-start, with the Parent's TUI running",
+      input: input("pre-start", { parent: { attach: { ...RUNNING, status: "running" } } }),
+      does: "opens the Child beside the Parent",
+      calls: ["attach t-1 --rex-block block:parent"],
+    },
+    {
+      when: "pre-start, with the Parent's TUI still opening",
+      input: input("pre-start", { parent: { attach: { ...RUNNING, status: "opening" } } }),
+      does: "does nothing",
+      calls: [],
+    },
+    {
+      when: "pre-start, with the Parent Headless",
+      input: input("pre-start", { parent: { attach: null } }),
+      does: "does nothing",
+      calls: [],
+    },
+    {
+      when: "pre-start, with no Parent",
+      input: input("pre-start"),
+      does: "does nothing",
+      calls: [],
+    },
+    {
+      when: "post-parent-attach, with the Child on its Request",
+      input: input("post-parent-attach", { servedRequest: "r-1", attach: RUNNING }),
+      does: "opens the Child beside the Parent",
+      calls: ["attach t-1 --rex-block block:parent"],
+    },
+    {
+      when: "post-parent-attach, with the Child's Request answered",
+      input: input("post-parent-attach", { attach: RUNNING }),
+      does: "does nothing",
+      calls: [],
+    },
+    {
+      when: "post-parent-detach",
+      input: input("post-parent-detach", { attach: RUNNING }),
+      does: "closes the Child",
+      calls: ["detach t-1"],
+    },
+    {
+      when: "post-request-end",
+      input: input("post-request-end"),
+      does: "closes the Child",
+      calls: ["detach t-1"],
+    },
+  ])("$does on $when", ({ input, calls }) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "follow-parent.sh"),
+        {},
+        { input },
+      );
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(regent.argvs()).toEqual(calls);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { event: "post-parent-detach", detach: 2, code: 0 },
+    { event: "post-request-end", detach: 2, code: 0 },
+    { event: "post-parent-detach", detach: 1, code: 1 },
+  ])("on $event, exits $code when detach exits $detach", ({ event, detach, code }) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "follow-parent.sh"),
+        { "detach t-1": { code: detach } },
+        { input: input(event) },
+      );
+      expect(run.code).toBe(code);
+      expect(regent.argvs()).toEqual(["detach t-1"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails when its attach fails, so regent reports the Hook", () =>
+    Effect.gen(function* () {
+      const { run } = yield* againstFakes(
+        example("hooks", "follow-parent.sh"),
+        { "attach t-1 --rex-block block:parent": { code: 1, stderr: "no such block\n" } },
+        { input: input("pre-start", { parent: { attach: { ...RUNNING, status: "running" } } }) },
+      );
+      expect(run).toEqual({ code: 1, stdout: "", stderr: "no such block\n" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("archive-when-closed.sh, against a fake regent", () => {
+  it.effect.each([
+    { archive: 0, code: 0 },
+    { archive: 2, code: 0 },
+    { archive: 1, code: 1 },
+  ])("exits $code when archive --if-idle exits $archive", ({ archive, code }) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "archive-when-closed.sh"),
+        { "archive --if-idle t-1": { code: archive } },
+        { input: JSON.stringify({ event: "post-detach", thread: { id: "t-1" } }) + "\n" },
+      );
+      expect(run.code).toBe(code);
+      expect(regent.argvs()).toEqual(["archive --if-idle t-1"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent-delegate-to, against a fake regent", () => {
+  const LIST = "list --project beta --json";
+  const NEW = "new --project beta --name beta-main --json";
+  const threads = (...names: ReadonlyArray<string>) => ({
+    threads: names.map((name, index) => ({ id: `t-${index}`, name })),
+  });
+  const delegateTo = (args: ReadonlyArray<string>, replies: Record<string, FakeRegentReply>) =>
+    againstFakes(example("bin", "regent-delegate-to"), replies, { args });
+
+  it.effect("Delegates under beta-main when it exists, passing on the task and flags", () =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* delegateTo(["beta", "Fix the bug.", "--json"], {
+        [LIST]: { stdout: threads("beta-helper", "beta-main") },
+        "delegate --parent t-1 Fix the bug. --json": { stdout: '{"status":"started"}' },
+      });
+      expect(run).toEqual({ code: 0, stdout: '{"status":"started"}', stderr: "" });
+      expect(regent.argvs()).toEqual([LIST, "delegate --parent t-1 Fix the bug. --json"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("creates beta-main first when the Project has none", () =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* delegateTo(["beta", "Fix the bug."], {
+        [LIST]: { stdout: threads("beta-helper") },
+        [NEW]: { stdout: { id: "t-main", name: "beta-main" } },
+      });
+      expect(run.code).toBe(0);
+      expect(regent.argvs()).toEqual([LIST, NEW, "delegate --parent t-main Fix the bug."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { failing: LIST, calls: [LIST] },
+    { failing: NEW, calls: [LIST, NEW] },
+  ])("stops when $failing fails", ({ failing, calls }) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* delegateTo(["beta", "Fix the bug."], {
+        [LIST]: { stdout: threads() },
+        [failing]: { code: 1, stderr: "regent: failed\n" },
+      });
+      expect(run).toEqual({ code: 1, stdout: "", stderr: "regent: failed\n" });
+      expect(regent.argvs()).toEqual(calls);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses without a Project and a task, and calls nothing", () =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* delegateTo(["beta"], {});
+      expect(run).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: "regent delegate-to: give a Project and a task.\n",
+      });
+      expect(regent.argvs()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent-advisor, against a fake regent", () => {
+  const NEW = (block: string) => ["new", "--role", "advisor", "--attach", "--rex-block", block];
+
+  it.effect.each([
+    { given: "--rex-block", args: ["--rex-block", "block:a"], env: { REX_BLOCK: "block:b" } },
+    { given: "REX_BLOCK", args: [], env: { REX_BLOCK: "block:a" } },
+  ])("opens an Advisor over the block $given names, from that pane's cwd", ({ args, env }) =>
+    Effect.gen(function* () {
+      const pane = yield* tempStateDir;
+      const { run, regent, rex } = yield* againstFakes(
+        example("bin", "regent-advisor"),
+        {},
+        {
+          args,
+          env,
+          cwds: { "block:a": pane },
+          cwd: NodeOS.tmpdir(),
+        },
+      );
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(rex.argvs()).toEqual([["block", "call", "-s", "block:a", "-b", "block:a", "process"]]);
+      expect(regent.calls()).toEqual([{ argv: NEW("block:a"), cwd: pane }]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses outside a Rex tab without --rex-block, and calls nothing", () =>
+    Effect.gen(function* () {
+      const { run, regent, rex } = yield* againstFakes(example("bin", "regent-advisor"), {});
+      expect(run).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: "regent advisor: run it in a Rex tab, or pass --rex-block.\n",
+      });
+      expect(rex.argvs()).toEqual([]);
+      expect(regent.argvs()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the follow-the-Parent recipe, end to end", () => {
+  it.effect(
+    "opens a new Child beside its Attached Parent, and closes it when the Parent closes",
+    () =>
       Effect.gen(function* () {
-        const bin = yield* regentOnPath;
-        const fixture = yield* setupAttach({ harness, hookRunner: processHooksWith(bin) });
+        const stateDir = yield* tempStateDir;
+        const bin = yield* regentOnPath(stateDir);
+        const fixture = yield* setupAttach({
+          harness: "codex",
+          dirs: { root: yield* tempStateDir, stateDir },
+          hookRunner: processHooksWith(bin),
+        });
         const { regent, verbs, layout, wrapperFor, drain } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
@@ -281,7 +539,6 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
             where: { project: "alpha" },
             task: "Review pull request 7.",
             role: "reviewer",
-            overrides: { harness },
             parent: { ref: lead.id },
           })).delegated,
         );
@@ -312,139 +569,6 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
   );
-
-  it.effect(
-    "opens a pi Child still on its Request when the Parent opens, and closes it when the Request ends",
-    () =>
-      Effect.gen(function* () {
-        const bin = yield* regentOnPath;
-        const fixture = yield* setupAttach({
-          holdInterrupts: true,
-          hookRunner: processHooksWith(bin),
-        });
-        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor, drain } =
-          fixture;
-        install(fixture.configDir, ["reviewer"]);
-
-        // The implementor is Headless when it Delegates, so pre-start leaves the reviewer Headless.
-        const { thread: lead } = yield* idleThread;
-        const review = single(
-          (yield* verbs.ben.delegate({
-            where: { project: "alpha" },
-            task: "Review pull request 7.",
-            role: "reviewer",
-            overrides: { harness: "pi" },
-            parent: { ref: lead.id },
-          })).delegated,
-        );
-        const reviewProcess = yield* fixture.processOf(fake, review.thread.id);
-        yield* reviewProcess.startTurn;
-        yield* reviewProcess.handled;
-        yield* drain();
-        expect((yield* regent.show(review.thread.id)).servedRequest).not.toBeNull();
-
-        // Ben opens the implementor: post-parent-attach opens the reviewer beside it, once its
-        // Headless turn reaches a tool boundary. The Hook's `regent attach` waits for that
-        // boundary, so the test waits for the peek stream's event, not for a drain.
-        const awaitingBoundary = yield* regent.peek(review.thread.id).pipe(
-          Stream.filter(
-            (event: PeekEvent) => "kind" in event && event.kind === "awaiting-tool-boundary",
-          ),
-          Stream.runHead,
-          Effect.forkScoped,
-        );
-        yield* attachRunning(lead.id);
-        yield* Fiber.join(awaitingBoundary);
-        yield* reviewProcess.activity({ kind: "tool-ended", tool: "bash", isError: false });
-        yield* reviewProcess.interrupted(1);
-        yield* reviewProcess.endTurn("interrupted", "Halfway through.");
-        yield* reviewProcess.ackInterrupt;
-        yield* layout.opened(2);
-        expect(layout.opens).toHaveLength(2);
-        expect(layout.opens[1]).toEqual({
-          request: expect.objectContaining({
-            thread: { id: review.thread.id, name: review.thread.name },
-            origin: { block: "block:test" },
-            parent: { id: lead.id, name: lead.name, block: "block:test" },
-            requestedBy: "hook:follow",
-            focus: false,
-          }),
-          layout: [roleLayout("float-minimized.sh")],
-        });
-        const reviewTui = wrapperFor(layout.opens[1]!.request);
-        const tui = yield* reviewTui.ready("block:review");
-        yield* reviewTui.started;
-
-        // The reviewer finishes in its TUI and Replies: post-request-end closes it.
-        const pi = fixture.loadExtension(reviewTui.env, tui.args[1]!);
-        yield* pi.emit("session_start", { reason: "startup" });
-        yield* waitOutsideDaemon(
-          "the pi extension reads the delivery the Daemon pushed over its Adapter's socket",
-          () => pi.sent.length === 1,
-        );
-        yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
-        yield* pi.settles();
-        expect(yield* reviewTui.instruction).toEqual({ instruction: "close" });
-        yield* reviewTui.exited(129);
-        yield* drain();
-        expect((yield* regent.show(review.thread.id)).mode).toBe("headless");
-        expect((yield* regent.show(lead.id)).attach?.status).toBe("running");
-        expect(yield* hookFailures(fixture)).toEqual([]);
-      }).pipe(Effect.scoped),
-  );
-  it.effect(
-    "leaves open a reviewer Ben opened himself when the Parent closes: detach's exit 2",
-    () =>
-      Effect.gen(function* () {
-        const bin = yield* regentOnPath;
-        const fixture = yield* setupAttach({ hookRunner: processHooksWith(bin) });
-        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor, drain } =
-          fixture;
-        install(fixture.configDir, ["reviewer"]);
-        const { thread: lead } = yield* idleThread;
-
-        // The implementor is Headless when it Delegates, so the reviewer runs Headless, and has
-        // Replied by the time Ben opens the implementor.
-        const review = single(
-          (yield* verbs.ben.delegate({
-            where: { project: "alpha" },
-            task: "Review pull request 7.",
-            role: "reviewer",
-            overrides: { harness: "pi" },
-            parent: { ref: lead.id },
-          })).delegated,
-        );
-        const reviewProcess = yield* fixture.processOf(fake, review.thread.id);
-        yield* reviewProcess.startTurn;
-        yield* reviewProcess.endTurn("completed", "Found nothing.");
-        yield* reviewProcess.handled;
-        yield* drain();
-        expect((yield* regent.show(review.thread.id)).servedRequest).toBeNull();
-        const leadTui = yield* attachRunning(lead.id);
-
-        // Ben opens the reviewer himself; then he closes the implementor.
-        yield* verbs.ben.attach({ thread: { ref: review.thread.id } });
-        yield* layout.opened(2);
-        expect(layout.opens).toHaveLength(2);
-        expect(layout.opens[1]!.request.requestedBy).toBe("ben");
-        const reviewTui = wrapperFor(layout.opens[1]!.request);
-        yield* reviewTui.ready("block:review");
-        yield* reviewTui.started;
-        yield* leadTui.wrapper.exited(0);
-
-        // post-parent-detach's detach exits 2, which the recipe accepts: the pane stays open.
-        yield* drain();
-        const shown = yield* regent.show(review.thread.id);
-        expect(
-          shown.recentHookRuns.some(
-            (run: { event: string; outcome: string }) =>
-              run.event === "post-parent-detach" && run.outcome === "succeeded",
-          ),
-        ).toBe(true);
-        expect(shown.attach?.status).toBe("running");
-        expect(yield* hookFailures(fixture)).toEqual([]);
-      }).pipe(Effect.scoped),
-  );
 });
 
 /** Open `hook-failed` Attention items. */
@@ -458,14 +582,9 @@ describe("the example Roles", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       install(fixture.configDir, ["reviewer", "ui-check", "advisor", "implementor"]);
-      const env = { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
+      const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.dirs.stateDir });
       const cli = (...args: ReadonlyArray<string>) =>
-        Effect.promise(() => runCli([...args, "--json"], env, fixture.alpha)).pipe(
-          Effect.map((run) => {
-            expect(run).toMatchObject({ code: 0, stderr: "" });
-            return JSON.parse(run.stdout);
-          }),
-        );
+        json(args, { env: { REGENT_CONFIG_DIR: fixture.configDir }, cwd: fixture.alpha });
 
       const roles = yield* cli("roles");
       expect(roles.problems).toEqual([]);
@@ -523,21 +642,17 @@ describe("the Codex fan-out", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ harness: "codex" });
       install(fixture.configDir, ["ui-check"]);
-      const run = yield* Effect.promise(() =>
-        runCli(
-          [
-            "delegate",
-            "--role",
-            "ui-check",
-            "Check the new login form at http://localhost:3000/login.",
-            "Check the settings page at http://localhost:3000/settings.",
-            "--json",
-          ],
-          { REGENT_STATE_DIR: fixture.dirs.stateDir, REGENT_CONFIG_DIR: fixture.configDir },
-          fixture.alpha,
-        ),
+      const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.dirs.stateDir });
+      yield* json(
+        [
+          "delegate",
+          "--role",
+          "ui-check",
+          "Check the new login form at http://localhost:3000/login.",
+          "Check the settings page at http://localhost:3000/settings.",
+        ],
+        { env: { REGENT_CONFIG_DIR: fixture.configDir }, cwd: fixture.alpha },
       );
-      expect(run).toMatchObject({ code: 0, stderr: "" });
       yield* fixture.drain();
       expect(fixture.fake.processes).toHaveLength(2);
       const listed = yield* fixture.regent.query("thread.list", { all: true });
@@ -556,12 +671,14 @@ describe("the Codex fan-out", () => {
 
 describe("the Advisor", () => {
   it.effect(
-    "regent advisor floats a new Advisor over the given block, and closing it archives it",
+    "regent-advisor floats a new Advisor over the given block, and closing it archives it",
     () =>
       Effect.gen(function* () {
-        const bin = yield* regentOnPath;
+        const stateDir = yield* tempStateDir;
+        const bin = yield* regentOnPath(stateDir);
         const fixture = yield* setupAttach({
           harness: "claude",
+          dirs: { root: yield* tempStateDir, stateDir },
           hookRunner: processHooksWith(bin),
         });
         const { regent, layout, wrapperFor, drain } = fixture;
@@ -570,17 +687,14 @@ describe("the Advisor", () => {
         const rex = fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
 
         // The Rex action runs it outside any Project, with the pane Ben was in.
-        const run = yield* Effect.promise(() =>
-          runCli(
-            ["advisor", "--rex-block", "block:focused"],
-            {
-              PATH: [bin, rexDir, example("bin"), TEST_PATH].join(":"),
-              REGENT_STATE_DIR: fixture.dirs.stateDir,
-              REGENT_CONFIG_DIR: fixture.configDir,
-              REX_BLOCK: "",
-            },
-            NodeOS.tmpdir(),
-          ),
+        const run = yield* runScript(
+          example("bin", "regent-advisor"),
+          [bin, rexDir, SYSTEM_PATH].join(":"),
+          {
+            args: ["--rex-block", "block:focused"],
+            env: { REGENT_CONFIG_DIR: fixture.configDir },
+            cwd: NodeOS.tmpdir(),
+          },
         );
         expect(run.stderr).toBe("");
         expect(run.code).toBe(0);
@@ -621,18 +735,17 @@ describe("work in another Project", () => {
   /** The variable a Harness names its session with in its model's shells (#234). */
   const sessionVariable = (harness: string) =>
     BUILT_IN_HARNESSES.find((definition) => definition.name === harness)!.shellSession!.proof;
-  const MODEL = { claude: "claude-haiku-5-5", pi: "openai-codex/gpt-6.2-sol", codex: "gpt-6-luna" };
 
-  it.effect.each(["claude", "pi", "codex"] as const)(
-    "regent delegate-to, from a %s agent's shell, creates beta-main once and Delegates under it",
-    (harness) =>
+  it.effect(
+    "regent-delegate-to, from an agent's shell, creates beta-main once and Delegates under it",
+    () =>
       Effect.gen(function* () {
-        const bin = yield* regentOnPath;
         const role = NodeFS.readFileSync(example("roles", "implementor.toml"), "utf8");
         const fixture = yield* setupDelegate({
           projects: { beta: BETA },
           roles: { implementor: role },
         });
+        const bin = yield* regentOnPath(fixture.stateDir);
 
         // The implementor Role tells its agent to use the script.
         expect(role).toContain("regent delegate-to <project>");
@@ -640,23 +753,22 @@ describe("work in another Project", () => {
           where: { project: "alpha" },
           name: "impl",
           role: "implementor",
-          harness,
-          model: MODEL[harness],
+          harness: "claude",
+          model: "claude-haiku-5-5",
         })).thread;
-        expect(impl.harness).toBe(harness);
-        const implProcess = yield* fixture.wake(fixture[harness], impl.id);
+        const implProcess = yield* fixture.wake(fixture.claude, impl.id);
         const shell = {
-          PATH: [bin, example("bin"), TEST_PATH].join(":"),
-          REGENT_STATE_DIR: fixture.stateDir,
           REGENT_CONFIG_DIR: fixture.configDir,
           REGENT_THREAD: implProcess.spec.env["REGENT_THREAD"]!,
           REGENT_TOKEN: implProcess.spec.env["REGENT_TOKEN"]!,
-          [sessionVariable(harness)]: implProcess.sessionRef,
+          [sessionVariable("claude")]: implProcess.sessionRef,
         };
         const delegateTo = (task: string) =>
-          Effect.promise(() =>
-            runCli(["delegate-to", "beta", task, "--json"], shell, fixture.alpha),
-          ).pipe(
+          runScript(example("bin", "regent-delegate-to"), `${bin}:${SYSTEM_PATH}`, {
+            args: ["beta", task, "--json"],
+            env: shell,
+            cwd: fixture.alpha,
+          }).pipe(
             Effect.map((run) => {
               expect(run.stderr).toBe("");
               expect(run.code).toBe(0);
@@ -695,26 +807,6 @@ describe("work in another Project", () => {
         expect(mainProcess.prompts).toHaveLength(1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
         expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);
-
-        // The shell of a Harness started inside the agent's: one of the same kind names its own
-        // session, which the Daemon refuses; one of another kind leaves the agent's session
-        // beside its own, which the CLI refuses. Neither falls back to the human.
-        const send = (env: Record<string, string>) =>
-          Effect.promise(() =>
-            runCli(["send", "beta/beta-main", "hi", "--json"], { ...shell, ...env }, fixture.alpha),
-          ).pipe(
-            Effect.map((run) => {
-              expect(run.code).toBe(1);
-              return String(JSON.parse(run.stdout).error.message);
-            }),
-          );
-        expect(yield* send({ [sessionVariable(harness)]: "nested-session" })).toContain(
-          "cannot act for that agent's Thread",
-        );
-        const other = harness === "pi" ? "codex" : "pi";
-        expect(yield* send({ [sessionVariable(other)]: "nested-session" })).toContain(
-          "started inside another",
-        );
       }).pipe(Effect.scoped),
   );
 });

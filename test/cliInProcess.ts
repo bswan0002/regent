@@ -3,9 +3,14 @@
  * `bin/regent.ts` runs it against the real process, and returns what a user would see. Prior art:
  * t3code's `apps/server/src/cli/doctor.test.ts`, `Command.runWith` with `TestConsole`.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- regentInProcess serves a script's `regent` calls over a Unix socket.
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as CliHost from "../src/cli/CliHost.ts";
 import { runBuiltin } from "../src/cli/main.ts";
@@ -83,3 +88,66 @@ export const makeCli = (world: { readonly root: string; readonly stateDir: strin
 
   return { run, json, starts };
 };
+
+/** What a `regentInProcess` client sends: its call, as the CLI would read it from its process. */
+interface BridgedCall {
+  readonly argv: ReadonlyArray<string>;
+  readonly env: ShellEnv;
+  readonly cwd: string;
+}
+
+const BRIDGE_CLIENT = (socketPath: string) => `import * as NodeNet from "node:net";
+const socket = NodeNet.connect(${JSON.stringify(socketPath)});
+let reply = "";
+socket.setEncoding("utf8").on("data", (chunk) => (reply += chunk));
+socket.on("end", () => {
+  const { code, stdout, stderr } = JSON.parse(reply);
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+  process.exitCode = code;
+});
+socket.end(JSON.stringify({ argv: process.argv.slice(2), env: process.env, cwd: process.cwd() }));
+`;
+
+/**
+ * Puts a `regent` in `dir` that runs each call in this process, through `cli`, with the caller's
+ * argv, environment and cwd: for scripts that call `regent` back, such as Hooks. Each call starts
+ * a small Node client, not the CLI, which takes about a second to start (#294).
+ */
+export const regentInProcess = (cli: ReturnType<typeof makeCli>, dir: string) =>
+  Effect.gen(function* () {
+    const runPromise = yield* FiberSet.makeRuntimePromise();
+    const socketPath = NodePath.join(dir, "regent.sock");
+    const sockets = new Set<NodeNet.Socket>();
+    const server = NodeNet.createServer({ allowHalfOpen: true }, (socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      let request = "";
+      socket.setEncoding("utf8").on("data", (chunk: string) => (request += chunk));
+      socket.on("end", () => {
+        const call = JSON.parse(request) as BridgedCall;
+        runPromise(cli.run(call.argv, { env: call.env, cwd: call.cwd })).then(
+          (result) => socket.end(JSON.stringify(result)),
+          (error: unknown) =>
+            socket.end(JSON.stringify({ code: 1, stdout: "", stderr: `${String(error)}\n` })),
+        );
+      });
+    });
+    yield* Effect.acquireRelease(
+      Effect.callback<void>((resume) => {
+        server.listen(socketPath, () => resume(Effect.void));
+      }),
+      () =>
+        Effect.callback<void>((resume) => {
+          for (const socket of sockets) socket.destroy();
+          server.close(() => resume(Effect.void));
+        }),
+    );
+    const client = NodePath.join(dir, "regent-client.mjs");
+    NodeFS.writeFileSync(client, BRIDGE_CLIENT(socketPath));
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "regent"),
+      `#!/bin/sh\nexec '${process.execPath}' '${client}' "$@"\n`,
+      { mode: 0o755 },
+    );
+  });
