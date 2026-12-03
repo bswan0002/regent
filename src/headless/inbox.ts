@@ -54,6 +54,7 @@ import {
   type ThreadRow,
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
+import * as Transitions from "./deliveryTransitions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
@@ -221,6 +222,19 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       (message) => message.status === "delivering",
     );
     return { delivery, messages } satisfies Unfinished;
+  });
+
+  /** An unfinished delivery that one of `causes` may move from its status now. */
+  const movable = Effect.fn("inbox.movable")(function* (
+    deliveryId: string,
+    causes: Transitions.DeliveryCause | ReadonlyArray<Transitions.DeliveryCause>,
+  ) {
+    const found = yield* unfinished(deliveryId);
+    const allowed = typeof causes === "string" ? [causes] : causes;
+    return found !== undefined &&
+      allowed.some((cause) => Transitions.allows(cause, found.delivery.status))
+      ? found
+      : undefined;
   });
 
   const scheduleDelivery = (
@@ -639,26 +653,25 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Cancels unfinished deliveries and puts their Messages back in the Inbox, in their arrival
-   * slots: the listed ones, or a Thread's accepted (`sent`), `scheduled`, or `unfinished` ones.
-   * Deliveries already finished are skipped.
+   * Cancels deliveries and puts their Messages back in the Inbox, in their arrival slots: the
+   * listed ones, or all of a Thread's. Each moves only if one of `causes` may move it from its
+   * status (`./deliveryTransitions.ts`); any other is left as it is.
    */
   const requeue = Effect.fn("inbox.requeue")(function* (
-    which:
-      | ReadonlyArray<string>
-      | { readonly threadId: string; readonly status: "sent" | "scheduled" | "unfinished" },
+    causes: Transitions.RequeueCause | ReadonlyArray<Transitions.RequeueCause>,
+    which: ReadonlyArray<string> | { readonly threadId: string },
   ) {
     const deliveryIds =
       "threadId" in which
-        ? (yield* readModel.unfinishedDeliveries(which.threadId))
-            .filter((delivery) => which.status === "unfinished" || delivery.status === which.status)
-            .map((delivery) => delivery.delivery_id)
+        ? (yield* readModel.unfinishedDeliveries(which.threadId)).map(
+            (delivery) => delivery.delivery_id,
+          )
         : which;
     const events: Array<NewEvent> = [];
     const messageIds = new Set<string>();
     const cancelled = new Set<string>();
     for (const deliveryId of deliveryIds) {
-      const found = yield* unfinished(deliveryId);
+      const found = yield* movable(deliveryId, causes);
       if (found === undefined) continue;
       cancelled.add(deliveryId);
       for (const message of found.messages) messageIds.add(message.message_id);
@@ -675,7 +688,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /** The Harness read a delivery: its Messages are delivered, and a steer's are steered. */
   const read = Effect.fn("inbox.read")(function* (deliveryId: string) {
-    const found = yield* unfinished(deliveryId);
+    const found = yield* movable(deliveryId, "read");
     if (found === undefined) return [];
     return [
       ...(found.delivery.kind === "steer" ? outcomeChange(found.messages, "steered") : []),
@@ -887,6 +900,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     holdOf,
     continueWith,
     unfinished,
+    movable,
     promptFor,
     joinPrompt,
   });

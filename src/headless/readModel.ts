@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { batchAwaits } from "../requests/requests.ts";
 import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
+import type { FailureClass } from "./turnFailure.ts";
 
 /** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
 export type TurnState = "idle" | "waiting" | "working" | "cut-off" | "blocked-on-approval";
@@ -51,6 +52,12 @@ export interface TurnRow {
   readonly result_checked: number;
   /** 1 when a Claude Stop hook listed background work that holds a Reply (#48). */
   readonly background_pending: number;
+  /** Why the turn failed; null unless it did. */
+  readonly failure_class: FailureClass | null;
+  /** When the limit that failed it resets, in epoch milliseconds, if the Harness said. */
+  readonly failure_resets_at: number | null;
+  /** The Harness's own name for the error. */
+  readonly failure_label: string | null;
 }
 
 export interface LeaseRow {

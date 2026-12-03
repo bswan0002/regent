@@ -44,6 +44,7 @@ import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/rep
 import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import * as Requests from "../requests/requests.ts";
+import { claudeFailure } from "./failure.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
 import { recordModel } from "../threads/modelRecorded.ts";
 import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
@@ -266,6 +267,9 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             turnId: `${threadId}:${promptId}`,
             outcome: event === "Stop" ? "completed" : "failed",
             ...(finalText === undefined ? {} : { finalText }),
+            ...(event === "StopFailure"
+              ? { failure: claudeFailure(hookString(input, "error")) }
+              : {}),
             benStopped: false,
             dropped: [],
             backgroundPending: Requests.backgroundHolds(
@@ -366,6 +370,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       type: "turn-ended",
       outcome: payload.outcome,
       ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
+      ...(payload.failure === undefined ? {} : { failure: payload.failure }),
       benStopped: false,
       dropped: [],
       read: payload.deliveryIds,
@@ -416,6 +421,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       type: "turn-checked",
       turnId: target.turn_id,
       outcome: payload.outcome,
+      ...(payload.failure === undefined ? {} : { failure: payload.failure }),
       read: payload.deliveryIds,
     });
     yield* checked(target.turn_id);

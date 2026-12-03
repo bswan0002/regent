@@ -9,10 +9,13 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { claudePromptUuid } from "../src/claude/promptUuid.ts";
+import { codexPromptId } from "../src/codex/CodexDriver.ts";
 import type {
   DriverError,
   DriverEvent,
   HeadlessProcess,
+  PromptInput,
   SessionLost,
   StartSpec,
 } from "../src/headless/Driver.ts";
@@ -41,6 +44,11 @@ export interface HarnessFacts {
    * Claude, which runs them after the interrupt.
    */
   readonly dropsQueuedPromptsOnInterrupt: boolean;
+  /**
+   * The id the Harness records with each prompt and steer, rebuilt from the delivery id alone
+   * (ADR-0017): Claude's message `uuid`, Codex's `clientUserMessageId`. pi records none.
+   */
+  readonly promptId: ((deliveryId: string) => string) | undefined;
 }
 
 export const CLAUDE_FACTS: HarnessFacts = {
@@ -49,6 +57,7 @@ export const CLAUDE_FACTS: HarnessFacts = {
   liveSettings: true,
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
+  promptId: claudePromptUuid,
 };
 
 export const CODEX_FACTS: HarnessFacts = {
@@ -57,6 +66,7 @@ export const CODEX_FACTS: HarnessFacts = {
   liveSettings: false,
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: true,
+  promptId: codexPromptId,
 };
 
 export const PI_FACTS: HarnessFacts = {
@@ -65,6 +75,14 @@ export const PI_FACTS: HarnessFacts = {
   liveSettings: false,
   redirectsChildQuestions: false,
   dropsQueuedPromptsOnInterrupt: true,
+  promptId: undefined,
+};
+
+let deliveries = 0;
+/** A prompt for a delivery of its own, as the Supervisor hands one to a Driver. */
+export const delivering = (text: string): PromptInput => {
+  deliveries++;
+  return { deliveryId: `delivery:test-${deliveries}`, text };
 };
 
 /** The fake Driver's trait options that make it behave as a Harness with these facts. */
@@ -74,6 +92,7 @@ export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   noLiveSettings: !facts.liveSettings,
   noAskRedirect: !facts.redirectsChildQuestions,
   dropsQueuedPromptsOnInterrupt: facts.dropsQueuedPromptsOnInterrupt,
+  ...(facts.promptId === undefined ? {} : { promptId: facts.promptId }),
 });
 
 /** What the Harness was launched with, as the Harness reads its launch. */
@@ -108,6 +127,8 @@ export interface ScriptedDriver {
     readonly prompts: ReadonlyArray<string>;
     readonly steers: ReadonlyArray<string>;
   }>;
+  /** The ids the newest process's Harness recorded with its prompts and steers, in order. */
+  readonly promptIds: Effect.Effect<ReadonlyArray<string>>;
   readonly interrupts: Effect.Effect<number>;
   readonly harness: {
     /** The Harness starts working on what it was given. */
@@ -213,6 +234,12 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
           prompts: [...fakes.latest.prompts],
           steers: fakes.latest.steers.map((steer) => steer.text),
         })),
+      // The fake's refs stand for the ids, when it derives them as its Harness does.
+      promptIds: Effect.sync(() =>
+        traits.promptId === undefined
+          ? []
+          : [...fakes.latest.promptRefs, ...fakes.latest.steers.map((steer) => steer.ref)],
+      ),
       interrupts: Effect.sync(() => fakes.latest.interrupts),
       harness: {
         // Under `startsTurnOnPrompt` the prompt already opened the turn, and the Harness starting

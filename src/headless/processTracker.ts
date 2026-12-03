@@ -226,12 +226,14 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
               deliveryIds: [...deliveryIds],
               ...(input.finalText === undefined ? {} : { finalText: input.finalText }),
               ...(input.detail === undefined ? {} : { detail: input.detail }),
+              ...(input.failure === undefined ? {} : { failure: input.failure }),
             })
           : report(TurnEnded, `${turnId}:ended`, {
               turnId,
               outcome: input.outcome,
               ...(input.finalText === undefined ? {} : { finalText: input.finalText }),
               ...(input.byBen === true ? { byBen: true } : {}),
+              ...(input.failure === undefined ? {} : { failure: input.failure }),
             }),
       );
       return;
