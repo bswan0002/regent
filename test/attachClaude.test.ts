@@ -660,6 +660,76 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       });
     }).pipe(Effect.scoped),
   );
+
+  // #463: if Claude Code changed the pushed text, the channel wrapper's delivery_id still names it.
+  it.effect("is matched by its channel's delivery_id when the text no longer matches", () =>
+    Effect.gen(function* () {
+      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      const { channel, session } = yield* attachRunning(thread.id);
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* pushed(channel);
+      const push = channel.pushes[0]!;
+
+      yield* session.prompt("p2", channelPrompt({ ...push, content: "Reworded." }), "peer");
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "regent", status: "open" });
+      expect(detail.recentMessages[0]).toMatchObject({
+        body: "Check the build.",
+        status: "delivered",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is not matched by a delivery_id naming another Thread's delivery", () =>
+    Effect.gen(function* () {
+      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const other = yield* idleThread;
+      const { thread } = yield* idleThread;
+      const elsewhere = yield* attachRunning(other.thread.id);
+      const { session } = yield* attachRunning(thread.id);
+      yield* verbs.ben.send({ to: { ref: other.thread.id }, body: "Not yours." });
+      yield* pushed(elsewhere.channel);
+
+      const push = elsewhere.channel.pushes[0]!;
+      yield* session.prompt("p2", channelPrompt({ ...push, content: "Reworded." }), "peer");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        origin: "ben",
+        status: "open",
+      });
+      expect((yield* regent.show(other.thread.id)).recentMessages[0]).toMatchObject({
+        body: "Not yours.",
+        status: "delivering",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is not matched by a delivery_id naming a finished delivery", () =>
+    Effect.gen(function* () {
+      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      const { channel, session } = yield* attachRunning(thread.id);
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* pushed(channel);
+      const push = channel.pushes[0]!;
+      yield* session.prompt("p2", channelPrompt(push), "peer");
+      yield* session.stop("p2", "Green.");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        origin: "regent",
+        status: "completed",
+      });
+
+      yield* session.prompt("p3", channelPrompt({ ...push, content: "Reworded." }), "peer");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        origin: "ben",
+        status: "open",
+      });
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("Detach for Claude", () => {

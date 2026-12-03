@@ -119,16 +119,22 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
    * The delivery a Claude prompt carries: one regent sent whose stored text it holds (#383). The
    * text is the send's, not a render from today's tables, so a sender renamed or a Request ended
    * since then still matches. A delivery not yet sent has no text, and no prompt can carry it.
+   * If Claude Code changed the pushed text, the sent delivery its channel wrapper names (#463).
    */
   const deliveryForPrompt = Effect.fn("claudeTurns.deliveryForPrompt")(function* (
     threadId: string,
     prompt: string,
   ) {
-    const carried = (yield* readModel.unfinishedDeliveries(threadId)).find((delivery) => {
+    const unfinished = yield* readModel.unfinishedDeliveries(threadId);
+    const carried = unfinished.find((delivery) => {
       const text = delivery.sent_text?.trim();
       return text !== undefined && text !== "" && prompt.includes(text);
     });
-    return carried?.delivery_id;
+    if (carried !== undefined) return carried.delivery_id;
+    const named = channelDeliveryId(prompt);
+    return unfinished.find(
+      (delivery) => delivery.status === "sent" && delivery.delivery_id === named,
+    )?.delivery_id;
   });
 
   /**
@@ -437,6 +443,16 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       threadId === undefined ? Effect.succeed({}) : decideResult(commandId, threadId, payload, now),
     ),
   };
+};
+
+/**
+ * The `delivery_id` of the `<channel source="regent" …>` wrapper opening a prompt. Claude Code
+ * writes the wrapper from the meta the channel server pushes, so Ben's typing never carries one.
+ */
+const channelDeliveryId = (prompt: string) => {
+  const attributes = /^<channel\s([^>]*)>/.exec(prompt.trimStart())?.[1];
+  if (attributes === undefined || !/(^|\s)source="regent"/.test(attributes)) return undefined;
+  return /(^|\s)delivery_id="([^"]+)"/.exec(attributes)?.[2];
 };
 
 const withTypedBy = (payload: typeof HookPayload.Type) => {
