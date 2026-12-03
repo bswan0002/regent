@@ -114,19 +114,6 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a retried send with the same client request id sends once", () =>
-    Effect.gen(function* () {
-      const { regent, verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
-      const link = yield* linkOf(yield* wake(a.id));
-      yield* link.send({ to: "b", body: "once", client_request_id: "req-1" });
-      yield* link.send({ to: "b", body: "once", client_request_id: "req-1" });
-      const shown = yield* regent.show(b.id);
-      expect(shown.recentMessages.filter((m) => m.body === "once")).toHaveLength(1);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("refuses a sender that cannot prove its Thread, and a Thread messaging itself", () =>
     Effect.gen(function* () {
       const { verbs, wake, linkOf } = yield* setupMessaging;

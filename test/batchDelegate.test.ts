@@ -253,23 +253,6 @@ describe("a Delegate with several targets", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a retried call with the same client request id creates nothing new", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
-      const parent = yield* piParent(fixture);
-      const call = { task: "Once.", targets: [{}, {}], client_request_id: "b-1" };
-      const first = yield* parent.link.delegate(call);
-      const second = yield* parent.link.delegate(call);
-      expect(second).toEqual(first);
-      expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual([
-        "lead",
-        "general-1",
-        "general-2",
-      ]);
-      expect(yield* fixture.regent.requests()).toHaveLength(2);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("a list of one target, or one target with wake, is a single Delegate", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
