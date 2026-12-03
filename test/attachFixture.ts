@@ -367,6 +367,7 @@ export const setupAttach = ({
       hooks: world.hooks,
       dispatch: world.dispatch,
       subscribe: world.subscribe,
+      drain: world.drain,
       configDir: world.configDir,
       alpha,
       dirs: { root: world.root, stateDir: world.stateDir },
