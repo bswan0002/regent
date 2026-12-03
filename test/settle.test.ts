@@ -4,7 +4,9 @@
  * entry's evidence reader would. A crash is a database image (`crashImage`), as in
  * `recovery.test.ts`.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- A crash test edits the database the crash left, as an older build left it.
+// @effect-diagnostics nodeBuiltinImport:off -- A crash test edits the database the crash left, as an older build left it, and writes the transcript Claude left.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -13,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { DriverError } from "../src/headless/Driver.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { statePaths } from "../src/paths.ts";
@@ -370,6 +373,82 @@ describe("settling after a Daemon restart", () => {
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain(REPEAT);
       expect(next.fake.prompts[0]).toContain("Open a PR.");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("settling a Headless Claude Thread on its transcript (#415)", () => {
+  /**
+   * A Claude Thread on the fake Driver, whose transcripts the test writes as Claude Code does,
+   * with the uuid the real Driver derives from each delivery id.
+   */
+  const claudeThread = Effect.gen(function* () {
+    const transcripts = yield* tempStateDir;
+    // The fake's session refs are paths.
+    const transcriptOf = (sessionRef: string) =>
+      NodePath.join(transcripts, `${sessionRef.replace(/[^A-Za-z0-9-]/g, "_")}.jsonl`);
+    const sent: Array<string> = [];
+    const daemons = yield* restartable({
+      harness: "claude",
+      transcriptOf,
+      // The registry entry's own reader, on the transcript.
+      settle: () => undefined,
+      promptId: (deliveryId) => {
+        sent.push(deliveryId);
+        return claudePromptUuid(deliveryId);
+      },
+    });
+    const { thread, process } = yield* sentTo(daemons.first);
+    const row = (deliveryId: string, text: string) =>
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: text },
+        uuid: claudePromptUuid(deliveryId),
+        sessionId: process.sessionRef,
+      });
+    /** Writes the transcript Claude left: `read` says whether it took the sent prompt. */
+    const transcript = (read: boolean) =>
+      NodeFS.writeFileSync(
+        transcriptOf(process.sessionRef),
+        [
+          row(sent[0]!, "First task."),
+          read
+            ? row(sent[1]!, "Open a PR.")
+            : JSON.stringify({ type: "queue-operation", operation: "enqueue", content: "x" }),
+        ].join("\n") + "\n",
+      );
+    return { daemons, thread, transcript };
+  });
+
+  it.effect("continues a read delivery's cut turn after a crash", () =>
+    Effect.gen(function* () {
+      const { daemons, thread, transcript } = yield* claudeThread;
+      transcript(true);
+
+      const next = yield* daemons.crash();
+
+      yield* next.drain();
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toContain("Continue where you left off.");
+      expect(next.fake.prompts[0]).not.toContain("Open a PR.");
+      const detail = yield* next.regent.show(thread.id);
+      expect(detail.recentMessages.find((m) => m.body === "Open a PR.")).toMatchObject({
+        status: "delivered",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resends an unread delivery after a crash, with no possible-repeat note", () =>
+    Effect.gen(function* () {
+      const { daemons, transcript } = yield* claudeThread;
+      transcript(false);
+
+      const next = yield* daemons.crash();
+
+      yield* next.drain();
+      expect(next.fake.prompts).toHaveLength(1);
+      expect(next.fake.prompts[0]).toContain("Open a PR.");
+      expect(next.fake.prompts[0]).not.toContain(REPEAT);
     }).pipe(Effect.scoped),
   );
 });
