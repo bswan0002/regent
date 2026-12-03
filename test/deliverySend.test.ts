@@ -145,18 +145,85 @@ describe("a delivery's send", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("after a Driver failure past it, is not retried as a new prompt", () =>
-    Effect.gen(function* () {
-      const { fake, thread, verbs, regent, drain } = yield* setup;
-      fake.failNextWrites(1, "after-send");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
-      yield* drain({ advance: true });
+  it.effect(
+    "after a write with no answer past it, stops the process, which settles it read: never sent again",
+    () =>
+      Effect.gen(function* () {
+        const { fake, thread, verbs, regent, drain, settleWith } = yield* setup;
+        settleWith(() => "read");
+        fake.failNextWrites(1, "after-send");
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* drain({ advance: true });
 
-      expect(fake.prompts).toEqual(["Do it."]);
-      expect(yield* regent.attention()).toEqual([]);
-      // The Harness may have it, so it is neither failed nor sent again (#411 settles it).
-      expect(yield* regent.messages(thread.id)).toEqual([["Do it.", "woke", "delivering"]]);
-    }).pipe(Effect.scoped),
+        const [first, next] = fake.processes;
+        expect(first!.prompts).toEqual(["Do it."]);
+        expect(first!.exited).toBe(true);
+        // The Harness read it, so the turn it started is continued, as after a crash.
+        expect(next!.prompts).toEqual([expect.stringContaining("Continue where you left off.")]);
+        expect(fake.prompts.filter((prompt) => prompt.includes("Do it."))).toHaveLength(1);
+        expect(yield* regent.attention()).toEqual([]);
+        expect((yield* regent.messages(thread.id))[0]).toEqual(["Do it.", "woke", "delivered"]);
+        expect(next!.prompts[0]).toContain("stopped by regent after a prompt got no answer");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "after a write with no answer past it, stops the process, which settles it unread: it goes with the next delivery",
+    () =>
+      Effect.gen(function* () {
+        const { fake, thread, verbs, regent, drain } = yield* setup;
+        fake.failNextWrites(1, "after-send");
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* drain({ advance: true });
+
+        expect(fake.processes).toHaveLength(1);
+        expect(fake.latest.exited).toBe(true);
+        expect(yield* regent.messages(thread.id)).toEqual([["Do it.", "woke", "pending"]]);
+
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "And this." });
+        yield* drain({ advance: true });
+        const [, next] = fake.processes;
+        expect(next!.prompts).toHaveLength(1);
+        expect(next!.prompts[0]).toMatch(/Do it\.[\s\S]*And this\./);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "refused by the Harness, goes back to the Inbox, with Attention, and out with the next delivery once",
+    () =>
+      Effect.gen(function* () {
+        const { fake, thread, verbs, regent, sends, drain } = yield* setup;
+        fake.failNextWrites(1, "refused");
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* drain({ advance: true });
+
+        // Sent, refused, and not sent again by itself: a Harness that refuses every prompt
+        // cannot loop.
+        expect(sends.filter((send) => send.committed)).toHaveLength(1);
+        expect(fake.prompts).toEqual([]);
+        expect(fake.latest.stopRequested).toBe(false);
+        expect(yield* regent.messages(thread.id)).toEqual([["Do it.", "woke", "pending"]]);
+        expect(yield* regent.attention()).toEqual([
+          expect.objectContaining({
+            kind: "headless-failure",
+            summary: expect.stringMatching(/refused 1 Message\(s\): .*fake refusal/),
+          }),
+        ]);
+
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "And this." });
+        yield* drain({ advance: true });
+        expect(fake.processes).toHaveLength(1);
+        expect(fake.prompts).toHaveLength(1);
+        expect(fake.prompts[0]).toMatch(/Do it\.[\s\S]*And this\./);
+        yield* fake.latest.startTurn;
+        yield* fake.latest.handled;
+        yield* drain();
+        expect(yield* regent.messages(thread.id)).toEqual([
+          ["Do it.", "woke", "delivered"],
+          ["And this.", "woke", "delivered"],
+        ]);
+        expect(yield* regent.attention()).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("after Driver failures before it, is retried, and delivered once", () =>

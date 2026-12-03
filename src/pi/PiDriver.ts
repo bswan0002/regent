@@ -51,6 +51,7 @@ import {
   type DriverEvent,
   type HeadlessDriver,
   type HeadlessProcess,
+  InputRefused,
   type ProcessExit,
   type PromptInput,
   SessionLost,
@@ -241,7 +242,9 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
 
     /**
      * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
-     * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412).
+     * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412). A
+     * `success:false` reply is a refusal; a timeout or a lost transport leaves the prompt's fate
+     * unknown.
      * Registered before the request: pi can echo a steer before its reply is read.
      */
     const offer = ({ text, handOver }: PromptInput, streamingBehavior: "followUp" | "steer") => {
@@ -257,9 +260,12 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
               return { disposition: accepted, ref };
             }),
             Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
-            Effect.mapError(
-              toDriverError(streamingBehavior === "steer" ? "steer" : "deliver a prompt"),
-            ),
+            Effect.mapError((error) => {
+              const operation = streamingBehavior === "steer" ? "steer" : "deliver a prompt";
+              return error._tag === "PiRpcRefusedError"
+                ? new InputRefused({ operation, detail: error.detail })
+                : toDriverError(operation)(error);
+            }),
           );
         }),
       );

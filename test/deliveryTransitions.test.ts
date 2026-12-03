@@ -41,7 +41,7 @@ describe("the delivery transition table", () => {
     });
     expect(
       requeuesSent.filter((cause) => !("temporaryUntil" in DELIVERY_TRANSITIONS[cause])),
-    ).toEqual(["input-dropped", "session-lost", "settled-unread", "settled-unknown"]);
+    ).toEqual(["input-dropped", "refused", "session-lost", "settled-unread", "settled-unknown"]);
   });
 
   it("names the temporary blind requeues and the tickets that remove them", () => {
