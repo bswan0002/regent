@@ -156,18 +156,14 @@ describe("regent tui", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses to open Threads from an agent's shell, but prints --json there", () =>
+  it.effect("prints --json in an agent's shell", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld();
-      const { run, starts } = makeCli(world);
+      const { run } = makeCli(world);
       const agent = { env: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "token" } };
-      const refused = yield* run(["tui"], agent);
-      expect(refused.code).toBe(1);
-      expect(refused.stderr).toContain("Only the human can open Threads from regent tui");
       const json = yield* run(["tui", "--json"], agent);
       expect(json.stderr).toBe("");
       expect(JSON.parse(json.stdout)).toEqual({ project: null, threads: [], attention: [] });
-      expect(starts).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

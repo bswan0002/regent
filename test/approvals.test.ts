@@ -19,7 +19,10 @@ import type { AttentionItemView } from "../src/attention/attention.ts";
 const TEST_PATH = process.env["PATH"] ?? "";
 
 const setup = (
-  options: { readonly driver?: FakeDriverOptions; readonly harness?: "claude" | "pi" } = {},
+  options: {
+    readonly driver?: FakeDriverOptions;
+    readonly harness?: "claude" | "codex" | "pi";
+  } = {},
   stateDir?: string,
 ) =>
   Effect.gen(function* () {
@@ -317,18 +320,22 @@ describe("an Approval that can no longer be answered", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("expires when the Harness withdraws the call", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
-      const { process } = yield* fixture.requestApproval(thread.id);
-      yield* process.withdrawApproval("toolu_1");
-      yield* process.handled;
-      yield* fixture.drain();
-      const items = yield* fixture.regent.attention();
-      expect(openItems(items, "approval-expired")).toHaveLength(1);
-      expect(items[0]!.summary).toContain("Claude withdrew the request");
-    }).pipe(Effect.scoped),
+  // Codex withdraws its Approvals too, so the reason names no Harness (#346).
+  it.effect.each(["claude", "codex"] as const)(
+    "expires when the %s Harness withdraws the call",
+    (harness) =>
+      Effect.gen(function* () {
+        const fixture = yield* setup({ harness });
+        const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+        const { process } = yield* fixture.requestApproval(thread.id);
+        yield* process.withdrawApproval("toolu_1");
+        yield* process.handled;
+        yield* fixture.drain();
+        const items = openItems(yield* fixture.regent.attention(), "approval-expired");
+        expect(items).toHaveLength(1);
+        expect(items[0]!.summary).toContain("the Harness withdrew the request");
+        expect(items[0]!.summary).not.toContain("Claude withdrew");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("expires when its process exits, and its cut turn is not continued", () =>
@@ -451,6 +458,22 @@ describe("requests for a person that are not Approvals", () => {
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Go." });
       yield* process.dialog("MCP elicitation", "github: Sign in");
       expect((yield* fixture.notifier.next).summary).toContain("MCP server ask for your input");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("become Attention items showing every question Codex asked", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({ harness: "codex" });
+      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const process = yield* fixture.wake(thread.id);
+      yield* process.dialog(
+        "item/tool/requestUserInput",
+        "Which branch?",
+        "Which branch?\nRun the tests?",
+      );
+      const { summary } = yield* fixture.notifier.next;
+      expect(summary).toContain("asked you a question: Which branch?");
+      expect(summary).toContain("Run the tests?");
     }).pipe(Effect.scoped),
   );
 });

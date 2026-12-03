@@ -129,7 +129,8 @@ export const makeApprovalCommands = (deps: {
             return { result: { approvalId } };
           }),
       ),
-      // Claude withdrew the call, as an interrupt does: it did not run.
+      // The Harness withdrew the call, as an interrupt does: it did not run. Claude and Codex both
+      // withdraw, so the reason names neither (#346).
       [Reports.APPROVAL_WITHDRAWN]: command(
         Reports.ApprovalWithdrawn,
         ({ commandId, threadId, payload }, { now }) =>
@@ -148,7 +149,7 @@ export const makeApprovalCommands = (deps: {
               commandId,
               now,
               [row],
-              "Claude withdrew the request",
+              "the Harness withdrew the request",
             );
             yield* stage(expired.events);
             return { effects: expired.effects };

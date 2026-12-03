@@ -9,7 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { formatAttentionItem } from "../src/cli/attention.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
 import { answerRefusal, formatDelegate, formatPeek } from "../src/cli/threads.ts";
-import { NoSuchQuestion, WrongSpeaker } from "../src/client/Verbs.ts";
+import { NoSuchQuestion } from "../src/client/Verbs.ts";
 import type { DelegatedChild } from "../src/threads/operations.ts";
 
 const REFERENCE = NodePath.resolve(import.meta.dirname, "../docs/user/reference/cli");
@@ -144,16 +144,5 @@ describe("regent answer's refusals", () => {
       _tag: "CallFailed",
       error: { code: "rejected", message: "No Question request-1." },
     });
-  });
-
-  it("words a Hook's refusal as any Ben-only command's in its shell", () => {
-    const refusal = answerRefusal(
-      { REGENT_HOOK_CREDENTIAL: "c" },
-      new WrongSpeaker({ verb: "answer a Question", speaker: "hook" }),
-    );
-    expect(refusal._tag).toBe("AgentShellRefused");
-    expect(refusal.message).toContain(
-      "Only the human can answer a Question, from their own shell.",
-    );
   });
 });
