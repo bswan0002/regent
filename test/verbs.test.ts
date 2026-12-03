@@ -214,15 +214,21 @@ const noTuiSessions = makeWorld({
   drivers: ({ pi }) => ({ pi: pi.driver }),
 });
 
-/** Ben's verbs on `client`, recording the name of each command they dispatch, in order. */
-const recordingBen = (client: DaemonClient) => {
+/**
+ * Ben's verbs on `client`, recording the name of each command they dispatch, in order. `before`
+ * runs before each dispatch, with the names so far, the current one last.
+ */
+const recordingBen = (
+  client: DaemonClient,
+  before: (dispatched: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void,
+) => {
   const dispatched: Array<string> = [];
   const recording: DaemonClient = {
     ...client,
     dispatch: (operation, payload, options) =>
       Effect.suspend(() => {
         dispatched.push(operation.name);
-        return client.dispatch(operation, payload, options);
+        return Effect.andThen(before(dispatched), client.dispatch(operation, payload, options));
       }),
   };
   return { verbs: Verbs.make({ kind: "ben" }, () => Effect.succeed(recording)), dispatched };
@@ -293,20 +299,31 @@ describe("The create verb", () => {
   it.effect("sends between two Attaches when the TUI cannot make the Thread's session", () =>
     Effect.gen(function* () {
       const world = yield* noTuiSessions;
-      const { verbs, dispatched } = recordingBen(world.client);
-      // The second Attach races the woken process reporting its session, so only the order is
-      // asserted here; with no Message there is no second Attach (the next test).
-      yield* Effect.result(
-        verbs.create({ where: { project: "alpha" }, message: "First task.", attach: {} }),
+      // The second Attach waits until the process the Message woke has reported its session.
+      // The verb itself doesn't wait, so in a real run the second Attach races that report and
+      // almost always fails (#363). With no Message there is no second Attach (the next test).
+      const { verbs, dispatched } = recordingBen(world.client, (sent) =>
+        sent.filter((name) => name === "thread.attach").length === 2
+          ? Effect.orDie(Effect.asVoid(world.drain()))
+          : Effect.void,
       );
+      const { sent, attached } = yield* verbs.create({
+        where: { project: "alpha" },
+        message: "First task.",
+        attach: {},
+      });
       expect(dispatched).toEqual([
         "thread.create",
         "thread.attach",
         "message.send",
         "thread.attach",
       ]);
-      yield* world.drain();
+      expect(sent?.outcome).toBe("woke");
+      expect(attached).toMatchObject({ outcome: "attaching" });
       expect(world.pi.processes).toHaveLength(1);
+      // The open effect runs until a TUI reports, which none does here, so a drain would wait
+      // on it for good.
+      yield* world.layout.opened(1);
     }).pipe(Effect.scoped),
   );
 

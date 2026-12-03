@@ -7,6 +7,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import * as Config from "../src/config/Config.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
 
@@ -275,6 +276,32 @@ const untilStalled = (fixture: DelegateFixture) =>
     return yield* Effect.die(new Error("No request-stalled item opened in 200 minutes"));
   });
 
+/** Delegates `task` from Ben; the Child's turn is cut off, leaving it idle with no Reply. */
+const cutOffDelegate = (fixture: DelegateFixture, task: string) =>
+  Effect.gen(function* () {
+    const delegated = single(
+      (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task })).delegated,
+    );
+    const process = yield* fixture.processOf(fixture.pi, delegated.thread.id);
+    expect(process.prompts).toHaveLength(1);
+    yield* piTurn(process, "Half.", "interrupted");
+    const request = yield* fixture.regent.request(delegated.requestId);
+    return { thread: delegated.thread, createdAt: request.createdAt };
+  });
+
+/**
+ * Moves the clock `minutes` a minute at a time, as `untilStalled` does, and asserts that no
+ * `request-stalled` item has opened after each step.
+ */
+const stepWithNoneStalled = (fixture: DelegateFixture, minutes: number) =>
+  Effect.gen(function* () {
+    for (let minute = 0; minute < minutes; minute++) {
+      yield* TestClock.adjust("1 minute");
+      yield* fixture.drain();
+      expect(yield* stalledItems(fixture)).toEqual([]);
+    }
+  });
+
 describe("request-stalled", () => {
   it.effect(
     "opens for an idle responder past the threshold, and resolves when it starts a turn",
@@ -323,29 +350,24 @@ describe("request-stalled", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("does not open before the Request is request_attention_after_seconds old", () =>
+  it.effect("opens once the Request is request_attention_after_seconds old, not before", () =>
     Effect.gen(function* () {
-      // The default threshold, 30 minutes.
-      const fixture = yield* setupDelegate();
-      const older = single(
-        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Older." }))
-          .delegated,
-      );
-      const olderProcess = yield* fixture.processOf(fixture.pi, older.thread.id);
-      expect(olderProcess.prompts).toHaveLength(1);
-      yield* piTurn(olderProcess, "Half.", "interrupted");
-      yield* TestClock.adjust("25 minutes");
-      const newer = single(
-        (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Newer." }))
-          .delegated,
-      );
-      const newerProcess = yield* fixture.processOf(fixture.pi, newer.thread.id);
-      expect(newerProcess.prompts).toHaveLength(1);
-      yield* piTurn(newerProcess, "Half.", "interrupted");
+      const thresholdMinutes = 10;
+      const fixture = yield* setupDelegate({
+        config: `request_attention_after_seconds = ${thresholdMinutes * 60}\n`,
+      });
+      const older = yield* cutOffDelegate(fixture, "Older.");
+      yield* stepWithNoneStalled(fixture, thresholdMinutes - 1);
+      // It reaches the threshold 9 minutes after the older one, so a check that runs late skips it.
+      yield* cutOffDelegate(fixture, "Younger.");
 
-      // The check that finds the older Request stalled sees the newer one about 5 minutes old.
+      // The check that opened the item saw the older Request at least the threshold old, and
+      // younger than the default, so the configured threshold applied.
       const items = yield* untilStalled(fixture);
       expect(items.map((item) => item.threadId)).toEqual([older.thread.id]);
+      const age = Date.parse(items[0]!.createdAt) - Date.parse(older.createdAt);
+      expect(age).toBeGreaterThanOrEqual(thresholdMinutes * 60_000);
+      expect(age).toBeLessThan(Config.DEFAULT_SETTINGS.requestAttentionAfterSeconds * 1000);
     }).pipe(Effect.scoped),
   );
 

@@ -20,17 +20,7 @@ const setup = Effect.gen(function* () {
   const fake = world.pi;
   const create = (payload: PayloadOf<typeof ThreadCreate> = {}) =>
     world.dispatch("thread.create", { project: "alpha", ...payload });
-  /** Wakes the Thread and waits for its newest process to take the prompt. */
-  const wake = (threadId: string) =>
-    Effect.gen(function* () {
-      const before = fake.processes.length;
-      yield* world.verbs.ben.send({ to: { ref: threadId }, body: "Go." });
-      yield* world.drain();
-      expect(fake.processes.length).toBeGreaterThan(before);
-      const process = fake.processes.findLast((p) => p.spec.threadId === threadId)!;
-      expect(process.prompts.length).toBeGreaterThan(0);
-      return process;
-    });
+  const wake = (threadId: string) => world.wake(fake, threadId);
   return { world, fake, create, wake, show: world.regent.show };
 });
 

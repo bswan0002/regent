@@ -288,11 +288,13 @@ export const makeLiveFixture = (label: string): LiveFixture => {
         settle();
       };
       // The ceiling every other wait has.
+      /* oxlint-disable regent/no-real-time-wait-in-tests -- a live test's ceiling on a real `regent peek` process, not a wait; live tests run on real time. */
       // @effect-diagnostics-next-line globalTimers:off -- A plain Promise over a child process, as runCli is.
       const timer = setTimeout(
         () => done(() => reject(new Error(`Peek saw no tool start in ${ref}`))),
         POLL.timeout,
       );
+      /* oxlint-enable regent/no-real-time-wait-in-tests */
       let buffer = "";
       peek.stdout.setEncoding("utf8").on("data", (chunk: string) => {
         buffer += chunk;
@@ -367,6 +369,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
       // Read in that turn, the steer never runs again as a turn of its own. Claude would start
       // such a turn at once, well within the wait.
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves real Claude starts no turn; an absence in another process marks no event to await.
       await NodeTimersPromises.setTimeout(5_000);
       const thread = await show(ref);
       expect(thread.recentTurns[0].id, JSON.stringify(thread)).toBe(ended.id);

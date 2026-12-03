@@ -1,9 +1,8 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
 
-import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
+import { getPropertyName, isIdentifier, isTestCode, unwrapExpression } from "../utils.ts";
 
-const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
 const COUNTER_OPERATORS = new Set(["<", "<=", ">", ">="]);
 const TIMERS = new Set(["setImmediate", "setTimeout"]);
@@ -47,6 +46,14 @@ const isMember = (node: unknown, object: string, property: string): boolean =>
     onNone: () => false,
     onSome: ([name, key]) => name === object && key === property,
   });
+
+// `pause` in `clock.pause` or `{ pause: 1 }` names a property, not the binding.
+const isPropertyKey = (node: ESTree.Node): boolean => {
+  const parent = node.parent;
+  if (parent?.type === "MemberExpression") return parent.property === node && !parent.computed;
+  if (parent?.type === "Property") return parent.key === node && !parent.computed;
+  return false;
+};
 
 const isTimerReference = (node: unknown): boolean => {
   const expression = unwrapExpression(node);
@@ -177,18 +184,35 @@ export default defineRule({
     schema: [],
   },
   create(context) {
-    if (!TEST_FILE_PATTERN.test(context.filename)) return {};
+    if (!isTestCode(context.filename)) return {};
 
-    const check = (loop: LoopNode) => {
-      if (!someDescendant(loop.body, isWait)) return;
-      if (!hasPredicateExit(loop)) return;
-      context.report({ node: loop, message: MESSAGE });
-    };
+    // Names bound to a wait, such as `const pause = TestClock.withLive(Effect.sleep(5))`: a loop
+    // that yields `pause` waits as surely as one that sleeps inline. A name can be bound after
+    // the loop that uses it, so loops are checked once the whole file is walked.
+    const waitNames = new Set<string>();
+    const loops: Array<LoopNode> = [];
+    const isNamedWait = (node: ESTree.Node) =>
+      node.type === "Identifier" && waitNames.has(node.name) && !isPropertyKey(node);
 
     return {
-      ForStatement: check,
-      WhileStatement: check,
-      DoWhileStatement: check,
+      VariableDeclarator(node) {
+        if (node.id.type !== "Identifier" || node.init == null) return;
+        const init = node.init;
+        const value = FUNCTIONS.has(init.type)
+          ? (init as ESTree.ArrowFunctionExpression).body
+          : init;
+        if (someDescendant(value, isWait)) waitNames.add(node.id.name);
+      },
+      ForStatement: (loop) => void loops.push(loop),
+      WhileStatement: (loop) => void loops.push(loop),
+      DoWhileStatement: (loop) => void loops.push(loop),
+      "Program:exit"() {
+        for (const loop of loops) {
+          if (!someDescendant(loop.body, (node) => isWait(node) || isNamedWait(node))) continue;
+          if (!hasPredicateExit(loop)) continue;
+          context.report({ node: loop, message: MESSAGE });
+        }
+      },
     };
   },
 });

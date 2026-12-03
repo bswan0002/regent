@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { readOutsideDaemon } from "./realWait.ts";
+import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 
 describe("readOutsideDaemon", () => {
   it.effect("reads again until the value passes, and returns that value", () =>
@@ -32,6 +32,16 @@ describe("readOutsideDaemon", () => {
         readOutsideDaemon("never", Effect.fail("read failed" as const), () => true),
       );
       expect(error).toBe("read failed");
+    }),
+  );
+});
+
+describe("waitOutsideDaemon", () => {
+  it.live("waits on the real clock when no TestClock is installed", () =>
+    Effect.gen(function* () {
+      let checks = 0;
+      yield* waitOutsideDaemon("the third check", () => ++checks === 3);
+      expect(checks).toBe(3);
     }),
   );
 });

@@ -12,7 +12,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
 import { DEFAULT_LAYOUT_CASES } from "./defaultLayoutCases.ts";
-import { waitFor } from "./probe.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 
 const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -144,9 +144,14 @@ describe.skipIf(!LIVE)("Peek in real Rex", () => {
       const peek = tuiWindow().focused_block_id;
       // Rex keeps a terminal open when its program exits within `quick_exit_threshold_ms`
       // (250 by default), so the user can read the error. Ctrl-C waits until it has outlived that (#276).
-      yield* waitFor(() => rex("block", "capture", "-s", peek, "-b", peek).includes("peeking"));
+      yield* waitOutsideDaemon("the Peek's program in real Rex prints that it is peeking", () =>
+        rex("block", "capture", "-s", peek, "-b", peek).includes("peeking"),
+      );
       rex("send-key", "-s", peek, "-b", peek, "ctrl+c");
-      yield* waitFor(() => floating(project.id)[1]!.layers.length === 0);
+      yield* waitOutsideDaemon(
+        "real Rex closes the Peek's floating layer",
+        () => floating(project.id)[1]!.layers.length === 0,
+      );
     }).pipe(Effect.scoped),
   );
 });
