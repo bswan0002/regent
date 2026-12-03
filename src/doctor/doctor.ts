@@ -59,7 +59,7 @@ export interface Report {
 
 /** The host this process runs on. */
 export const currentHost = Effect.fn("doctor.currentHost")(function* (
-  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot" | "layout">,
+  input: Omit<DoctorHost, "platform" | "systemRoot" | "repoRoot" | "layout" | "build">,
 ) {
   return {
     ...input,
@@ -67,6 +67,7 @@ export const currentHost = Effect.fn("doctor.currentHost")(function* (
     systemRoot: "/",
     repoRoot: REGENT_ROOT,
     layout: LAYOUT,
+    build: BUILD_VERSION,
   } satisfies DoctorHost;
 });
 
@@ -220,8 +221,8 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
   }
   const daemon = welcome.success.value;
   const running = `Daemon pid ${daemon.pid} on ${socket}, protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}`;
-  const cli = describeBuild(BUILD_VERSION);
-  switch (orderBuilds(daemon.build, BUILD_VERSION)) {
+  const cli = describeBuild(host.build);
+  switch (orderBuilds(daemon.build, host.build)) {
     case "older":
       return {
         id: "daemon",

@@ -4,6 +4,7 @@
  * `rex` commands on PATH. The last tests run the CLI in-process (`cliInProcess.ts`).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Builds a fake machine in temporary directories.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -150,9 +151,41 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
       systemRoot: root,
       repoRoot: repo,
       layout: "checkout",
+      build: BUILD_VERSION,
     },
   };
 });
+
+/** Another regent at `dir` that lists the plugin, which Claude's only marketplace names. */
+const otherMarketplace = (machine: Machine, dir: string) => {
+  writeJson(NodePath.join(dir, ".claude-plugin", "marketplace.json"), {
+    name: "regent",
+    plugins: [{ name: "regent", source: "./plugins/regent" }],
+  });
+  machine.plugin(NodePath.join(dir, "plugins", "regent"));
+  writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
+    regent: { source: { source: "directory", path: dir }, installLocation: dir },
+  });
+};
+
+/** Makes `dir` a git checkout whose one commit was made at `seconds`. */
+const commitAt = (dir: string, seconds: number) => {
+  // Without the caller's GIT_* variables, which a git hook sets to its own repository.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+  const date = `@${seconds} +0000`;
+  for (const args of [
+    ["init", "-q"],
+    ["add", "-A"],
+    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "old"],
+  ]) {
+    NodeChildProcess.execFileSync("git", ["-C", dir, ...args], {
+      env: { ...env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date },
+      stdio: "ignore",
+    });
+  }
+};
 
 const check = (report: Report, id: string): Check => {
   const found = report.checks.find((candidate) => candidate.id === id);
@@ -460,18 +493,29 @@ describe("regent doctor", () => {
     }),
   );
 
+  it.live("names an older checkout Claude reads the plugin from, and how to update it", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      const other = NodePath.join(machine.root, "other-checkout");
+      otherMarketplace(machine, other);
+      commitAt(other, 1_700_000_000);
+      const report = yield* runDoctor({ ...machine.host, build: "abc1234@1800000000" });
+      const behind = check(report, "adapter");
+      expect(behind.status).toBe("warn");
+      expect(behind.summary).toMatch(
+        /at build [0-9a-f]+ \(committed 2023-11-14T22:13:20Z\), older than this checkout's abc1234/,
+      );
+      expect(behind.fix).toBe(
+        `Update that checkout (\`git -C ${JSON.stringify(other)} pull --ff-only\`, after committing any local changes that stop it), or point Claude at this one: claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
+      );
+    }),
+  );
+
   it.live("warns when Claude reads the plugin from another checkout", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       const other = NodePath.join(machine.root, "other-checkout");
-      writeJson(NodePath.join(other, ".claude-plugin", "marketplace.json"), {
-        name: "regent",
-        plugins: [{ name: "regent", source: "./plugins/regent" }],
-      });
-      machine.plugin(NodePath.join(other, "plugins", "regent"));
-      writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
-        regent: { source: { source: "directory", path: other }, installLocation: other },
-      });
+      otherMarketplace(machine, other);
       const report = yield* runDoctor(machine.host);
       expect(check(report, "claude-plugin").summary).toContain(
         NodePath.join(other, "plugins", "regent"),
@@ -731,18 +775,11 @@ describe("regent doctor from an install", () => {
         const machine = yield* installedMachine;
         // An earlier install, under another npm prefix, that Claude's marketplace still names.
         const earlier = NodePath.join(machine.root, "old-prefix", "lib", "node_modules", "regent");
-        writeJson(NodePath.join(earlier, ".claude-plugin", "marketplace.json"), {
-          name: "regent",
-          plugins: [{ name: "regent", source: "./plugins/regent" }],
-        });
-        machine.plugin(NodePath.join(earlier, "plugins", "regent"));
+        otherMarketplace(machine, earlier);
         write(
           NodePath.join(earlier, "plugins", "regent", "hooks", "regent-hook.pl"),
           `${hookScript(PROTOCOL_VERSION)}# an older hook\n`,
         );
-        writeJson(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"), {
-          regent: { source: { source: "directory", path: earlier }, installLocation: earlier },
-        });
         const repoint = `claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`;
         const behind = check(yield* runDoctor(machine.host), "adapter");
         expect(behind).toMatchObject({ status: "warn", fix: repoint });
@@ -756,6 +793,21 @@ describe("regent doctor from an install", () => {
         const refused = check(yield* runDoctor(machine.host), "adapter");
         expect(refused).toMatchObject({ status: "fail", fix: repoint });
       }),
+  );
+
+  it.live("names an older install Claude reads the plugin from by its version", () =>
+    Effect.gen(function* () {
+      const machine = yield* installedMachine;
+      const earlier = NodePath.join(machine.root, "old-prefix", "lib", "node_modules", "regent");
+      otherMarketplace(machine, earlier);
+      writeJson(NodePath.join(earlier, "package.json"), { name: "regent", version: "0.2.0" });
+      const behind = check(yield* runDoctor({ ...machine.host, build: "0.3.0" }), "adapter");
+      expect(behind).toMatchObject({
+        status: "warn",
+        fix: `claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
+      });
+      expect(behind.summary).toContain("at build 0.2.0, older than this install's 0.3.0");
+    }),
   );
 
   it.live("points a plugin copied from another marketplace at the install", () =>
