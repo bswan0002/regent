@@ -28,8 +28,9 @@
  * - No `resolve.alias`. The `~` alias points into t3code's web app; regent has none.
  * - `test` keeps regent's own settings (`include`, which adds the lint plugin's tests, a 30 s `testTimeout` where t3code has 60 s)
  *   and takes only `environment`, `allowOnly`, and `retry` from t3code. Dropped: `hookTimeout`
- *   (60 s; the default suits regent's hooks), `env`, `exclude`, `setupFiles`, `fakeTimers`, and
- *   `projects`. t3code's root test config exists to
+ *   (60 s; the default suits regent's hooks), t3code's `env`, `exclude`, `setupFiles`, `fakeTimers`,
+ *   and `projects`. regent's own `env` names the test runner, so the Daemons a test starts stop
+ *   with the run (#371, `src/daemon/runnerWatch.ts`). t3code's root test config exists to
  *   split per-package projects, and its setup files and fake-timer list serve its web and git
  *   tests; regent's tests drive time through Effect's TestClock.
  * - `fmt.ignorePatterns` and `lint.ignorePatterns` list only paths regent has (`.repos/` among
@@ -64,6 +65,8 @@ export default defineConfig({
     environment: "node",
     include: ["test/**/*.test.ts", "oxlint-plugin-regent/**/*.test.ts"],
     testTimeout: 30_000,
+    // This config loads in the runner's main process, which outlives every test worker.
+    env: { REGENT_TEST_RUNNER_PID: String(process.pid) },
     allowOnly: !process.env.CI,
     // Flaky tests are fixed, not retried.
     retry: 0,
