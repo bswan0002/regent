@@ -251,6 +251,64 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Codex 0.173.0 accepts a steer, and an interrupt before it echoes the steer loses it: the
+  // steer is in no turn and not in the queue (Codex spike, mapping table: `steer`; #338).
+  it.effect(
+    "reports a steer the turn ended without reading as dropped, before the turn's end",
+    () =>
+      Effect.gen(function* () {
+        const { server, process, events } = yield* start();
+        const first = yield* withRef(process.prompt("work"));
+        yield* server.startTurn({ text: "work", clientId: first.ref });
+        yield* events.next("turn-started");
+        const read = yield* withRef(process.steer("read this"));
+        yield* server.readInput("read this", read.ref);
+        const lost = yield* withRef(process.steer("lost"));
+        expect(lost.disposition).toBe("queued");
+        yield* process.interrupt;
+        yield* server.endTurn("interrupted");
+        // The next turn reads nothing of the lost steer, which is dropped once only.
+        const next = yield* withRef(process.prompt("next"));
+        yield* server.startTurn({ text: "next", clientId: next.ref });
+        yield* server.endTurn("completed", { text: "done" });
+        yield* process.stop;
+        expect(turnEvents(yield* events.all)).toEqual([
+          { type: "turn-started" },
+          { type: "steer-read", ref: read.ref },
+          { type: "input-dropped", ref: lost.ref },
+          {
+            type: "turn-ended",
+            outcome: "interrupted",
+            finalText: undefined,
+            promptRefs: [first.ref, read.ref],
+          },
+          { type: "turn-started" },
+          { type: "turn-ended", outcome: "completed", finalText: "done", promptRefs: [next.ref] },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a steer accepted after its turn ended unread as dropped", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      const first = yield* withRef(process.prompt("work"));
+      const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
+      yield* events.next("turn-started");
+      // Codex took the steer as the turn finished: its end reaches regent before the answer.
+      server.answer("turn/steer", () =>
+        server.endTurn("completed", { text: "done" }).pipe(Effect.as({ result: { turnId } })),
+      );
+      const lost = yield* withRef(process.steer("too late"));
+      expect(lost.disposition).toBe("queued");
+      yield* process.stop;
+      expect(turnEvents(yield* events.all)).toEqual([
+        { type: "turn-started" },
+        { type: "turn-ended", outcome: "completed", finalText: "done", promptRefs: [first.ref] },
+        { type: "input-dropped", ref: lost.ref },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "interrupts: drops regent's queued prompt, stops the turn, and cleans its background terminals",
     () =>
