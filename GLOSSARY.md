@@ -84,7 +84,7 @@ The **Daemon**'s record of which turns each **Thread** has started and finished.
 Who started a turn: Ben (typed in an **Attached** TUI), regent (a delivered **Message**), a **Continuation**, a subagent's hand-back, or the **Harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only Ben's turns and Messages from `ben` count as Ben speaking.
 
 **Born**:
-How a **Thread**'s **Harness session** is created. A Thread with no session yet is unborn. Its first **Message** births it **Headless**, unless the Thread is **Attached** first (`regent new --attach`, or a `pre-start` **Hook** that Attaches), which births it in that TUI.
+How a **Thread**'s **Harness session** is created. A Thread with no session yet is unborn. Its first **Message** births it **Headless**, unless the Thread is **Attached** first (`regent new --attach`, or a `pre-start` **Hook** that Attaches), which births it in that TUI. A Harness whose TUI cannot make a session is always born Headless: an Attach asked meanwhile waits for that birth.
 
 **Lease**:
 The exclusive claim one process holds on a **Harness session**, so that no two processes ever write to it at once.
