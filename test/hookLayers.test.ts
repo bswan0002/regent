@@ -11,16 +11,20 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { runCli } from "./cliProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
-import { eventually, settle } from "./probe.ts";
 
 const argvsOf = (fixture: DelegateFixture, threadId: string, event: string) =>
   fixture.hooks.runs
     .filter((run) => run.payload.thread?.id === threadId && run.payload.event === event)
     .map((run) => run.argv.join(" "));
 
-/** Waits until the Thread's Hooks have each finished, as `regent show` records them. */
+/** Drains, then checks that the Thread's Hooks have finished, as `regent show` records them. */
 const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
-  eventually(fixture.regent.show(threadId), (thread) => thread.recentHookRuns.length >= count);
+  Effect.gen(function* () {
+    yield* fixture.drain();
+    const thread = yield* fixture.regent.show(threadId);
+    expect(thread.recentHookRuns.length).toBeGreaterThanOrEqual(count);
+    return thread;
+  });
 
 const cliOf = (fixture: DelegateFixture) => {
   const env = { REGENT_STATE_DIR: fixture.stateDir, REGENT_CONFIG_DIR: fixture.configDir };
@@ -180,7 +184,7 @@ describe("Hook layers", () => {
         .dispatch("thread.delegate", { project: "alpha", task: "Go.", isolation: "isolated" })
         .pipe(Effect.flip);
       expect(String(isolated.message)).toContain(`${file}: hooks: a repo's .regent.toml cannot`);
-      yield* settle;
+      yield* fixture.drain();
       expect(fixture.hooks.runs.filter((run) => run.payload.thread?.id === thread.id)).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -279,17 +283,11 @@ describe("seeing Hooks", () => {
         })).delegated,
       );
       const child = yield* fixture.processOf(fixture.pi, delegated.thread.id);
-      yield* eventually(
-        Effect.sync(() => child.prompts.length),
-        (count) => count === 1,
-      );
+      expect(child.prompts).toHaveLength(1);
       yield* piTurn(child, "done");
-      const ended = yield* eventually(
-        Effect.sync(() =>
-          fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end"),
-        ),
-        (runs) => runs.length === 1,
-      );
+      yield* fixture.drain();
+      const ended = fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end");
+      expect(ended).toHaveLength(1);
       const served = yield* fixture.query("hook.test", {
         project: "alpha",
         event: "post-request-end",
@@ -311,7 +309,7 @@ describe("seeing Hooks", () => {
         "post-create for lead would run 1 Hook, in this order. Nothing ran.",
       );
       expect(human.stdout).toContain(`  command  created\n  cwd      ${real.cwd}\n  stdin\n    {`);
-      yield* settle;
+      yield* fixture.drain();
       expect(fixture.hooks.runs).toHaveLength(runs);
     }).pipe(Effect.scoped),
   );

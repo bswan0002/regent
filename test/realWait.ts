@@ -5,6 +5,7 @@
  * the only real-time wait.
  */
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -50,5 +51,29 @@ export const readOutsideDaemon = <A, E, R>(
         return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
       }
       yield* realPause;
+    }
+  });
+
+/**
+ * Polls `check` on real time, moving the TestClock `step` forward on each poll, until it holds.
+ * Only for a Daemon timer that runs outside the outbox and that no milestone marks: AttachModule's
+ * pid watch, whose next sleep starts after a database read, so a single clock move can come before
+ * it. How far the clock moves depends on load, so the test must not depend on that distance. Dies
+ * naming `reason` after `timeoutMs`.
+ */
+export const advanceOutsideOutbox = (
+  reason: string,
+  check: () => boolean,
+  step: Duration.Input,
+  options: { readonly timeoutMs?: number } = {},
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
+    while (!check()) {
+      if ((yield* realNow) > deadline) {
+        return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
+      }
+      yield* realPause;
+      yield* TestClock.adjust(step);
     }
   });

@@ -12,7 +12,6 @@ import { ThreadCreate, ThreadDelegate } from "../src/threads/operations.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection } from "./harness.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 
 const OK: HookOutcome = { ok: true };
 
@@ -66,7 +65,7 @@ describe("a Hook's Delegate limits", () => {
         }),
       );
       yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" });
-      yield* waitFor(() => replies.length === 5);
+      yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([
         undefined,
         expect.stringContaining(
@@ -109,23 +108,19 @@ describe("the ending of a Request a Hook opened for Ben", () => {
         }),
       );
       yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
-      const replies = yield* eventually(fixture.regent.list(), (threads) =>
-        threads.some((thread) => thread.name === "stopped"),
-      ).pipe(Effect.andThen(fixture.regent.show("replies")));
+      yield* fixture.drain();
+      expect((yield* fixture.regent.list()).map((thread) => thread.name)).toContain("stopped");
+      const replies = yield* fixture.regent.show("replies");
       const process = yield* fixture.processOf(fixture.pi, replies.id);
-      yield* waitFor(() => process.prompts.length === 1);
+      expect(process.prompts).toHaveLength(1);
       yield* piTurn(process, "done");
-      const ended = yield* eventually(
-        Effect.sync(() =>
-          fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end"),
-        ),
-        (runs) => runs.length === 1,
-      );
+      yield* fixture.drain();
+      const ended = fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end");
+      expect(ended).toHaveLength(1);
       expect(ended[0]!.payload).toMatchObject({
         thread: { id: replies.id },
         request: { state: "replied", outcome: "done" },
       });
-      yield* settle;
       const tellsBen = (items: ReadonlyArray<{ readonly kind: string }>) =>
         items.filter((item) => item.kind === "message-to-ben");
       expect(tellsBen(yield* fixture.regent.attention())).toEqual([]);
@@ -133,10 +128,9 @@ describe("the ending of a Request a Hook opened for Ben", () => {
       // A failure still reaches Ben: archiving the responder fails its Request.
       const fails = yield* fixture.regent.show("fails");
       yield* fixture.regent.archive(fails.id);
-      const failed = yield* eventually(
-        fixture.regent.attention(),
-        (items) => tellsBen(items).length === 1,
-      );
+      yield* fixture.drain();
+      const failed = yield* fixture.regent.attention();
+      expect(tellsBen(failed)).toHaveLength(1);
       expect(tellsBen(failed)[0]).toMatchObject({
         summary: expect.stringContaining("could not finish your Request"),
       });
@@ -153,10 +147,9 @@ describe("the ending of a Request a Hook opened for Ben", () => {
         ).pipe(Effect.scoped, Effect.as(OK), Effect.orDie),
       );
       yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "stopper" });
-      const cancelled = yield* eventually(
-        fixture.regent.attention(),
-        (items) => tellsBen(items).length === 2,
-      );
+      yield* fixture.drain();
+      const cancelled = yield* fixture.regent.attention();
+      expect(tellsBen(cancelled)).toHaveLength(2);
       expect(tellsBen(cancelled)[1]).toMatchObject({
         summary: expect.stringContaining("could not finish your Request"),
       });
@@ -198,7 +191,7 @@ describe("a Hook's Creator and Permission cap", () => {
         replies,
       );
       yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "start" });
-      yield* waitFor(() => replies.length === 2);
+      yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([undefined, undefined]);
       // narrow's own mode is plan, but its post-create Hook follows the chain back to Ben.
       expect(yield* fixture.regent.show("wide")).toMatchObject({
@@ -241,7 +234,7 @@ describe("a Hook's Creator and Permission cap", () => {
       const process = yield* fixture.wake(fixture.pi, agent.id);
       const link = yield* fixture.linkOf(process);
       yield* link.send({ to: "human", body: "Look." });
-      yield* waitFor(() => replies.length === 3);
+      yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([
         `Permission mode bypassPermissions is broader than manual, Hook "tell"'s cap, set by the Thread whose event led to it, so it is refused. Ask for manual or a narrower mode, or leave the mode out to step down to manual.`,
         undefined,

@@ -1,0 +1,382 @@
+/**
+ * The pi Driver with pi played in-process: its RPC connection (`PiConnect`) is a scripted one
+ * that answers the Driver's requests as `pi --mode rpc` does and lets the test write pi's
+ * records. The Driver contract table runs it, and the pi-only tests reach the connection through
+ * `pi`. Only the transport tests spawn `fixtures/fake-pi.ts`.
+ */
+// @effect-diagnostics nodeBuiltinImport:off -- Sessions are real files, which the Driver stats.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import type { StartSpec } from "../src/headless/Driver.ts";
+import { type PiConnect, makePiDriver } from "../src/pi/PiDriver.ts";
+import {
+  type PiRpcConnection,
+  PiRpcError,
+  type PiRpcRecord,
+  type PiRpcSpawnOptions,
+} from "../src/pi/rpc.ts";
+import type { Launched, ScriptedDriver } from "./driverContract.ts";
+import { tempStateDir } from "./harness.ts";
+
+/** What `get_state` reports, as the test sets it. */
+export interface PiState {
+  isStreaming: boolean;
+  /** What pi writes as an abort ends its run. It answers the abort only after, once idle. */
+  abortedRun: ReadonlyArray<PiRpcRecord>;
+  isCompacting: boolean;
+  /** Messages pi holds besides its queue (the queue's own count is added). */
+  pendingMessageCount: number;
+  sessionFile: string | undefined;
+  /** `provider/id`, or none. */
+  model: string | undefined;
+}
+
+/** One scripted `pi --mode rpc` connection: pi's side of it, played by the test. */
+export interface ScriptedPi {
+  /** How the Driver launched pi. */
+  readonly launch: PiRpcSpawnOptions;
+  readonly state: PiState;
+  /** Prompts pi started a run on, not yet echoed as the run's user message. */
+  readonly started: Array<string>;
+  /** Steers and follow-ups pi holds unread, oldest first, as `clear_queue` returns them. */
+  readonly queue: { readonly steering: Array<string>; readonly followUp: Array<string> };
+  /** Every command the Driver sent, in order, without its request id. */
+  readonly commands: Array<PiRpcRecord>;
+  /** Takes the Driver's commands in order until one of this type, and returns it. */
+  readonly next: (type: string) => Effect.Effect<PiRpcRecord>;
+  /** pi writes a record to its stdout. */
+  readonly write: (...records: ReadonlyArray<PiRpcRecord>) => Effect.Effect<void>;
+  /** pi exits by itself with this code. */
+  readonly exit: (code: number) => Effect.Effect<void>;
+  /** The transport is down: pi exited or was stopped. */
+  readonly stopped: boolean;
+  /** Drops the commands `next` has not taken, so it takes only what the Driver sends later. */
+  readonly forget: Effect.Effect<void>;
+}
+
+/** The records pi writes as a run ends and it settles, its last reply carrying `text`. */
+export const settled = (
+  text: string,
+  options: { readonly stopReason?: string; readonly aborted?: boolean } = {},
+): ReadonlyArray<PiRpcRecord> => {
+  const reply = {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    stopReason: options.stopReason ?? "stop",
+  };
+  return [
+    { type: "message_end", message: reply },
+    { type: "turn_end", message: reply, toolResults: [] },
+    { type: "agent_end", messages: [] },
+    {
+      type: "agent_settled",
+      ...(options.aborted === undefined ? {} : { aborted: options.aborted }),
+    },
+  ];
+};
+
+/**
+ * A scripted connection for one launch. It answers `get_state`, `prompt`, `clear_queue`, and
+ * `abort` as pi does; a run starts only when the test writes `agent_start`.
+ */
+const makeScriptedPi = (
+  launch: PiRpcSpawnOptions,
+  state: PiState,
+): Effect.Effect<
+  { readonly pi: ScriptedPi; readonly connection: PiRpcConnection },
+  never,
+  Scope.Scope
+> =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
+    const sent = yield* Queue.unbounded<PiRpcRecord, Cause.Done>();
+    const exited = yield* Deferred.make<number, PiRpcError>();
+    const queue = { steering: [] as Array<string>, followUp: [] as Array<string> };
+    const commands: Array<PiRpcRecord> = [];
+    const started: Array<string> = [];
+    let down: PiRpcError | undefined;
+
+    /** The transport goes down: the Driver's requests fail and its events end. */
+    const goDown = (error: PiRpcError) =>
+      Effect.suspend(() => {
+        if (down !== undefined) return Effect.void;
+        down = error;
+        return Queue.fail(events, error).pipe(Effect.andThen(Queue.end(sent)), Effect.asVoid);
+      });
+
+    const record = (command: PiRpcRecord) =>
+      Effect.suspend(() => {
+        if (down !== undefined) return Effect.fail(down);
+        commands.push(command);
+        return Queue.offer(sent, command).pipe(Effect.asVoid);
+      });
+
+    const answer = (command: PiRpcRecord): Effect.Effect<unknown, PiRpcError> => {
+      switch (command["type"]) {
+        case "get_state": {
+          const [provider, id] = state.model?.split("/") ?? [];
+          return Effect.succeed({
+            ...(provider !== undefined && id !== undefined ? { model: { provider, id } } : {}),
+            sessionFile: state.sessionFile,
+            sessionId: "scripted",
+            isStreaming: state.isStreaming,
+            isCompacting: state.isCompacting,
+            pendingMessageCount:
+              state.pendingMessageCount + queue.steering.length + queue.followUp.length,
+          });
+        }
+        case "prompt": {
+          const message = String(command["message"]);
+          if (!state.isStreaming) {
+            started.push(message);
+            return Effect.succeed({ disposition: "started" });
+          }
+          if (command["streamingBehavior"] === "steer") queue.steering.push(message);
+          else queue.followUp.push(message);
+          return Effect.succeed({ disposition: "queued" });
+        }
+        case "clear_queue":
+          return Effect.succeed({
+            steering: queue.steering.splice(0),
+            followUp: queue.followUp.splice(0),
+          });
+        case "abort": {
+          if (!state.isStreaming) return Effect.undefined;
+          state.isStreaming = false;
+          return Queue.offerAll(events, state.abortedRun).pipe(Effect.as(undefined));
+        }
+        default:
+          return Effect.fail(
+            new PiRpcError({ operation: String(command["type"]), detail: "unknown command" }),
+          );
+      }
+    };
+
+    const terminate = goDown(
+      new PiRpcError({ operation: "terminate", detail: "pi process was stopped" }),
+    ).pipe(
+      // Stopped by a signal, pi has no exit code, as the real transport finds.
+      Effect.andThen(
+        Deferred.fail(exited, new PiRpcError({ operation: "exit", detail: "pi was terminated" })),
+      ),
+      Effect.asVoid,
+    );
+    yield* Effect.addFinalizer(() => terminate);
+
+    const connection: PiRpcConnection = {
+      // A live pid, so the Driver can read a start time for the Lease. Nothing ever signals it.
+      pid: process.pid,
+      send: record,
+      // pi answers from its state when the command arrives, before the test can change it.
+      request: (command) =>
+        Effect.exit(answer(command)).pipe(
+          Effect.flatMap((answered) => record(command).pipe(Effect.andThen(answered))),
+        ),
+      events,
+      exited: Deferred.await(exited),
+      terminate,
+    };
+
+    const next = (type: string): Effect.Effect<PiRpcRecord> =>
+      Queue.take(sent).pipe(
+        Effect.catch(() => Effect.die(new Error(`pi went down before a ${type} command`))),
+        Effect.filterOrElse(
+          (command) => command["type"] === type,
+          () => next(type),
+        ),
+      );
+
+    const pi: ScriptedPi = {
+      get stopped() {
+        return down !== undefined;
+      },
+      forget: Queue.clear(sent).pipe(Effect.ignore),
+      launch,
+      state,
+      started,
+      queue,
+      commands,
+      next,
+      write: (...records) => Queue.offerAll(events, records).pipe(Effect.asVoid),
+      exit: (code) =>
+        Deferred.succeed(exited, code).pipe(
+          Effect.andThen(
+            goDown(
+              new PiRpcError({
+                operation: "read",
+                detail: `pi process exited with code ${code}`,
+              }),
+            ),
+          ),
+        ),
+    };
+    return { pi, connection };
+  });
+
+/** Reads a launch's argv as pi does. */
+const readLaunch = (args: ReadonlyArray<string>): Launched & { readonly extension?: string } => {
+  const value = (flag: string) => {
+    const at = args.indexOf(flag);
+    return at === -1 ? undefined : args[at + 1];
+  };
+  const roleArgs: Array<string> = [];
+  for (let at = 0; at < args.length; at++) {
+    const flag = args[at]!;
+    if (flag === "--mode" || flag === "--session" || flag === "--model" || flag === "-e") {
+      at++;
+      continue;
+    }
+    roleArgs.push(flag);
+  }
+  const extension = value("-e");
+  return {
+    model: value("--model"),
+    resumed: value("--session"),
+    roleArgs,
+    ...(extension === undefined ? {} : { extension }),
+  };
+};
+
+/** The pi Driver over scripted connections; each launch's pi starts in `initial`'s state. */
+export const scriptPiWith = (initial: Partial<PiState> = {}) =>
+  Effect.gen(function* () {
+    const dir = NodeFS.realpathSync(yield* tempStateDir);
+    const sessions = NodePath.join(dir, "sessions");
+    NodeFS.mkdirSync(sessions, { recursive: true });
+    let started = 0;
+    let defaultModel: string | undefined;
+    let launching: ScriptedPi | undefined;
+    const latest = () => {
+      if (launching === undefined) throw new Error("The pi Driver has not started");
+      return launching;
+    };
+    const play = <A>(run: (pi: ScriptedPi) => Effect.Effect<A>) =>
+      Effect.suspend(() => run(latest()));
+
+    const connect: PiConnect = (launch) =>
+      Effect.gen(function* () {
+        const launched = readLaunch(launch.args);
+        const made = yield* makeScriptedPi(launch, {
+          isStreaming: false,
+          abortedRun: settled("", { stopReason: "aborted", aborted: true }),
+          isCompacting: false,
+          pendingMessageCount: 0,
+          // pi names a new session's file itself.
+          sessionFile: launched.resumed ?? NodePath.join(sessions, `new-${++started}.jsonl`),
+          model: launched.model ?? defaultModel,
+          ...initial,
+        });
+        launching = made.pi;
+        return made.connection;
+      });
+    const driver = makePiDriver({ connect });
+
+    let dialogs = 0;
+
+    const scripted = {
+      dir,
+      sessionRef: NodePath.join(sessions, "existing.jsonl"),
+      /** The scripted pi of the newest launch. */
+      get pi(): ScriptedPi {
+        return latest();
+      },
+      start: (spec: Partial<StartSpec> = {}) =>
+        Effect.gen(function* () {
+          const process = yield* driver.start({
+            threadId: "thread-1",
+            cwd: dir,
+            model: "fake/model-1",
+            permissionMode: "auto",
+            sessionRef: undefined,
+            mustResume: false,
+            launchArgs: [],
+            env: { REGENT_THREAD: "thread-1" },
+            ...spec,
+          });
+          // The probe at start is not the test's to take.
+          yield* latest().forget;
+          return process;
+        }),
+      seedSession: (sessionRef: string) =>
+        Effect.sync(() => NodeFS.writeFileSync(sessionRef, '{"type":"session"}\n')),
+      loseSession: () => Effect.void,
+      defaultModel: (model: string) =>
+        Effect.sync(() => {
+          defaultModel = model;
+        }),
+      launched: Effect.sync(() => {
+        const { model, resumed, roleArgs } = readLaunch(latest().launch.args);
+        return { model, resumed, roleArgs };
+      }),
+      // pi answers each prompt before the Driver's call returns, so it has them all by now.
+      received: () =>
+        Effect.sync(() => {
+          const prompts = latest().commands.filter((command) => command["type"] === "prompt");
+          const text = (behavior: string) =>
+            prompts
+              .filter((command) => command["streamingBehavior"] === behavior)
+              .map((command) => String(command["message"]));
+          return { prompts: text("followUp"), steers: text("steer") };
+        }),
+      interrupts: Effect.sync(
+        () => latest().commands.filter((command) => command["type"] === "abort").length,
+      ),
+      harness: {
+        beginTurn: play((pi) => {
+          pi.state.isStreaming = true;
+          const echoes = pi.started.splice(0).flatMap((text) => [
+            { type: "message_start", message: { role: "user", content: text } },
+            { type: "message_end", message: { role: "user", content: text } },
+          ]);
+          return pi.write({ type: "agent_start" }, { type: "turn_start" }, ...echoes);
+        }),
+        endTurn: (finalText: string) =>
+          play((pi) => {
+            pi.state.isStreaming = false;
+            return pi.write(...settled(finalText, { aborted: false }));
+          }),
+        // pi ended the run as it took the abort (`abortedRun`).
+        endInterruptedTurn: Effect.void,
+        // pi reads its oldest steer: it knows no refs, so the Driver matches the echo by text.
+        readSteer: () =>
+          play((pi) => {
+            const text = pi.queue.steering.shift();
+            if (text === undefined) return Effect.die(new Error("pi holds no steer to read"));
+            const message = { role: "user", content: [{ type: "text", text }] };
+            return pi.write(
+              { type: "turn_start" },
+              { type: "message_start", message },
+              { type: "message_end", message },
+            );
+          }),
+        // pi has no native question: an extension asks through a dialog.
+        ask: (question: string) =>
+          play((pi) => {
+            const id = `dialog-${++dialogs}`;
+            return pi
+              .write({ type: "extension_ui_request", id, method: "select", title: question })
+              .pipe(Effect.andThen(untilAnswered(pi, id)));
+          }).pipe(
+            Effect.map((response) => (response["cancelled"] === true ? "cancelled" : "answered")),
+          ),
+        exit: (code: number) => play((pi) => pi.exit(code)),
+      },
+    } satisfies ScriptedDriver & Record<string, unknown>;
+    return scripted;
+  });
+
+export const scriptPi = scriptPiWith();
+
+/** Waits for the Driver's answer to the dialog with this id. */
+const untilAnswered = (pi: ScriptedPi, id: string): Effect.Effect<PiRpcRecord> =>
+  pi.next("extension_ui_response").pipe(
+    Effect.filterOrElse(
+      (response) => response["id"] === id,
+      () => untilAnswered(pi, id),
+    ),
+  );

@@ -5,6 +5,7 @@
  * registry entries' own.
  */
 import { expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -23,7 +24,7 @@ import { processStart } from "../src/headless/processIdentity.ts";
 import type { Versions } from "../src/protocol.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
-import { eventually, waitFor } from "./probe.ts";
+import { readOutsideDaemon } from "./realWait.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
@@ -45,6 +46,22 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   }> = [];
   let aborts = 0;
   let pending = false;
+  /** Tests waiting for the extension to act on a frame the Daemon pushed it. */
+  const waiters: Array<{ readonly ready: () => boolean; readonly done: Deferred.Deferred<void> }> =
+    [];
+  const changed = () => {
+    for (const waiter of waiters.filter((waiter) => waiter.ready())) {
+      waiters.splice(waiters.indexOf(waiter), 1);
+      Deferred.doneUnsafe(waiter.done, Effect.void);
+    }
+  };
+  const until = (ready: () => boolean) =>
+    Effect.suspend(() => {
+      if (ready()) return Effect.void;
+      const done = Deferred.makeUnsafe<void>();
+      waiters.push({ ready, done });
+      return Deferred.await(done);
+    });
   const [provider, id] = model.split("/") as [string, string];
   const ctx: PiContext = {
     model: { provider, id },
@@ -52,6 +69,7 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
     ui: { notify: () => {} },
     abort: () => {
       aborts++;
+      changed();
     },
     hasPendingMessages: () => pending,
   };
@@ -67,6 +85,7 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
         deliverAs: options.deliverAs,
         triggerTurn: options.triggerTurn,
       });
+      changed();
     },
   };
   /** Fires a pi event and waits for the extension's handlers, its reports included. */
@@ -81,6 +100,14 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
     get aborts() {
       return aborts;
     },
+    /**
+     * Resolves once the extension has passed pi `count` deliveries in all. A push reaches the
+     * extension over its own socket, after the Daemon's effect that pushed it has finished, so
+     * `drain` does not cover it.
+     */
+    received: (count: number) => until(() => sent.length >= count),
+    /** Resolves once the extension has aborted pi's run `count` times, on the Daemon's push. */
+    aborted: (count: number) => until(() => aborts >= count),
     setPending: (value: boolean) => {
       pending = value;
     },
@@ -230,8 +257,8 @@ export const setupAttach = ({
     const idleThread = Effect.gen(function* () {
       const { thread } = yield* ben.create({ where: { project: "alpha" } });
       yield* ben.send({ to: { ref: thread.id }, body: "First task." });
-      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === thread.id));
-      const process = fake.latest;
+      // Not `drain`: a caller may hold effects running, such as a Hook or a Layout's open.
+      const process = yield* fake.started(thread.id);
       yield* process.startTurn;
       yield* process.endTurn("completed", "Did it.");
       yield* process.handled;
@@ -323,13 +350,14 @@ export const setupAttach = ({
 
     /**
      * Attaches the Thread and plays the Layout's wrapper and the TUI's pi extension until the
-     * Adapter is live.
+     * Adapter is live. It does not drain: a caller may hold effects running, such as a Hook.
      */
     const attachRunning = (threadId: string) =>
       Effect.gen(function* () {
         const before = layout.opens.length;
         yield* ben.attach({ thread: { ref: threadId } });
-        yield* waitFor(() => layout.opens.length > before);
+        // The open effect waits for the TUI to start, so `drain` cannot mark the open.
+        yield* layout.opened(before + 1);
         const wrapper = wrapperFor(layout.opens.at(-1)!.request);
         const tui = yield* wrapper.ready();
         yield* wrapper.started;
@@ -339,7 +367,11 @@ export const setupAttach = ({
         const pi = makeFakePi(session, modelAt === -1 ? undefined : tui.args[modelAt + 1]);
         makeExtension(wrapper.env)(pi.api);
         yield* pi.emit("session_start", { reason: "startup" });
-        yield* eventually(regent.show(threadId), (detail) => detail.attach?.adapter === true);
+        yield* readOutsideDaemon(
+          "the pi extension's Adapter registers with the Daemon over its own socket",
+          regent.show(threadId),
+          (detail) => detail.attach?.adapter === true,
+        );
         return { wrapper, pi, tui };
       });
 
@@ -388,8 +420,7 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
         parent: { ref: parent.id },
       })).delegated,
     );
-    yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === delegated.thread.id));
-    const childProcess = fake.processes.find((p) => p.spec.threadId === delegated.thread.id)!;
+    const childProcess = yield* fake.started(delegated.thread.id);
     yield* childProcess.startTurn;
     yield* childProcess.endTurn("completed", "Reviewed.");
     yield* childProcess.handled;

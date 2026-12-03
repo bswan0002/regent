@@ -188,6 +188,11 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
   const startGate = Deferred.makeUnsafe<void>();
+  /** Tests waiting in `started` for a Thread's first process. */
+  const startWaiters: Array<{
+    readonly threadId: string;
+    readonly done: Deferred.Deferred<FakeProcess>;
+  }> = [];
   const startHeld = Deferred.makeUnsafe<void>();
   const survivors: Array<number> = [];
   const realPid = () => {
@@ -357,6 +362,10 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
         processes.push(fake);
+        for (const waiter of startWaiters.filter((w) => w.threadId === spec.threadId)) {
+          startWaiters.splice(startWaiters.indexOf(waiter), 1);
+          Deferred.doneUnsafe(waiter.done, Effect.succeed(fake));
+        }
         yield* Effect.addFinalizer(() =>
           exit(0).pipe(Effect.andThen(Deferred.succeed(releasedDeferred, undefined))),
         );
@@ -467,6 +476,18 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     get prompts(): Array<string> {
       return processes.flatMap((process) => process.prompts);
     },
+    /**
+     * The Thread's newest process, once one has started. It waits on the start alone, not on
+     * `drain`, so it works while the test holds other effects running, such as a Hook.
+     */
+    started: (threadId: string): Effect.Effect<FakeProcess> =>
+      Effect.suspend(() => {
+        const existing = processes.findLast((p) => p.spec.threadId === threadId);
+        if (existing !== undefined) return Effect.succeed(existing);
+        const done = Deferred.makeUnsafe<FakeProcess>();
+        startWaiters.push({ threadId, done });
+        return Deferred.await(done);
+      }),
     failNextStarts: (count: number) => {
       failStarts = count;
     },

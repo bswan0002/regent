@@ -51,6 +51,14 @@ export const CLAUDE_FACTS: HarnessFacts = {
   dropsQueuedPromptsOnInterrupt: false,
 };
 
+export const PI_FACTS: HarnessFacts = {
+  turnStartsOnPrompt: false,
+  sharesProcess: false,
+  liveSettings: false,
+  redirectsChildQuestions: false,
+  dropsQueuedPromptsOnInterrupt: true,
+};
+
 /** The fake Driver's trait options that make it behave as a Harness with these facts. */
 export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   startsTurnOnPrompt: facts.turnStartsOnPrompt,

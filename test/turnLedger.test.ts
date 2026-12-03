@@ -12,7 +12,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { runHookScript } from "./hookScript.ts";
-import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
@@ -108,7 +107,9 @@ describe("the Turn ledger", () => {
         // Ben typing is Ben speaking: the hold lifts, and the turn's end delivers what waited.
         yield* process.startTurnByBen;
         yield* process.endTurn("completed", "Done.");
-        yield* waitFor(() => process.prompts.length === 2);
+        yield* process.handled;
+        yield* world.drain();
+        expect(process.prompts).toHaveLength(2);
         expect(process.prompts[1]).toBe("Next.");
       }).pipe(Effect.scoped),
   );
@@ -122,9 +123,15 @@ describe("the Turn ledger", () => {
 
       // The process died mid-turn: regent continues the turn in a new one (story 38).
       yield* first.exit(1);
-      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      yield* first.released;
+      yield* world.drain();
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.prompts).toHaveLength(1);
       yield* fake.latest.startTurn;
-      const detail = yield* eventually(show(), (d) => d.recentTurns[0]?.origin === "continuation");
+      yield* fake.latest.handled;
+      yield* world.drain();
+      const detail = yield* show();
+      expect(detail.recentTurns[0]?.origin).toBe("continuation");
       expect(detail).toMatchObject({ turnState: "working", wakeBudgetLeft: 1 });
     }).pipe(Effect.scoped),
   );

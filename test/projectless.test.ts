@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import type { CreateInput } from "../src/client/Verbs.ts";
 import { rejected } from "./harness.ts";
 import { type DelegateFixture, gitIn, piTurn, setupDelegate } from "./delegateFixture.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 
 const PI = { harness: "pi" as const, model: "openai-codex/scratch-model" };
 const HELPER_MODEL = "openai-codex/helper-model";
@@ -251,9 +250,10 @@ describe("a Thread outside any Project as Parent", () => {
         });
         // The Parent's quiet notice names the Creator's Project.
         const process = yield* fixture.processOf(fixture.pi, child.id);
-        yield* waitFor(() => process.prompts.length === 1);
+        expect(process.prompts).toHaveLength(1);
         yield* piTurn(process, "Fixed.");
-        yield* waitFor(() => lead.process.prompts.length === 2);
+        yield* fixture.drain();
+        expect(lead.process.prompts).toHaveLength(2);
         expect(lead.process.prompts[1]).toContain(
           '[regent: Thread "impl" in Project "alpha" created your Child "helper-1"',
         );
@@ -302,13 +302,15 @@ describe("what an agent outside any Project reads", () => {
 
       const sent = yield* impl.link.send({ to: "~/lead", body: "Hello." });
       expect(sent.isError, sent.text).toBe(false);
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain('Thread "impl" in Project "alpha"');
       expect(lead.process.prompts[1]).toContain('regent_send to "alpha/impl"');
 
       const back = yield* lead.link.send({ to: "alpha/impl", body: "Hi." });
       expect(back.isError, back.text).toBe(false);
-      yield* waitFor(() => impl.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(impl.process.prompts).toHaveLength(2);
       expect(impl.process.prompts[1]).toContain('Thread "lead" (no Project)');
       expect(impl.process.prompts[1]).toContain('regent_send to "~/lead"');
 
@@ -355,9 +357,8 @@ describe("a Thread outside any Project whose directory is missing", () => {
           (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Are you there?" })).sent
             .outcome,
         ).toBe("woke");
-        const raised = yield* eventually(fixture.regent.attention(), (items) =>
-          items.some((item) => item.kind === "directory-missing"),
-        );
+        yield* fixture.drain();
+        const raised = yield* fixture.regent.attention();
         expect(raised.filter((item) => item.resolvedAt === null)).toEqual([
           expect.objectContaining({
             kind: "directory-missing",
@@ -367,7 +368,7 @@ describe("a Thread outside any Project whose directory is missing", () => {
           }),
         ]);
         // The process that ran in the old directory goes, so the next turn starts afresh.
-        yield* waitFor(() => process.exited);
+        expect(process.exited).toBe(true);
         expect(process.prompts).toHaveLength(1);
 
         // An agent's Message waits too. Ben's tries again: the directory is still gone, so a new
@@ -379,9 +380,10 @@ describe("a Thread outside any Project whose directory is missing", () => {
           (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Still there?" })).sent
             .outcome,
         ).toBe("woke");
-        const again = yield* eventually(fixture.regent.attention(), (all) => all.length === 2);
+        yield* fixture.drain();
+        const again = yield* fixture.regent.attention();
+        expect(again).toHaveLength(2);
         expect(again.filter((item) => item.resolvedAt === null)).toHaveLength(1);
-        yield* settle;
         expect(fixture.pi.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
 
         NodeFS.mkdirSync(scratch);
@@ -389,16 +391,16 @@ describe("a Thread outside any Project whose directory is missing", () => {
           (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Back now." })).sent
             .outcome,
         ).toBe("woke");
-        yield* waitFor(() => fixture.pi.latest.spec.threadId === thread.id);
+        yield* fixture.drain();
         const resumed = fixture.pi.latest;
-        yield* waitFor(() => resumed.prompts.length === 1);
+        expect(resumed.spec.threadId).toBe(thread.id);
+        expect(resumed.prompts).toHaveLength(1);
         expect(resumed.spec.cwd).toBe(scratch);
         for (const body of ["Are you there?", "From a peer.", "Still there?", "Back now."]) {
           expect(resumed.prompts[0]).toContain(body);
         }
-        const items = yield* eventually(fixture.regent.attention(), (all) =>
-          all.every((item) => item.resolvedAt !== null),
-        );
+        const items = yield* fixture.regent.attention();
+        expect(items.filter((item) => item.resolvedAt === null)).toEqual([]);
         expect(items).toHaveLength(2);
         for (const item of items) {
           expect(item).toMatchObject({
@@ -420,9 +422,8 @@ describe("a Thread outside any Project whose directory is missing", () => {
       // The lead's process still runs, and its Child shares the directory that is now gone.
       const reply = yield* lead.link.delegate({ task: "Look around." });
       expect(reply.isError, reply.text).toBe(false);
-      const items = yield* eventually(fixture.regent.attention(), (all) =>
-        all.some((item) => item.kind === "directory-missing"),
-      );
+      yield* fixture.drain();
+      const items = yield* fixture.regent.attention();
       expect(items).toEqual([
         expect.objectContaining({ kind: "directory-missing", thread: "~/general-1" }),
       ]);
@@ -434,14 +435,13 @@ describe("a Thread outside any Project whose directory is missing", () => {
       const sent = yield* peer.link.send({ to: "~/general-1", body: "Any luck?" });
       expect(sent.isError, sent.text).toBe(false);
       const child = yield* fixture.query("thread.show", { ref: "~/general-1" });
-      yield* waitFor(() => fixture.pi.latest.spec.threadId === child.id);
+      yield* fixture.drain();
       const resumed = fixture.pi.latest;
-      yield* waitFor(() => resumed.prompts.length === 1);
+      expect(resumed.spec.threadId).toBe(child.id);
+      expect(resumed.prompts).toHaveLength(1);
       expect(resumed.prompts[0]).toContain("Look around.");
       expect(resumed.prompts[0]).toContain("Any luck?");
-      const resolved = yield* eventually(fixture.regent.attention(), (all) =>
-        all.every((item) => item.resolvedAt !== null),
-      );
+      const resolved = yield* fixture.regent.attention();
       expect(resolved).toEqual([
         expect.objectContaining({
           kind: "directory-missing",

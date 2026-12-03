@@ -9,12 +9,11 @@ import * as Logger from "effect/Logger";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { setupMessaging } from "./messagingFixture.ts";
-import { eventually, waitFor } from "./probe.ts";
 
 describe("agent-to-agent messaging", () => {
   it.effect("two Headless Threads exchange Messages by name, and each Wakes the other", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, wake, linkOf } = yield* setupMessaging;
+      const { fake, regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
 
@@ -27,9 +26,9 @@ describe("agent-to-agent messaging", () => {
       });
 
       // b had no process: the Message Woke it, with a sender envelope.
-      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === b.id));
+      yield* drain();
       const processB = fake.processes.find((p) => p.spec.threadId === b.id)!;
-      yield* waitFor(() => processB.prompts.length === 1);
+      expect(processB.prompts).toHaveLength(1);
       expect(processB.prompts[0]).toBe(
         '[regent: Thread "a" in Project "alpha" sent this Message, not the human. Answer it with regent_send to "a".]\n\nCan you review my diff?',
       );
@@ -42,7 +41,8 @@ describe("agent-to-agent messaging", () => {
       yield* processB.startTurn;
       const answered = yield* linkB.send({ to: "a", body: "Looks good." });
       expect(answered.text).toMatch(/^Delivered: a was idle and woke/);
-      yield* waitFor(() => processA.prompts.length === 2);
+      yield* drain();
+      expect(processA.prompts).toHaveLength(2);
       expect(processA.prompts[1]).toContain('Thread "b" in Project "alpha"');
       expect(processA.prompts[1]).toContain("Looks good.");
 
@@ -58,13 +58,15 @@ describe("agent-to-agent messaging", () => {
 
   it.effect("a Message to a busy Thread is queued, and the send says so", () =>
     Effect.gen(function* () {
-      const { regent, verbs, wake, linkOf } = yield* setupMessaging;
+      const { regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const processB = yield* wake(b.id);
       yield* processB.startTurn;
-      yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
+      yield* processB.handled;
+      yield* drain();
+      expect((yield* regent.show(b.id)).turnState).toBe("working");
       const sent = yield* (yield* linkOf(processA)).send({ to: "b", body: "When you are done." });
       expect(sent.text).toMatch(/^Queued: b is mid-turn/);
     }).pipe(Effect.scoped),
@@ -72,17 +74,21 @@ describe("agent-to-agent messaging", () => {
 
   it.effect("Messages queued from an agent and from ben go out together in one prompt", () =>
     Effect.gen(function* () {
-      const { regent, verbs, wake, linkOf } = yield* setupMessaging;
+      const { regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const processB = yield* wake(b.id);
       yield* processB.startTurn;
-      yield* eventually(regent.show(b.id), (detail) => detail.turnState === "working");
+      yield* processB.handled;
+      yield* drain();
+      expect((yield* regent.show(b.id)).turnState).toBe("working");
       yield* (yield* linkOf(processA)).send({ to: "b", body: "From a." });
       yield* verbs.ben.send({ to: { ref: b.id }, body: "From Ben." });
       yield* processB.endTurn("completed");
-      yield* waitFor(() => processB.prompts.length === 2);
+      yield* processB.handled;
+      yield* drain();
+      expect(processB.prompts).toHaveLength(2);
       // envelope.test owns the prompt's wording.
       expect(processB.prompts[1]).toContain("From a.");
       expect(processB.prompts[1]).toContain("From Ben.");
@@ -91,7 +97,7 @@ describe("agent-to-agent messaging", () => {
 
   it.effect("addresses another Project's Thread as project/name, and fails an unknown name", () =>
     Effect.gen(function* () {
-      const { fake, verbs, wake, linkOf } = yield* setupMessaging;
+      const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const far = (yield* verbs.ben.create({ where: { project: "beta" }, name: "far" })).thread;
       const link = yield* linkOf(yield* wake(a.id));
@@ -103,9 +109,9 @@ describe("agent-to-agent messaging", () => {
       });
       const sent = yield* link.send({ to: "beta/far", body: "hi" });
       expect(sent.text).toMatch(/^Delivered: beta\/far was idle/);
-      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === far.id));
+      yield* drain();
       const processFar = fake.processes.find((p) => p.spec.threadId === far.id)!;
-      yield* waitFor(() => processFar.prompts.length === 1);
+      expect(processFar.prompts).toHaveLength(1);
       expect(processFar.prompts[0]).toContain('regent_send to "alpha/a"');
     }).pipe(Effect.scoped),
   );
@@ -350,17 +356,21 @@ describe("Adapter handshakes", () => {
 describe("Attention items for failures", () => {
   it.effect("a delivery that fails every retry raises an item; a later delivery resolves it", () =>
     Effect.gen(function* () {
-      const { fake, notifier, regent, verbs } = yield* setupMessaging;
+      const { fake, notifier, regent, verbs, drain } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       fake.failNextStarts(5);
       yield* verbs.ben.send({ to: { ref: a.id }, body: "This will fail." });
-      // Backoff waits on the TestClock; move it until the item is raised.
-      yield* waitFor(() => notifier.items.length === 1, { advance: "10 seconds" });
+      // Backoff waits on the TestClock: the drain moves it to each retry.
+      yield* drain({ advance: true });
+      expect(fake.processes).toEqual([]);
+      expect(notifier.items).toHaveLength(1);
       expect(notifier.items[0]).toMatchObject({ kind: "headless-failure", thread: "alpha/a" });
 
       yield* verbs.ben.send({ to: { ref: a.id }, body: "This one works." });
-      yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
-      const items = yield* eventually(regent.attention(true), (all) => all[0]?.resolvedAt !== null);
+      yield* drain();
+      expect(fake.processes).toHaveLength(1);
+      expect(fake.latest.prompts).toHaveLength(1);
+      const items = yield* regent.attention(true);
       expect(items).toEqual([
         expect.objectContaining({
           kind: "headless-failure",

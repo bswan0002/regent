@@ -12,6 +12,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
@@ -21,13 +22,11 @@ import { BIN, runCli } from "./cliProcess.ts";
 import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
-import { eventually, waitFor } from "./probe.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 
 const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
 const example = (...path: ReadonlyArray<string>) => NodePath.join(EXAMPLES, ...path);
 const TEST_PATH = process.env["PATH"] ?? "";
-/** Hook processes start the real CLI, a second or so each under load. */
-const SLOW = { timeoutMs: 20_000 };
 
 interface ScriptRun {
   readonly code: number | null;
@@ -266,14 +265,14 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
         const fixture = yield* setupAttach({ harness, hookRunner: processHooksWith(bin) });
-        const { regent, verbs, layout, wrapperFor } = fixture;
+        const { regent, verbs, layout, wrapperFor, drain } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
         // Ben opens the implementor, which Delegates a review.
         const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         yield* verbs.ben.attach({ thread: { ref: lead.id } });
-        yield* waitFor(() => layout.opens.length === 1);
+        yield* layout.opened(1);
         const leadTui = wrapperFor(layout.opens[0]!.request);
         yield* leadTui.ready("block:lead");
         yield* leadTui.started;
@@ -288,7 +287,8 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         );
 
         // pre-start opens it beside the implementor, through the Role's Layout, without focus.
-        yield* waitFor(() => layout.opens.length === 2, SLOW);
+        yield* layout.opened(2);
+        expect(layout.opens).toHaveLength(2);
         expect(layout.opens[1]).toEqual({
           request: expect.objectContaining({
             thread: { id: review.thread.id, name: review.thread.name },
@@ -307,7 +307,8 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         yield* leadTui.exited(0);
         expect(yield* reviewTui.instruction).toEqual({ instruction: "close" });
         yield* reviewTui.exited(129);
-        yield* eventually(regent.show(review.thread.id), (d) => d.mode === "headless");
+        yield* drain();
+        expect((yield* regent.show(review.thread.id)).mode).toBe("headless");
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
   );
@@ -321,7 +322,8 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
           holdInterrupts: true,
           hookRunner: processHooksWith(bin),
         });
-        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor, drain } =
+          fixture;
         install(fixture.configDir, ["reviewer"]);
 
         // The implementor is Headless when it Delegates, so pre-start leaves the reviewer Headless.
@@ -335,28 +337,30 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
             parent: { ref: lead.id },
           })).delegated,
         );
-        yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === review.thread.id));
-        const reviewProcess = fake.processes.find((p) => p.spec.threadId === review.thread.id)!;
+        const reviewProcess = yield* fixture.processOf(fake, review.thread.id);
         yield* reviewProcess.startTurn;
-        yield* eventually(regent.show(review.thread.id), (d) => d.servedRequest !== null);
+        yield* reviewProcess.handled;
+        yield* drain();
+        expect((yield* regent.show(review.thread.id)).servedRequest).not.toBeNull();
 
         // Ben opens the implementor: post-parent-attach opens the reviewer beside it, once its
-        // Headless turn reaches a tool boundary.
-        const seen: Array<PeekEvent> = [];
-        yield* regent.peek(review.thread.id).pipe(
-          Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        // Headless turn reaches a tool boundary. The Hook's `regent attach` waits for that
+        // boundary, so the test waits for the peek stream's event, not for a drain.
+        const awaitingBoundary = yield* regent.peek(review.thread.id).pipe(
+          Stream.filter(
+            (event: PeekEvent) => "kind" in event && event.kind === "awaiting-tool-boundary",
+          ),
+          Stream.runHead,
           Effect.forkScoped,
         );
         yield* attachRunning(lead.id);
-        yield* waitFor(
-          () => seen.some((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
-          SLOW,
-        );
+        yield* Fiber.join(awaitingBoundary);
         yield* reviewProcess.activity({ kind: "tool-ended", tool: "bash", isError: false });
-        yield* waitFor(() => reviewProcess.interrupts === 1);
+        yield* reviewProcess.interrupted(1);
         yield* reviewProcess.endTurn("interrupted", "Halfway through.");
         yield* reviewProcess.ackInterrupt;
-        yield* waitFor(() => layout.opens.length === 2);
+        yield* layout.opened(2);
+        expect(layout.opens).toHaveLength(2);
         expect(layout.opens[1]).toEqual({
           request: expect.objectContaining({
             thread: { id: review.thread.id, name: review.thread.name },
@@ -374,12 +378,16 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         // The reviewer finishes in its TUI and Replies: post-request-end closes it.
         const pi = fixture.loadExtension(reviewTui.env, tui.args[1]!);
         yield* pi.emit("session_start", { reason: "startup" });
-        yield* waitFor(() => pi.sent.length === 1);
+        yield* waitOutsideDaemon(
+          "the pi extension reads the delivery the Daemon pushed over its Adapter's socket",
+          () => pi.sent.length === 1,
+        );
         yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
         yield* pi.settles();
         expect(yield* reviewTui.instruction).toEqual({ instruction: "close" });
         yield* reviewTui.exited(129);
-        yield* eventually(regent.show(review.thread.id), (d) => d.mode === "headless");
+        yield* drain();
+        expect((yield* regent.show(review.thread.id)).mode).toBe("headless");
         expect((yield* regent.show(lead.id)).attach?.status).toBe("running");
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
@@ -390,7 +398,8 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
       Effect.gen(function* () {
         const bin = yield* regentOnPath;
         const fixture = yield* setupAttach({ hookRunner: processHooksWith(bin) });
-        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor } = fixture;
+        const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor, drain } =
+          fixture;
         install(fixture.configDir, ["reviewer"]);
         const { thread: lead } = yield* idleThread;
 
@@ -405,17 +414,18 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
             parent: { ref: lead.id },
           })).delegated,
         );
-        yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === review.thread.id));
-        const reviewProcess = fake.processes.find((p) => p.spec.threadId === review.thread.id)!;
+        const reviewProcess = yield* fixture.processOf(fake, review.thread.id);
         yield* reviewProcess.startTurn;
         yield* reviewProcess.endTurn("completed", "Found nothing.");
         yield* reviewProcess.handled;
-        yield* eventually(regent.show(review.thread.id), (d) => d.servedRequest === null);
+        yield* drain();
+        expect((yield* regent.show(review.thread.id)).servedRequest).toBeNull();
         const leadTui = yield* attachRunning(lead.id);
 
         // Ben opens the reviewer himself; then he closes the implementor.
         yield* verbs.ben.attach({ thread: { ref: review.thread.id } });
-        yield* waitFor(() => layout.opens.length === 2);
+        yield* layout.opened(2);
+        expect(layout.opens).toHaveLength(2);
         expect(layout.opens[1]!.request.requestedBy).toBe("ben");
         const reviewTui = wrapperFor(layout.opens[1]!.request);
         yield* reviewTui.ready("block:review");
@@ -423,16 +433,15 @@ describe("the follow-the-Parent recipe, as the reviewer Role's Hooks", () => {
         yield* leadTui.wrapper.exited(0);
 
         // post-parent-detach's detach exits 2, which the recipe accepts: the pane stays open.
-        yield* eventually(
-          regent.show(review.thread.id),
-          (d) =>
-            d.recentHookRuns.some(
-              (run: { event: string; outcome: string }) =>
-                run.event === "post-parent-detach" && run.outcome === "succeeded",
-            ),
-          SLOW,
-        );
-        expect((yield* regent.show(review.thread.id)).attach?.status).toBe("running");
+        yield* drain();
+        const shown = yield* regent.show(review.thread.id);
+        expect(
+          shown.recentHookRuns.some(
+            (run: { event: string; outcome: string }) =>
+              run.event === "post-parent-detach" && run.outcome === "succeeded",
+          ),
+        ).toBe(true);
+        expect(shown.attach?.status).toBe("running");
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
   );
@@ -529,7 +538,8 @@ describe("the Codex fan-out", () => {
         ),
       );
       expect(run).toMatchObject({ code: 0, stderr: "" });
-      yield* waitFor(() => fixture.fake.processes.length === 2);
+      yield* fixture.drain();
+      expect(fixture.fake.processes).toHaveLength(2);
       const listed = yield* fixture.regent.query("thread.list", { all: true });
       const checks = listed.threads.filter(
         (thread: { role: string | null }) => thread.role === "ui-check",
@@ -554,7 +564,7 @@ describe("the Advisor", () => {
           harness: "claude",
           hookRunner: processHooksWith(bin),
         });
-        const { regent, layout, wrapperFor } = fixture;
+        const { regent, layout, wrapperFor, drain } = fixture;
         install(fixture.configDir, ["advisor"]);
         const rexDir = yield* tempStateDir;
         const rex = fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
@@ -577,7 +587,8 @@ describe("the Advisor", () => {
         expect(rex.argvs()).toEqual([
           ["block", "call", "-s", "block:focused", "-b", "block:focused", "process"],
         ]);
-        yield* waitFor(() => layout.opens.length === 1);
+        yield* layout.opened(1);
+        expect(layout.opens).toHaveLength(1);
         const open = layout.opens[0]!;
         expect(open).toEqual({
           request: expect.objectContaining({
@@ -597,7 +608,8 @@ describe("the Advisor", () => {
         yield* tui.ready("block:advisor");
         yield* tui.started;
         yield* tui.exited(0);
-        yield* eventually(regent.show(advisor), (d) => d.archivedAt !== null, SLOW);
+        yield* drain();
+        expect((yield* regent.show(advisor)).archivedAt).not.toBeNull();
         expect(yield* hookFailures(fixture)).toEqual([]);
       }).pipe(Effect.scoped),
   );
@@ -677,10 +689,10 @@ describe("work in another Project", () => {
 
         // The Child's Reply Wakes beta-main, with the notice of who created the Child.
         const child = yield* fixture.processOf(fixture.pi, first.thread.id);
-        yield* waitFor(() => child.prompts.length === 1);
+        expect(child.prompts).toHaveLength(1);
         yield* piTurn(child, "Fixed.");
         const mainProcess = yield* fixture.processOf(fixture.pi, main.id);
-        yield* waitFor(() => mainProcess.prompts.length === 1);
+        expect(mainProcess.prompts).toHaveLength(1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
         expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);
 

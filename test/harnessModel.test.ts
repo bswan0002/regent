@@ -10,7 +10,6 @@ import type { ThreadCreate } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { claudeSession } from "./claudeSession.ts";
 import { tempStateDir } from "./harness.ts";
-import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const setup = Effect.gen(function* () {
@@ -26,12 +25,11 @@ const setup = Effect.gen(function* () {
     Effect.gen(function* () {
       const before = fake.processes.length;
       yield* world.verbs.ben.send({ to: { ref: threadId }, body: "Go." });
-      yield* waitFor(
-        () =>
-          fake.processes.length > before &&
-          fake.processes.findLast((p) => p.spec.threadId === threadId)!.prompts.length > 0,
-      );
-      return fake.processes.findLast((p) => p.spec.threadId === threadId)!;
+      yield* world.drain();
+      expect(fake.processes.length).toBeGreaterThan(before);
+      const process = fake.processes.findLast((p) => p.spec.threadId === threadId)!;
+      expect(process.prompts.length).toBeGreaterThan(0);
+      return process;
     });
   return { world, fake, create, wake, show: world.regent.show };
 });
@@ -102,7 +100,7 @@ describe("a Thread with no model named", () => {
 describe("Attach of a Thread with no model named", () => {
   it.effect("omits the model before the first report, and passes the recorded one after", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, attachRunning, idleThread, layout, wrapperFor } =
+      const { fake, regent, verbs, attachRunning, idleThread, layout, wrapperFor, drain } =
         yield* setupAttach({
           noModel: true,
         });
@@ -110,18 +108,22 @@ describe("Attach of a Thread with no model named", () => {
       const { tui } = yield* attachRunning(born.id);
       expect(tui.args).not.toContain("--model");
       // Born in the TUI, it records the model pi's Adapter names at its handshake.
-      yield* eventually(regent.show(born.id), (detail) => detail.model === "fake/tui-default");
+      yield* drain();
+      expect((yield* regent.show(born.id)).model).toBe("fake/tui-default");
 
       const { thread, process } = yield* idleThread;
       yield* process.reportModel("anthropic/default-model");
       yield* process.handled;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => process.stopRequested);
+      yield* process.released;
+      expect(process.stopRequested).toBe(true);
       yield* process.exit(0);
-      yield* waitFor(() => layout.opens.length === 2);
+      yield* layout.opened(2);
+      expect(layout.opens).toHaveLength(2);
       const ready = yield* wrapperFor(layout.opens[1]!.request).ready();
       expect(ready.args).toEqual(expect.arrayContaining(["--model", "anthropic/default-model"]));
-      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "attached");
+      // The wrapper's ready commits the Attach; its open effect runs until the TUI starts.
+      expect((yield* regent.show(thread.id)).mode).toBe("attached");
       expect(fake.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -134,7 +136,8 @@ describe("Attach of a Thread with no model named", () => {
       });
       const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
+      expect(layout.opens).toHaveLength(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
       expect(tui.args).not.toContain("--model");

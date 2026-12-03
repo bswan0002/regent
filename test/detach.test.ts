@@ -12,11 +12,12 @@ import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { type AttachSetupOptions, setupAttach, setupFamily } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { rejected } from "./harness.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
+import { readOutsideDaemon } from "./realWait.ts";
 
 /**
  * An Attach fixture with one Thread whose `post-create` Hook ("hand") stays running for the
  * test, which calls the Daemon with that run's credential, as the Hook's own `regent` would.
+ * The Hook's run is an effect that stays in flight, so the tests drain with `held: 1`.
  */
 const withHook = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
@@ -37,14 +38,16 @@ const withHook = (options: AttachSetupOptions = {}) =>
 describe("regent detach", () => {
   it.effect("of a Headless Thread succeeds and changes nothing", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread } = yield* setupAttach();
+      const { regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
+      yield* drain();
       const before = yield* regent.show(thread.id);
       expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toEqual({
         outcome: "headless",
         thread: `alpha/${thread.name}`,
       });
-      const after = yield* eventually(regent.show(thread.id), () => true);
+      expect(yield* drain()).toBe(0);
+      const after = yield* regent.show(thread.id);
       expect(after.mode).toBe("headless");
       expect(after.lease).toEqual(before.lease);
     }).pipe(Effect.scoped),
@@ -52,7 +55,7 @@ describe("regent detach", () => {
 
   it.effect("closes an Attached Thread's TUI, and its exit Detaches the Thread", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
       expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
@@ -67,7 +70,9 @@ describe("regent detach", () => {
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
 
       yield* wrapper.exited(0);
-      const detail = yield* eventually(regent.show(thread.id), (d) => d.mode === "headless");
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
       expect(detail.lease).toBeNull();
       expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "headless",
@@ -77,11 +82,12 @@ describe("regent detach", () => {
 
   it.effect("of a Thread mid-turn closes its TUI, and the turn continues Headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.benTypes;
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).turnState).toBe("working");
 
       expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
@@ -89,7 +95,9 @@ describe("regent detach", () => {
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       // The wrapper hung up the TUI, which went down mid-turn, and reported its exit.
       yield* wrapper.exited(129);
-      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.prompts).toHaveLength(1);
       expect(fake.latest.prompts[0]).toMatch(/TUI the human had open on this session closed/);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
@@ -97,10 +105,10 @@ describe("regent detach", () => {
 
   it.effect("of an Attach still opening closes its TUI as soon as it starts", () =>
     Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, wrapperFor } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       expect((yield* verbs.ben.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });
@@ -110,7 +118,8 @@ describe("regent detach", () => {
       yield* wrapper.started;
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       yield* wrapper.exited(129);
-      yield* eventually(regent.show(thread.id), (detail) => detail.mode === "headless");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
   );
 
@@ -118,13 +127,18 @@ describe("regent detach", () => {
     "of an Attach still stopping a turn opens no TUI, and continues the turn Headless",
     () =>
       Effect.gen(function* () {
-        const { fake, layout, regent, verbs } = yield* setupAttach({ holdInterrupts: true });
+        const { fake, layout, regent, verbs, drain } = yield* setupAttach({
+          holdInterrupts: true,
+        });
         const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
         yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
-        yield* waitFor(() => fake.processes.length === 1 && fake.latest.prompts.length === 1);
+        yield* drain();
+        expect(fake.processes).toHaveLength(1);
         const process = fake.latest;
+        expect(process.prompts).toHaveLength(1);
         yield* process.startTurn;
-        yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+        yield* process.handled;
+        expect((yield* regent.show(thread.id)).turnState).toBe("working");
         expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
           midTurn: true,
         });
@@ -133,10 +147,12 @@ describe("regent detach", () => {
         });
 
         yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
-        yield* waitFor(() => process.interrupts === 1);
+        yield* process.interrupted(1);
         yield* process.endTurn("interrupted", "Halfway through.");
         yield* process.ackInterrupt;
-        yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+        yield* drain();
+        expect(fake.processes).toHaveLength(2);
+        expect(fake.latest.prompts).toHaveLength(1);
         expect(fake.latest.prompts[0]).toMatch(/Halfway through\./);
         expect(layout.opens).toHaveLength(0);
         expect((yield* regent.show(thread.id)).mode).toBe("headless");
@@ -166,18 +182,24 @@ describe("a Hook's or an agent's regent detach", () => {
 
   it.effect("closes a TUI a Hook opened, until Ben types in it", () =>
     Effect.gen(function* () {
-      const { regent, thread, layout, wrapperFor, loadExtension, asHook } = yield* withHook();
+      const { regent, thread, layout, wrapperFor, loadExtension, asHook, drain } =
+        yield* withHook();
       yield* asHook.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
       yield* wrapper.started;
       const pi = loadExtension(wrapper.env, tui.args[1]!);
       yield* pi.emit("session_start", { reason: "startup" });
-      yield* eventually(regent.show(thread.id), (detail) => detail.attach?.adapter === true);
+      yield* readOutsideDaemon(
+        "the pi extension's Adapter registers with the Daemon over its own socket",
+        regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
 
       yield* pi.benTypes;
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      yield* drain({ held: 1 });
+      expect((yield* regent.show(thread.id)).turnState).toBe("working");
       expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "kept",
         reason: `you have typed in alpha/${thread.name}'s TUI, so a Hook cannot close it without --force.`,
@@ -233,7 +255,7 @@ describe("an agent's regent detach", () => {
 describe("attach --no-focus", () => {
   it.effect("of an Attached Thread neither focuses it nor opens it again", () =>
     Effect.gen(function* () {
-      const { regent, thread, layout, verbs, attachRunning, asHook } = yield* withHook();
+      const { thread, layout, verbs, attachRunning, asHook, drain } = yield* withHook();
       yield* attachRunning(thread.id);
       expect((yield* asHook.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attached",
@@ -245,10 +267,10 @@ describe("attach --no-focus", () => {
       ).toMatchObject({
         outcome: "attached",
       });
-      yield* settle;
+      // Only the Hook's run is still in flight: no focus or open effect ran.
+      yield* drain({ held: 1 });
       expect(layout.focuses).toEqual([]);
       expect(layout.opens).toHaveLength(1);
-      void regent;
     }).pipe(Effect.scoped),
   );
 });

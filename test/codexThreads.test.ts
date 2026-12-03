@@ -15,7 +15,6 @@ import type { DeliveryMode } from "../src/headless/operations.ts";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { setupMessaging } from "./messagingFixture.ts";
-import { eventually, waitFor } from "./probe.ts";
 
 const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/main.ts");
 
@@ -90,18 +89,21 @@ describe("a Headless Codex Thread", () => {
 
   it.effect("queues, steers, and interrupts its running turn", () =>
     Effect.gen(function* () {
-      const { regent, verbs, wake, dispatch } = yield* setupMessaging;
+      const { regent, verbs, wake, dispatch, drain } = yield* setupMessaging;
       const send = (body: string, deliveryMode: DeliveryMode) =>
         dispatch("message.send", { body, deliveryMode }, cx.id);
       const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
         .thread;
       const process = yield* wake(cx.id);
       yield* process.startTurn;
-      yield* eventually(regent.show(cx.id), (detail) => detail.recentTurns.length === 1);
+      yield* process.handled;
+      yield* drain();
+      expect((yield* regent.show(cx.id)).recentTurns).toHaveLength(1);
 
       const steered = yield* send("Now.", "steer");
       expect(steered).toMatchObject({ outcome: "steer-requested" });
-      yield* waitFor(() => process.steers.length === 1);
+      yield* drain();
+      expect(process.steers).toHaveLength(1);
       expect(process.steers[0]!.text).toContain("Now.");
       expect((yield* verbs.ben.send({ to: { ref: cx.id }, body: "Later." })).sent).toMatchObject({
         outcome: "queued",
@@ -110,10 +112,13 @@ describe("a Headless Codex Thread", () => {
       expect(yield* send("Stop.", "interrupt")).toMatchObject({
         outcome: "interrupt-requested",
       });
-      yield* waitFor(() => process.interrupts === 1);
+      yield* drain();
+      expect(process.interrupts).toBe(1);
       yield* process.endTurn("interrupted");
+      yield* process.handled;
+      yield* drain();
       // The turn's end delivers what waited, in arrival order.
-      yield* waitFor(() => process.prompts.length === 2);
+      expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toContain("Later.");
       expect(process.prompts[1]).toContain("Stop.");
       expect(process.prompts[1]!.indexOf("Later.")).toBeLessThan(
@@ -125,7 +130,7 @@ describe("a Headless Codex Thread", () => {
   it.effect("records a turn Ben typed as his, which resets the Wake budget", () =>
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;
-      const { regent, verbs, wake, linkOf } = fixture;
+      const { regent, verbs, wake, linkOf, drain } = fixture;
       NodeFS.writeFileSync(NodePath.join(fixture.configDir, "config.toml"), "wake_budget = 1\n");
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
@@ -138,7 +143,8 @@ describe("a Headless Codex Thread", () => {
       const linkA = yield* linkOf(processA);
 
       yield* linkA.send({ to: "cx", body: "one" });
-      yield* waitFor(() => processCx.prompts.length === 2);
+      yield* drain();
+      expect(processCx.prompts).toHaveLength(2);
       yield* processCx.startTurn;
       yield* processCx.endTurn("completed");
       yield* processCx.handled;
@@ -160,7 +166,7 @@ describe("a Headless Codex Thread", () => {
     "raises an Attention item for a Codex Approval while Headless, and expires it when withdrawn",
     () =>
       Effect.gen(function* () {
-        const { regent, verbs, wake, notifier } = yield* setupMessaging;
+        const { regent, verbs, wake, notifier, drain } = yield* setupMessaging;
         const cx = (yield* verbs.ben.create({
           where: { project: "alpha" },
           name: "cx",
@@ -187,10 +193,9 @@ describe("a Headless Codex Thread", () => {
         yield* process.withdrawApproval("1000");
         yield* process.endTurn("interrupted");
         yield* process.handled;
-        const detail = yield* eventually(
-          regent.show(cx.id),
-          (detail) => detail.recentTurns[0]?.status === "interrupted",
-        );
+        yield* drain();
+        const detail = yield* regent.show(cx.id);
+        expect(detail.recentTurns[0]?.status).toBe("interrupted");
         expect(detail.turnState).not.toBe("blocked-on-approval");
         const items = yield* regent.attention();
         expect(items.find((item) => item.kind === "approval-expired")).toMatchObject({
@@ -206,7 +211,7 @@ describe("the Codex Adapter", () => {
     "lets a Codex Thread exchange Messages with Claude and pi Threads through the regent tools",
     () =>
       Effect.gen(function* () {
-        const { fake, verbs, wake, linkOf, socketPath } = yield* setupMessaging;
+        const { fake, verbs, wake, linkOf, socketPath, drain } = yield* setupMessaging;
         const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
           .thread;
         const pi = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "pi-one" }))
@@ -241,12 +246,13 @@ describe("the Codex Adapter", () => {
           );
           expect(sent).toMatchObject({ isError: false });
           expect(sent.text).toMatch(/^Delivered: .* was idle and woke/);
-          yield* waitFor(() =>
+          yield* drain();
+          expect(
             fake.processes.some(
               (p) =>
                 p.spec.threadId === target.id && p.prompts.at(-1)?.includes("from cx.") === true,
             ),
-          );
+          ).toBe(true);
         }
         const piProcess = fake.processes.find((p) => p.spec.threadId === pi.id)!;
         expect(piProcess.prompts[0]).toContain('[regent: Thread "cx" in Project "alpha" sent this');
@@ -257,7 +263,8 @@ describe("the Codex Adapter", () => {
         yield* processCx.handled;
         const linkPi = yield* linkOf(piProcess);
         expect(yield* linkPi.send({ to: "cx", body: "Hi cx." })).toMatchObject({ isError: false });
-        yield* waitFor(() => processCx.prompts.at(-1)?.includes("Hi cx.") === true);
+        yield* drain();
+        expect(processCx.prompts.at(-1)).toContain("Hi cx.");
       }).pipe(Effect.scoped),
   );
 
