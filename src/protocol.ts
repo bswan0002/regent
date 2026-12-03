@@ -18,10 +18,9 @@
  * (Messages between Threads, see GLOSSARY.md).
  */
 import * as Schema from "effect/Schema";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves the checkout root once, at module load.
-import * as NodePath from "node:path";
 import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
+import { REGENT_ROOT } from "./regentFiles.ts";
 
 /** Bump on any change a client of the previous version cannot read. */
 export const PROTOCOL_VERSION = 4;
@@ -31,8 +30,7 @@ export const PROTOCOL_VERSION = 4;
  */
 export const PINNED_BUILD: string | undefined = process.env["REGENT_BUILD"];
 /** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
-export const BUILD_VERSION: string =
-  PINNED_BUILD ?? readBuild(NodePath.resolve(import.meta.dirname, ".."), packageJson.version);
+export const BUILD_VERSION: string = PINNED_BUILD ?? readBuild(REGENT_ROOT, packageJson.version);
 
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;

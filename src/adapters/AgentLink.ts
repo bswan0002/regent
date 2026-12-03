@@ -3,6 +3,9 @@
  * pi extension, and the Codex MCP server share, and the tools it serves (`agentTools`).
  * `regent_cancel` and `regent_stop` (#50) follow t3code's `task_cancel`
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:121-135`), with a client request id.
+ * `regent_fail` (#389) has no t3code counterpart, since t3code fails a task only when its run
+ * fails; Orchestmux's `done --failed` is the precedent (ADR-0006, "Amendment: a responder can
+ * fail its Request").
  *
  * The connection opens with a `hello` that carries the Adapter's protocol and build versions and
  * its identity. A Daemon that refuses the versions makes the link inert for good: every tool
@@ -32,7 +35,12 @@ import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
 import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
-import { DeliveryMode, type SendResult } from "../headless/operations.ts";
+import {
+  DeliveryMode,
+  isDeliveryMode,
+  parseAfter,
+  type SendResult,
+} from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
   type DelegatedChild,
@@ -44,6 +52,7 @@ import {
   QuestionAsk,
   RequestCancel,
   RequestContext,
+  RequestFail,
   type BatchCancelResult,
   type BatchView,
   type RequestView,
@@ -62,6 +71,7 @@ const ASK_TOOL = "regent_ask";
 const ANSWER_TOOL = "regent_answer";
 const CANCEL_TOOL = "regent_cancel";
 const STOP_TOOL = "regent_stop";
+const FAIL_TOOL = "regent_fail";
 
 const HUMAN_ADDRESS = "human";
 /** `ben` was the address before #140; agents and Roles that learned it keep working. */
@@ -96,6 +106,11 @@ const SEND_INPUT_SCHEMA = {
       enum: DeliveryMode.literals,
       description:
         "How to deliver to a Thread that is mid-turn. queue (the default) delivers at its next turn.",
+    },
+    after: {
+      type: "string",
+      description:
+        "Optional. Hold the Message this long, then send it, such as 30m, 2h or 1h30m. With it you may send to yourself, to Wake yourself later; end your turn after.",
     },
     client_request_id: {
       type: "string",
@@ -242,6 +257,18 @@ const STOP_INPUT_SCHEMA = {
   required: ["thread"],
 } as const;
 
+const FAIL_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    reason: {
+      type: "string",
+      description:
+        "Why you can't do the task, with what your requester needs to act on it. It is sent back as the Request's outcome.",
+    },
+  },
+  required: ["reason"],
+} as const;
+
 /** A regent tool as both Adapters register it. */
 export interface AgentTool {
   readonly name: string;
@@ -353,6 +380,16 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     readOnly: false,
     run: (link, args) => link.stop(args),
   },
+  {
+    name: FAIL_TOOL,
+    label: "regent fail",
+    description:
+      "End the Request you serve as failed, with why, when you can't do its task. It ends now, and your final message is not sent as a Reply. Refused while Requests you sent are open: cancel them with regent_cancel, or wait for them, first.",
+    promptSnippet: "Fail the Request you serve, with why, when you can't do it",
+    inputSchema: FAIL_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.fail(args),
+  },
 ];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
@@ -362,11 +399,13 @@ const parseSendInput = (args: Readonly<Record<string, unknown>>): SendInput | un
   const body = text(args["body"]);
   if (to === undefined || body === undefined) return undefined;
   const mode = text(args["mode"]);
+  const after = text(args["after"]);
   const clientRequestId = text(args["client_request_id"]);
   return {
     to,
     body,
     ...(mode === undefined ? {} : { mode }),
+    ...(after === undefined ? {} : { after }),
     ...(clientRequestId === undefined ? {} : { client_request_id: clientRequestId }),
   };
 };
@@ -375,6 +414,7 @@ interface SendInput {
   readonly to: string;
   readonly body: string;
   readonly mode?: string;
+  readonly after?: string;
   readonly client_request_id?: string;
 }
 
@@ -426,6 +466,8 @@ export interface AgentLink {
   readonly cancel: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_stop`. */
   readonly stop: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_fail`: takes the tool call's arguments as the Harness passed them. */
+  readonly fail: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
    * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
@@ -454,8 +496,6 @@ const LISTEN_BACKOFF_START_MS = 500;
 const TURN_STARTING_TIMEOUT = Duration.seconds(1);
 const LISTEN_BACKOFF_MAX_MS = 30_000;
 
-const isDeliveryMode = Schema.is(DeliveryMode);
-
 /** The link has no connection to call a verb over: it is inert, or the Daemon is unreachable. */
 class LinkUnavailable extends Schema.TaggedError<LinkUnavailable>()("LinkUnavailable", {
   reason: Schema.String,
@@ -480,6 +520,8 @@ const describeOutcome = (target: string, sent: SendResult): string => {
       return `Steering: your Message (${sent.messageId}) is going into ${target}'s running turn. It counts as steered only once ${target} reads it; if not, ${target} gets it when the turn ends.`;
     case "interrupt-requested":
       return `Interrupting: ${target}'s running turn is being stopped, and your Message (${sent.messageId}) is delivered as soon as it stops.`;
+    case "delayed":
+      return `Delayed: your Message (${sent.messageId}) waits in ${target}'s Inbox until ${sent.dueAt}, then goes as if sent then.`;
   }
 };
 
@@ -599,8 +641,14 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (mode !== undefined && !isDeliveryMode(mode)) {
       return failed(`mode must be one of ${DeliveryMode.literals.join(", ")}.`);
     }
+    const afterMs = input.after === undefined ? undefined : parseAfter(input.after);
+    if (input.after !== undefined && afterMs === undefined) {
+      return failed("after must be a duration such as 30s, 10m, 2h or 1h30m.");
+    }
     const commandId = `agent:${options.threadId}:${input.client_request_id ?? SecureRandom.uuidV4Unsafe()}`;
     if (isHumanAddress(input.to)) {
+      if (afterMs !== undefined)
+        return failed("after is for Threads: the human gets Messages now.");
       const sent = yield* verbs.messageHuman({ body: input.body, commandId }).pipe(Effect.result);
       if (sent._tag === "Failure") return yield* failure(sent.failure);
       return ok(
@@ -608,7 +656,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       );
     }
     const sent = yield* verbs
-      .send({ to: { ref: input.to }, body: input.body, mode, commandId })
+      .send({ to: { ref: input.to }, body: input.body, mode, afterMs, commandId })
       .pipe(Effect.result);
     if (sent._tag === "Failure") return yield* failure(sent.failure);
     const scope = yield* ownProject;
@@ -917,6 +965,25 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
+  const fail = Effect.fn("AgentLink.fail")(function* (args: Readonly<Record<string, unknown>>) {
+    // The Daemon refuses an empty reason, with what the agent should do.
+    const reason = typeof args["reason"] === "string" ? args["reason"] : "";
+    const from = credentials();
+    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    const sent = yield* call((daemon) =>
+      daemon.dispatch(
+        RequestFail,
+        { reason, from },
+        {
+          commandId: `agent:${options.threadId}:fail:${SecureRandom.uuidV4Unsafe()}`,
+          threadId: options.threadId,
+        },
+      ),
+    );
+    if (!sent.ok) return failed(sent.text);
+    return ok(`Request ${sent.value.requestId} failed. Your final message will not be sent.`);
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -1015,6 +1082,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     contextReminder,
     cancel,
     stop,
+    fail,
     report: (event, session) => Effect.asVoid(report(event, session)),
     turnStarting,
     listen,

@@ -16,6 +16,8 @@ export const THREAD_STOP = "thread.stop";
  * still open in a Batch (#148).
  */
 export const REQUEST_CANCEL = "request.cancel";
+/** `regent_fail` (#389): a responder that can't do its task ends the Request it serves as failed. */
+export const REQUEST_FAIL = "request.fail";
 /** One Request's full state, or one Batch's with every Request in it (#148). */
 export const REQUEST_GET = "request.get";
 /** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
@@ -82,6 +84,15 @@ export const RequestCancel = commandOperation(REQUEST_CANCEL, {
     from: AgentCredentials,
   }),
   result: Schema.Union([CancelResult, BatchCancelResult]),
+});
+
+export const RequestFail = commandOperation(REQUEST_FAIL, {
+  payload: Schema.Struct({
+    /** Why it can't do the task: the Request's outcome. */
+    reason: Schema.String,
+    from: AgentCredentials,
+  }),
+  result: Schema.Struct({ requestId: Schema.String }),
 });
 
 /** What `regent_ask` returns at once. */

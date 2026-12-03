@@ -755,6 +755,14 @@ const turnFailures = Effect.gen(function* () {
   yield* sql`UPDATE turns SET failure_class = 'unknown' WHERE status = 'failed'`;
 });
 
+/**
+ * A delayed Message (#388) waits in the Inbox until `not_before`, which its release clears.
+ */
+const sendAfter = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE messages ADD COLUMN not_before INTEGER`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -781,4 +789,5 @@ export const migrations = {
   "23_harness_model": harnessModel,
   "24_attach_awaits_session": attachAwaitsSession,
   "25_turn_failures": turnFailures,
+  "26_send_after": sendAfter,
 };
