@@ -119,7 +119,7 @@ Who created a **Thread**: Ben, another Thread, or a **Hook** (`hook:<name>`). A 
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send Ben Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls him "the human", and stored ids say `ben`.
 
 **Request**:
-A **Message** that expects a **Reply**. It is open until it ends as replied, failed, or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
+A **Message** that expects a **Reply**. It is open until it ends as replied, failed (by regent, or by its responder when it can't do the task), or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
 _Avoid_: Task, job, ask
 
 **Reply**:
