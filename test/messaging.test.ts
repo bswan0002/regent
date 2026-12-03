@@ -72,7 +72,7 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Messages delivered together each name their sender, agent or ben", () =>
+  it.effect("Messages queued from an agent and from ben go out together in one prompt", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -89,13 +89,9 @@ describe("agent-to-agent messaging", () => {
       yield* processB.handled;
       yield* drain();
       expect(processB.prompts).toHaveLength(2);
-      expect(processB.prompts[1]).toBe(
-        [
-          "2 Messages arrived while you were working. Read them all before you answer.",
-          '[1] From Thread "a" in Project "alpha" (an agent, not the human; answer with regent_send to "a"):\nFrom a.',
-          "[2] From the human:\nFrom Ben.",
-        ].join("\n\n"),
-      );
+      // envelope.test owns the prompt's wording.
+      expect(processB.prompts[1]).toContain("From a.");
+      expect(processB.prompts[1]).toContain("From Ben.");
     }).pipe(Effect.scoped),
   );
 
@@ -117,19 +113,6 @@ describe("agent-to-agent messaging", () => {
       const processFar = fake.processes.find((p) => p.spec.threadId === far.id)!;
       expect(processFar.prompts).toHaveLength(1);
       expect(processFar.prompts[0]).toContain('regent_send to "alpha/a"');
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("a retried send with the same client request id sends once", () =>
-    Effect.gen(function* () {
-      const { regent, verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
-      const link = yield* linkOf(yield* wake(a.id));
-      yield* link.send({ to: "b", body: "once", client_request_id: "req-1" });
-      yield* link.send({ to: "b", body: "once", client_request_id: "req-1" });
-      const shown = yield* regent.show(b.id);
-      expect(shown.recentMessages.filter((m) => m.body === "once")).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 

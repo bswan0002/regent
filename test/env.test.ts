@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { daemonEnv, ownPaneEnv, scrubbedEnv } from "../src/env.ts";
+import { daemonEnv, hookEnv, ownPaneEnv, scrubbedEnv } from "../src/env.ts";
+import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 
 describe("scrubbedEnv", () => {
   it("removes the variables that tie a process to the Claude Code session that started it", () => {
@@ -129,5 +130,21 @@ describe("ownPaneEnv", () => {
         PATH: "/bin",
       }),
     ).toEqual({ REX_BLOCK: "block:own", REX_SERVER: "unix:///own", TMUX_PANE: "%2" });
+  });
+});
+
+describe("a Hook's credential", () => {
+  it("never reaches the Daemon's env or a launch's", () => {
+    const base = { PATH: "/usr/bin", [HOOK_CREDENTIAL_VARIABLE]: "c" };
+    expect(daemonEnv(base)).toEqual({ PATH: "/usr/bin" });
+    expect(scrubbedEnv(base)).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("is never an agent's, even from a Daemon an agent's shell started", () => {
+    const daemon = { PATH: "/usr/bin", REGENT_THREAD: "t", REGENT_TOKEN: "k", TMUX_PANE: "%1" };
+    expect(hookEnv(daemon, { [HOOK_CREDENTIAL_VARIABLE]: "c" })).toEqual({
+      PATH: "/usr/bin",
+      [HOOK_CREDENTIAL_VARIABLE]: "c",
+    });
   });
 });

@@ -445,11 +445,10 @@ describe("endings of an all Batch from elsewhere", () => {
       yield* leadProcess.handled;
       const before = leadProcess.prompts.length;
 
-      yield* fixture.dispatch(
-        "thread.stop",
-        { reason: "Not needed" },
-        (yield* fixture.regent.show("a")).id,
-      );
+      yield* fixture.verbs.ben.stop({
+        thread: { ref: (yield* fixture.regent.show("a")).id },
+        reason: "Not needed",
+      });
       const stopped = yield* top.link.stop({ thread: "b", reason: "Too slow" });
       expect(stopped.isError, stopped.text).toBe(false);
       yield* endingsWaiting(fixture, lead.thread.id, 2);
@@ -525,7 +524,7 @@ describe("endings of an all Batch from elsewhere", () => {
         yield* piTurn(children[0]!, "Result A.");
         yield* endingsWaiting(fixture, lead.thread.id, 1);
 
-        yield* fixture.dispatch("thread.stop", {}, lead.thread.id);
+        yield* fixture.verbs.ben.stop({ thread: { ref: lead.thread.id } });
         yield* fixture.drain();
         expect(lead.process.prompts).toHaveLength(before);
 
@@ -617,7 +616,7 @@ describe("the human's all Batch", () => {
       const processes = yield* Effect.forEach(result.children, (child) =>
         childProcess(fixture, child.thread.name),
       );
-      yield* fixture.dispatch("thread.stop", {}, result.children[0]!.thread.id);
+      yield* fixture.verbs.ben.stop({ thread: { ref: result.children[0]!.thread.id } });
       yield* piTurn(processes[1]!, "Done B.");
       yield* fixture.drain();
       const inbox = yield* fixture.regent.inbox();

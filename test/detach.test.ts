@@ -8,11 +8,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { ThreadAttach, ThreadDetach } from "../src/attach/operations.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { type AttachSetupOptions, setupAttach, setupFamily } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
-import { connect, rejected } from "./harness.ts";
+import { rejected } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 
 /**
@@ -32,7 +31,7 @@ const withHook = (options: AttachSetupOptions = {}) =>
     const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
     const { thread } = yield* fixture.idleThread;
     const hookRun: FakeHookRun = yield* Fiber.join(run);
-    const asHook = connect(fixture.socketPath, { hook: { credential: hookRun.credential } });
+    const asHook = fixture.verbs.hook(hookRun.credential);
     return { ...fixture, thread, hookRun, asHook };
   });
 
@@ -166,9 +165,8 @@ describe("a Hook's or an agent's regent detach", () => {
     Effect.gen(function* () {
       const { regent, thread, attachRunning, asHook } = yield* withHook();
       const { wrapper } = yield* attachRunning(thread.id);
-      const hook = yield* asHook;
 
-      expect(yield* hook.dispatch(ThreadDetach, {}, { threadId: thread.id })).toEqual({
+      expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toEqual({
         outcome: "kept",
         thread: `alpha/${thread.name}`,
         reason: `you opened alpha/${thread.name}'s TUI, so a Hook cannot close it without --force.`,
@@ -176,7 +174,7 @@ describe("a Hook's or an agent's regent detach", () => {
       expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
 
       expect(
-        yield* hook.dispatch(ThreadDetach, { force: true }, { threadId: thread.id }),
+        (yield* asHook.detach({ thread: { ref: thread.id }, force: true })).detached,
       ).toMatchObject({ outcome: "closing" });
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
     }).pipe(Effect.scoped),
@@ -186,8 +184,7 @@ describe("a Hook's or an agent's regent detach", () => {
     Effect.gen(function* () {
       const { regent, thread, layout, wrapperFor, loadExtension, asHook, drain } =
         yield* withHook();
-      const hook = yield* asHook;
-      yield* hook.dispatch(ThreadAttach, {}, { threadId: thread.id });
+      yield* asHook.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
@@ -203,7 +200,7 @@ describe("a Hook's or an agent's regent detach", () => {
       yield* pi.benTypes;
       yield* drain({ held: 1 });
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
-      expect(yield* hook.dispatch(ThreadDetach, {}, { threadId: thread.id })).toMatchObject({
+      expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "kept",
         reason: `you have typed in alpha/${thread.name}'s TUI, so a Hook cannot close it without --force.`,
       });
@@ -214,13 +211,15 @@ describe("a Hook's or an agent's regent detach", () => {
 describe("an agent's regent detach", () => {
   it.effect("reaches its descendants, and is refused for its Parent, a stranger, and itself", () =>
     Effect.gen(function* () {
-      const { dispatch, idleThread, parent, child, asParent, asChild } = yield* setupFamily();
-      expect(yield* dispatch("thread.detach", { from: asParent }, child.id)).toMatchObject({
+      const { fake, verbs, processOf, idleThread, parent, child } = yield* setupFamily();
+      const asParent = verbs.of(yield* processOf(fake, parent.id));
+      const asChild = verbs.of(yield* processOf(fake, child.id));
+      expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
         outcome: "headless",
       });
       // Even --force, which is refused on a TUI, is a no-op on its Headless descendant.
       expect(
-        yield* dispatch("thread.detach", { from: asParent, force: true }, child.id),
+        (yield* asParent.detach({ thread: { ref: child.id }, force: true })).detached,
       ).toMatchObject({ outcome: "headless" });
 
       const { thread: stranger } = yield* idleThread;
@@ -229,7 +228,7 @@ describe("an agent's regent detach", () => {
         [asParent, stranger],
         [asParent, parent],
       ] as const) {
-        const refusal = yield* rejected(dispatch("thread.detach", { from }, target.id));
+        const refusal = yield* rejected(from.detach({ thread: { ref: target.id } }));
         expect(refusal.error.message).toMatch(
           /is not a descendant of .*, so .* cannot Detach it: an agent may Detach only its own Children/,
         );
@@ -239,15 +238,14 @@ describe("an agent's regent detach", () => {
 
   it.effect("keeps its descendant's TUI that Ben opened, and cannot force it", () =>
     Effect.gen(function* () {
-      const { dispatch, regent, attachRunning, child, asParent } = yield* setupFamily();
+      const { fake, verbs, processOf, regent, attachRunning, parent, child } = yield* setupFamily();
+      const asParent = verbs.of(yield* processOf(fake, parent.id));
       yield* attachRunning(child.id);
-      expect(yield* dispatch("thread.detach", { from: asParent }, child.id)).toMatchObject({
+      expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
         outcome: "kept",
         reason: `you opened alpha/${child.name}'s TUI, so an agent cannot close it.`,
       });
-      const forced = yield* rejected(
-        dispatch("thread.detach", { from: asParent, force: true }, child.id),
-      );
+      const forced = yield* rejected(asParent.detach({ thread: { ref: child.id }, force: true }));
       expect(forced.error.message).toMatch(/An agent cannot force a Detach/);
       expect((yield* regent.show(child.id)).attach?.status).toBe("running");
     }).pipe(Effect.scoped),
@@ -257,15 +255,16 @@ describe("an agent's regent detach", () => {
 describe("attach --no-focus", () => {
   it.effect("of an Attached Thread neither focuses it nor opens it again", () =>
     Effect.gen(function* () {
-      const { thread, layout, attachRunning, asHook, dispatch, drain } = yield* withHook();
+      const { thread, layout, verbs, attachRunning, asHook, drain } = yield* withHook();
       yield* attachRunning(thread.id);
-      const hook = yield* asHook;
-      expect(yield* hook.dispatch(ThreadAttach, {}, { threadId: thread.id })).toMatchObject({
+      expect((yield* asHook.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attached",
         block: "block:test",
       });
       // Ben's own --no-focus too.
-      expect(yield* dispatch("thread.attach", { focus: false }, thread.id)).toMatchObject({
+      expect(
+        (yield* verbs.ben.attach({ thread: { ref: thread.id }, focus: false })).attached,
+      ).toMatchObject({
         outcome: "attached",
       });
       // Only the Hook's run is still in flight: no focus or open effect ran.

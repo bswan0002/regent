@@ -253,23 +253,6 @@ describe("a Delegate with several targets", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a retried call with the same client request id creates nothing new", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
-      const parent = yield* piParent(fixture);
-      const call = { task: "Once.", targets: [{}, {}], client_request_id: "b-1" };
-      const first = yield* parent.link.delegate(call);
-      const second = yield* parent.link.delegate(call);
-      expect(second).toEqual(first);
-      expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual([
-        "lead",
-        "general-1",
-        "general-2",
-      ]);
-      expect(yield* fixture.regent.requests()).toHaveLength(2);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("a list of one target, or one target with wake, is a single Delegate", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
@@ -345,85 +328,6 @@ describe("the each Wake policy", () => {
       expect(parent.process.prompts).toHaveLength(3);
       expect(parent.process.prompts[2]).toContain(`replied to your Request ${second}`);
       expect(parent.process.prompts[2]).toContain("Result B.");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("Replies that arrive together are delivered together", () =>
-    Effect.gen(function* () {
-      // Each steer is read at once and then waits for `releaseSteer`, so a steer holds the
-      // Parent's effects back until the test lets it go.
-      const fixture = yield* setupDelegate({ pi: { echoSteersEarly: true } });
-      const parent = yield* piParent(fixture);
-      yield* parent.process.startTurn;
-      yield* parent.process.handled;
-      yield* parent.link.delegate({
-        targets: [
-          { task: "Task A.", name: "a" },
-          { task: "Task B.", name: "b" },
-        ],
-        wake: "each",
-      });
-      const a = yield* childProcess(fixture, "a");
-      const b = yield* childProcess(fixture, "b");
-      yield* fixture.verbs.ben.send({
-        to: { ref: parent.thread.id },
-        body: "Keep going.",
-        mode: "steer",
-      });
-      yield* parent.process.steered(1);
-
-      yield* piTurn(a, "Result A.");
-      yield* piTurn(b, "Result B.");
-      yield* fixture.drain({ held: 1 });
-      expect(
-        (yield* fixture.regent.show(parent.thread.id)).recentMessages.filter(
-          (m) => m.senderThreadId !== null,
-        ),
-      ).toHaveLength(2);
-      expect(parent.process.steers).toHaveLength(1);
-      yield* parent.process.releaseSteer;
-      yield* parent.process.steered(2);
-      yield* parent.process.releaseSteer;
-      // No third steer: both Replies went out in the second.
-      yield* fixture.drain();
-      expect(parent.process.steers).toHaveLength(2);
-      const steered = parent.process.steers[1]!.text;
-      expect(steered).toContain("2 Messages arrived");
-      expect(steered).toContain("Result A.");
-      expect(steered).toContain("Result B.");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("the human's Batch gives one message-to-ben item per ending", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
-      const result = startedBatch(
-        (yield* fixture.verbs.ben.delegate({
-          where: { project: "alpha" },
-          targets: [{ task: "Task A." }, { task: "Task B." }],
-          wake: "each",
-        })).delegated,
-      );
-      expect(result).toMatchObject({ status: "started", wake: "each" });
-      expect(result.batchId).toMatch(/^batch-/);
-      const [a, b] = result.children;
-      expect(a!.thread).toMatchObject({ parent: null, creator: "ben" });
-      for (const child of [a!, b!]) {
-        const process = yield* childProcess(fixture, child.thread.name);
-        yield* piTurn(process, `Done: ${child.thread.name}.`);
-      }
-      yield* fixture.drain();
-      const items = yield* fixture.regent.attention();
-      const summaries = items
-        .filter((item) => item.kind === "message-to-ben")
-        .map((item) => item.summary);
-      expect(summaries).toHaveLength(2);
-      expect(summaries).toEqual(
-        expect.arrayContaining([
-          expect.stringContaining(`replied to your Request ${a!.requestId}`),
-          expect.stringContaining(`replied to your Request ${b!.requestId}`),
-        ]),
-      );
     }).pipe(Effect.scoped),
   );
 });

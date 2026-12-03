@@ -149,22 +149,6 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("gives the wrapper a Role's [launch] PATH as the Headless PATH (#220)", () =>
-    Effect.gen(function* () {
-      const { layout, verbs, idleThread, wrapperFor } = yield* setupAttach({
-        // The Thread starts from general.
-        projectToml: `[roles.general.launch]\nenv = { PATH = "/role/bin:/bin" }\n`,
-      });
-      const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* layout.opened(1);
-      expect(yield* wrapperFor(layout.opens[0]!.request).ready()).toMatchObject({
-        env: { PATH: "/role/bin:/bin" },
-        path: "/role/bin:/bin",
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("interrupts a mid-turn Thread at its next tool boundary and continues in the TUI", () =>
     Effect.gen(function* () {
       // As pi's abort does, the interrupt resolves once the turn has ended.

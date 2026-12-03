@@ -1,15 +1,14 @@
 /**
  * Lifecycle Hooks as real processes (#173): a Hook script reads its payload from stdin and calls
  * the real `regent` CLI back with its credential, across a process boundary. Also the runner's
- * exit and timeout reports, and the shell-identity rules. `hookConfig.test.ts` covers `[hooks]`.
+ * exit and timeout reports. `hookConfig.test.ts` covers `[hooks]`, and `shellIdentity.test.ts` and
+ * `env.test.ts` a Hook's shell and env.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes a real Hook script and reads what it wrote.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { cliConnectOptions, shellIdentity } from "../src/cli/shellIdentity.ts";
-import { daemonEnv, hookEnv, scrubbedEnv } from "../src/env.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
 import { BIN, daemonsFor, runCli } from "./cliProcess.ts";
@@ -138,34 +137,6 @@ describe("the Hook runner", () => {
 });
 
 describe("a Hook's shell", () => {
-  it("sends the run's credential, and an agent's shell cannot present one", () => {
-    const hook = { [HOOK_CREDENTIAL_VARIABLE]: "c" };
-    expect(shellIdentity(hook)).toEqual({ kind: "hook", credential: "c" });
-    expect(cliConnectOptions(hook)).toEqual({ client: "cli", hook: { credential: "c" } });
-    expect(cliConnectOptions({})).toEqual({ client: "cli" });
-    for (const agent of [
-      { REGENT_THREAD: "t", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },
-      { REGENT_THREAD: "t" },
-      { REGENT_TOKEN: "k" },
-    ]) {
-      expect(shellIdentity({ ...agent, ...hook }).kind).toBe("refused");
-    }
-  });
-
-  it("never reaches the Daemon's env or a launch's", () => {
-    const base = { PATH: "/usr/bin", [HOOK_CREDENTIAL_VARIABLE]: "c" };
-    expect(daemonEnv(base)).toEqual({ PATH: "/usr/bin" });
-    expect(scrubbedEnv(base)).toEqual({ PATH: "/usr/bin" });
-  });
-
-  it("is never an agent's, even from a Daemon an agent's shell started", () => {
-    const daemon = { PATH: "/usr/bin", REGENT_THREAD: "t", REGENT_TOKEN: "k", TMUX_PANE: "%1" };
-    expect(hookEnv(daemon, { [HOOK_CREDENTIAL_VARIABLE]: "c" })).toEqual({
-      PATH: "/usr/bin",
-      [HOOK_CREDENTIAL_VARIABLE]: "c",
-    });
-  });
-
   it("starts no Daemon, and refuses what only the human may do", async () => {
     const stateDir = NodeFS.mkdtempSync(NodePath.join(process.env["TMPDIR"] ?? "/tmp", "rg-"));
     const hook = { REGENT_STATE_DIR: stateDir, [HOOK_CREDENTIAL_VARIABLE]: "stale" };
