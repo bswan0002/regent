@@ -527,16 +527,17 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
               answers: Object.fromEntries(ids.map((id) => [id, { answers: [ASK_REDIRECT] }])),
             };
           }
+          // Titled by the first question, as Claude's AskUserQuestion is, so Ben's list shows it.
           const asked = Array.isArray(questions)
-            ? questions.map((question) => stringField(question, "question") ?? "").join("\n")
-            : "";
+            ? questions.flatMap((question) => stringField(question, "question") ?? [])
+            : [];
           return yield* cancelDialog(
             request,
             {
               type: "dialog-cancelled",
               method: request.method,
-              title: "Codex asked for input",
-              ...(asked === "" ? {} : { detail: asked }),
+              title: asked[0] ?? "Codex asked for input",
+              ...(asked.length === 0 ? {} : { detail: asked.join("\n") }),
             },
             { answers: {} },
           );
