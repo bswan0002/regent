@@ -30,6 +30,8 @@ import {
 
 export interface FakeProcess {
   readonly pid: number;
+  /** The clock's time when the Supervisor started it. */
+  readonly startedAt: number;
   readonly spec: StartSpec;
   readonly sessionRef: string;
   readonly prompts: Array<string>;
@@ -284,6 +286,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           });
         const fake: FakeProcess = {
           pid: options.realProcesses === true ? realPid() : nextPid++,
+          startedAt: yield* Clock.currentTimeMillis,
           spec,
           sessionRef,
           prompts: [],

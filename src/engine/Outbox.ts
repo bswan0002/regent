@@ -64,7 +64,14 @@ export interface Outbox {
     workerId: string,
     now: number,
   ) => Effect.Effect<OutboxRow | undefined, SqlError>;
-  readonly nextClaimableAt: Effect.Effect<number | undefined, SqlError>;
+  /**
+   * When the next effect becomes claimable. `skip` leaves out the named rows while they are not
+   * yet due: `drain`'s quiet watches.
+   */
+  readonly nextClaimableAt: (skip?: {
+    readonly effectIds: ReadonlyArray<string>;
+    readonly now: number;
+  }) => Effect.Effect<number | undefined, SqlError>;
   /** The types of the effects running, or pending and due at `now`, for a drain's error. */
   readonly dueEffectTypes: (now: number) => Effect.Effect<ReadonlyArray<string>, SqlError>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
@@ -79,6 +86,16 @@ export interface Outbox {
     effectId: string,
     workerId: string,
     input: { readonly error: string; readonly availableAt: number; readonly now: number },
+  ) => Effect.Effect<boolean, SqlError>;
+  /** A watch runs again (`Module.ts` `Again`): pending at `availableAt`, its attempts reset. */
+  readonly again: (
+    effectId: string,
+    workerId: string,
+    input: {
+      readonly availableAt: number;
+      readonly payloadJson: string | undefined;
+      readonly now: number;
+    },
   ) => Effect.Effect<boolean, SqlError>;
   readonly fail: (
     effectId: string,
@@ -231,14 +248,20 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
             return row;
           }),
         ),
-      nextClaimableAt: sql<{ readonly available_at: number | null }>`
+      nextClaimableAt: (skip) =>
+        sql<{ readonly available_at: number | null }>`
         SELECT MIN(candidate.available_at) AS available_at
         FROM effect_outbox AS candidate
         WHERE ${claimable(undefined)}
+          AND ${
+            skip === undefined || skip.effectIds.length === 0
+              ? sql`1 = 1`
+              : sql`(candidate.available_at <= ${skip.now} OR candidate.effect_id NOT IN ${sql.in(skip.effectIds)})`
+          }
       `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.map((rows) => rows[0]?.available_at ?? undefined),
-      ),
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows[0]?.available_at ?? undefined),
+        ),
       dueEffectTypes: (now) =>
         sql<{ readonly effect_type: string }>`
           SELECT DISTINCT effect_type FROM effect_outbox
@@ -265,6 +288,14 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
           effectId,
           workerId,
           sql`status = 'pending', available_at = ${availableAt}, claim_owner = NULL, updated_at = ${now}, last_error = ${error}`,
+        ),
+      again: (effectId, workerId, { availableAt, payloadJson, now }) =>
+        settle(
+          effectId,
+          workerId,
+          sql`status = 'pending', attempt_count = 0, available_at = ${availableAt}, claim_owner = NULL, updated_at = ${now}, last_error = NULL${
+            payloadJson === undefined ? sql`` : sql`, payload_json = ${payloadJson}`
+          }`,
         ),
       fail: (effectId, workerId, { error, now }) =>
         settle(

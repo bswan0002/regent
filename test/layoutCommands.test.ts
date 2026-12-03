@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import type { AgentCredentials } from "../src/adapters/agentIdentity.ts";
 import { makeRexLayout } from "../src/attach/Layout.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
@@ -442,12 +441,12 @@ describe("a Layout that fails", () => {
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      // The Layout takes the whole open timeout and starts no command. The open effect's own
-      // wait marks no moment a test can await, so the clock moves inside the Layout instead.
-      layout.whileOpen = () => TestClock.adjust("60 seconds");
+      // The Layout returns at once and starts no command.
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       yield* drain();
+      expect(yield* regent.attention).toEqual([]);
+      yield* drain({ advance: true });
       const items = yield* regent.attention;
       expect(items).toHaveLength(1);
       const [item] = items;

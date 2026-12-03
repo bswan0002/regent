@@ -10,6 +10,8 @@
  * `drain` keeps t3code's name, but waits on the slots instead of claiming work itself. It wakes
  * when a slot's claim starts or ends, not on the outbox's notification: that is a queue the slots
  * take from, so a drain waiting on it would take their wakeups.
+ * regent also adds watches (#343): an effect that returns `Again` goes back to pending as a timer,
+ * so a Daemon timer is an outbox row that drain reaches, where t3code sleeps in a fiber.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -22,10 +24,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { Engine } from "./Engine.ts";
-import type { ClaimedEffect, FollowUp } from "./Module.ts";
+import { type Again, type ClaimedEffect, type FollowUp, isAgain } from "./Module.ts";
 import type { OutboxRow } from "./Outbox.ts";
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const EFFECT_FAILED_COMMAND = "effect.failed";
 /** How many times an effect runs before it is failed for good. */
@@ -48,8 +51,10 @@ export class DrainCeilingReached extends Schema.TaggedError<DrainCeilingReached>
 export interface DrainOptions {
   /**
    * Moves the clock to a time when a waiting effect becomes claimable, so the drain goes on
-   * through retries and timers. Tests pass `TestClock.setTime`. Without it, the drain stops at
-   * the first effect that is not yet due.
+   * through retries, timers, and watches. Tests pass `TestClock.setTime`. Without it, the drain
+   * stops at the first effect that is not yet due. It never moves the clock for a quiet watch
+   * alone: one whose last run returned `Again` unchanged, with no command committed since that
+   * run began, would find nothing again.
    */
   readonly advance?: (to: number) => Effect.Effect<void>;
   /** How many effects may run before the drain fails. */
@@ -143,6 +148,9 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           );
 
   // What `drain` watches: claims in progress, effects run, and a signal for each change to them.
+  // `quiet` holds each watch whose last run found nothing, with the commit count when it began:
+  // until another command commits, its next run would find nothing too.
+  const quiet = new Map<string, number>();
   let inFlight = 0;
   let ran = 0;
   let drained = 0;
@@ -153,9 +161,35 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     Deferred.doneUnsafe(previous, Exit.void);
   });
 
+  const runAgain = Effect.fn("Worker.runAgain")(function* (
+    row: OutboxRow,
+    outcome: Again,
+    now: number,
+    commitsAtClaim: number,
+  ) {
+    const payloadJson =
+      outcome.payload === undefined
+        ? undefined
+        : yield* encodeJson(outcome.payload).pipe(Effect.orDie);
+    const changed = payloadJson !== undefined && payloadJson !== row.payload_json;
+    const settled = yield* outbox.again(row.effect_id, workerId, {
+      availableAt: now + outcome.afterMs,
+      payloadJson: changed ? payloadJson : undefined,
+      now,
+    });
+    // An entry from before the last commit no longer marks its watch quiet.
+    const commits = engine.commits();
+    for (const [id, at] of quiet) if (at !== commits) quiet.delete(id);
+    if (settled && !changed) quiet.set(row.effect_id, commitsAtClaim);
+  });
+
   const claimAndRun = Effect.gen(function* () {
     const row = yield* outbox.claimNext(workerId, yield* Clock.currentTimeMillis);
     if (row === undefined) return false;
+    // A drain holding effects running waits until the claim is recorded, not only begun.
+    yield* signalChange;
+    const commitsAtClaim = engine.commits();
+    quiet.delete(row.effect_id);
 
     const handler = engine.effectHandler(row.effect_type);
     if (handler === undefined) {
@@ -187,8 +221,9 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         attempt: row.attempt_count,
       };
       // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A Module's executor may fail with anything; the worker retries or fails the effect on any failure.
-      const followUp = yield* handler.execute(claimed);
-      yield* reportFollowUp(row, followUp);
+      const outcome = yield* handler.execute(claimed);
+      if (isAgain(outcome)) return outcome;
+      yield* reportFollowUp(row, outcome);
       return "executed" as const;
     });
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The executor's failure is unknown (see above); only its Cause is used.
@@ -198,7 +233,11 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     const now = yield* Clock.currentTimeMillis;
     if (Exit.isSuccess(exit)) {
       if (exit.value === "cancelled") return true;
-      yield* outbox.succeed(row.effect_id, workerId, now);
+      if (exit.value === "executed") {
+        yield* outbox.succeed(row.effect_id, workerId, now);
+        return true;
+      }
+      yield* runAgain(row, exit.value, now, commitsAtClaim);
       return true;
     }
 
@@ -268,8 +307,10 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           yield* Deferred.await(seen);
           continue;
         }
-        const next = yield* outbox.nextClaimableAt.pipe(Effect.orDie);
         const now = yield* Clock.currentTimeMillis;
+        const commits = engine.commits();
+        const effectIds = [...quiet].flatMap(([id, at]) => (at === commits ? [id] : []));
+        const next = yield* outbox.nextClaimableAt({ effectIds, now }).pipe(Effect.orDie);
         // A claim began or ended during the read, so the read may be stale.
         if (changed !== seen) continue;
         if (next === undefined) return ran - drained;
@@ -322,7 +363,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           yield* Effect.sleep(Duration.millis(Math.min(1_000, livenessPollMs)));
           continue;
         }
-        const next = yield* outbox.nextClaimableAt.pipe(Effect.orElseSucceed(() => undefined));
+        const next = yield* outbox.nextClaimableAt().pipe(Effect.orElseSucceed(() => undefined));
         const now = yield* Clock.currentTimeMillis;
         const sleepMs =
           next === undefined ? livenessPollMs : Math.min(livenessPollMs, Math.max(1, next - now));

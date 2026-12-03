@@ -8,6 +8,7 @@
  * close over it and over any ports they need.
  */
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -219,6 +220,32 @@ export interface FollowUp {
   readonly hook?: HookPrincipal;
 }
 
+/**
+ * What a watch's run returns to run again after `afterMs`, as the same outbox row: a recurring
+ * check such as a pid watch. The row goes back to pending as a timer, its attempts reset. With
+ * `payload`, the next run gets it instead: state the watch carries from one run to the next.
+ * A run that returns `again` with no new payload found nothing; `drain` does not move the clock
+ * for such a watch until a command commits (`Worker.ts`).
+ */
+export interface Again<P = unknown> {
+  readonly _tag: "Again";
+  readonly afterMs: number;
+  readonly payload?: P;
+}
+
+export function again(after: Duration.Input): Again<never>;
+export function again<P>(after: Duration.Input, payload: P): Again<P>;
+export function again<P>(after: Duration.Input, payload?: P): Again<P> {
+  return {
+    _tag: "Again",
+    afterMs: Duration.toMillis(after),
+    ...(payload === undefined ? {} : { payload }),
+  };
+}
+
+export const isAgain = (value: FollowUp | Again | void): value is Again =>
+  value !== undefined && "_tag" in value && value._tag === "Again";
+
 export interface ClaimedEffect<P = unknown> {
   readonly id: string;
   readonly commandId: string;
@@ -236,8 +263,11 @@ export interface EffectHandler {
    * are requeued (t3code `EffectOutbox.ts:150-172`).
    */
   readonly processBound: boolean;
-  /** Runs after commit. Must be idempotent or check state first. Its result is dispatched as a command. */
-  readonly execute: (effect: ClaimedEffect) => Effect.Effect<FollowUp | void, unknown>;
+  /**
+   * Runs after commit. Must be idempotent or check state first. A `FollowUp` is dispatched as a
+   * command; `Again` runs it again later.
+   */
+  readonly execute: (effect: ClaimedEffect) => Effect.Effect<FollowUp | Again | void, unknown>;
 }
 
 export interface QueryHandler {
@@ -371,7 +401,9 @@ export const effect = <A>(
   payload: Schema.Codec<A, any, never, never>,
   options: {
     readonly processBound: boolean;
-    readonly execute: (effect: ClaimedEffect<A>) => Effect.Effect<FollowUp | void, unknown>;
+    readonly execute: (
+      effect: ClaimedEffect<A>,
+    ) => Effect.Effect<FollowUp | Again<A> | void, unknown>;
   },
 ): EffectHandler => ({
   decodePayload: Schema.decodeUnknownEffect(payload),

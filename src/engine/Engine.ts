@@ -168,6 +168,8 @@ export interface Engine {
   readonly effectHandler: (effectType: string) => EffectHandler | undefined;
   readonly processBoundEffectTypes: ReadonlyArray<string>;
   readonly outbox: Outbox.Outbox;
+  /** How many commands have committed: `drain` tells from it whether a watch may find more. */
+  readonly commits: () => number;
 }
 
 interface ReceiptRow {
@@ -249,6 +251,7 @@ export const make: (
   const queries = collect<QueryHandler>(modules, (module) => module.queries);
   const streams = collect<StreamHandler>(modules, (module) => module.streams);
   const committed = yield* PubSub.unbounded<StoredEvent>();
+  let commits = 0;
   const projectors = byEvent<Projector>(modules, (module) => module.projectors);
   const reactions = byEvent<Reaction>(modules, (module) => module.reactions);
   const lock = yield* KeyedLock.make<string>();
@@ -421,6 +424,7 @@ export const make: (
       const stored = yield* readReceipt(envelope.commandId);
       return yield* replay(envelope, hash, stored!);
     }
+    commits += 1;
     yield* outbox.signalCancellations(transacted.cancelled);
     // Still under the Thread's lock, so subscribers see each Thread's events in commit order.
     yield* PubSub.publishAll(committed, transacted.events);
@@ -538,5 +542,6 @@ export const make: (
       .filter(([, handler]) => handler.processBound)
       .map(([type]) => type),
     outbox,
+    commits: () => commits,
   } satisfies Engine;
 });

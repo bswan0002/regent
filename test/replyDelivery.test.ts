@@ -5,6 +5,7 @@
  * `request-stalled` Attention check. Driven over the Daemon socket, with fake pi Drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Config from "../src/config/Config.ts";
@@ -260,22 +261,6 @@ const stalledItems = (fixture: DelegateFixture) =>
     .attention()
     .pipe(Effect.map((items) => items.filter((item) => item.kind === "request-stalled")));
 
-/**
- * Moves the clock a minute at a time until a `request-stalled` item opens. The check is a Daemon
- * fiber on a one-minute sleep, outside the outbox, so no drain waits for it: a check that misses
- * a step runs at the next, and an item opens late, never early. #343 puts the check in the outbox.
- */
-const untilStalled = (fixture: DelegateFixture) =>
-  Effect.gen(function* () {
-    for (let minute = 0; minute < 200; minute++) {
-      const items = yield* stalledItems(fixture);
-      if (items.length > 0) return items;
-      yield* TestClock.adjust("1 minute");
-      yield* fixture.drain();
-    }
-    return yield* Effect.die(new Error("No request-stalled item opened in 200 minutes"));
-  });
-
 /** Delegates `task` from Ben; the Child's turn is cut off, leaving it idle with no Reply. */
 const cutOffDelegate = (fixture: DelegateFixture, task: string) =>
   Effect.gen(function* () {
@@ -287,19 +272,6 @@ const cutOffDelegate = (fixture: DelegateFixture, task: string) =>
     yield* piTurn(process, "Half.", "interrupted");
     const request = yield* fixture.regent.request(delegated.requestId);
     return { thread: delegated.thread, createdAt: request.createdAt };
-  });
-
-/**
- * Moves the clock `minutes` a minute at a time, as `untilStalled` does, and asserts that no
- * `request-stalled` item has opened after each step.
- */
-const stepWithNoneStalled = (fixture: DelegateFixture, minutes: number) =>
-  Effect.gen(function* () {
-    for (let minute = 0; minute < minutes; minute++) {
-      yield* TestClock.adjust("1 minute");
-      yield* fixture.drain();
-      expect(yield* stalledItems(fixture)).toEqual([]);
-    }
   });
 
 describe("request-stalled", () => {
@@ -327,7 +299,9 @@ describe("request-stalled", () => {
         yield* busyProcess.startTurn;
         yield* busyProcess.handled;
 
-        const items = yield* untilStalled(fixture);
+        // Each Request's watch first runs once it is the threshold old.
+        yield* fixture.drain({ advance: true });
+        const items = yield* stalledItems(fixture);
         expect(items).toHaveLength(1);
         expect(items[0]).toMatchObject({
           threadId: stalled.thread.id,
@@ -357,18 +331,55 @@ describe("request-stalled", () => {
         config: `request_attention_after_seconds = ${thresholdMinutes * 60}\n`,
       });
       const older = yield* cutOffDelegate(fixture, "Older.");
-      yield* stepWithNoneStalled(fixture, thresholdMinutes - 1);
-      // It reaches the threshold 9 minutes after the older one, so a check that runs late skips it.
-      yield* cutOffDelegate(fixture, "Younger.");
+      yield* TestClock.adjust(`${thresholdMinutes - 1} minutes`);
+      yield* fixture.drain();
+      expect(yield* stalledItems(fixture)).toEqual([]);
+      const younger = yield* cutOffDelegate(fixture, "Younger.");
 
-      // The check that opened the item saw the older Request at least the threshold old, and
-      // younger than the default, so the configured threshold applied.
-      const items = yield* untilStalled(fixture);
-      expect(items.map((item) => item.threadId)).toEqual([older.thread.id]);
-      const age = Date.parse(items[0]!.createdAt) - Date.parse(older.createdAt);
-      expect(age).toBeGreaterThanOrEqual(thresholdMinutes * 60_000);
-      expect(age).toBeLessThan(Config.DEFAULT_SETTINGS.requestAttentionAfterSeconds * 1000);
+      // Each item opens at its Request's threshold to the millisecond: the configured one, not
+      // the default.
+      yield* fixture.drain({ advance: true });
+      const items = yield* stalledItems(fixture);
+      expect(items.map((item) => item.threadId)).toEqual([older.thread.id, younger.thread.id]);
+      for (const [item, request] of [
+        [items[0]!, older],
+        [items[1]!, younger],
+      ] as const) {
+        expect(Date.parse(item.createdAt) - Date.parse(request.createdAt)).toBe(
+          thresholdMinutes * 60_000,
+        );
+      }
+      expect(thresholdMinutes * 60).not.toBe(Config.DEFAULT_SETTINGS.requestAttentionAfterSeconds);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "checks every minute past the threshold, for a responder busy when it was reached",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ config: "request_attention_after_seconds = 600\n" });
+        const delegated = single(
+          (yield* fixture.verbs.ben.delegate({ where: { project: "alpha" }, task: "Busy." }))
+            .delegated,
+        );
+        const process = yield* fixture.processOf(fixture.pi, delegated.thread.id);
+        yield* process.startTurn;
+        yield* process.handled;
+        // The watch runs at the threshold and finds the responder working.
+        yield* fixture.drain({ advance: true });
+        const request = yield* fixture.regent.request(delegated.requestId);
+        const opened = Date.parse(request.createdAt);
+        expect(yield* Clock.currentTimeMillis).toBe(opened + 600_000);
+        expect(yield* stalledItems(fixture)).toEqual([]);
+
+        // Cut off 30 seconds later: the next run, a minute after the first, opens the item.
+        yield* TestClock.adjust("30 seconds");
+        yield* process.endTurn("interrupted", "Half.");
+        yield* process.handled;
+        yield* fixture.drain({ advance: true });
+        const items = yield* stalledItems(fixture);
+        expect(items.map((item) => Date.parse(item.createdAt) - opened)).toEqual([660_000]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("does not open while the responder waits on its own Delegate", () =>
@@ -394,7 +405,8 @@ describe("request-stalled", () => {
       // The leaf is cut off and idle: its Request stalls. mid waits on it, so mid's does not.
       yield* piTurn(leafProcess, "Half.", "interrupted");
 
-      const items = yield* untilStalled(fixture);
+      yield* fixture.drain({ advance: true });
+      const items = yield* stalledItems(fixture);
       expect(items.map((item) => item.threadId)).toEqual([leaf.id]);
     }).pipe(Effect.scoped),
   );
@@ -409,7 +421,8 @@ describe("request-stalled", () => {
       const process = yield* fixture.processOf(fixture.pi, stalled.thread.id);
       expect(process.prompts).toHaveLength(1);
       yield* piTurn(process, "Half.", "interrupted");
-      yield* untilStalled(fixture);
+      yield* fixture.drain({ advance: true });
+      expect(yield* stalledItems(fixture)).toHaveLength(1);
       yield* fixture.regent.archive(stalled.thread.id);
       yield* fixture.drain();
       const items = yield* stalledItems(fixture);

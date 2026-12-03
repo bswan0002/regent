@@ -8,6 +8,7 @@ import * as NodeNet from "node:net";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,7 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { rejected } from "./harness.ts";
-import { advanceOutsideOutbox, readOutsideDaemon } from "./realWait.ts";
+import { readOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { ADAPTER_DELIVERIES } from "../src/attach/operations.ts";
 import { statePaths } from "../src/paths.ts";
@@ -298,23 +299,43 @@ describe("Attach", () => {
     Effect.gen(function* () {
       const { fake, layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      // The Layout returns with the whole open timeout spent, so the open effect gives up at once.
-      // Not covered: the wait for `--here` itself timing out, whose timer is set after a database
-      // read, so nothing marks when the clock may move past it.
-      const sent = yield* Deferred.make<void>();
-      layout.whileOpen = () =>
-        Deferred.await(sent).pipe(Effect.andThen(TestClock.adjust("61 seconds")));
+      // The Layout returns at once, and no wrapper ever reports.
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "While it opens." });
-      yield* Deferred.succeed(sent, undefined);
-      // Detach delivers what waited, Headless, once the open times out.
       yield* drain();
+      const opened = yield* Clock.currentTimeMillis;
+      expect(fake.processes).toHaveLength(1);
+      // Detach delivers what waited, Headless, once the open times out.
+      yield* drain({ advance: true });
       expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.startedAt).toBe(opened + 60_000);
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("headless");
       expect(detail.attach).toBeNull();
       expect(fake.latest.prompts).toEqual(["While it opens."]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent attach --here that never starts its TUI", () => {
+  it.effect("gives the Attach up after the open timeout, not before", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, here, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* here(thread.id, { origin: "block:typed" }).ready("block:typed");
+      yield* drain();
+      const claimed = yield* Clock.currentTimeMillis;
+      yield* TestClock.adjust("59 seconds");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach).not.toBeNull();
+      yield* drain({ advance: true });
+      expect(yield* Clock.currentTimeMillis).toBe(claimed + 60_000);
+      const detail = yield* regent.show(thread.id);
+      expect(detail).toMatchObject({ mode: "headless", attach: null });
+      expect(layout.opens).toEqual([]);
+      // Ben ran the wrapper himself, so no Layout failed.
+      expect(yield* regent.attention).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
@@ -732,14 +753,13 @@ describe("Detach", () => {
       yield* wrapper.startedAs(2_147_483_000, "never");
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the TUI." });
       yield* drain();
-      // The Daemon's pid watch sees it gone, and Detach delivers what waited, Headless.
-      yield* advanceOutsideOutbox(
-        "the pid watch sees the TUI gone on two polls and Detaches it",
-        () => fake.processes.length === 2,
-        "1 second",
-      );
-      yield* drain();
+      const started = yield* Clock.currentTimeMillis;
+      expect(fake.processes).toHaveLength(1);
+      // The pid watch sees it gone on its first run, 2 s on, and Detaches it on its second, when
+      // Detach delivers what waited, Headless.
+      yield* drain({ advance: true });
       expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.startedAt).toBe(started + 4_000);
       expect(fake.latest.prompts).toEqual(["After the TUI."]);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
