@@ -142,14 +142,14 @@ describe("Headless Claude's settle evidence", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("can't tell from a row cut off mid-write that names the id", () =>
+  it.effect("is read when a row cut off mid-write names the id", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [user(uuidOf("d0"), -10, "First.")]);
       NodeFS.appendFileSync(
         path,
         `{"type":"user","message":{"role":"user"},"uuid":"${uuidOf("d1")}`,
       );
-      expect(claudeEvidence(path, [delivery("d1")])).toEqual({ d1: "unknown" });
+      expect(claudeEvidence(path, [delivery("d1")])).toEqual({ d1: "read" });
     }).pipe(Effect.scoped),
   );
 

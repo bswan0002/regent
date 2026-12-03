@@ -3,10 +3,10 @@
  * prompt and steer goes with a `uuid` derived from its delivery id (`promptUuid.ts`), and Claude
  * writes that id into a row only once a turn takes the prompt (#407, proved live):
  * - read: a row names the id as a `user` row's `uuid`, in a merged row's `mergedSendUuids`, or as
- *   an absorbed steer's `queued_command` `source_uuid`;
+ *   an absorbed steer's `queued_command` `source_uuid`. A row cut off mid-write that names it
+ *   counts too: Claude names the id nowhere before it takes the prompt;
  * - unread: the transcript is readable and no row names it. A prompt still queued when Claude
  *   died leaves only a `queue-operation` enqueue with no id, and a resume doesn't run it;
- * - unknown: only a row cut off mid-write names it;
  * - lost: the transcript is gone. The next start finds out whether the session had one.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous read of a transcript, once per settle.
@@ -50,7 +50,6 @@ export const claudeEvidence = (
     deliveries.map((delivery) => [claudePromptUuid(delivery.deliveryId), delivery.deliveryId]),
   );
   const read = new Set<string>();
-  const cut = new Set<string>();
   for (const line of contents.split("\n")) {
     // Most rows name none of the ids; only those are parsed.
     const named = [...refs.keys()].filter((ref) => line.includes(ref));
@@ -60,7 +59,7 @@ export const claudeEvidence = (
       row = asRecord(JSON.parse(line));
     } catch {
       // A row still being written when Claude died.
-      for (const ref of named) cut.add(ref);
+      for (const ref of named) read.add(ref);
       continue;
     }
     if (row === undefined) continue;
@@ -71,7 +70,7 @@ export const claudeEvidence = (
   return Object.fromEntries(
     [...refs].map(([ref, deliveryId]): [string, DeliveryVerdict] => [
       deliveryId,
-      read.has(ref) ? "read" : cut.has(ref) ? "unknown" : "unread",
+      read.has(ref) ? "read" : "unread",
     ]),
   );
 };
