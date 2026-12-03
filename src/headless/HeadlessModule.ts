@@ -169,6 +169,7 @@ import * as Inbox from "./inbox.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
 import {
+  AccountTurnCompleted,
   AccountLifted,
   AccountPaused,
   ContinuationCounted,
@@ -2083,17 +2084,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         `.pipe(Effect.asVoid),
       ),
       // A pause already running is extended, never shortened; a lifted one starts again.
+      // `paused_at` is when the pause took its end, which a reset's distance is measured from.
       projector(AccountPaused, (event) => {
         const p = event.payload;
         return sql`
           INSERT INTO paused_accounts (
-            account, harness, paused_at, paused_until, reported, paused_by
+            account, harness, paused_at, paused_until, reported, fallback_streak, paused_by
           ) VALUES (
             ${p.account}, ${p.harness}, ${event.occurredAt}, ${p.pausedUntil},
-            ${p.reported ? 1 : 0}, ${event.threadId!}
+            ${p.reported ? 1 : 0}, ${p.fallbackStreak ?? 0}, ${event.threadId!}
           )
           ON CONFLICT (account) DO UPDATE SET
-            paused_at = CASE WHEN lifted_at IS NULL THEN paused_at ELSE excluded.paused_at END,
+            fallback_streak = COALESCE(${p.fallbackStreak ?? null}, fallback_streak),
+            paused_at = CASE WHEN lifted_at IS NULL AND excluded.paused_until <= paused_until
+              THEN paused_at ELSE excluded.paused_at END,
             paused_by = CASE WHEN lifted_at IS NULL THEN paused_by ELSE excluded.paused_by END,
             reported = CASE WHEN lifted_at IS NOT NULL OR excluded.paused_until > paused_until
               THEN excluded.reported ELSE reported END,
@@ -2105,6 +2109,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       projector(AccountLifted, (event) =>
         sql`
           UPDATE paused_accounts SET lifted_at = ${event.occurredAt}
+          WHERE account = ${event.payload.account}
+        `.pipe(Effect.asVoid),
+      ),
+      projector(AccountTurnCompleted, (event) =>
+        sql`
+          UPDATE paused_accounts
+          SET fallback_streak = 0, lifted_at = COALESCE(lifted_at, ${event.occurredAt})
           WHERE account = ${event.payload.account}
         `.pipe(Effect.asVoid),
       ),

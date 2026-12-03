@@ -429,6 +429,31 @@ describe("a Headless Claude Thread", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "pauses its Account for the fallback period once the SDK result, too, gives no reset time (#425)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { thread, process, hooks } = yield* woken(fixture);
+        yield* hooks.prompt("p1", "Say hello.");
+        yield* hooks.fire("StopFailure", { prompt_id: "p1", error: "rate_limit" });
+        yield* fixture.drain();
+        // The SDK result may yet carry the reset time, so the pause waits for it.
+        expect((yield* fixture.regent.show(thread.id)).paused).toBeUndefined();
+
+        yield* process.result({
+          outcome: "failed",
+          promptRefs: process.promptRefs,
+          failure: { class: "usage-limit", label: "rate_limit" },
+        });
+        yield* process.handled;
+        yield* fixture.drain();
+        expect((yield* fixture.regent.show(thread.id)).paused).toMatchObject({
+          basis: "fallback",
+        });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("delivers Messages that queued during a turn when its Stop arrives", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;

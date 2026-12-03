@@ -17,7 +17,7 @@ An Attention item is something only you can unblock, or something you should kno
 - regent answered a dialog a Headless Harness opened for a person
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing or hitting its usage limit, so regent stopped it
-- an Account hit its usage limit, so its Threads wait until the limit resets
+- an Account hit its usage limit, so its Threads wait until the limit resets. Your own Messages still go through
 - archiving a Thread kept its Workspace, because removing it would lose work
 - a Thread's directory is missing
 - a Hook failed, or regent stopped a chain of Hooks
