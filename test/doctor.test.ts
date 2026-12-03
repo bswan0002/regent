@@ -506,7 +506,7 @@ describe("regent doctor", () => {
         /at build [0-9a-f]+ \(committed 2023-11-14T22:13:20Z\), older than this checkout's abc1234/,
       );
       expect(behind.fix).toBe(
-        `Update that checkout (\`git -C ${JSON.stringify(other)} pull --ff-only\`), or point Claude at this one: claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
+        `Update that checkout (\`git -C ${JSON.stringify(other)} pull --ff-only\`, after committing any local changes that stop it), or point Claude at this one: claude plugin marketplace remove regent && claude plugin marketplace add ${JSON.stringify(machine.repo)} && claude plugin install regent@regent`,
       );
     }),
   );
