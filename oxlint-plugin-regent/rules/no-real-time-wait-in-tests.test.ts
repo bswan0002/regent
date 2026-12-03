@@ -1,4 +1,4 @@
-import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, TEST_HELPER_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-real-time-wait-in-tests.ts";
 
 // Anchored at both ends, so a real-clock message with the mixed-clock sentence appended does not match.
@@ -83,6 +83,18 @@ ruleTester.run("no-real-time-wait-in-tests", rule, {
     },
   ],
   invalid: [
+    {
+      name: "reports a real-clock sleep in a test helper file that drives the TestClock",
+      filename: TEST_HELPER_FILE,
+      code: `
+      import * as Effect from "effect/Effect";
+      import * as TestClock from "effect/testing/TestClock";
+
+      export const settle = TestClock.withLive(Effect.sleep("50 millis"));
+      export const step = TestClock.adjust("1 second");
+    `,
+      errors: [{ message: REAL_CLOCK, line: 5, column: 47 }],
+    },
     {
       name: "reports Effect.sleep under it.live",
       filename: TEST_FILE,

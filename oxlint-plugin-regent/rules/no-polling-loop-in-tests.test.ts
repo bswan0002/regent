@@ -1,4 +1,4 @@
-import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
+import { TEST_FILE, TEST_HELPER_FILE, ruleTester } from "../test/ruleTester.ts";
 import rule from "./no-polling-loop-in-tests.ts";
 
 const POLLING = /^Polling loop in a test\..*Await the `Deferred`/;
@@ -95,6 +95,15 @@ ruleTester.run("no-polling-loop-in-tests", rule, {
     `,
     },
     {
+      name: "ignores the programs tests spawn from test/fixtures",
+      filename: "test/fixtures/fake-harness.ts",
+      code: `
+    export const waitFor = async (done: () => boolean) => {
+      while (!done()) await Promise.resolve();
+    };
+  `,
+    },
+    {
       name: "ignores non-test files",
       filename: "src/fixture.ts",
       code: `
@@ -105,6 +114,38 @@ ruleTester.run("no-polling-loop-in-tests", rule, {
     },
   ],
   invalid: [
+    {
+      name: "reports a poll in a test helper file that yields a named real-time pause",
+      filename: TEST_HELPER_FILE,
+      code: `
+      import * as Effect from "effect/Effect";
+      import * as TestClock from "effect/testing/TestClock";
+
+      export const waitFor = (check: () => boolean) =>
+        Effect.gen(function* () {
+          while (!check()) {
+            yield* pause;
+          }
+        });
+
+      const pause = TestClock.withLive(Effect.sleep("5 millis"));
+    `,
+      errors: [{ message: POLLING, line: 7, column: 10 }],
+    },
+    {
+      name: "reports a poll that calls a function bound to a sleep",
+      filename: TEST_FILE,
+      code: `
+      import * as Effect from "effect/Effect";
+
+      const pause = (ms: number) => Effect.sleep(ms);
+      export const waitFor = (check: () => boolean) =>
+        Effect.gen(function* () {
+          while (!check()) yield* pause(5);
+        });
+    `,
+      errors: [{ message: POLLING, line: 7, column: 10 }],
+    },
     {
       name: "reports a budgeted yieldNow poll that dies after the loop",
       filename: TEST_FILE,

@@ -1,9 +1,8 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
 
-import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
+import { getPropertyName, isIdentifier, isTestCode, unwrapExpression } from "../utils.ts";
 
-const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const TEST_CLOCK_DRIVERS = new Set(["adjust", "setTime"]);
 const TIMER_PROMISES_MODULES = new Set(["node:timers/promises", "timers/promises"]);
 const TIMER_FUNCTIONS = new Set(["setTimeout", "setInterval", "setImmediate"]);
@@ -168,6 +167,27 @@ const isInsidePromiseExecutor = (node: ESTree.Node): boolean => {
   return false;
 };
 
+// `TestClock.withLive(Effect.sleep(…))` sleeps on the real clock whatever the test runs on.
+const isInsideWithLive = (node: ESTree.Node): boolean => {
+  let child: ESTree.Node = node;
+  let current = node.parent;
+  while (current) {
+    if (current.type === "CallExpression" && current.arguments.some((arg) => arg === child)) {
+      const callee = unwrapExpression(current.callee);
+      if (
+        Option.isSome(callee) &&
+        callee.value.type === "MemberExpression" &&
+        Option.getOrUndefined(getPropertyName(callee.value.property)) === "withLive"
+      ) {
+        return true;
+      }
+    }
+    child = current;
+    current = current.parent;
+  }
+  return false;
+};
+
 export default defineRule({
   meta: {
     type: "problem",
@@ -177,7 +197,7 @@ export default defineRule({
     },
   },
   create(context) {
-    if (!TEST_FILE_PATTERN.test(context.filename)) return {};
+    if (!isTestCode(context.filename)) return {};
     let drivesTestClock = false;
     // Whether the file drives the TestClock is only known after the whole file is walked.
     const untilDrivenReports: Array<{ node: ESTree.Node; message: string }> = [];
@@ -250,6 +270,10 @@ export default defineRule({
           (object === "Effect" && property === "delay") ||
           (object === "Schedule" && SCHEDULE_WAITS.has(property));
         if (!isWait) return;
+        if (isInsideWithLive(node)) {
+          reportFor(REAL_CLOCK_MESSAGE);
+          return;
+        }
 
         const tester = enclosingTester(node);
         if (Option.isNone(tester)) {
