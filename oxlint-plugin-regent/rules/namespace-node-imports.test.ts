@@ -1,13 +1,11 @@
-import { assert, describe } from "@effect/vitest";
+import { ruleTester } from "../test/ruleTester.ts";
+import rule from "./namespace-node-imports.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
-
-const rule = createOxlintRuleHarness("regent/namespace-node-imports");
-
-describe("regent/namespace-node-imports", () => {
-  rule.valid(
-    "allows canonical Node namespaces",
-    `
+ruleTester.run("namespace-node-imports", rule, {
+  valid: [
+    {
+      name: "allows canonical Node namespaces",
+      code: `
       import * as NodeFS from "node:fs";
       import * as NodeFSP from "node:fs/promises";
       import * as NodeAssert from "node:assert/strict";
@@ -20,44 +18,39 @@ describe("regent/namespace-node-imports", () => {
       export const readAsync = NodeFSP.readFile;
       export type Input = NodeStream.Readable;
     `,
-  );
-
-  rule.valid(
-    "does not apply to non-Node packages",
-    `
+    },
+    {
+      name: "does not apply to non-Node packages",
+      code: `
       import { BrowserWindow } from "electron";
     `,
-  );
-
-  rule.invalid(
-    "reports named imports",
-    `
+    },
+  ],
+  invalid: [
+    {
+      name: "reports named imports",
+      code: `
       import { readFile } from "node:fs/promises";
     `,
-    (output) => {
-      assert.match(output, /namespace named NodeFSP/);
+      errors: [{ message: "Import node:fs/promises as a namespace named NodeFSP." }],
     },
-  );
-
-  rule.invalid(
-    "reports default imports",
-    `
+    {
+      name: "reports default imports",
+      code: `
       import path from "node:path";
     `,
-    (output) => {
-      assert.match(output, /namespace named NodePath/);
+      errors: [{ message: "Import node:path as a namespace named NodePath." }],
     },
-  );
-
-  rule.invalid(
-    "reports non-canonical namespace aliases",
-    `
+    {
+      name: "reports non-canonical namespace aliases",
+      code: `
       import * as Crypto from "node:crypto";
       import * as NodeOs from "node:os";
     `,
-    (output) => {
-      assert.match(output, /namespace named NodeCrypto/);
-      assert.match(output, /namespace named NodeOS/);
+      errors: [
+        { message: "Import node:crypto as a namespace named NodeCrypto.", line: 2 },
+        { message: "Import node:os as a namespace named NodeOS.", line: 3 },
+      ],
     },
-  );
+  ],
 });

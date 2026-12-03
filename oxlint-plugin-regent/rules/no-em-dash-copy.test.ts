@@ -1,25 +1,38 @@
-import { describe } from "@effect/vitest";
+import { ruleTester } from "../test/ruleTester.ts";
+import rule from "./no-em-dash-copy.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const EM_DASH = /^No em dashes in product copy\./;
 
-const rule = createOxlintRuleHarness("regent/no-em-dash-copy", {
-  filename: "apps/web/src/components/Example.tsx",
-});
-
-describe("regent/no-em-dash-copy", () => {
-  rule.valid(
-    "allows em dashes in comments and regex literals",
-    `
+ruleTester.run("no-em-dash-copy", rule, {
+  valid: [
+    {
+      name: "allows em dashes in comments and regex literals",
+      code: `
       // Parses titles like "Issue — Browser".
       const title = /^ [–—-] \\S/u;
     `,
-  );
-
-  rule.valid("allows hyphens and en dashes", `const label = "Refresh failed - retry 1–2";`);
-
-  rule.invalid("reports a string literal", `const label = "Refresh failed — retry";`);
-
-  rule.invalid("reports a template literal", "const label = `${name} — ${kind}`;");
-
-  rule.invalid("reports JSX text", `const node = <p>Run a prompt — on an interval</p>;`);
+    },
+    {
+      name: "allows hyphens and en dashes",
+      code: `const label = "Refresh failed - retry 1–2";`,
+    },
+  ],
+  invalid: [
+    {
+      name: "reports a string literal",
+      code: `const label = "Refresh failed — retry";`,
+      errors: [{ message: EM_DASH, line: 1, column: 14 }],
+    },
+    {
+      name: "reports a template literal",
+      code: "const label = `${name} — ${kind}`;",
+      errors: [{ message: EM_DASH }],
+    },
+    {
+      name: "reports JSX text",
+      filename: "src/cli/Example.tsx",
+      code: `const node = <p>Run a prompt — on an interval</p>;`,
+      errors: [{ message: EM_DASH }],
+    },
+  ],
 });

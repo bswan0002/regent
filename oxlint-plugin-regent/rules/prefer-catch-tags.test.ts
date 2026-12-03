@@ -1,33 +1,31 @@
-import { assert, describe } from "@effect/vitest";
+import { ruleTester } from "../test/ruleTester.ts";
+import rule from "./prefer-catch-tags.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const CATCH_TAGS = "Catch known tags with `Effect.catchTags({ Tag: handler })`, even for one tag.";
 
-const rule = createOxlintRuleHarness("regent/prefer-catch-tags");
-
-describe("regent/prefer-catch-tags", () => {
-  rule.valid(
-    "allows Effect.catchTags",
-    `
+ruleTester.run("prefer-catch-tags", rule, {
+  valid: [
+    {
+      name: "allows Effect.catchTags",
+      code: `
       import * as Effect from "effect/Effect";
 
       export const program = Effect.fail({ _tag: "A" } as const).pipe(
         Effect.catchTags({ A: () => Effect.void }),
       );
     `,
-  );
-
-  rule.valid(
-    "ignores catchTag on other modules",
-    `
+    },
+    {
+      name: "ignores catchTag on other modules",
+      code: `
       import * as Stream from "effect/Stream";
 
       export const recover = Stream.catchTag("A", () => Stream.empty);
     `,
-  );
-
-  rule.valid(
-    "ignores a local that shadows the namespace",
-    `
+    },
+    {
+      name: "ignores a local that shadows the namespace",
+      code: `
       import * as Effect from "effect/Effect";
 
       export const program = Effect.void;
@@ -35,30 +33,33 @@ describe("regent/prefer-catch-tags", () => {
         Effect.catchTag("A");
       }
     `,
-  );
-
-  rule.invalid(
-    "reports Effect.catchTag",
-    `
+    },
+  ],
+  invalid: [
+    {
+      name: "reports Effect.catchTag",
+      code: `
       import * as Effect from "effect/Effect";
 
       export const program = Effect.fail({ _tag: "A" } as const).pipe(
         Effect.catchTag("A", () => Effect.void),
       );
     `,
-    (output) => {
-      assert.match(output, /Effect\.catchTags\(\{ Tag: handler \}\)/);
+      errors: [{ message: CATCH_TAGS, line: 5 }],
     },
-  );
-
-  rule.invalid(
-    "reports catchTag through an aliased namespace",
-    `
+    {
+      name: "reports catchTag through an aliased namespace",
+      code: `
       import * as Eff from "effect/Effect";
 
       export const recover = Eff.catchTag("A", () => Eff.void);
     `,
-  );
-
-  rule.invalid("reports a named catchTag import", `import { catchTag } from "effect/Effect";`);
+      errors: [{ message: CATCH_TAGS }],
+    },
+    {
+      name: "reports a named catchTag import",
+      code: `import { catchTag } from "effect/Effect";`,
+      errors: [{ message: CATCH_TAGS, line: 1, column: 9 }],
+    },
+  ],
 });

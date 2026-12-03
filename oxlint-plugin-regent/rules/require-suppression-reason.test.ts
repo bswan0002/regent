@@ -1,117 +1,126 @@
-import { assert, describe } from "@effect/vitest";
+import { ruleTester } from "../test/ruleTester.ts";
+import rule from "./require-suppression-reason.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const FILE = "fixture.tsx";
+const LINT_DIRECTIVE =
+  "Say why: end the directive with `-- reason` or put a comment on the line above.";
+const TS_DIRECTIVE =
+  "Say why: write the reason after the directive or in a comment on the line above.";
 
-const rule = createOxlintRuleHarness("regent/require-suppression-reason", {
-  filename: "fixture.tsx",
-});
-
-describe("regent/require-suppression-reason", () => {
-  rule.valid(
-    "allows a directive with a -- reason",
-    `
+ruleTester.run("require-suppression-reason", rule, {
+  valid: [
+    {
+      name: "allows a directive with a -- reason",
+      filename: FILE,
+      code: `
       // oxlint-disable-next-line no-control-regex -- ANSI sequences start with ESC.
       const ansi = /\\x1b\\[/;
       /* eslint-disable no-console -- this script reports to the terminal */
     `,
-  );
-
-  rule.valid(
-    "allows a directive explained by the comment above",
-    `
+    },
+    {
+      name: "allows a directive explained by the comment above",
+      filename: FILE,
+      code: `
       // Positions are stable for a given string.
       // oxlint-disable-next-line react/no-array-index-key
       const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
     `,
-  );
-
-  rule.valid(
-    "allows stacked directives under one explanation",
-    `
+    },
+    {
+      name: "allows stacked directives under one explanation",
+      filename: FILE,
+      code: `
       // The fixture is invalid on purpose.
       // @ts-expect-error
       // oxlint-disable-next-line no-unused-vars
       const value: number = "text";
     `,
-  );
-
-  rule.valid(
-    "allows a TypeScript directive followed by its reason",
-    `
+    },
+    {
+      name: "allows a TypeScript directive followed by its reason",
+      filename: FILE,
+      code: `
       // @ts-expect-error the fixture passes a string on purpose
       const count: number = "text";
     `,
-  );
-
-  rule.valid(
-    "allows a directive in a JSX comment with a reason",
-    `const el = <div>{/* oxlint-disable-next-line react/no-danger -- sanitized above */}</div>;`,
-  );
-
-  rule.valid("ignores enable directives", `/* oxlint-enable no-console */`);
-
-  rule.invalid(
-    "reports a lint directive without a reason",
-    `
-      // oxlint-disable-next-line no-control-regex
-      const ansi = /\\x1b\\[/;
-    `,
-    (output) => {
-      assert.match(output, /end the directive with `-- reason`/);
     },
-  );
-
-  rule.invalid(
-    "reports a file-level directive without a reason",
-    `/* oxlint-disable eslint/no-useless-escape */`,
-  );
-
-  rule.invalid(
-    "reports a TypeScript directive without a reason",
-    `
-      // @ts-expect-error
-      const count: number = "text";
-    `,
-    (output) => {
-      assert.match(output, /write the reason after the directive/);
+    {
+      name: "allows a directive in a JSX comment with a reason",
+      filename: FILE,
+      code: `const el = <div>{/* oxlint-disable-next-line react/no-danger -- sanitized above */}</div>;`,
     },
-  );
-
-  rule.invalid(
-    "does not count a comment separated by a blank line",
-    `
-      // Positions are stable for a given string.
-
-      // oxlint-disable-next-line react/no-array-index-key
-      const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
-    `,
-  );
-
-  rule.valid(
-    "allows an empty comment line between the reason and the directive",
-    `
+    {
+      name: "ignores enable directives",
+      filename: FILE,
+      code: `/* oxlint-enable no-console */`,
+    },
+    {
+      name: "allows an empty comment line between the reason and the directive",
+      filename: FILE,
+      code: `
       // Positions are stable for a given string.
       //
       // oxlint-disable-next-line react/no-array-index-key
       const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
     `,
-  );
+    },
+  ],
+  invalid: [
+    {
+      name: "reports a lint directive without a reason",
+      filename: FILE,
+      code: `
+      // oxlint-disable-next-line no-control-regex
+      const ansi = /\\x1b\\[/;
+    `,
+      errors: [{ message: LINT_DIRECTIVE, line: 2, column: 6 }],
+    },
+    {
+      name: "reports a file-level directive without a reason",
+      filename: FILE,
+      code: `/* oxlint-disable eslint/no-useless-escape */`,
+      errors: [{ message: LINT_DIRECTIVE }],
+    },
+    {
+      name: "reports a TypeScript directive without a reason",
+      filename: FILE,
+      code: `
+      // @ts-expect-error
+      const count: number = "text";
+    `,
+      errors: [{ message: TS_DIRECTIVE, line: 2, column: 6 }],
+    },
+    {
+      name: "does not count a comment separated by a blank line",
+      filename: FILE,
+      code: `
+      // Positions are stable for a given string.
 
-  rule.invalid(
-    "does not count an empty comment above",
-    `
+      // oxlint-disable-next-line react/no-array-index-key
+      const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
+    `,
+      errors: [{ message: LINT_DIRECTIVE, line: 4 }],
+    },
+    {
+      name: "does not count an empty comment above",
+      filename: FILE,
+      code: `
       //
       /* */
       // oxlint-disable-next-line react/no-array-index-key
       const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
     `,
-  );
-
-  rule.invalid(
-    "does not count a trailing comment on the code line above",
-    `
+      errors: [{ message: LINT_DIRECTIVE, line: 4 }],
+    },
+    {
+      name: "does not count a trailing comment on the code line above",
+      filename: FILE,
+      code: `
       const first = 1; // the first value
       const second = 2; // oxlint-disable-line no-unused-vars
     `,
-  );
+      errors: [{ message: LINT_DIRECTIVE, line: 3 }],
+    },
+  ],
 });
