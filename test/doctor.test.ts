@@ -611,6 +611,24 @@ describe("regent doctor", () => {
     }),
   );
 
+  it.live("warns about an installed Daemon that a checkout's build cannot be ordered against", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      yield* bootDaemon({
+        stateDir: machine.host.stateDir,
+        versions: { protocol: PROTOCOL_VERSION, build: "0.3.0" },
+      });
+      expect(BUILD_VERSION).toMatch(/@\d+$/);
+      const daemon = check(yield* runDoctor(machine.host), "daemon");
+      expect(daemon).toMatchObject({
+        status: "warn",
+        fix: "Run `regent daemon restart` to move the Daemon to this CLI's build, or run regent from the checkout or install that runs it.",
+      });
+      expect(daemon.summary).toContain(", build 0.3.0, which differs from this CLI's ");
+      expect(daemon.summary).toContain("the two builds cannot be ordered");
+    }),
+  );
+
   it.live("fails a Daemon on another protocol", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
