@@ -9,7 +9,6 @@ import type { ArchiveResult } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { runCli } from "./cliProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
-import { eventually, waitFor } from "./probe.ts";
 
 const ifIdle = (fixture: DelegateFixture, threadId: string) =>
   fixture.regent.archive(threadId, { ifIdle: true });
@@ -34,19 +33,25 @@ describe("archive --if-idle", () => {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
       expect((yield* lead.link.delegate({ task: "Check it.", name: "kid" })).isError).toBe(false);
+      yield* fixture.drain();
       const kid = yield* fixture.regent.show("kid");
       const kidProcess = yield* fixture.processOf(fixture.pi, kid.id);
-      yield* waitFor(() => kidProcess.prompts.length === 1);
+      expect(kidProcess.prompts).toHaveLength(1);
       yield* piTurn(kidProcess, "Checked.");
       // The Reply Wakes lead; it reads it and is idle again.
-      yield* waitFor(() => lead.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Noted.");
 
       const result = yield* ifIdle(fixture, lead.thread.id);
       expect(result.outcome).toBe("archived");
       expect(result.busy).toEqual([]);
       expect(result.archived.map((thread) => thread.name)).toEqual(["kid", "lead"]);
-      yield* waitFor(() => [lead.process, kidProcess].every((process) => process.stopRequested));
+      yield* fixture.drain();
+      expect([lead.process, kidProcess].map((process) => process.stopRequested)).toEqual([
+        true,
+        true,
+      ]);
       expect(yield* fixture.regent.list()).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -57,9 +62,10 @@ describe("archive --if-idle", () => {
       const lead = yield* agent(fixture, "lead");
       const reply = yield* lead.link.delegate({ task: "Write the changelog.", name: "kid" });
       expect(reply.isError).toBe(false);
+      yield* fixture.drain();
       const kid = yield* fixture.regent.show("kid");
       const kidProcess = yield* fixture.processOf(fixture.pi, kid.id);
-      yield* waitFor(() => kidProcess.prompts.length === 1);
+      expect(kidProcess.prompts).toHaveLength(1);
       yield* kidProcess.startTurn;
       yield* kidProcess.handled;
 
@@ -83,6 +89,7 @@ describe("archive --if-idle", () => {
         "lead",
       ]);
       expect((yield* fixture.regent.requests()).map((request) => request.state)).toEqual(["open"]);
+      yield* fixture.drain();
       expect(kidProcess.stopRequested).toBe(false);
 
       // The same command on kid alone names kid's reasons only.
@@ -100,7 +107,8 @@ describe("archive --if-idle", () => {
       const b = yield* agent(fixture, "b");
       // The first Message spends b's one Wake; the second is held until the human speaks.
       expect((yield* a.link.send({ to: "b", body: "Look at this." })).isError).toBe(false);
-      yield* waitFor(() => b.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(b.process.prompts).toHaveLength(2);
       yield* piTurn(b.process, "Looked.");
       expect((yield* a.link.send({ to: "b", body: "And this." })).isError).toBe(false);
       expect(yield* fixture.regent.show("b")).toMatchObject({ turnState: "idle", heldCount: 1 });
@@ -127,11 +135,11 @@ describe("archive --if-idle", () => {
 
   it.effect("leaves a Thread whose TUI closed mid-turn alone while its Continuation runs", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning } = yield* setupAttach();
+      const { fake, regent, drain, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.benTypes;
-      yield* eventually(regent.show(thread.id), (detail) => detail.turnState === "working");
+      expect((yield* regent.show(thread.id)).turnState).toBe("working");
       // The block closed mid-turn: what a post-detach Hook runs right after.
       yield* wrapper.exited(129);
 
@@ -141,7 +149,9 @@ describe("archive --if-idle", () => {
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
 
       // Once the Continuation's turn ends, the same command archives it.
-      yield* waitFor(() => fake.processes.length === 2 && fake.latest.prompts.length === 1);
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.prompts).toHaveLength(1);
       yield* piTurn(fake.latest, "Finished.");
       expect((yield* regent.archive(thread.id, { ifIdle: true })).outcome).toBe("archived");
     }).pipe(Effect.scoped),
@@ -149,7 +159,7 @@ describe("archive --if-idle", () => {
 
   it.effect("leaves an idle Parent alone while a Child below it is Attached", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const { fake, regent, verbs, drain, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
         (yield* verbs.ben.delegate({
@@ -159,9 +169,9 @@ describe("archive --if-idle", () => {
           parent: { ref: lead.id },
         })).delegated,
       );
-      yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === kid.thread.id));
+      yield* drain();
       const kidProcess = fake.processes.findLast((p) => p.spec.threadId === kid.thread.id)!;
-      yield* waitFor(() => kidProcess.prompts.length === 1);
+      expect(kidProcess.prompts).toHaveLength(1);
       yield* piTurn(kidProcess, "Halfway.", "interrupted");
       yield* attachRunning(kid.thread.id);
 
@@ -198,7 +208,8 @@ describe("archive --if-idle", () => {
         Effect.promise(() => runCli(args, env, fixture.alpha));
       const advisor = yield* agent(fixture, "advisor");
       yield* fixture.verbs.ben.send({ to: { ref: advisor.thread.id }, body: "One more thing." });
-      yield* waitFor(() => advisor.process.prompts.length === 2);
+      yield* fixture.drain();
+      expect(advisor.process.prompts).toHaveLength(2);
       yield* advisor.process.startTurn;
       yield* advisor.process.handled;
 
