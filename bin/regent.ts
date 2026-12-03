@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The CLI's production adapter: the only code that reads the real process's argv, environment,
- * and cwd, and sets its exit code. A custom subcommand runs here, outside the in-process runner.
+ * The CLI's production adapter: the only CLI code that reads `process.argv`, `process.env`, and
+ * `process.cwd()`, and sets `process.exitCode`. A custom subcommand runs here, outside the in-process runner.
  */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";

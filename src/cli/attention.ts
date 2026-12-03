@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import type { AttentionItemView } from "../attention/attention.ts";
 import { AttentionList, BenInbox, BenInboxRead } from "../attention/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { CliHost, connect, daemonClient } from "./CliHost.ts";
+import { CliHost, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 
 /** An Attention item as `regent attention` prints it. `--json` keeps the kind's id. */
@@ -55,12 +55,12 @@ const inboxCommand = Command.make("inbox", {
   Command.withDescription("Read the Messages Threads sent you, oldest first, and mark them read."),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const options = cliConnectOptions((yield* CliHost).env);
-      const daemon = yield* connect(options);
+      const hook = cliConnectOptions((yield* CliHost).env).hook !== undefined;
+      const daemon = yield* daemonClient;
       const { messages } = yield* daemon.query(BenInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
       // A Hook reads Ben's Inbox but leaves it unread for him.
-      if (unread.length > 0 && options.hook === undefined) {
+      if (unread.length > 0 && !hook) {
         yield* daemon.dispatch(BenInboxRead, {
           messageIds: unread.map((message) => message.id),
         });

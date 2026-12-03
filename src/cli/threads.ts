@@ -15,6 +15,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -250,6 +251,10 @@ const shellVerbs = Effect.gen(function* () {
     (hello) => connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
   );
 });
+
+/** `shellVerbs`, and the Thread a command names, as `threadRef` reads it. */
+const verbsOn = (thread: string, project: Option.Option<string>) =>
+  Effect.all([shellVerbs, threadRef(thread, project)]);
 
 /**
  * A reference that named no single Thread, as the Daemon rejected it, so the text and `--json`
@@ -552,19 +557,17 @@ const renameCommand = Command.make("rename", {
     "Rename a Thread. The old name stops resolving at once; no redirect is kept. Run from an agent's shell, it renames only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(
-      Effect.all([shellVerbs, threadRef(flags.thread, flags.project)]),
-      ([verbs, thread]) =>
-        verbs.rename({ thread, name: flags.name }).pipe(
-          asCommand,
-          Effect.flatMap(({ renamed }) =>
-            flags.json
-              ? printJson(renamed)
-              : Console.log(
-                  `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
-                ),
-          ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.rename({ thread, name: flags.name }).pipe(
+        asCommand,
+        Effect.flatMap(({ renamed }) =>
+          flags.json
+            ? printJson(renamed)
+            : Console.log(
+                `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
+              ),
         ),
+      ),
     ),
   ),
 );
@@ -622,25 +625,23 @@ const archiveCommand = Command.make("archive", {
     "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Run from an agent's shell, it archives only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(
-      Effect.all([shellVerbs, threadRef(flags.thread, flags.project)]),
-      ([verbs, thread]) =>
-        verbs.archive({ thread, ifIdle: flags.ifIdle }).pipe(
-          asCommand,
-          Effect.flatMap(({ thread: target, archived: result }) =>
-            Effect.gen(function* () {
-              if (flags.json) yield* printJson(result);
-              else {
-                for (const line of formatArchive(result, target, yield* partyHere)) {
-                  yield* Console.log(line);
-                }
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.archive({ thread, ifIdle: flags.ifIdle }).pipe(
+        asCommand,
+        Effect.flatMap(({ thread: target, archived: result }) =>
+          Effect.gen(function* () {
+            if (flags.json) yield* printJson(result);
+            else {
+              for (const line of formatArchive(result, target, yield* partyHere)) {
+                yield* Console.log(line);
               }
-              if (result.outcome === "busy") {
-                return yield* new ExitCode({ code: ARCHIVE_BUSY_EXIT_CODE });
-              }
-            }),
-          ),
+            }
+            if (result.outcome === "busy") {
+              return yield* new ExitCode({ code: ARCHIVE_BUSY_EXIT_CODE });
+            }
+          }),
         ),
+      ),
     ),
   ),
 );
@@ -659,25 +660,23 @@ const stopCommand = Command.make("stop", {
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, as that agent: it may stop only Threads below it.
-    Effect.flatMap(
-      Effect.all([shellVerbs, threadRef(flags.thread, flags.project)]),
-      ([verbs, thread]) =>
-        verbs.stop({ thread, reason: Option.getOrUndefined(flags.reason) }).pipe(
-          asCommand,
-          Effect.flatMap(({ stopped: result }) =>
-            Effect.gen(function* () {
-              if (flags.json) return yield* printJson(result);
-              for (const thread of result.stopped) {
-                yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
-              }
-              yield* Console.log(
-                result.cancelled.length === 0
-                  ? "No Requests were cancelled."
-                  : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
-              );
-            }),
-          ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.stop({ thread, reason: Option.getOrUndefined(flags.reason) }).pipe(
+        asCommand,
+        Effect.flatMap(({ stopped: result }) =>
+          Effect.gen(function* () {
+            if (flags.json) return yield* printJson(result);
+            for (const thread of result.stopped) {
+              yield* Console.log(`Stopped ${thread.thread} (${thread.id}).`);
+            }
+            yield* Console.log(
+              result.cancelled.length === 0
+                ? "No Requests were cancelled."
+                : `Cancelled ${result.cancelled.length === 1 ? "Request" : "Requests"} ${result.cancelled.join(", ")}.`,
+            );
+          }),
         ),
+      ),
     ),
   ),
 );
@@ -857,20 +856,18 @@ const detachCommand = Command.make("detach", {
     "Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it Detaches only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(
-      Effect.all([shellVerbs, threadRef(flags.thread, flags.project)]),
-      ([verbs, thread]) =>
-        verbs.detach({ thread, force: flags.force }).pipe(
-          asCommand,
-          Effect.flatMap(({ detached: result }) =>
-            Effect.gen(function* () {
-              yield* flags.json ? printJson(result) : Console.log(describeDetach(result));
-              if (result.outcome === "kept") {
-                return yield* new ExitCode({ code: DETACH_KEPT_EXIT_CODE });
-              }
-            }),
-          ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.detach({ thread, force: flags.force }).pipe(
+        asCommand,
+        Effect.flatMap(({ detached: result }) =>
+          Effect.gen(function* () {
+            yield* flags.json ? printJson(result) : Console.log(describeDetach(result));
+            if (result.outcome === "kept") {
+              return yield* new ExitCode({ code: DETACH_KEPT_EXIT_CODE });
+            }
+          }),
         ),
+      ),
     ),
   ),
 );
@@ -891,23 +888,21 @@ const sendCommand = Command.make("send", {
     "Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(
-      Effect.all([shellVerbs, threadRef(flags.thread, flags.project)]),
-      ([verbs, to]) =>
-        verbs
-          .send({
-            to,
-            body: flags.text,
-            mode: Option.getOrUndefined(flags.mode),
-          })
-          .pipe(
-            asCommand,
-            Effect.flatMap(({ thread, sent }) =>
-              flags.json
-                ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
-                : Console.log(describeSend(thread, sent)),
-            ),
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, to]) =>
+      verbs
+        .send({
+          to,
+          body: flags.text,
+          mode: Option.getOrUndefined(flags.mode),
+        })
+        .pipe(
+          asCommand,
+          Effect.flatMap(({ thread, sent }) =>
+            flags.json
+              ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
+              : Console.log(describeSend(thread, sent)),
           ),
+        ),
     ),
   ),
 );
@@ -1136,12 +1131,13 @@ class InvalidTargets extends Schema.TaggedError<InvalidTargets>()("InvalidTarget
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** The `--targets` file, or stdin for `-`, as JSON. */
+/** The `--targets` file, relative to the cwd, or stdin for `-`, as JSON. */
 const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string) {
+  const { cwd } = yield* CliHost;
   const text = yield* (
     path === "-"
       ? (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText, Stream.mkString)
-      : (yield* FileSystem.FileSystem).readFileString(path)
+      : (yield* FileSystem.FileSystem).readFileString((yield* Path.Path).resolve(cwd, path))
   ).pipe(
     Effect.catchTags({
       PlatformError: (error) =>

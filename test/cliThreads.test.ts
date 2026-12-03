@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeCli } from "./cliInProcess.ts";
+import { waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const OPUS = `[defaults]\nmodel = "opus"\n`;
@@ -54,6 +55,27 @@ describe("regent Thread commands", () => {
         stdout: "",
         stderr: 'regent: No live Thread named "leda" in Project "demo".\n',
       });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent exit codes", () => {
+  it.effect("exit 2 when archive --if-idle leaves a busy Thread live, after printing why", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { demo: OPUS } });
+      const { run, json } = makeCli(world);
+      const at = { cwd: world.dir("demo") };
+      const created = yield* json(["new", "--name", "busy", "Start."], at);
+      // Claude's fake process starts a turn on its prompt, and the turn runs until told to end.
+      const process = yield* world.processOf(world.claude, created.id);
+      yield* waitFor(() => process.prompts.length > 0);
+
+      const asJson = yield* run(["archive", "busy", "--if-idle", "--json"], at);
+      expect(asJson).toMatchObject({ code: 2, stderr: "" });
+      expect(JSON.parse(asJson.stdout)).toMatchObject({ outcome: "busy" });
+      const asText = yield* run(["archive", "busy", "--if-idle"], at);
+      expect(asText).toMatchObject({ code: 2, stderr: "" });
+      expect(asText.stdout).toMatch(/^Left demo\/busy \(\S+\) live: it has work outstanding\.\n/);
     }).pipe(Effect.scoped),
   );
 });
@@ -182,6 +204,11 @@ describe("regent delegate with several targets", () => {
       NodeFS.writeFileSync(targets, JSON.stringify([{ task: "One." }]));
       expect(yield* fail(["--targets", targets, "One.", "Two."])).toBe(
         "Give the targets either as tasks or in --targets, not both.",
+      );
+      // A relative path is the shell's cwd's, not this process's.
+      NodeFS.writeFileSync(NodePath.join(root, "demo", "local.json"), "[{");
+      expect(yield* fail(["--targets", "local.json"])).toContain(
+        "--targets local.json is not JSON",
       );
     }).pipe(Effect.scoped),
   );
