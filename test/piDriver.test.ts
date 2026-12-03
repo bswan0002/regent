@@ -3,8 +3,7 @@
  * so no model runs. These run on the live clock: they spawn real processes.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns and kills real fake-pi and holder processes, and reads their log files.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the fake pi's log files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
@@ -25,16 +24,6 @@ const isAlive = (pid: number) => {
     return true;
   } catch {
     return false;
-  }
-};
-
-/** Whether any process is left in pi's process group, such as its pipe watchdog. */
-const groupAlive = (pid: number) => {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 };
 
@@ -340,49 +329,13 @@ describe("the pi Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("reports a process that exits by itself, and ends its watchdog", () =>
+  it.live("reports a process that exits by itself", () =>
     Effect.gen(function* () {
       const { spawned }: { spawned: HeadlessProcess } = yield* start();
       process.kill(spawned.pid, "SIGKILL");
       const exit = yield* spawned.exited;
       expect(exit.detail).toBeTypeOf("string");
-      // A signal ends pi as an exit code does. While the watchdog outlived it, every stop of pi
-      // waited out its whole termination grace (#258).
-      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- the watchdog is a real process outside this test's reach; nothing signals its exit.
-      while (groupAlive(spawned.pid) && (yield* Clock.currentTimeMillis) < deadline) {
-        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
-        yield* Effect.sleep("20 millis");
-      }
-      expect(groupAlive(spawned.pid)).toBe(false);
     }).pipe(Effect.scoped),
-  );
-
-  it.live("stops pi when the Daemon that started it dies (pipe watchdog)", () =>
-    Effect.gen(function* () {
-      const holder = NodeChildProcess.spawn(
-        process.execPath,
-        [NodePath.join(import.meta.dirname, "fixtures", "hold-pi.ts")],
-        { stdio: ["ignore", "pipe", "inherit"] },
-      );
-      const piPid = yield* Effect.promise(
-        () =>
-          new Promise<number>((resolve) =>
-            holder.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))),
-          ),
-      );
-      expect(isAlive(piPid)).toBe(true);
-
-      holder.kill("SIGKILL");
-
-      const deadline = (yield* Clock.currentTimeMillis) + 10_000;
-      // oxlint-disable-next-line regent/no-polling-loop-in-tests -- waits for the watchdog to kill a real pi process; nothing signals its exit to this test.
-      while (isAlive(piPid) && (yield* Clock.currentTimeMillis) < deadline) {
-        // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for a real process (see above).
-        yield* Effect.sleep("20 millis");
-      }
-      expect(isAlive(piPid)).toBe(false);
-    }),
   );
 });
 

@@ -27,6 +27,7 @@ export const scriptClaude = Effect.gen(function* () {
     CLAUDE_CONFIG_DIR: NodePath.join(cwd, "claude-config"),
   };
   let current: { readonly fake: FakeQuery; readonly process: HeadlessProcess } | undefined;
+  let defaultModel: string | undefined;
   const latest = () => {
     if (current === undefined) throw new Error("The Claude Driver has not started");
     return current;
@@ -82,10 +83,23 @@ export const scriptClaude = Effect.gen(function* () {
           env: { ...env, ...spec.env },
         });
         current = { fake, process: started };
+        // Claude names the model it runs in its init.
+        if (defaultModel !== undefined && spec.model === undefined) {
+          fake.push({
+            type: "system",
+            subtype: "init",
+            session_id: started.sessionRef,
+            model: defaultModel,
+          });
+        }
         return started;
       }),
     seedSession: (sessionRef: string) => writeTranscript(sessionRef, CONVERSATION),
     loseSession: () => Effect.void,
+    defaultModel: (model: string) =>
+      Effect.sync(() => {
+        defaultModel = model;
+      }),
     launched: Effect.sync(() => {
       const options = latest().fake.options!;
       return {
@@ -118,13 +132,6 @@ export const scriptClaude = Effect.gen(function* () {
       endInterruptedTurn: push(
         result({ subtype: "error_during_execution", terminal_reason: "aborted_tools", errors: [] }),
       ),
-      reportModel: (model: string) =>
-        push({
-          type: "system",
-          subtype: "init",
-          session_id: latest().process.sessionRef,
-          model,
-        }),
       readSteer: (ref: string) =>
         heard(ref).pipe(
           Effect.andThen(push({ type: "command_lifecycle", command_uuid: ref, state: "started" })),
