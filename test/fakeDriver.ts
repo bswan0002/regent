@@ -15,6 +15,7 @@ import { processStart } from "../src/headless/processIdentity.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
+  ASK_REDIRECT,
   DriverError,
   type DriverEvent,
   type HeadlessDriver,
@@ -83,6 +84,12 @@ export interface FakeProcess {
   readonly reportModel: (model: string) => Effect.Effect<void>;
   /** The Harness compacted its context, as the Codex Driver reports it. */
   readonly compact: Effect.Effect<void>;
+  /**
+   * The Harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
+   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`,
+   * and anyone else's question is cancelled and reported.
+   */
+  readonly ask: (question: string) => Effect.Effect<string>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
   readonly dialog: (method: string, title: string, detail?: string) => Effect.Effect<void>;
   /** Holds a tool call for Ben, as the Claude Driver's `canUseTool` does. */
@@ -252,6 +259,12 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
           reportModel: (model) => emit({ type: "model-reported", model }),
           compact: emit({ type: "context-compacted" }),
+          ask: (question) =>
+            spec.hasParent === true
+              ? Effect.succeed(ASK_REDIRECT)
+              : emit({ type: "dialog-cancelled", method: "AskUserQuestion", title: question }).pipe(
+                  Effect.as("No one is here to answer; the question went to the human."),
+                ),
           dialog: (method, title, detail) =>
             emit({
               type: "dialog-cancelled",
