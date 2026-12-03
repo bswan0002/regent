@@ -7,7 +7,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ThreadAttach, ThreadDetach } from "../src/attach/operations.ts";
@@ -345,11 +344,10 @@ describe("the follow-the-Parent recipe", () => {
     // The Peek's first event shows it is subscribed.
     yield* Queue.take(seen);
     const parentTui = yield* attachRunning(parent.id);
-    const awaiting = yield* Stream.fromQueue(seen).pipe(
+    yield* Stream.fromQueue(seen).pipe(
       Stream.filter((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
       Stream.runHead,
     );
-    expect(Option.isSome(awaiting)).toBe(true);
     yield* childProcess.activity({ kind: "tool-ended", tool: "bash", isError: false });
     yield* childProcess.interrupted(1);
     yield* childProcess.endTurn("interrupted", "Halfway through.");

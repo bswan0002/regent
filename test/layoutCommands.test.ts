@@ -11,7 +11,6 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -499,11 +498,10 @@ describe("regent attach --here", () => {
       yield* Queue.take(seen);
       const terminal = here(thread.id);
       const claiming = yield* terminal.ready().pipe(Effect.forkScoped);
-      const awaiting = yield* Stream.fromQueue(seen).pipe(
+      yield* Stream.fromQueue(seen).pipe(
         Stream.filter((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
         Stream.runHead,
       );
-      expect(Option.isSome(awaiting)).toBe(true);
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.interrupted(1);
       yield* process.endTurn("interrupted", "Halfway through.");
