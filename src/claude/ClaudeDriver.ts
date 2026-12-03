@@ -66,6 +66,7 @@
  *   with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
  *   child's exit (prior-art comment on #1, section 6). t3code closes the query and moves on.
+ *   A stop cut short kills the CLI, so the Daemon's stop budget bounds it (#435).
  * - Interrupt keeps the process (#1, "Interrupt keeps the process"); t3code always closes the
  *   query after `interrupt()` (`:15205`). A spike against Claude Code 2.x with the SDK at
  *   0.3.332 confirmed the query takes more input after `interrupt()` and runs it as a new turn.
@@ -848,13 +849,18 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
      * `next` goes into it at the next tool boundary (a steer).
      */
     const offer = Effect.fn("ClaudeDriver.offer")(function* (
-      { deliveryId, text }: PromptInput,
+      { deliveryId, text, handOver }: PromptInput,
       priority: "later" | "next",
     ) {
       const operation = priority === "next" ? "steer" : "deliver a prompt";
-      if (stopping || (yield* Deferred.isDone(exitDeferred))) {
-        return yield* new DriverError({ operation, detail: "claude has exited" });
-      }
+      const gone = Effect.gen(function* () {
+        return stopping || (yield* Deferred.isDone(exitDeferred));
+      });
+      if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
+      // The send is recorded just before the offer onto the input stream (#412). It can take a
+      // moment, so the process is checked again after it, and the turn read only then.
+      yield* handOver;
+      if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
       const ref = claudePromptUuid(deliveryId) as NonNullable<SDKUserMessage["uuid"]>;
       const disposition = inTurn ? ("queued" as const) : ("started" as const);
       // Registered before the offer: Claude can start the steer before the offer returns.
@@ -875,10 +881,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       return { disposition, ref };
     });
 
-    const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
-      if (yield* Deferred.isDone(exitDeferred)) return yield* exited;
-      stopping = true;
-      if (inTurn) {
+    const stopInOrder = Effect.gen(function* () {
+      // An interrupt already asked for this turn is not asked again: on a Daemon stop, the
+      // Supervisor has waited for it already (#435).
+      if (inTurn && !interruptRequested) {
         interruptRequested = true;
         yield* Effect.tryPromise({
           try: () => running.interrupt(),
@@ -892,6 +898,16 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       if (yield* awaitExit(EXIT_AFTER_CLOSE)) return yield* exited;
       yield* watched.terminate;
       return yield* exited;
+    });
+    /**
+     * Runs once: a second stop, such as the scope's after the Supervisor's, waits for the exit
+     * rather than starting the waits again. Cutting a stop short kills claude, so a caller's
+     * timeout bounds it: the Supervisor's shutdown, within the Daemon's stop grace (#435).
+     */
+    const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
+      if (stopping || (yield* Deferred.isDone(exitDeferred))) return yield* exited;
+      stopping = true;
+      return yield* stopInOrder.pipe(Effect.onInterrupt(() => watched.terminate));
     });
     yield* Effect.addFinalizer(() => stop);
 

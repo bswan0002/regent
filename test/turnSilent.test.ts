@@ -249,12 +249,9 @@ describe("turn-silent and Attached Threads", () => {
       yield* drain();
       expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
 
-      // The Attach's own watch is quiet, and it holds back the Thread's later timers from
-      // `drain({ advance: true })`: the clock is moved by hand, and a drain runs what is due.
       // Ben types in the TUI: his turn, which he watches.
       yield* event({ drain }, process, process.startTurnByBen);
-      yield* TestClock.adjust("30 minutes");
-      yield* drain();
+      yield* drain({ advance: true });
       expect(silentItems(yield* regent.attention)).toEqual([]);
       yield* event({ drain }, process, process.endTurn("completed", "Answered Ben."));
 
@@ -262,10 +259,12 @@ describe("turn-silent and Attached Threads", () => {
       yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next task." });
       yield* drain();
       expect(process.prompts).toHaveLength(2);
-      yield* event({ drain }, process, process.startTurn);
-      yield* TestClock.adjust("5 minutes");
-      yield* drain();
-      expect(silentItems(yield* regent.attention)).toMatchObject([{ threadId: thread.id }]);
+      // The Attach's own watch is quiet, and the drain reaches the turn's watch past it (#443).
+      const startedAt = yield* event({ drain }, process, process.startTurn);
+      yield* drain({ advance: true });
+      const items = silentItems(yield* regent.attention);
+      expect(items).toMatchObject([{ threadId: thread.id }]);
+      expect(items.map(openedAt)).toEqual([startedAt + 5 * MINUTE]);
     }).pipe(Effect.scoped),
   );
 

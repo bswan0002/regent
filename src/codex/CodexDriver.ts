@@ -49,6 +49,7 @@
  *   place of t3code's per-turn `additionalContext`.
  */
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -66,8 +67,10 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   type ProcessExit,
+  type PromptInput,
   SessionLost,
   type StartSpec,
+  type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
@@ -78,6 +81,12 @@ import type {
   CodexAppServerIncomingRequest,
 } from "./appServer/protocol.ts";
 import { type AppServer, type AppServerOptions, startAppServer } from "./appServer/transport.ts";
+import {
+  codexFailure,
+  mergeRateLimits,
+  type RateLimitSnapshot,
+  readRateLimits,
+} from "./failure.ts";
 import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
 import { codexPolicy, parseCodexModel } from "./policy.ts";
@@ -95,6 +104,8 @@ const REGENT_INPUT_PREFIX = "regent:";
 export const codexPromptId = (deliveryId: string): string => `${REGENT_INPUT_PREFIX}${deliveryId}`;
 /** How long an interrupt waits for a turn regent just started to report `turn/started`. */
 const TURN_START_WAIT = Duration.seconds(10);
+/** How long a usage-limited turn's end waits for `account/rateLimits/read` to give its reset. */
+const RATE_LIMITS_READ_WAIT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
 
 const field = (value: unknown, key: string): unknown =>
@@ -106,8 +117,11 @@ const stringField = (value: unknown, key: string): string | undefined => {
 
 const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
 
-const toDriverError = (operation: string) => (error: CodexError.CodexAppServerError) =>
-  new DriverError({ operation, detail: error.message });
+/** A Codex error as the Driver's; a refused send (`handOver`) is one already. */
+const toDriverError =
+  (operation: string) =>
+  (error: CodexError.CodexAppServerError | DriverError): DriverError =>
+    error._tag === "DriverError" ? error : new DriverError({ operation, detail: error.message });
 
 const isRequestError = (error: unknown): error is CodexError.CodexAppServerRequestError =>
   Predicate.isTagged(error, "CodexAppServerRequestError");
@@ -288,8 +302,13 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       args: [CODEX_ADAPTER_SERVER],
     };
 
-    const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
-    const emit = (event: DriverEvent) => Queue.offer(out, event).pipe(Effect.asVoid);
+    // Each event is an Effect the events Stream runs in order, so a failed turn's end can ask
+    // Codex for its reset on the consumer's fiber. The notification handler runs on the
+    // protocol's reader, which must stay free to read the answer.
+    const out = yield* Queue.unbounded<Effect.Effect<DriverEvent>, Cause.Done>();
+    const emitLater = (event: Effect.Effect<DriverEvent>) =>
+      Queue.offer(out, event).pipe(Effect.asVoid);
+    const emit = (event: DriverEvent) => emitLater(Effect.succeed(event));
 
     /** The Codex thread this process runs, once started or resumed. */
     let threadId: string | undefined;
@@ -324,6 +343,10 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     let tuiAttached = false;
     /** Approvals waiting for Ben, by request id. */
     const approvals = new Map<string, Deferred.Deferred<ApprovalAnswer>>();
+    /** The Account's rate limits, merged from Codex's sparse updates. */
+    let rateLimits: RateLimitSnapshot | undefined;
+    /** The running turn's error that Codex will not retry, from its `error` notification. */
+    let finalError: unknown;
 
     /** Whether a notification is about this Thread's Codex thread, not a subagent's. */
     const isThisThread = (params: unknown) => {
@@ -346,6 +369,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           startingTurn = false;
           turnRefs = [];
           finalText = undefined;
+          finalError = undefined;
           yield* Deferred.succeed(turnStarted, undefined);
           if (unannounced) return;
           return yield* emit({ type: "turn-started" });
@@ -418,13 +442,16 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             yield* emit({ type: "turn-started" });
           }
           const status = stringField(turn, "status");
-          const outcome =
+          const outcome: TurnOutcome =
             status === "interrupted" || interruptRequested
               ? "interrupted"
               : status === "failed"
                 ? "failed"
                 : "completed";
-          const detail = stringField(field(turn, "error"), "message");
+          const error = field(turn, "error") ?? finalError;
+          const detail = stringField(error, "message") ?? stringField(finalError, "message");
+          const errorInfo = field(error, "codexErrorInfo") ?? field(finalError, "codexErrorInfo");
+          finalError = undefined;
           // Interrupted without regent asking, while a TUI is on the process: Ben's Esc there.
           const byBen = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
@@ -437,16 +464,62 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           }
           interruptRequested = false;
           turnStarted = yield* Deferred.make<void>();
-          return yield* emit({
-            type: "turn-ended",
+          const ended = {
+            type: "turn-ended" as const,
             outcome,
             finalText,
             promptRefs: turnRefs,
             ...(outcome === "failed" && detail !== undefined ? { detail } : {}),
             ...(byBen ? { byBen } : {}),
-          });
+          };
+          if (outcome !== "failed") return yield* emit(ended);
+          return yield* emitLater(
+            failureOf(errorInfo).pipe(Effect.map((failure) => ({ ...ended, failure }))),
+          );
         }
+        case "account/rateLimits/updated":
+          rateLimits = mergeRateLimits(rateLimits, field(params, "rateLimits"));
+          return;
+        case "error":
+          // An error Codex will retry changes nothing; one it gave up on classes its turn.
+          if (
+            field(params, "willRetry") === false &&
+            stringField(params, "turnId") === activeTurnId
+          ) {
+            finalError = field(params, "error");
+          }
+          return;
       }
+    });
+
+    /** Asks Codex for the Account's rate limits. A notification during the read is newer. */
+    const readLimits = Effect.suspend(() => {
+      const sent = rateLimits;
+      return server.request("account/rateLimits/read").pipe(
+        Effect.timeout(RATE_LIMITS_READ_WAIT),
+        Effect.tap((response) =>
+          Effect.sync(() => {
+            if (rateLimits === sent) rateLimits = mergeRateLimits(sent, readRateLimits(response));
+          }),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read Codex's rate limits", {
+            threadId: spec.threadId,
+            cause: cause.message,
+          }),
+        ),
+      );
+    });
+
+    /**
+     * A failed turn's failure. A usage limit takes its reset from the rate-limit snapshot, or
+     * from `account/rateLimits/read` when the snapshot has none (#422).
+     */
+    const failureOf = Effect.fn("CodexDriver.failureOf")(function* (errorInfo: unknown) {
+      const failure = codexFailure(errorInfo, rateLimits, yield* Clock.currentTimeMillis);
+      if (failure.class !== "usage-limit" || failure.resetsAt !== undefined) return failure;
+      yield* readLimits;
+      return codexFailure(errorInfo, rateLimits, yield* Clock.currentTimeMillis);
     });
 
     /** Server requests waiting for a person, each with its Headless handling. */
@@ -656,11 +729,16 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       });
     }
 
-    /** `turn/start` when idle, `thread/queue/add` while a turn runs or starts. */
+    /**
+     * `turn/start` when idle, `thread/queue/add` while a turn runs or starts. The send is recorded
+     * just before either request (#412), and the turn read once it has.
+     */
     const deliverInput = Effect.fn("CodexDriver.deliverInput")(function* (
       text: string,
       inputRef: string,
+      handOver: Effect.Effect<void, DriverError>,
     ) {
+      yield* handOver;
       if (activeTurnId === undefined && !startingTurn) {
         startingTurn = true;
         yield* server
@@ -712,6 +790,35 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       }
     });
 
+    /** `turn/steer` into the running turn, whose send is recorded already. */
+    const steerInto = (turnId: string, text: string, steerRef: string) =>
+      server
+        .request("turn/steer", {
+          threadId: codexThread,
+          expectedTurnId: turnId,
+          input: textInput(text),
+          clientUserMessageId: steerRef,
+        })
+        .pipe(
+          Effect.andThen(() => {
+            const steer = pendingSteers.get(steerRef);
+            if (steer === undefined) return Effect.void;
+            steer.answered = true;
+            if (activeTurnId === turnId) return Effect.void;
+            // Accepted, but its turn ended unread before the answer came.
+            pendingSteers.delete(steerRef);
+            return emit({ type: "input-dropped", ref: steerRef });
+          }),
+          Effect.as({ disposition: "queued" as const, ref: steerRef }),
+          Effect.catch((error) => {
+            pendingSteers.delete(steerRef);
+            // The turn ended first: the steer goes as the next prompt, its send recorded.
+            return isNoActiveTurn(error)
+              ? deliverInput(text, steerRef, Effect.void)
+              : Effect.fail(error);
+          }),
+        );
+
     // Ends the event stream when the process exits.
     yield* server.exited.pipe(Effect.ensuring(Queue.end(out)), Effect.forkScoped);
 
@@ -727,44 +834,30 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       processStart: started,
       sessionRef: codexThread,
       attachEndpoint: `unix://${server.socketPath}`,
-      prompt: ({ deliveryId, text }) =>
-        deliverInput(text, codexPromptId(deliveryId)).pipe(
+      prompt: ({ deliveryId, text, handOver }) =>
+        deliverInput(text, codexPromptId(deliveryId), handOver).pipe(
           Effect.mapError(toDriverError("deliver a prompt")),
         ),
-      steer: ({ deliveryId, text }) => {
-        const steerRef = codexPromptId(deliveryId);
-        if (activeTurnId === undefined) {
-          return deliverInput(text, steerRef).pipe(Effect.mapError(toDriverError("steer")));
-        }
-        const turnId = activeTurnId;
-        // Registered first: Codex can echo the steer before it answers the request.
-        pendingSteers.set(steerRef, { turnId, answered: false });
-        return server
-          .request("turn/steer", {
-            threadId: codexThread,
-            expectedTurnId: turnId,
-            input: textInput(text),
-            clientUserMessageId: steerRef,
-          })
-          .pipe(
-            Effect.andThen(() => {
-              const steer = pendingSteers.get(steerRef);
-              if (steer === undefined) return Effect.void;
-              steer.answered = true;
-              if (activeTurnId === turnId) return Effect.void;
-              // Accepted, but its turn ended unread before the answer came.
-              pendingSteers.delete(steerRef);
-              return emit({ type: "input-dropped", ref: steerRef });
-            }),
-            Effect.as({ disposition: "queued" as const, ref: steerRef }),
-            Effect.catch((error) => {
-              pendingSteers.delete(steerRef);
-              // The turn ended first: the steer goes as the next prompt.
-              return isNoActiveTurn(error) ? deliverInput(text, steerRef) : Effect.fail(error);
-            }),
-            Effect.mapError(toDriverError("steer")),
-          );
-      },
+      steer: Effect.fn("CodexDriver.steer")(
+        function* ({
+          deliveryId,
+          text,
+          handOver,
+        }: PromptInput): Effect.fn.Return<
+          { readonly disposition: "started" | "queued"; readonly ref: string },
+          CodexError.CodexAppServerError | DriverError
+        > {
+          const steerRef = codexPromptId(deliveryId);
+          // Recorded once, before `turn/steer` or the prompt it goes as without a turn.
+          yield* handOver;
+          if (activeTurnId === undefined) return yield* deliverInput(text, steerRef, Effect.void);
+          const turnId = activeTurnId;
+          // Registered first: Codex can echo the steer before it answers the request.
+          pendingSteers.set(steerRef, { turnId, answered: false });
+          return yield* steerInto(turnId, text, steerRef);
+        },
+        Effect.mapError(toDriverError("steer")),
+      ),
       interrupt: Effect.gen(function* () {
         interruptRequested = true;
         for (const [id, queuedRef] of regentQueued) {
@@ -791,7 +884,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           Predicate.isTagged(error, "DriverError") ? error : toDriverError("interrupt")(error),
         ),
       ),
-      events: Stream.fromQueue(out),
+      events: Stream.fromQueue(out).pipe(Stream.mapEffect((event) => event)),
       exited,
       stop: server.terminate.pipe(Effect.andThen(exited)),
       answerApproval: (requestId, answer) =>

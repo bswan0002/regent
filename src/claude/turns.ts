@@ -39,7 +39,7 @@ import {
   TurnChecked,
 } from "../headless/decisions.ts";
 import { hashToken } from "../headless/launchToken.ts";
-import type { TurnRow } from "../headless/readModel.ts";
+import { isAccepted, type TurnRow } from "../headless/readModel.ts";
 import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/reports.ts";
 import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
@@ -258,10 +258,8 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           if (promptId === undefined) return {};
           const finalText = hookString(input, "last_assistant_message");
           // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`) took the
-          // delivery regent sent, if one waited.
-          const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(
-            (delivery) => delivery.status === "sent",
-          );
+          // delivery Claude accepted, if one waited.
+          const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(isAccepted);
           return yield* record({
             type: "turn-ended",
             turnId: `${threadId}:${promptId}`,

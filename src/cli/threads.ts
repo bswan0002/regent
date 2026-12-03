@@ -31,6 +31,7 @@ import type {
 } from "../client/Verbs.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
 import {
+  type AccountPause,
   DeliveryMode,
   parseAfter,
   type PeekEvent,
@@ -535,6 +536,7 @@ const showCommand = Command.make("show", {
                 `    Approval ${approval.id} waits: ${approval.tool}${approval.title === null ? "" : ` (${approval.title})`}. \`regent approve ${approval.id}\` or \`regent deny ${approval.id}\`.`,
             ),
             `  Inbox            ${thread.inboxCount}${thread.heldCount === 0 ? "" : ` (${thread.heldCount} held by the Wake budget)`}`,
+            ...(thread.paused === undefined ? [] : [`    ${accountWait(thread.paused)}`]),
             ...thread.delayed.map(
               (message) =>
                 `    due ${message.dueAt}  from ${party(message.sender)}: ${firstLine(message.body)}`,
@@ -1007,6 +1009,10 @@ export const formatTurn = (turn: TurnView, party: (id: string | undefined) => st
   return `${turn.startedAt}  ${turn.status} (${party(turn.origin)})${summary === "" ? "" : `: ${summary}`}`;
 };
 
+/** Why an Inbox waits for its paused Account (#421), and until when. */
+const accountWait = (paused: AccountPause) =>
+  `waits for Account ${paused.account}, paused at its usage limit until ${paused.until}`;
+
 const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
@@ -1016,7 +1022,7 @@ export const formatPeek = (
   party: (id: string | undefined) => string,
 ): string | undefined => {
   if (event.type === "snapshot") {
-    return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox. Ctrl-C stops.`;
+    return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox${event.paused === undefined ? "" : `, which ${accountWait(event.paused)}`}. Ctrl-C stops.`;
   }
   if (event.type === "activity") {
     switch (event.kind) {
@@ -1042,6 +1048,8 @@ export const formatPeek = (
       return `${time} steering ${count(event.messageIds)} Message(s) into the running turn`;
     case "outcome":
       return `${time} ${count(event.messageIds)} Message(s) now ${event.outcome}`;
+    case "sent":
+      return `${time} sent ${count(event.messageIds)} Message(s) to the Harness`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":
