@@ -116,10 +116,10 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     `.pipe(Effect.map((rows) => rows[0]));
 
   /**
-   * The delivery a Claude prompt carries: one regent sent whose stored text it holds (#383). The
-   * text is the send's, not a render from today's tables, so a sender renamed or a Request ended
-   * since then still matches. A delivery not yet sent has no text, and no prompt can carry it.
-   * If Claude Code changed the pushed text, the sent delivery its channel wrapper names (#463).
+   * The delivery a Claude prompt carries: one regent sent whose stored text it holds (#383), or
+   * else the sent one its channel wrapper names (#463). Stored text, not a render from today's
+   * tables, survives a sender renamed or a Request ended since the send; the wrapper survives
+   * Claude Code changing the text. A delivery not yet sent matches neither.
    */
   const deliveryForPrompt = Effect.fn("claudeTurns.deliveryForPrompt")(function* (
     threadId: string,
@@ -446,13 +446,24 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
 };
 
 /**
- * The `delivery_id` of the `<channel source="regent" …>` wrapper opening a prompt. Claude Code
- * writes the wrapper from the meta the channel server pushes, so Ben's typing never carries one.
+ * The `delivery_id` of the `<channel source="regent" …>` wrapper opening a prompt, which Claude
+ * Code writes from the channel server's meta (`channelServer.ts`). Ben's prompts carry no regent
+ * token; one he pastes can name only a delivery already sent to his own Thread.
  */
 const channelDeliveryId = (prompt: string) => {
   const attributes = /^<channel\s([^>]*)>/.exec(prompt.trimStart())?.[1];
   if (attributes === undefined || !/(^|\s)source="regent"/.test(attributes)) return undefined;
-  return /(^|\s)delivery_id="([^"]+)"/.exec(attributes)?.[2];
+  const value = /(^|\s)delivery_id="([^"]+)"/.exec(attributes)?.[2];
+  // An id holds an agent's client_request_id, whose `&` or `"` Claude Code may escape.
+  return value?.replace(/&(quot|apos|lt|gt|amp);/g, (_, name: string) => XML_ENTITIES[name]!);
+};
+
+const XML_ENTITIES: Record<string, string> = {
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  amp: "&",
 };
 
 const withTypedBy = (payload: typeof HookPayload.Type) => {
