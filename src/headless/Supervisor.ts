@@ -53,6 +53,7 @@ import {
   lostReport,
   type SessionLost,
 } from "./Driver.ts";
+import { SHUTDOWN_INTERRUPT_GRACE, SHUTDOWN_TIMEOUT } from "../daemon/stopGrace.ts";
 import { type InterruptResult, type Interrupter, makeInterrupter } from "./Interrupter.ts";
 import { hashToken, newToken } from "./launchToken.ts";
 import * as Tracker from "./processTracker.ts";
@@ -145,10 +146,6 @@ export interface SupervisorOptions {
   /** Handed to each process, so its hooks and Adapter can reach the Daemon. */
   readonly socketPath: string;
 }
-
-const STOP_ALL_TIMEOUT = Duration.seconds(10);
-/** On Daemon shutdown, how long a running turn's interrupt may take before the stop. */
-const SHUTDOWN_INTERRUPT_GRACE = Duration.seconds(2);
 
 /** How long a quiet process runs before it is stopped: the setting, or its default. */
 export const idleTimeout = (configDir: string): Duration.Duration => {
@@ -577,7 +574,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         concurrency: "unbounded",
         discard: true,
       });
-    }).pipe(Effect.timeoutOption(STOP_ALL_TIMEOUT), Effect.asVoid),
+    }).pipe(Effect.timeoutOption(SHUTDOWN_TIMEOUT), Effect.asVoid),
   );
 
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
@@ -597,7 +594,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const entry = live.get(threadId) ?? (yield* start(threadId));
     yield* track(entry, { type: "prompt-writing", deliveryId });
     const accepted = yield* entry.process
-      .prompt(prompt)
+      .prompt({ deliveryId, text: prompt })
       .pipe(Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })));
     yield* track(entry, {
       type: "prompt-written",
@@ -657,7 +654,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
-          const accepted = yield* entry.process.steer(prompt);
+          const accepted = yield* entry.process.steer({ deliveryId, text: prompt });
           yield* track(entry, {
             type: "steer-returned",
             deliveryId,
