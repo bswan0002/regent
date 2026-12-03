@@ -15,7 +15,7 @@ import * as Fiber from "effect/Fiber";
 import { setupAttach } from "./attachFixture.ts";
 import { isAlive, runCli } from "./cliProcess.ts";
 import { tempStateDir } from "./harness.ts";
-import { waitOutsideDaemon } from "./realWait.ts";
+import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 
 /**
  * Starts a command line with no terminal and returns it running, with its exit code. It is killed
@@ -301,10 +301,11 @@ describe("the attached-run wrapper", () => {
         REGENT_THREAD: "",
         REGENT_TOKEN: "",
       }).pipe(Effect.forkScoped);
-      // The Attach's open effect runs until the wrapper reports the TUI running, so the drain
-      // waits for that report.
-      yield* fixture.drain();
-      expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
+      yield* readOutsideDaemon(
+        "the wrapper reports the TUI running",
+        regent.show(thread.id),
+        (detail) => detail.attach?.status === "running",
+      );
       yield* waitOutsideDaemon("the TUI writes its started file", () =>
         NodeFS.existsSync(startedFile),
       );
@@ -368,10 +369,11 @@ describe("the attached-run wrapper", () => {
         };
         const wrapper = yield* start(request.command, request.cwd, env);
         if (when === "while the TUI runs") {
-          // The Attach's open effect runs until the wrapper reports the TUI running, so the
-          // drain waits for that report.
-          yield* fixture.drain();
-          expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
+          yield* readOutsideDaemon(
+            "the wrapper reports the TUI running",
+            regent.show(thread.id),
+            (detail) => detail.attach?.status === "running",
+          );
           yield* waitOutsideDaemon("the TUI writes its pid file", () => NodeFS.existsSync(pidFile));
           wrapper.child.kill("SIGTERM");
         }
