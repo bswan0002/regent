@@ -119,7 +119,6 @@ const isIdle = (state: unknown) =>
   piRecordField(state, "isCompacting") !== true &&
   (piRecordNumber(state, "pendingMessageCount") ?? 0) === 0;
 
-/** Opens pi's RPC connection: `makePiRpcConnection`'s shape. */
 export type PiConnect = (
   options: PiRpcSpawnOptions,
 ) => Effect.Effect<PiRpcConnection, PiRpcError, Scope.Scope>;

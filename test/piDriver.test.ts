@@ -15,7 +15,7 @@ import { PI_ADAPTER_EXTENSION } from "../src/pi/launch.ts";
 import { makePiDriver } from "../src/pi/PiDriver.ts";
 import { watchEvents } from "./driverContract.ts";
 import { tempStateDir } from "./harness.ts";
-import { type PiState, scriptPiWith } from "./scriptedPi.ts";
+import { type PiState, scriptPiWith, settled } from "./scriptedPi.ts";
 
 const start = (spec: Partial<StartSpec> = {}, initial: Partial<PiState> = {}) =>
   Effect.gen(function* () {
@@ -24,24 +24,6 @@ const start = (spec: Partial<StartSpec> = {}, initial: Partial<PiState> = {}) =>
     const events = yield* watchEvents(process);
     return { scripted, pi: scripted.pi, process, events };
   });
-
-/** A run's closing records, as pi writes them. */
-const settled = (text: string, options: { stopReason?: string; aborted?: boolean } = {}) => {
-  const reply = {
-    role: "assistant",
-    content: [{ type: "text", text }],
-    stopReason: options.stopReason ?? "stop",
-  };
-  return [
-    { type: "message_end", message: reply },
-    { type: "turn_end", message: reply, toolResults: [] },
-    { type: "agent_end", messages: [] },
-    {
-      type: "agent_settled",
-      ...(options.aborted === undefined ? {} : { aborted: options.aborted }),
-    },
-  ];
-};
 
 const turnEvents = (events: ReadonlyArray<DriverEvent>) =>
   events.filter((event) => event.type === "turn-started" || event.type === "turn-ended");
@@ -193,6 +175,12 @@ describe("the pi Driver", () => {
         yield* scripted.harness.beginTurn;
         yield* events.next("turn-started");
         const steered = yield* process.steer("Never read.");
+        // The abort's own tool_execution_end, and an agent_settled with no `aborted`: the
+        // abort regent sent decides the outcome.
+        pi.state.abortedRun = [
+          { type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: true },
+          ...settled(""),
+        ];
         yield* process.interrupt;
         expect(
           pi.commands
@@ -203,12 +191,6 @@ describe("the pi Driver", () => {
           type: "input-dropped",
           ref: steered.ref,
         });
-        // agent_settled carries no `aborted`: the abort regent sent decides it.
-        pi.state.isStreaming = false;
-        yield* pi.write(
-          { type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: true },
-          ...settled(""),
-        );
         expect(yield* events.next("turn-ended")).toEqual({
           type: "turn-ended",
           outcome: "interrupted",
@@ -299,11 +281,18 @@ const isAlive = (pid: number) => {
   }
 };
 
+/** A line of fake-pi's log: its launch, or a command it was sent. */
+interface FakePiLogEntry {
+  readonly argv?: ReadonlyArray<string>;
+  readonly cwd?: string;
+  readonly command?: { readonly type: string } & Record<string, unknown>;
+}
+
 /** The real transport: fake-pi spawned under the watchdog, with its log of what it was sent. */
 const spawnFakePi = Effect.gen(function* () {
   const dir = yield* tempStateDir;
   const logFile = NodePath.join(dir, "pi.log");
-  const process_ = yield* makePiDriver({ command: FAKE_PI }).start({
+  const piProcess = yield* makePiDriver({ command: FAKE_PI }).start({
     threadId: "thread-1",
     cwd: dir,
     model: "openai-codex/gpt-6.2-sol",
@@ -317,8 +306,8 @@ const spawnFakePi = Effect.gen(function* () {
     NodeFS.readFileSync(logFile, "utf8")
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, any>);
-  return { process: process_, events: yield* watchEvents(process_), logged, dir };
+      .map((line) => JSON.parse(line) as FakePiLogEntry);
+  return { process: piProcess, events: yield* watchEvents(piProcess), logged, dir };
 });
 
 describe("the pi RPC transport, against fake-pi", () => {

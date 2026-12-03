@@ -26,6 +26,8 @@ import { tempStateDir } from "./harness.ts";
 /** What `get_state` reports, as the test sets it. */
 export interface PiState {
   isStreaming: boolean;
+  /** What pi writes as an abort ends its run. It answers the abort only after, once idle. */
+  abortedRun: ReadonlyArray<PiRpcRecord>;
   isCompacting: boolean;
   /** Messages pi holds besides its queue (the queue's own count is added). */
   pendingMessageCount: number;
@@ -57,11 +59,26 @@ export interface ScriptedPi {
   readonly forget: Effect.Effect<void>;
 }
 
-const assistant = (text: string, stopReason = "stop") => ({
-  role: "assistant",
-  content: [{ type: "text", text }],
-  stopReason,
-});
+/** The records pi writes as a run ends and it settles, its last reply carrying `text`. */
+export const settled = (
+  text: string,
+  options: { readonly stopReason?: string; readonly aborted?: boolean } = {},
+): ReadonlyArray<PiRpcRecord> => {
+  const reply = {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    stopReason: options.stopReason ?? "stop",
+  };
+  return [
+    { type: "message_end", message: reply },
+    { type: "turn_end", message: reply, toolResults: [] },
+    { type: "agent_end", messages: [] },
+    {
+      type: "agent_settled",
+      ...(options.aborted === undefined ? {} : { aborted: options.aborted }),
+    },
+  ];
+};
 
 /**
  * A scripted connection for one launch. It answers `get_state`, `prompt`, `clear_queue`, and
@@ -128,8 +145,11 @@ const makeScriptedPi = (
             steering: queue.steering.splice(0),
             followUp: queue.followUp.splice(0),
           });
-        case "abort":
-          return Effect.undefined;
+        case "abort": {
+          if (!state.isStreaming) return Effect.undefined;
+          state.isStreaming = false;
+          return Queue.offerAll(events, state.abortedRun).pipe(Effect.as(undefined));
+        }
         default:
           return Effect.fail(
             new PiRpcError({ operation: String(command["type"]), detail: "unknown command" }),
@@ -235,7 +255,7 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
       if (launching === undefined) throw new Error("The pi Driver has not started");
       return launching;
     };
-    const play = (run: (pi: ScriptedPi) => Effect.Effect<void>) =>
+    const play = <A>(run: (pi: ScriptedPi) => Effect.Effect<A>) =>
       Effect.suspend(() => run(latest()));
 
     const connect: PiConnect = (launch) =>
@@ -243,6 +263,7 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
         const launched = readLaunch(launch.args);
         const made = yield* makeScriptedPi(launch, {
           isStreaming: false,
+          abortedRun: settled("", { stopReason: "aborted", aborted: true }),
           isCompacting: false,
           pendingMessageCount: 0,
           // pi names a new session's file itself.
@@ -317,24 +338,10 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
         endTurn: (finalText: string) =>
           play((pi) => {
             pi.state.isStreaming = false;
-            const reply = assistant(finalText);
-            return pi.write(
-              { type: "message_end", message: reply },
-              { type: "turn_end", message: reply, toolResults: [] },
-              { type: "agent_end", messages: [] },
-              { type: "agent_settled", aborted: false },
-            );
+            return pi.write(...settled(finalText, { aborted: false }));
           }),
-        endInterruptedTurn: play((pi) => {
-          pi.state.isStreaming = false;
-          const reply = assistant("", "aborted");
-          return pi.write(
-            { type: "message_end", message: reply },
-            { type: "turn_end", message: reply, toolResults: [] },
-            { type: "agent_end", messages: [] },
-            { type: "agent_settled", aborted: true },
-          );
-        }),
+        // pi ended the run as it took the abort (`abortedRun`).
+        endInterruptedTurn: Effect.void,
         // pi reads its oldest steer: it knows no refs, so the Driver matches the echo by text.
         readSteer: () =>
           play((pi) => {
@@ -351,14 +358,10 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
         ask: (question: string) =>
           play((pi) => {
             const id = `dialog-${++dialogs}`;
-            return pi.write({
-              type: "extension_ui_request",
-              id,
-              method: "select",
-              title: question,
-            });
+            return pi
+              .write({ type: "extension_ui_request", id, method: "select", title: question })
+              .pipe(Effect.andThen(untilAnswered(pi, id)));
           }).pipe(
-            Effect.andThen(Effect.suspend(() => untilAnswered(latest(), `dialog-${dialogs}`))),
             Effect.map((response) => (response["cancelled"] === true ? "cancelled" : "answered")),
           ),
         exit: (code: number) => play((pi) => pi.exit(code)),
