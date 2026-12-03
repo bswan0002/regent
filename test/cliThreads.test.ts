@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { setupFamily } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { makeWorld } from "./world.ts";
 
@@ -77,6 +78,35 @@ describe("regent exit codes", () => {
       const asText = yield* run(["archive", "busy", "--if-idle"], at);
       expect(asText).toMatchObject({ code: 2, stderr: "" });
       expect(asText.stdout).toMatch(/^Left demo\/busy \(\S+\) live: it has work outstanding\.\n/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("exit 2 when detach keeps a TUI Ben opened, after printing why", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupFamily();
+      const { attachRunning, child, asParent } = fixture;
+      yield* attachRunning(child.id);
+      const { run } = makeCli(fixture.dirs);
+      // The Parent agent's shell: it may Detach its Child, but not a TUI Ben opened.
+      const shell = {
+        env: {
+          REGENT_THREAD: asParent.threadId,
+          REGENT_TOKEN: asParent.token,
+          PI_SESSION_FILE: asParent.session,
+        },
+        cwd: fixture.alpha,
+      };
+      const name = `alpha/${child.name}`;
+      const reason = `you opened ${name}'s TUI, so an agent cannot close it.`;
+
+      const asJson = yield* run(["detach", child.id, "--json"], shell);
+      expect(asJson).toMatchObject({ code: 2, stderr: "" });
+      expect(JSON.parse(asJson.stdout)).toEqual({ outcome: "kept", thread: name, reason });
+      expect(yield* run(["detach", child.id], shell)).toEqual({
+        code: 2,
+        stdout: `Left ${name}'s TUI open: ${reason}\n`,
+        stderr: "",
+      });
     }).pipe(Effect.scoped),
   );
 });
