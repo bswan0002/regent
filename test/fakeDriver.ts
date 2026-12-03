@@ -7,6 +7,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- `realProcesses` spawns a real child per start.
 import * as NodeChildProcess from "node:child_process";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -44,6 +45,11 @@ export interface FakeProcess {
   /** The Harness dropped a prompt or steer unread. */
   readonly dropInput: (ref: string) => Effect.Effect<void>;
   stopRequested: boolean;
+  /**
+   * Waits until regent asks the process to stop, and gives the Clock's time when it asked. An
+   * idle timer's stop is Supervisor work, which `drain` does not wait for.
+   */
+  readonly stopRequest: Effect.Effect<number>;
   exited: boolean;
   /**
    * Waits until the Supervisor has handled every event this process emitted so far, reports
@@ -164,6 +170,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
   const startGate = Deferred.makeUnsafe<void>();
+  const startHeld = Deferred.makeUnsafe<void>();
   const survivors: Array<number> = [];
   const realPid = () => {
     const child = NodeChildProcess.spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
@@ -177,6 +184,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
       Effect.gen(function* () {
         if (options.holdStarts === true) {
           startsWaiting++;
+          yield* Deferred.succeed(startHeld, undefined);
           yield* Deferred.await(startGate);
         }
         if (failStarts > 0) {
@@ -201,6 +209,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           });
         const exitDeferred = yield* Deferred.make<ProcessExit>();
         const releasedDeferred = yield* Deferred.make<void>();
+        const stopRequestDeferred = yield* Deferred.make<number>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
@@ -232,6 +241,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           pendingWork: false,
           handlesPrompts: false,
           stopRequested: false,
+          stopRequest: Deferred.await(stopRequestDeferred),
           exited: false,
           handled: Effect.suspend(() =>
             lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
@@ -375,6 +385,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           exited: Deferred.await(exitDeferred),
           stop: Effect.gen(function* () {
             fake.stopRequested = true;
+            yield* Deferred.succeed(stopRequestDeferred, yield* Clock.currentTimeMillis);
             if (options.holdStops !== true) yield* exit(0);
             return yield* Deferred.await(exitDeferred);
           }),
@@ -413,6 +424,11 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     get startsWaiting(): number {
       return startsWaiting;
     },
+    /**
+     * Waits until the first start waits under `holdStarts`: the effect that started it is
+     * running, so `drain` would wait on it.
+     */
+    startHeld: Deferred.await(startHeld),
     /** Lets every start waiting under `holdStarts` go on. */
     releaseStarts: Deferred.succeed(startGate, undefined).pipe(Effect.asVoid),
     /** The session's transcript is gone; `modifiedAt` says its file is still there. */
