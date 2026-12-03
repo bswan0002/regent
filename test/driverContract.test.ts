@@ -24,6 +24,8 @@ const FAKE_DEFAULTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,
   liveSettings: true,
+  redirectsChildQuestions: true,
+  dropsQueuedPromptsOnInterrupt: false,
 };
 
 const ENTRIES: ReadonlyArray<DriverEntry> = [
@@ -46,8 +48,6 @@ const ENTRIES: ReadonlyArray<DriverEntry> = [
     script: scriptFake(FAKE_DEFAULTS),
   },
 ];
-
-const SESSION = "33333333-3333-3333-3333-333333333333";
 
 /** The prompt's ref as the Harness names it when its turn ends. */
 const refsOf = (sent: { readonly ref?: string }) => (sent.ref === undefined ? [] : [sent.ref]);
@@ -109,26 +109,28 @@ describe.each(ENTRIES)("$name", (entry) => {
   it.effect("resumes a session that has a conversation", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
-      yield* driver.seedSession(SESSION);
-      const process = yield* driver.start({ sessionRef: SESSION, mustResume: true });
-      expect((yield* driver.launched).resumed).toBe(SESSION);
-      expect(process.sessionRef).toBe(SESSION);
+      yield* driver.seedSession(driver.sessionRef);
+      const process = yield* driver.start({ sessionRef: driver.sessionRef, mustResume: true });
+      expect((yield* driver.launched).resumed).toBe(driver.sessionRef);
+      expect(process.sessionRef).toBe(driver.sessionRef);
     }).pipe(Effect.scoped),
   );
 
   it.effect("refuses to start a session with turns that is gone, as SessionLost", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
-      yield* driver.loseSession(SESSION);
-      const lost = yield* Effect.flip(driver.start({ sessionRef: SESSION, mustResume: true }));
-      expect(lost).toMatchObject({ _tag: "SessionLost", sessionRef: SESSION });
+      yield* driver.loseSession(driver.sessionRef);
+      const lost = yield* Effect.flip(
+        driver.start({ sessionRef: driver.sessionRef, mustResume: true }),
+      );
+      expect(lost).toMatchObject({ _tag: "SessionLost", sessionRef: driver.sessionRef });
       expect(lost._tag === "SessionLost" && lost.detail).toBeTruthy();
       // No file, so nothing says another writer might hold it.
       expect(lost._tag === "SessionLost" && lost.modifiedAt).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
-  it.effect("steers the running turn, and reports a steer read or dropped", () =>
+  it.effect("steers the running turn, and reports when the Harness reads the steer", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
       const process = yield* driver.start();
@@ -142,13 +144,6 @@ describe.each(ENTRIES)("$name", (entry) => {
       expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
       yield* driver.harness.readSteer(read.ref);
       expect(yield* events.next("steer-read")).toEqual({ type: "steer-read", ref: read.ref });
-
-      const dropped = yield* process.steer("Drop me.");
-      yield* driver.harness.dropInput(dropped.ref);
-      expect(yield* events.next("input-dropped")).toEqual({
-        type: "input-dropped",
-        ref: dropped.ref,
-      });
     }).pipe(Effect.scoped),
   );
 
@@ -201,17 +196,9 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("sends a Child's own question to regent_ask, and reports anyone else's", () =>
+  it.effect("answers a question in a Thread with no Parent at once, and reports it", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
-      const child = yield* driver.start({ hasParent: true });
-      const childEvents = yield* watchEvents(child);
-      expect(yield* driver.harness.ask("Which database?")).toBe(ASK_REDIRECT);
-      yield* child.stop;
-      expect((yield* childEvents.all).some((event) => event.type === "dialog-cancelled")).toBe(
-        false,
-      );
-
       const lead = yield* driver.start();
       const leadEvents = yield* watchEvents(lead);
       expect(yield* driver.harness.ask("Which database?")).not.toBe(ASK_REDIRECT);
@@ -232,6 +219,47 @@ describe.each(ENTRIES)("$name", (entry) => {
       const started = (yield* events.all).some((event) => event.type === "turn-started");
       expect(started).toBe(entry.facts.turnStartsOnPrompt);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    `sends a Child's own question to regent_ask: ${entry.facts.redirectsChildQuestions}`,
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* entry.script;
+        const child = yield* driver.start({ hasParent: true });
+        const events = yield* watchEvents(child);
+        const answer = yield* driver.harness.ask("Which database?");
+        expect(answer === ASK_REDIRECT).toBe(entry.facts.redirectsChildQuestions);
+        yield* child.stop;
+        // A question not sent to regent_ask is reported, so Ben sees it.
+        const reported = (yield* events.all).some((event) => event.type === "dialog-cancelled");
+        expect(reported).toBe(!entry.facts.redirectsChildQuestions);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    `drops a prompt queued behind the turn it interrupts: ${entry.facts.dropsQueuedPromptsOnInterrupt}`,
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* entry.script;
+        const process = yield* driver.start();
+        const events = yield* watchEvents(process);
+        yield* process.prompt("A long task.");
+        yield* driver.harness.beginTurn;
+        yield* events.next("turn-started");
+        const queued = yield* process.prompt("Then this.");
+        expect((yield* driver.received(2)).prompts).toEqual(["A long task.", "Then this."]);
+        yield* process.interrupt;
+        yield* driver.harness.endInterruptedTurn;
+        yield* events.next("turn-ended");
+        yield* process.stop;
+        const dropped = (yield* events.all).filter((event) => event.type === "input-dropped");
+        expect(dropped).toEqual(
+          entry.facts.dropsQueuedPromptsOnInterrupt
+            ? [{ type: "input-dropped", ref: queued.ref }]
+            : [],
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect(`shares its process with a TUI: ${entry.facts.sharesProcess}`, () =>
