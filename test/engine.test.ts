@@ -110,6 +110,65 @@ describe("engine drain", () => {
         expect(yield* drain()).toBe(0);
       }).pipe(Effect.scoped),
   );
+
+  it.effect("with held, returns while the held effect runs, once other Threads' work is done", () =>
+    Effect.gen(function* () {
+      const { probe, client, drain } = yield* bootWithProbe;
+      yield* client.send({
+        commandId: "c-1",
+        type: "probe.start",
+        threadId: "t-1",
+        payload: { key: "held", hang: true },
+      });
+      yield* probe.hanging(1);
+      // Behind the held effect on its Thread, so it cannot run.
+      yield* client.send({
+        commandId: "c-2",
+        type: "probe.start",
+        threadId: "t-1",
+        payload: { key: "behind" },
+      });
+      yield* client.send({
+        commandId: "c-3",
+        type: "probe.start",
+        threadId: "t-2",
+        payload: { key: "free", chain: 1 },
+      });
+
+      expect(yield* drain({ held: 1 })).toBe(2);
+      expect(probe.calls.map((call) => call.key)).toEqual(["held", "free", "free"]);
+      expect(yield* historyTypes(client, "t-2")).toEqual([
+        "probe.started",
+        "probe.chained",
+        "probe.done",
+      ]);
+      expect(yield* historyTypes(client, "t-1")).toEqual(["probe.started", "probe.started"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("with held effects in every slot and work due, dies instead of hanging", () =>
+    Effect.gen(function* () {
+      const { probe, client, drain } = yield* bootWithProbe;
+      for (const threadId of ["t-1", "t-2"]) {
+        yield* client.send({
+          commandId: `hang-${threadId}`,
+          type: "probe.start",
+          threadId,
+          payload: { key: threadId, hang: true },
+        });
+      }
+      yield* probe.hanging(2);
+      yield* client.send({
+        commandId: "c-3",
+        type: "probe.start",
+        threadId: "t-3",
+        payload: { key: "starved" },
+      });
+
+      const exit = yield* Effect.exit(drain({ held: 2 }));
+      expect(String(exit)).toContain("Every one of the 2 worker slots runs a held effect");
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("engine idempotency", () => {

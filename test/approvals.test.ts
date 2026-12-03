@@ -11,7 +11,6 @@ import type { ApprovalAnswer } from "../src/approvals/operations.ts";
 import type { ThreadSet } from "../src/threads/operations.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
-import { eventually, settle, waitFor } from "./probe.ts";
 import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
@@ -59,12 +58,11 @@ const setup = (
           input: { file_path: "/tmp/out.txt", content: "hi" },
           title: "Claude wants to write out.txt",
         });
-        const detail = yield* eventually(regent.show(threadId), (detail) =>
-          detail.approvals.some(
-            // A tool call's input is the Harness's own, so the view keeps it unknown.
-            (approval) => (approval.input as { file_path?: unknown }).file_path === "/tmp/out.txt",
-          ),
-        );
+        yield* process.handled;
+        yield* world.drain();
+        const detail = yield* regent.show(threadId);
+        // A tool call's input is the Harness's own, so the view keeps it unknown.
+        expect(detail.approvals.at(-1)!.input).toMatchObject({ file_path: "/tmp/out.txt" });
         return { process, approvalId: detail.approvals.at(-1)!.id };
       });
     return {
@@ -72,6 +70,7 @@ const setup = (
       notifier,
       regent,
       verbs: world.verbs,
+      drain: world.drain,
       dispatch,
       tryDispatch: world.tryDispatch,
       wake,
@@ -141,7 +140,7 @@ describe("an Approval", () => {
         call: "Write: /tmp/out.txt",
         decision: "allow",
       });
-      yield* waitFor(() => process.answers.length === 1);
+      yield* fixture.drain();
       expect(process.answers).toEqual([
         { requestId: "toolu_1", answer: { decision: "allow", scope: "once" } },
       ]);
@@ -163,7 +162,7 @@ describe("an Approval", () => {
         decision: "deny",
         reason: "Not that file.",
       });
-      yield* waitFor(() => first.process.answers.length === 2);
+      yield* fixture.drain();
       expect(first.process.answers).toEqual([
         { requestId: "toolu_1", answer: { decision: "allow", scope: "session" } },
         { requestId: "toolu_2", answer: { decision: "deny", reason: "Not that file." } },
@@ -279,13 +278,13 @@ describe("an interrupt to a Thread blocked on an Approval", () => {
         thread.id,
       );
       expect(sent).toMatchObject({ outcome: "interrupt-requested" });
-      yield* waitFor(() => process.interrupts === 1);
+      yield* fixture.drain();
+      expect(process.interrupts).toBe(1);
       yield* process.withdrawApproval("toolu_1");
+      yield* process.handled;
       yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Stopped." });
-      yield* eventually(
-        fixture.regent.show(thread.id),
-        (detail) => detail.turnState !== "blocked-on-approval",
-      );
+      yield* fixture.drain();
+      expect((yield* fixture.regent.show(thread.id)).turnState).not.toBe("blocked-on-approval");
       expect(yield* fixture.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -299,10 +298,9 @@ describe("an Approval that can no longer be answered", () => {
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Gave up." });
-      const items = yield* eventually(
-        fixture.regent.attention(),
-        (items) => openItems(items, "approval-expired").length === 1,
-      );
+      yield* fixture.drain();
+      const items = yield* fixture.regent.attention();
+      expect(openItems(items, "approval-expired")).toHaveLength(1);
       expect(openItems(items, "approval-pending")).toEqual([]);
       expect(openItems(items, "approval-expired")[0]).toMatchObject({
         summary: expect.stringContaining("its turn ended"),
@@ -325,10 +323,10 @@ describe("an Approval that can no longer be answered", () => {
       const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
       const { process } = yield* fixture.requestApproval(thread.id);
       yield* process.withdrawApproval("toolu_1");
-      const items = yield* eventually(
-        fixture.regent.attention(),
-        (items) => openItems(items, "approval-expired").length === 1,
-      );
+      yield* process.handled;
+      yield* fixture.drain();
+      const items = yield* fixture.regent.attention();
+      expect(openItems(items, "approval-expired")).toHaveLength(1);
       expect(items[0]!.summary).toContain("Claude withdrew the request");
     }).pipe(Effect.scoped),
   );
@@ -340,13 +338,12 @@ describe("an Approval that can no longer be answered", () => {
       const { process } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       yield* process.exit(1);
-      const items = yield* eventually(
-        fixture.regent.attention(),
-        (items) => openItems(items, "approval-expired").length === 1,
-      );
+      yield* process.released;
+      yield* fixture.drain();
+      const items = yield* fixture.regent.attention();
+      expect(openItems(items, "approval-expired")).toHaveLength(1);
       expect(items[0]!.summary).toContain("its Headless process exited");
       // The tool call never ran, so Continuation waits for Ben.
-      yield* settle;
       expect(fixture.fake.processes).toHaveLength(1);
       expect((yield* fixture.regent.show(thread.id)).turnState).toBe("cut-off");
     }).pipe(Effect.scoped),
@@ -361,9 +358,10 @@ describe("an Approval that can no longer be answered", () => {
       // The turn ends as soon as the answer is recorded, whether or not its delivery ran yet.
       yield* fixture.regent.answer(approvalId, { decision: "allow" });
       yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Wrote it." });
-      yield* waitFor(() => process.answers.length === 1);
+      yield* fixture.drain();
+      expect(process.answers).toHaveLength(1);
       // The turn was open before the Stop hook, so idle comes from its end.
-      yield* eventually(fixture.regent.show(thread.id), (detail) => detail.turnState === "idle");
+      expect((yield* fixture.regent.show(thread.id)).turnState).toBe("idle");
       expect(yield* fixture.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -375,10 +373,9 @@ describe("an Approval that can no longer be answered", () => {
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       process.forgetApproval("toolu_1");
       yield* fixture.regent.answer(approvalId, { decision: "allow" });
-      const items = yield* eventually(
-        fixture.regent.attention(),
-        (items) => openItems(items, "approval-expired").length === 1,
-      );
+      yield* fixture.drain();
+      const items = yield* fixture.regent.attention();
+      expect(openItems(items, "approval-expired")).toHaveLength(1);
       expect(items[0]!.summary).toContain("gone before your answer reached it");
       expect(process.answers).toEqual([]);
     }).pipe(Effect.scoped),
@@ -427,7 +424,8 @@ describe("an Approval that can no longer be answered", () => {
       const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
       yield* fixture.requestApproval(thread.id);
       yield* fixture.dispatch("thread.archive", {}, thread.id);
-      yield* waitFor(() => fixture.fake.latest.exited);
+      yield* fixture.fake.latest.released;
+      expect(fixture.fake.latest.exited).toBe(true);
       expect(yield* fixture.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -493,7 +491,7 @@ describe("regent set", () => {
         ],
       });
       expect(set.note).toBeUndefined();
-      yield* waitFor(() => process.settings.length === 1);
+      yield* fixture.drain();
       expect(process.settings).toEqual([{ model: "model-b", permissionMode: "manual" }]);
       expect(yield* fixture.regent.show(thread.id)).toMatchObject({
         model: "model-b",
@@ -521,17 +519,21 @@ describe("regent set", () => {
       });
       expect(set.note).toContain("does not enforce");
       // pi takes no settings live, so its idle process stops, and the next launch has them.
-      yield* waitFor(() => first.exited);
+      yield* first.released;
+      expect(first.exited).toBe(true);
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
-      yield* waitFor(() => fixture.fake.processes.length === 2);
+      yield* fixture.drain();
+      expect(fixture.fake.processes).toHaveLength(2);
       expect(fixture.fake.latest.spec).toMatchObject({ model: "model-b", permissionMode: "plan" });
       // A Permission mode alone is only recorded: pi keeps running.
       const second = fixture.fake.latest;
       yield* second.startTurn;
       yield* second.endTurn("completed", "Done.");
+      yield* second.handled;
       yield* fixture.regent.set(thread.id, { permissionMode: "manual" });
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Once more." });
-      yield* waitFor(() => second.prompts.length === 2);
+      yield* fixture.drain();
+      expect(second.prompts).toHaveLength(2);
       expect(fixture.fake.processes).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
