@@ -23,6 +23,7 @@ A [Thread outside any Project](../concepts/projects-and-workspaces.md#threads-ou
 | `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                               |
 | `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                              |
 | `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle      |
+| `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its Account's usage limit continues by itself once the limit resets          |
 | `peek_layout`                      | a float | The command that places Peek when you press `v` in `regent tui`. See [Peek](#peek)                       |
 
 The two delegation limits apply to agents' Delegates only. Your own Delegates aren't limited.

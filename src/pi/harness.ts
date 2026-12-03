@@ -1,10 +1,11 @@
 /** pi's entry in the Harness registry (ADR-0010). */
 import * as Effect from "effect/Effect";
+import { normalizeDirectory } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { piChecks } from "./doctor.ts";
 import { buildPiAttachLaunch, PI_ADAPTER_EXTENSION, PI_ROLE_LAUNCH } from "./launch.ts";
-import { newPiSessionFile } from "./sessionFile.ts";
+import { flagValue, newPiSessionFile } from "./sessionFile.ts";
 
 export interface PiHarnessOptions {
   /**
@@ -77,6 +78,16 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     // set none.
     shellSession: { proof: "PI_SESSION_FILE", marks: ["PI_SESSION_FILE", "PI_SESSION_ID"] },
     roleLaunch: PI_ROLE_LAUNCH,
+    // pi logs in to each model provider separately, under its agent directory (#418, story 32).
+    // A model named with no provider, or none yet, leaves the provider unknown.
+    account: ({ env, launchArgs, model }) => {
+      const agentDir = normalizeDirectory(
+        flagValue(launchArgs, "--agent-dir") || env["PI_CODING_AGENT_DIR"] || "~/.pi/agent",
+        env,
+      );
+      const slash = model?.indexOf("/") ?? -1;
+      return `pi:${agentDir}:${slash > 0 ? model!.slice(0, slash) : ""}`;
+    },
     doctor: { checks: piChecks },
   };
 };

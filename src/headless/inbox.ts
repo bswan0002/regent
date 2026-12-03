@@ -53,6 +53,7 @@ import {
   SessionReleased,
   type ThreadRow,
 } from "./decisions.ts";
+import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
@@ -155,10 +156,13 @@ export interface Unfinished {
   readonly messages: ReadonlyArray<ReadModel.MessageRow>;
 }
 
-/** A recorded hold, or a missing directory outside any Project (#242), which is never recorded. */
-type Hold = InboxHoldReason | "directory-missing";
+/**
+ * A recorded hold, or one derived and never recorded: a missing directory outside any Project
+ * (#242), or a paused Account (#421).
+ */
+type Hold = InboxHoldReason | "directory-missing" | "usage-limit";
 
-const HOLD_CAUSE: Record<Hold, string> = {
+const HOLD_CAUSE: Record<Exclude<Hold, "usage-limit">, string> = {
   "crash-loop": "the Thread kept losing its process, so regent stopped it, and",
   stopped: "the Thread was stopped, so",
   "directory-missing": "the Thread's directory is missing, so",
@@ -166,10 +170,13 @@ const HOLD_CAUSE: Record<Hold, string> = {
 };
 
 const holdFallback = (hold: Hold) =>
-  `${HOLD_CAUSE[hold]} Messages wait until the human next speaks to it`;
+  hold === "usage-limit"
+    ? "the Thread's Account hit its usage limit, so Messages wait until it resets"
+    : `${HOLD_CAUSE[hold]} Messages wait until the human next speaks to it`;
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
   const { readModel, threadById, attachment } = Decisions.make(sql);
+  const accounts = Accounts.make(sql, configDir, harnesses);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
   /** The hold recorded on the Thread's Inbox, which only Ben's speaking releases. */
@@ -179,13 +186,15 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     `.pipe(Effect.map((rows) => rows[0]?.reason));
 
   /**
-   * Why the Thread's Inbox is held until Ben next speaks to it, if it is. A missing directory
-   * (#242) is not recorded: it holds while its Attention item is open and the directory is still
-   * gone, so whatever comes once it is back delivers, and Ben's speaking resolves the item.
+   * Why the Thread's Inbox is held, if it is: until Ben next speaks to it, or until its Account's
+   * pause lifts. Neither a paused Account (#421) nor a missing directory (#242) is recorded. A
+   * missing directory holds while its Attention item is open and the directory is still gone, so
+   * whatever comes once it is back delivers, and Ben's speaking resolves the item.
    */
   const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
     const stored = yield* storedHold(threadId);
     if (stored !== undefined) return stored;
+    if ((yield* accounts.pauseOf(threadId)) !== undefined) return "usage-limit" as const;
     const thread = yield* threadById(threadId);
     if (thread?.project !== NO_PROJECT || realDirectory(thread.cwd) !== undefined) return undefined;
     const open = yield* sql`
@@ -756,8 +765,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * A Message from regent, delivered alone so it runs before anything else waiting: a
    * Continuation. Its turn's start spends a Wake (#7), so with none left it waits, held, for Ben;
-   * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, as
-   * `deliver` holds what waits.
+   * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, and
+   * a paused Account until its pause lifts, as `deliver` holds what waits.
    */
   const continueWith = Effect.fn("inbox.continueWith")(function* (
     commandId: string,
@@ -777,7 +786,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         outcome,
         ...(free ? { free: true } : {}),
       });
-    if (yield* awaitingTui(threadId)) {
+    // A paused Account's Continuation waits for the pause to lift, as anything else does (#421).
+    if ((yield* awaitingTui(threadId)) || (yield* accounts.pauseOf(threadId)) !== undefined) {
       return { events: [queued("queued")], effects: [] } satisfies Planned;
     }
     const size = budgetSize();

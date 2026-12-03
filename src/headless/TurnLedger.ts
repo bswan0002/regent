@@ -39,6 +39,7 @@ import {
   TurnOriginCorrected,
   TurnStartedEvent,
 } from "./decisions.ts";
+import type { Accounts } from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
@@ -184,7 +185,7 @@ const NO_BEN: BenConfirmed = {
 
 type EndingTurn = Pick<TurnRow, "turn_id" | "origin" | "prompt_id">;
 
-export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
+export const make = (sql: SqlClient.SqlClient, inbox: Inbox, accounts: Accounts) => {
   const { readModel, threadById } = Decisions.make(sql);
 
   /** A delivery's Messages still on their way, if it is unfinished. */
@@ -414,6 +415,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
             : { backgroundPending: input.backgroundPending }),
         }),
       ]);
+      // A turn failed at its Account's usage limit pauses the Account, so the delivery below
+      // waits for the reset, as every other Thread on it does (#421).
+      if (input.outcome === "failed") {
+        const paused = yield* accounts.failed(commandId, threadId, now, input.failure);
+        yield* stage(paused.events);
+        effects.push(...paused.effects);
+      }
       const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
       yield* stage(ben.events);
       effects.push(...ben.effects);
@@ -472,6 +480,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const idle = (yield* readModel.openTurn(threadId)) === undefined;
     // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
     yield* stage(read.events);
+    const paused: Array<NewEffect> = [];
     if (turn.status === "completed" && input.outcome === "failed") {
       yield* stage([
         newEvent(TurnEndedEvent, {
@@ -481,6 +490,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
           ...(input.failure === undefined ? {} : { failure: input.failure }),
         }),
       ]);
+      const pause = yield* accounts.failed(commandId, threadId, now, input.failure);
+      yield* stage(pause.events);
+      paused.push(...pause.effects);
     }
     const reply =
       turn.status === "completed" && input.outcome === "completed"
@@ -493,10 +505,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
           })
         : { events: [], effects: [] };
     yield* stage(reply.events);
-    if (input.read.length === 0 || !idle) return { effects: reply.effects };
+    if (input.read.length === 0 || !idle) return { effects: [...paused, ...reply.effects] };
     const next = yield* inbox.deliver(commandId, threadId);
     yield* stage(next.events);
-    return { effects: [...reply.effects, ...next.effects] };
+    return { effects: [...paused, ...reply.effects, ...next.effects] };
   });
 
   const sessionChanged = Effect.fn("TurnLedger.sessionChanged")(function* (

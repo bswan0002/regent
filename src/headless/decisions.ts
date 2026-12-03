@@ -187,9 +187,32 @@ export const InboxHeld = eventDefinition("inbox.held", {
   payload: Schema.Struct({ reason: Schema.optionalKey(InboxHoldReason) }),
 });
 export const InboxReleased = eventDefinition("inbox.released", { payload: Schema.Struct({}) });
-/** An automatic Continuation after a lost process, which the crash-loop cap counts. */
+/**
+ * An automatic Continuation regent sent. The crash-loop cap counts all but `usage-limit`: a
+ * paused Account's resume (#421) is free.
+ */
 export const ContinuationCounted = eventDefinition("continuation.counted", {
-  payload: Schema.Struct({ cause: Schema.Literals([...ResumeCause.literals, "detach"]) }),
+  payload: Schema.Struct({
+    cause: Schema.Literals([...ResumeCause.literals, "detach", "usage-limit"]),
+  }),
+});
+/**
+ * A turn failed at its Account's usage limit (#418): the Account is paused until `pausedUntil`,
+ * epoch milliseconds, and its Threads' Inboxes wait. A pause already running is extended, never
+ * shortened. Recorded on the Thread whose failure paused it.
+ */
+export const AccountPaused = eventDefinition("account.paused", {
+  payload: Schema.Struct({
+    account: Schema.String,
+    harness: Schema.String,
+    pausedUntil: Schema.Number,
+    /** The Harness reported the reset time; false for a fallback period. */
+    reported: Schema.Boolean,
+  }),
+});
+/** The Account's pause lifted: its Threads' Inboxes deliver again. */
+export const AccountLifted = eventDefinition("account.lifted", {
+  payload: Schema.Struct({ account: Schema.String }),
 });
 /** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */
 export const ResumePlanned = eventDefinition("resume.planned", {

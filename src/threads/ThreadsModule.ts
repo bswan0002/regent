@@ -83,6 +83,7 @@ import {
   type FailedMessage,
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
+import * as Accounts from "../headless/accounts.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
 import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
@@ -455,6 +456,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   );
 
   const readModel = ReadModel.make(sql);
+  const accounts = Accounts.make(sql, options.configDir, harnesses);
 
   /** The open Request whose Message the Thread has received or is receiving (#44, "serving"). */
   const servedRequestOf = Effect.fn("ThreadsModule.servedRequestOf")(function* (threadId: string) {
@@ -550,9 +552,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           `
       ).map((sender) => [sender.thread_id, `${sender.project}/${sender.name}`] as const),
     );
+    const paused = row.archived_at === null ? yield* accounts.pauseView(row.thread_id) : undefined;
     return {
       ...(yield* viewOf(row, settings)),
       approvals: (yield* pendingApprovals(sql, row.thread_id)).map(toApprovalView),
+      ...(paused === undefined ? {} : { paused }),
       session: {
         current: row.session_ref,
         superseded: superseded.map((session) => session.session_ref),
@@ -996,7 +1000,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       },
       "The Thread was archived.",
     );
-    const stamp = <A extends { readonly threadId?: string }>(item: A): A =>
+    const stamp = <A extends { readonly threadId?: string | null }>(item: A): A =>
       item.threadId === undefined ? { ...item, threadId: id } : item;
     // Its own isolated Workspace is removed if nothing would be lost, else kept (#53).
     const workspace = archiveCleanup(key, thread);

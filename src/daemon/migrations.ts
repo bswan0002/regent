@@ -755,6 +755,28 @@ const turnFailures = Effect.gen(function* () {
   yield* sql`UPDATE turns SET failure_class = 'unknown' WHERE status = 'failed'`;
 });
 
+/**
+ * Paused Accounts (#418, #421): an Account whose usage limit was hit, until it resets. The row
+ * outlives the pause (`lifted_at`), so the fallback streak carries across pauses. `reported`: the
+ * Harness gave the reset time; 0 for a fallback period. `paused_by`: the Thread whose failure
+ * paused it.
+ */
+const pausedAccounts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE paused_accounts (
+      account TEXT PRIMARY KEY,
+      harness TEXT NOT NULL,
+      paused_at INTEGER NOT NULL,
+      paused_until INTEGER NOT NULL,
+      reported INTEGER NOT NULL,
+      fallback_streak INTEGER NOT NULL DEFAULT 0,
+      paused_by TEXT NOT NULL,
+      lifted_at INTEGER
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -781,4 +803,5 @@ export const migrations = {
   "23_harness_model": harnessModel,
   "24_attach_awaits_session": attachAwaitsSession,
   "25_turn_failures": turnFailures,
+  "26_paused_accounts": pausedAccounts,
 };

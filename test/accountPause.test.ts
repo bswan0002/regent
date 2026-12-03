@@ -1,0 +1,266 @@
+/**
+ * A paused Account (#421): a Headless turn that fails at its Account's usage limit, with a reset
+ * time, holds the Inbox of every Thread on the Account until the reset, and the reset continues
+ * the Thread the limit cut off. pi Threads on the fake Driver play the Harness; their Account is
+ * pi's agent directory and the provider of their model.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
+import type { FakeProcess } from "./fakeDriver.ts";
+import { tempStateDir } from "./harness.ts";
+
+type Running = Effect.Success<ReturnType<typeof setupAttach>>;
+
+const TWO_HOURS = 2 * 60 * 60_000;
+
+/** Roles that put a Thread on another Account: another model provider, another agent directory. */
+const ROLES = [
+  `[roles.anthropic]`,
+  `model = "anthropic/claude-opus-5-5"`,
+  `[roles.elsewhere.launch]`,
+  `env = { PI_CODING_AGENT_DIR = "~/.pi/other-agent" }`,
+  ``,
+].join("\n");
+
+const setup = (options: AttachSetupOptions = {}) => setupAttach({ projectToml: ROLES, ...options });
+
+const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
+
+/** Every prompt the Thread's processes got, oldest first. */
+const promptsOf = (daemon: Running, threadId: string) =>
+  daemon.fake.processes
+    .filter((process) => process.spec.threadId === threadId)
+    .flatMap((process) => process.prompts);
+
+const latestOf = (daemon: Running, threadId: string) =>
+  daemon.fake.processes.findLast((process) => process.spec.threadId === threadId)!;
+
+/**
+ * Ben gives the idle Thread a job, and its turn fails at the usage limit, which resets two hours
+ * from now. Returns the reset time.
+ */
+const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess) =>
+  Effect.gen(function* () {
+    yield* daemon.verbs.ben.send({ to: { ref: threadId }, body: "Big job." });
+    yield* daemon.drain();
+    const resetsAt = (yield* Clock.currentTimeMillis) + TWO_HOURS;
+    yield* process.startTurn;
+    yield* process.endTurn("failed", "You've hit your limit.", {
+      class: "usage-limit",
+      resetsAt,
+      label: "rate_limit",
+    });
+    yield* process.handled;
+    yield* daemon.drain();
+    return resetsAt;
+  });
+
+describe("a paused Account", () => {
+  it.effect(
+    "holds its Threads' Inboxes until the reset, then continues the cut-off Thread and delivers what waited",
+    () =>
+      Effect.gen(function* () {
+        const daemon = yield* setup();
+        const a = yield* daemon.idleThread;
+        const b = yield* daemon.idleThread;
+        const resetsAt = yield* hitsLimit(daemon, a.thread.id, a.process);
+        expect(promptsOf(daemon, a.thread.id)).toHaveLength(2);
+
+        const sent = yield* daemon.verbs
+          .of(a.process)
+          .send({ to: { ref: b.thread.id }, body: "From a." });
+        expect(sent.sent).toMatchObject({
+          outcome: "queued",
+          fallback: expect.stringContaining("usage limit"),
+        });
+        yield* daemon.drain();
+        expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
+        expect((yield* daemon.regent.show(b.thread.id)).paused).toEqual({
+          account: expect.stringMatching(/^pi:.+:openai-codex$/),
+          until: iso(resetsAt),
+        });
+        const items = yield* daemon.regent.attention;
+        expect(items).toHaveLength(1);
+        expect(items[0]).toMatchObject({
+          kind: "usage-limit",
+          threadId: a.thread.id,
+          summary: expect.stringContaining(iso(resetsAt)),
+        });
+        expect(items[0]!.summary).toContain(`alpha/${a.thread.name}`);
+        expect(items[0]!.summary).toContain(`alpha/${b.thread.name}`);
+        expect(daemon.notifier.items.map((item) => item.kind)).toContain("usage-limit");
+
+        yield* daemon.drain({ advance: true });
+
+        expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(resetsAt);
+        const continued = promptsOf(daemon, a.thread.id);
+        expect(continued).toHaveLength(3);
+        expect(continued[2]).toContain("usage limit");
+        expect(continued[2]).toContain("Continue where you left off.");
+        expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From a.");
+        expect((yield* daemon.regent.show(b.thread.id)).paused).toBeUndefined();
+        expect(yield* daemon.regent.attention).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves Threads on another provider or agent directory alone", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      const { ben } = daemon.verbs;
+      const other = (yield* ben.create({ where: { project: "alpha" }, role: "anthropic" })).thread;
+      const elsewhere = (yield* ben.create({ where: { project: "alpha" }, role: "elsewhere" }))
+        .thread;
+      yield* hitsLimit(daemon, a.thread.id, a.process);
+
+      for (const thread of [other, elsewhere]) {
+        const sent = yield* ben.send({ to: { ref: thread.id }, body: "Still on." });
+        expect(sent.sent.outcome).toBe("woke");
+        yield* daemon.drain();
+        expect(promptsOf(daemon, thread.id)).toHaveLength(1);
+        expect((yield* daemon.regent.show(thread.id)).paused).toBeUndefined();
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resumes with neither the Wake budget nor the crash-loop cap", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      yield* hitsLimit(daemon, a.thread.id, a.process);
+      const before = (yield* daemon.regent.show(a.thread.id)).wakeBudgetLeft;
+
+      yield* daemon.drain({ advance: true });
+      const resumed = latestOf(daemon, a.thread.id);
+      yield* resumed.startTurn;
+      yield* resumed.handled;
+      const after = yield* daemon.regent.show(a.thread.id);
+      expect(after.recentTurns[0]).toMatchObject({ origin: "continuation", status: "open" });
+      expect(after.wakeBudgetLeft).toBe(before);
+
+      // The cap allows 3 Continuations after lost processes within 5 minutes: the resume took
+      // none of them.
+      for (let i = 0; i < 3; i++) {
+        const dying = latestOf(daemon, a.thread.id);
+        yield* dying.exit(1);
+        yield* dying.released;
+        yield* daemon.drain();
+        const next = latestOf(daemon, a.thread.id);
+        expect(next).not.toBe(dying);
+        expect(next.prompts).toHaveLength(1);
+        yield* next.startTurn;
+        yield* next.handled;
+      }
+      expect(yield* daemon.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds an Attached Thread's Inbox, and sends it no Continuation", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      const b = yield* daemon.idleThread;
+      // b's own turn hits the limit; then Ben takes it into his TUI.
+      yield* hitsLimit(daemon, b.thread.id, b.process);
+      const { pi } = yield* daemon.attachRunning(b.thread.id);
+      yield* daemon.drain();
+      const sentBefore = pi.sent.length;
+
+      const sent = yield* daemon.verbs
+        .of(a.process)
+        .send({ to: { ref: b.thread.id }, body: "From a." });
+      expect(sent.sent.outcome).toBe("queued");
+      yield* daemon.drain();
+      expect(pi.sent).toHaveLength(sentBefore);
+
+      yield* daemon.drain({ advance: true });
+
+      expect(pi.sent.slice(sentBefore).map((delivery) => delivery.content)).toEqual([
+        expect.stringContaining("From a."),
+      ]);
+      expect(pi.sent.some((delivery) => delivery.content.includes("usage limit"))).toBe(false);
+      // a failed nothing, so it gets nothing.
+      expect(promptsOf(daemon, a.thread.id)).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("still pauses, but continues nothing, with resume_after_usage_limit off", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup({ config: "resume_after_usage_limit = false\n" });
+      const a = yield* daemon.idleThread;
+      const b = yield* daemon.idleThread;
+      yield* hitsLimit(daemon, a.thread.id, a.process);
+      yield* daemon.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
+      yield* daemon.drain();
+      expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
+      expect((yield* daemon.regent.attention)[0]?.summary).toContain(
+        "`resume_after_usage_limit` is off",
+      );
+
+      yield* daemon.drain({ advance: true });
+
+      expect(promptsOf(daemon, a.thread.id)).toHaveLength(2);
+      expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From a.");
+      expect(yield* daemon.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("opens one item for the Account however many of its Threads hit the limit", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      const b = yield* daemon.idleThread;
+      yield* daemon.verbs.ben.send({ to: { ref: b.thread.id }, body: "Also big." });
+      yield* daemon.drain();
+      yield* b.process.startTurn;
+      yield* b.process.handled;
+      // b's turn was running when a's failed, so it carries on, and then fails too.
+      yield* hitsLimit(daemon, a.thread.id, a.process);
+      yield* b.process.endTurn("failed", "You've hit your limit.", {
+        class: "usage-limit",
+        resetsAt: (yield* Clock.currentTimeMillis) + TWO_HOURS,
+      });
+      yield* b.process.handled;
+      yield* daemon.drain();
+      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["usage-limit"]);
+
+      yield* daemon.drain({ advance: true });
+
+      expect(yield* daemon.regent.attention).toEqual([]);
+      for (const thread of [a.thread, b.thread]) {
+        expect(promptsOf(daemon, thread.id).at(-1)).toContain("Continue where you left off.");
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays paused across a Daemon restart, and resumes on time", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+      const first = yield* setup({ dirs }).pipe(Scope.provide(scope));
+      const a = yield* first.idleThread;
+      const b = yield* first.idleThread;
+      const resetsAt = yield* hitsLimit(first, a.thread.id, a.process);
+      yield* Scope.close(scope, Exit.void);
+
+      const next = yield* setup({ dirs });
+      yield* next.drain();
+      expect((yield* next.regent.show(b.thread.id)).paused?.until).toBe(iso(resetsAt));
+      const sent = yield* next.verbs.ben.send({ to: { ref: b.thread.id }, body: "After." });
+      expect(sent.sent.outcome).toBe("queued");
+      yield* next.drain();
+      expect(promptsOf(next, b.thread.id)).toEqual([]);
+
+      yield* next.drain({ advance: true });
+
+      expect(promptsOf(next, a.thread.id).at(-1)).toContain("Continue where you left off.");
+      expect(promptsOf(next, b.thread.id).at(-1)).toContain("After.");
+      expect(yield* next.regent.attention).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});

@@ -13,9 +13,10 @@ An Attention item is something only you can unblock, or something you should kno
 - a Thread sent you a Message
 - a delivery or another background step failed after regent retried it
 - regent's Adapter inside a Harness doesn't match the running Daemon
-- regent answered a dialog that a Headless Harness opened for a person, such as a question or a proposed plan
+- regent answered a dialog that a Headless Harness opened for a person
 - regent couldn't resume a Thread's session, or something outside regent wrote to it
 - a Thread kept crashing, so regent stopped restarting it
+- an Account hit its usage limit, so its Threads wait until the limit resets
 - archiving a Thread kept its isolated Workspace, because removing it would lose work
 - a Thread's directory is missing
 - a Hook failed, or regent stopped a chain of Hooks
@@ -26,7 +27,7 @@ For a notification when an item opens, add a `post-attention` [Hook](../referenc
 
 ## Approvals stop a Headless Thread
 
-An Approval is a Headless Thread asking to do something outside its Permission mode, such as running a command its mode doesn't allow. The Thread is blocked until you answer. Only you can answer an Approval. An agent can't, even a Parent.
+An Approval is a Headless Thread asking to do something outside its Permission mode. The Thread is blocked until you answer. Only you can answer an Approval. An agent can't, even a Parent.
 
 - `regent approve <id>` lets the call run. Add `--session` to allow the same call for the rest of the Thread's session.
 - `regent deny <id> [reason]` refuses it. The agent hears your reason.

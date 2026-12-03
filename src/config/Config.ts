@@ -69,6 +69,7 @@ const SettingsFile = Schema.Struct({
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
   request_attention_after_seconds: Schema.optionalKey(PositiveInt),
+  resume_after_usage_limit: Schema.optionalKey(Schema.Boolean),
 });
 
 export interface DaemonSettings {
@@ -89,6 +90,11 @@ export interface DaemonSettings {
   readonly questionAttentionAfterSeconds: number;
   /** How long a Request stays open before it becomes an Attention item. */
   readonly requestAttentionAfterSeconds: number;
+  /**
+   * Whether a paused Account's resume continues the Headless Threads its limit cut off (#421).
+   * Off, the pause still holds their Inboxes until the reset.
+   */
+  readonly resumeAfterUsageLimit: boolean;
 }
 
 export interface DelegationLimits {
@@ -110,6 +116,7 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
+  resumeAfterUsageLimit: true,
 };
 
 /** The Workspace providers (#44, "Workspace providers"). */
@@ -346,6 +353,8 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
     requestAttentionAfterSeconds:
       decoded.value.request_attention_after_seconds ??
       DEFAULT_SETTINGS.requestAttentionAfterSeconds,
+    resumeAfterUsageLimit:
+      decoded.value.resume_after_usage_limit ?? DEFAULT_SETTINGS.resumeAfterUsageLimit,
   };
 };
 

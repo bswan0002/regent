@@ -11,7 +11,7 @@ import { AttentionItemView } from "../attention/attention.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
-import { TurnState } from "../headless/operations.ts";
+import { AccountPause, TurnState } from "../headless/operations.ts";
 import { FailureView } from "../headless/turnFailure.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
@@ -145,6 +145,8 @@ export const ThreadDetail = Schema.Struct({
   ...threadViewFields,
   /** Approvals that wait for Ben, oldest first. */
   approvals: Schema.Array(ApprovalView),
+  /** Its Inbox waits for its paused Account (#421). Absent otherwise. */
+  paused: Schema.optionalKey(AccountPause),
   session: Schema.Struct({
     /** The pi session file or Claude session id, once the first Headless start learned it. */
     current: Schema.NullOr(Schema.String),

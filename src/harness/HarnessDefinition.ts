@@ -24,6 +24,7 @@ import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { Check, DoctorHost } from "../doctor/probe.ts";
 import type { HeadlessDriver } from "../headless/Driver.ts";
+import type { AccountLaunch } from "./account.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 
 /**
@@ -196,5 +197,10 @@ export interface HarnessDefinition {
    * args that collide with regent's own flags, or that a launch of this Harness cannot carry.
    */
   readonly roleLaunch: Schema.Codec<unknown, unknown>;
+  /**
+   * The Account a launch bills its turns to (`./account.ts`, #418): Threads with one key share a
+   * usage limit, so a limit on one pauses them all.
+   */
+  readonly account: (launch: AccountLaunch) => string;
   readonly doctor: HarnessDoctor;
 }
