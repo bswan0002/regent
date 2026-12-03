@@ -297,33 +297,36 @@ describe("a Headless pi Thread", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("puts a prompt back in the Inbox when the process dies before reading it", () =>
-    Effect.gen(function* () {
-      const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Unread." });
-      yield* drain();
-      expect(fake.prompts).toHaveLength(1);
-      expect((yield* regent.show(thread.id)).recentMessages[0]).toMatchObject({
-        status: "delivering",
-      });
+  it.effect(
+    "puts a prompt back in the Inbox when it settles as unread after the process dies",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, verbs, drain } = yield* setup();
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Unread." });
+        yield* drain();
+        expect(fake.prompts).toHaveLength(1);
+        expect((yield* regent.show(thread.id)).recentMessages[0]).toMatchObject({
+          status: "delivering",
+        });
 
-      yield* fake.latest.exit(1);
-      yield* fake.latest.released;
+        yield* fake.latest.exit(1);
+        yield* fake.latest.released;
+        yield* drain();
 
-      const detail = yield* regent.show(thread.id);
-      expect(detail).toMatchObject({ inboxCount: 1, lease: null });
-      expect(detail.recentMessages[0]).toMatchObject({ body: "Unread.", status: "pending" });
-      // Not redelivered by itself, now or later, so a pi that dies on every prompt cannot loop.
-      yield* drain({ advance: true });
-      expect(fake.processes).toHaveLength(1);
+        const detail = yield* regent.show(thread.id);
+        expect(detail).toMatchObject({ inboxCount: 1, lease: null });
+        expect(detail.recentMessages[0]).toMatchObject({ body: "Unread.", status: "pending" });
+        // Not redelivered by itself, now or later, so a pi that dies on every prompt cannot loop.
+        yield* drain({ advance: true });
+        expect(fake.processes).toHaveLength(1);
 
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello again." });
-      yield* drain();
-      expect(fake.processes).toHaveLength(2);
-      expect(fake.latest.prompts).toHaveLength(1);
-      expect(fake.latest.prompts[0]).toMatch(/Unread\.[\s\S]*Hello again\./);
-    }).pipe(Effect.scoped),
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello again." });
+        yield* drain();
+        expect(fake.processes).toHaveLength(2);
+        expect(fake.latest.prompts).toHaveLength(1);
+        expect(fake.latest.prompts[0]).toMatch(/Unread\.[\s\S]*Hello again\./);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("delivers Messages queued behind a delivery that failed", () =>

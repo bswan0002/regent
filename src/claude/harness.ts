@@ -40,6 +40,8 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
             transcriptFacts(transcriptPath(spec.env, spec.cwd, spec.sessionRef)).userInterrupted,
         ),
     },
+    // Settled by the id regent gives each prompt (#415, #416); until then it can't tell.
+    evidence: undefined,
     enforcesPermissionModes: true,
     // Its channel cannot steer or interrupt a running turn, so those queue while Attached.
     steersWhileAttached: false,

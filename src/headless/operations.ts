@@ -171,6 +171,14 @@ export const PeekEvent = Schema.Union([
     type: Schema.Literal("sent"),
     ...ids,
     deliveryId: Schema.optionalKey(Schema.String),
+    /** It carries a Message settling could not account for (#413). */
+    possibleRepeat: Schema.optionalKey(Schema.Boolean),
+  }),
+  /** A delivery whose process was gone was settled on the Harness's record (#413). */
+  Schema.Struct({
+    type: Schema.Literal("settled"),
+    ...ids,
+    verdict: Schema.optionalKey(Schema.Literals(["read", "unread", "unknown", "lost"])),
   }),
   Schema.Struct({
     type: Schema.Literal("accepted"),

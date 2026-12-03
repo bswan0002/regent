@@ -38,6 +38,8 @@ export interface MessageRow {
   readonly request_part: "request" | "ending" | null;
   /** A delayed Message's time, until its release (#388); null for any other. */
   readonly not_before: number | null;
+  /** 1 once settling could not tell whether the Harness read it (#413): it may be a repeat. */
+  readonly possible_repeat: number;
 }
 
 export interface TurnRow {
@@ -135,6 +137,19 @@ export const make = (sql: SqlClient.SqlClient) => {
       ORDER BY rowid
     `;
 
+  /**
+   * Sent deliveries whose process is gone, which no settle has decided yet (#413): sent to a
+   * Lease generation that no longer holds the Lease, or before regent recorded which.
+   */
+  const unsettledDeliveries = (threadId: string) =>
+    sql<DeliveryRow>`
+      SELECT d.* FROM deliveries d LEFT JOIN leases l ON l.thread_id = d.thread_id
+      WHERE d.thread_id = ${threadId} AND d.status = 'sent'
+        AND (d.sent_generation IS NULL OR l.generation IS NULL
+          OR l.generation <> d.sent_generation)
+      ORDER BY d.rowid
+    `;
+
   const lease = (threadId: string) =>
     sql<LeaseRow>`SELECT * FROM leases WHERE thread_id = ${threadId}`.pipe(
       Effect.map((rows) => rows[0]),
@@ -176,6 +191,7 @@ export const make = (sql: SqlClient.SqlClient) => {
     turn,
     openTurn,
     unfinishedDeliveries,
+    unsettledDeliveries,
     lease,
     recentTurns,
     recentMessages,

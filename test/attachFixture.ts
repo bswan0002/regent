@@ -25,7 +25,7 @@ import type { Versions } from "../src/protocol.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { readOutsideDaemon } from "./realWait.ts";
-import { makeWorld, nextCommandId } from "./world.ts";
+import { makeWorld, nextCommandId, type SettleScript } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
@@ -188,6 +188,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly hookRunner?: HookRunner;
   /** Plays an older or newer Daemon (`WorldOptions`). */
   readonly versions?: Versions;
+  /** The settle verdicts from the start (`WorldOptions`). */
+  readonly settle?: SettleScript;
 }
 
 /**
@@ -218,6 +220,7 @@ export const setupAttach = ({
       ...(versions === undefined ? {} : { versions }),
       ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
       ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
+      ...(options.settle === undefined ? {} : { settle: options.settle }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
       ...(options.tui === undefined
@@ -375,6 +378,7 @@ export const setupAttach = ({
     return {
       fake,
       setTranscriptTip: world.setTranscriptTip,
+      settleWith: world.settleWith,
       layout,
       regent,
       verbs: world.verbs,

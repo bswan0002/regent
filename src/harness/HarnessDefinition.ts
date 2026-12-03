@@ -23,7 +23,8 @@
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { Check, DoctorHost } from "../doctor/probe.ts";
-import type { HeadlessDriver } from "../headless/Driver.ts";
+import type { DeliveryVerdict as DeliveryVerdictSchema } from "../headless/decisions.ts";
+import type { DriverError, HeadlessDriver } from "../headless/Driver.ts";
 import type { AccountLaunch } from "./account.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 
@@ -152,6 +153,37 @@ export interface TranscriptReaders {
 }
 
 /**
+ * What a Harness's own record says of a delivery sent to a process that is gone (ADR-0017):
+ * - `read`: the Harness read it.
+ * - `unread`: the record is readable and shows it was never read.
+ * - `unknown`: the record can't tell.
+ * - `lost`: the record is gone, so the session is lost, which the next start replaces (#14).
+ */
+export type DeliveryVerdict = typeof DeliveryVerdictSchema.Type;
+
+/** A delivery a settle asks about: sent, with the exact text regent wrote, and when. */
+export interface SentDelivery {
+  readonly deliveryId: string;
+  readonly text: string;
+  /** In epoch milliseconds. */
+  readonly sentAt: number;
+}
+
+export interface EvidenceSpec extends TranscriptSpec {
+  /** How the Thread ran when the deliveries were sent. */
+  readonly mode: "headless" | "attached";
+  readonly deliveries: ReadonlyArray<SentDelivery>;
+}
+
+/**
+ * Reads the Harness's record for a verdict on each delivery; one it leaves out is `unknown`. It
+ * fails only when the record can't be reached now and may be later; the settle retries it.
+ */
+export type EvidenceReader = (
+  spec: EvidenceSpec,
+) => Effect.Effect<Readonly<Record<string, DeliveryVerdict>>, DriverError>;
+
+/**
  * The environment variables a Harness sets in the shells its own tools run for the model, naming
  * its session (#234, `../cli/shellIdentity.ts`). The Harness overwrites any value it inherited,
  * so a Harness started inside another's shell names its own session.
@@ -172,6 +204,11 @@ export interface HarnessDefinition {
   readonly attach: HarnessAttach | undefined;
   /** Undefined: regent cannot read the Harness's transcripts. */
   readonly transcript: TranscriptReaders | undefined;
+  /**
+   * Settles the deliveries a process that is gone was sent (ADR-0017). Undefined: every verdict
+   * is `unknown`.
+   */
+  readonly evidence: EvidenceReader | undefined;
   /**
    * Whether the Harness enforces Permission modes. One that does not only records the mode, so
    * changing it restarts nothing.
