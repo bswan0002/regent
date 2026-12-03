@@ -35,7 +35,6 @@
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous check that a session file is there to resume.
 import * as NodeFS from "node:fs";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -152,7 +151,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       }),
       cwd: spec.cwd,
       env: spec.env,
-    }).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toDriverError("start")));
+    }).pipe(Effect.mapError(toDriverError("start")));
 
     const initial = yield* connection
       .request({ type: "get_state" }, START_STATE_TIMEOUT_MS)

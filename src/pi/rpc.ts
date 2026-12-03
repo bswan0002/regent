@@ -1,17 +1,13 @@
 /**
  * The `pi --mode rpc` transport: JSONL framing, request ids raced against transport loss,
- * the exit watcher, and process-group termination.
+ * and the exit watcher.
  *
  * Ported near-verbatim from t3code `packages/provider-pi/src/server/rpc.ts` (commit 73c1866),
  * MIT, see THIRD_PARTY_NOTICES.md. Deviations, each with its reason:
  * - POSIX only. regent runs on macOS and Linux, so the Windows `taskkill` tree and
- *   `resolveSpawnCommand` shell lookup are dropped, and the child always leads its own group.
- * - A pipe watchdog (amendment 5 of #1), from t3code's Claude launcher
- *   (`ClaudeAdapterV2.ts:421-490`, `CLAUDE_GROUP_WATCH_SCRIPT`): pi runs under `/bin/sh`, whose
- *   background watcher reads fd 3, a pipe only the Daemon holds. When the Daemon dies, the pipe
- *   reaches EOF and the watcher stops pi's process group. t3code's fd 4 launch gate is left out:
- *   it orders a process-ownership record before the CLI runs, and regent records the Lease
- *   after spawn instead (crash recovery is ticket #13).
+ *   `resolveSpawnCommand` shell lookup are dropped.
+ * - The process runs under `../headless/watchedProcess.ts`, which owns its process group, its
+ *   pipe watchdog and its termination.
  * - `pid` is exposed, for the Lease.
  * - The maximum record size is a fixed 64 MiB, since t3code's image budget constants are not
  *   ported.
@@ -24,11 +20,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
-import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { spawnWatched } from "../headless/watchedProcess.ts";
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
@@ -88,30 +82,12 @@ export interface PiRpcConnection {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-const TERMINATION_GRACE = Duration.seconds(1);
-const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
 interface PendingPiRequest {
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
 }
 
 const MAX_PI_RECORD_CHARS = 64 * 1024 * 1024;
-
-/**
- * Stops pi's process group when fd 3 reaches EOF, which happens only when the Daemon dies:
- * pi keeps working after its stdio pipes close. The watcher ignores TERM so that it can follow
- * up with KILL. `$1` is the cwd, entered by the shell rather than as a native cwd.
- */
-const PI_GROUP_WATCH_SCRIPT = [
-  "{ trap '' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
-  'cd -P -- "$1" || exit 125',
-  "shift",
-  'exec "$@" 3<&-',
-].join("\n");
-
-function signalProcessGroup(pid: number, signal: NodeJS.Signals | 0): void {
-  process.kill(-pid, signal);
-}
 
 function makeJsonlFramer() {
   let buffer = "";
@@ -187,95 +163,20 @@ function parsePiRecord(line: string): PiRpcRecord | undefined {
   }
 }
 
-/**
- * `hasExited` is consulted before each signal. Once the original child is
- * gone its pid/pgid can be recycled by the OS, so escalating blindly could
- * deliver SIGKILL to an unrelated process. Pi's own exit ends the grace: its
- * watchdog ignores TERM and waits for the KILL (#258).
- */
-const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
-  kill: (signal: NodeJS.Signals) => boolean,
-  hasExited: () => boolean,
-  groupGone: () => boolean,
-  piRunning: Effect.Effect<boolean>,
-) {
-  if (hasExited()) return;
-  if (!kill("SIGTERM")) return;
-  yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
-    Effect.andThen(piRunning),
-    Effect.repeat({ until: (running) => !running || groupGone() }),
-    Effect.timeoutOption(TERMINATION_GRACE),
-  );
-  if (hasExited()) return;
-  kill("SIGKILL");
-});
-
 export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSpawnOptions) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
 
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make(
-        "/bin/sh",
-        ["-c", PI_GROUP_WATCH_SCRIPT, "regent-pi", options.cwd, options.command, ...options.args],
-        {
-          env: options.env,
-          extendEnv: false,
-          detached: true,
-          // On stdin EOF Pi quits without its SIGTERM handler, so the later SIGTERM kills it mid-cleanup.
-          stdin: { stream: "pipe", endOnDone: false },
-          // The watchdog pipe. The Daemon never writes to it; its EOF is the signal.
-          additionalFds: { fd3: { type: "input" } },
-        },
-      ),
-    )
-    .pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
-  const pid = Number(child.pid);
+  const child = yield* spawnWatched({
+    name: "regent-pi",
+    command: options.command,
+    args: options.args,
+    cwd: options.cwd,
+    env: options.env,
+    grace: "1 second",
+  }).pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+  const pid = child.pid;
 
-  let childExited = false;
   let diagnosingStdoutClose = false;
-
-  const killProcessGroup = (signal: NodeJS.Signals): boolean => {
-    try {
-      signalProcessGroup(pid, signal);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const hasExited = (): boolean => {
-    if (childExited) return true;
-    try {
-      signalProcessGroup(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-
-  // EPERM means a group member is still alive, so only ESRCH ends the SIGTERM grace early.
-  const processGroupGone = (): boolean => {
-    try {
-      signalProcessGroup(pid, 0);
-      return false;
-    } catch (cause) {
-      return (cause as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
-    }
-  };
-
-  /** False once pi has exited, by a code or a signal; true while that cannot be observed. */
-  const piRunning = child.isRunning.pipe(Effect.orElseSucceed(() => true));
-  const terminateProcess = terminatePiProcess(
-    killProcessGroup,
-    hasExited,
-    processGroupGone,
-    piRunning,
-  );
-
-  // Register teardown immediately after spawn so interrupted setup cannot leak a detached process.
-  yield* Scope.addFinalizer(scope, terminateProcess.pipe(Effect.ignore, Effect.uninterruptible));
 
   const pendingRequests = new Map<string, PendingPiRequest>();
   const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
@@ -320,29 +221,16 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       yield* Queue.offer(events, record);
     });
 
-  // The watchdog outlives pi and ignores TERM. Its group id cannot be reused while it lives, so
-  // this KILL reaches only the watchdog and any stray children. `exitCode` fails for a pi ended
-  // by a signal, as every stop ends it, so whether pi exited is asked of `isRunning` (#258).
-  const endWatchdogOnExit = piRunning.pipe(
-    Effect.flatMap((running) =>
-      Effect.sync(() => {
-        if (running) return;
-        childExited = true;
-        killProcessGroup("SIGKILL");
-      }),
-    ),
-  );
-
   // Watch exit before reading stdout so immediate crashes populate exitDeferred for diagnosis.
-  yield* child.exitCode.pipe(
-    Effect.matchEffect({
-      onFailure: (cause) =>
-        endWatchdogOnExit.pipe(
-          Effect.andThen(Deferred.fail(exitDeferred, new PiRpcError({ operation: "exit", cause }))),
-        ),
-      onSuccess: (code) =>
-        endWatchdogOnExit.pipe(Effect.andThen(Deferred.succeed(exitDeferred, Number(code)))),
-    }),
+  yield* child.exited.pipe(
+    Effect.flatMap(({ code, signal }) =>
+      code === null
+        ? Deferred.fail(
+            exitDeferred,
+            new PiRpcError({ operation: "exit", detail: `pi exited on ${signal}` }),
+          )
+        : Deferred.succeed(exitDeferred, code),
+    ),
     Effect.forkIn(scope),
   );
 
@@ -473,6 +361,6 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     exited: Deferred.await(exitDeferred),
     terminate: failTransport(
       new PiRpcError({ operation: "terminate", detail: "pi process was stopped" }),
-    ).pipe(Effect.andThen(terminateProcess), Effect.ignore, Effect.uninterruptible),
+    ).pipe(Effect.andThen(child.terminate), Effect.uninterruptible),
   } satisfies PiRpcConnection;
 });

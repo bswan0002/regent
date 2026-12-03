@@ -10,8 +10,8 @@
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md:
  * - The prompt is a queue-backed async iterable (`:1753-1760`), and the `Query` object itself is
  *   iterated, not its raw generator, whose `return()` deadlocks interruption (`:1236-1240`).
- * - The CLI runs under a `/bin/sh` pipe watchdog in its own process group, killed whole on
- *   exit (`spawnClaudeProcessGroup`, `:421-490`), so it dies with the Daemon (amendment 5).
+ * - The CLI runs in its own process group, killed whole on exit, under a pipe watchdog that
+ *   stops it with the Daemon (`spawnClaudeProcessGroup`, `:421-490`): `../headless/watchedProcess.ts`.
  * - New versus resume (`:14379-14384`): a session id with a transcript is resumed; a fresh one
  *   is passed as `sessionId`. Reusing `sessionId` on a session with turns fails "already in use".
  * - Lost sessions (#14): a session with turns whose transcript is missing or holds no
@@ -69,8 +69,7 @@
  *   t3code notes (`:10360-10364`). It is not reported here; the Supervisor settles it at the
  *   turn's end.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The Agent SDK spawns claude through a Node ChildProcess hook, and the transcript and PATH checks are synchronous.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- The transcript and PATH checks are synchronous.
 import * as NodeFS from "node:fs";
 import {
   type CanUseTool,
@@ -107,6 +106,7 @@ import {
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import { launchWatched, type WatchedProcess } from "../headless/watchedProcess.ts";
 import { ADAPTER_PLUGIN_DIR, findClaude, noClaude } from "./launch.ts";
 import { sdkLaunchOptions } from "./launchArgs.ts";
 import { claudeTranscriptPath } from "./transcript.ts";
@@ -119,26 +119,6 @@ const EXIT_AFTER_CLOSE = Duration.seconds(5);
 const DRAIN_AFTER_EXIT = Duration.seconds(2);
 const TOOL_SUMMARY_MAX_CHARS = 200;
 const STDERR_TAIL_CHARS = 2_000;
-
-/**
- * Stops the CLI's process group when fd 3 reaches EOF, which happens only when the Daemon
- * dies: the CLI keeps working after its stdio pipes close. Same as the pi Driver's watchdog
- * (`src/pi/rpc.ts`). `$1` is the cwd, entered by the shell rather than as a native cwd.
- */
-const CLAUDE_GROUP_WATCH_SCRIPT = [
-  "{ trap '' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
-  'cd -P -- "$1" || exit 125',
-  "shift",
-  'exec "$@" 3<&-',
-].join("\n");
-
-const signalGroup = (pid: number, signal: NodeJS.Signals) => {
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // Already gone.
-  }
-};
 
 /** Claude Code's answer to a `--resume` whose session is gone (t3code `ClaudeAdapterV2.ts:418-419`). */
 const CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
@@ -409,7 +389,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
     const emit = (event: DriverEvent) => Queue.offer(out, event).pipe(Effect.asVoid);
     const exitDeferred = yield* Deferred.make<ProcessExit>();
-    const spawned = yield* Deferred.make<number>();
+    const spawned = yield* Deferred.make<WatchedProcess>();
     let stderrTail = "";
     /** Why the resume failed after the CLI started, if it did. */
     let resumeFailed: string | undefined;
@@ -426,29 +406,21 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     };
 
     const spawnClaudeCodeProcess = (spawnOptions: SpawnOptions): SpawnedProcess => {
-      const child = NodeChildProcess.spawn(
-        "/bin/sh",
-        [
-          "-c",
-          CLAUDE_GROUP_WATCH_SCRIPT,
-          "regent-claude",
-          spawnOptions.cwd ?? spec.cwd,
-          spawnOptions.command,
-          ...spawnOptions.args,
-        ],
-        {
-          env: spawnOptions.env,
-          signal: spawnOptions.signal,
-          stdio: ["pipe", "pipe", "pipe", "pipe"],
-          detached: true,
-        },
-      );
+      const watched = launchWatched({
+        name: "regent-claude",
+        command: spawnOptions.command,
+        args: spawnOptions.args,
+        cwd: spawnOptions.cwd ?? spec.cwd,
+        env: spawnOptions.env,
+        // Stop runs terminate 5 s after the SDK's close has sent its own TERM, so KILL follows at once.
+        grace: Duration.zero,
+        signal: spawnOptions.signal,
+      });
+      const child = watched.child;
       child.stderr?.setEncoding("utf8").on("data", (text: string) => {
         stderrTail = (stderrTail + text).slice(-STDERR_TAIL_CHARS);
       });
-      child.on("error", () => {});
       child.once("exit", (code, signal) => {
-        if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
         const lost = lostOnExit();
         Deferred.doneUnsafe(
           exitDeferred,
@@ -462,7 +434,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           }),
         );
       });
-      if (child.pid !== undefined) Deferred.doneUnsafe(spawned, Effect.succeed(child.pid));
+      Deferred.doneUnsafe(spawned, Effect.succeed(watched));
       return child as unknown as SpawnedProcess;
     };
 
@@ -595,7 +567,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       catch: (cause) => new DriverError({ operation: "start", detail: String(cause) }),
     });
 
-    const pid = yield* Deferred.await(spawned).pipe(
+    const watched = yield* Deferred.await(spawned).pipe(
       Effect.timeoutOrElse({
         duration: SPAWN_TIMEOUT,
         orElse: () =>
@@ -611,9 +583,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           ),
       }),
     );
+    const pid = watched.pid;
     const started = processStart(pid);
     if (started === undefined) {
-      signalGroup(pid, "SIGKILL");
+      yield* watched.terminate;
       return yield* new DriverError({
         operation: "start",
         detail: `could not read the start time of claude (pid ${pid})`,
@@ -888,7 +861,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       if (yield* awaitExit(EXIT_AFTER_INPUT_END)) return yield* exited;
       running.close();
       if (yield* awaitExit(EXIT_AFTER_CLOSE)) return yield* exited;
-      signalGroup(pid, "SIGKILL");
+      yield* watched.terminate;
       return yield* exited;
     });
     yield* Effect.addFinalizer(() => stop);
