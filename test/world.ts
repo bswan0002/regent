@@ -35,6 +35,7 @@ import type {
 } from "../src/engine/Operation.ts";
 import type { Versions } from "../src/protocol.ts";
 import type { ThreadArchive } from "../src/threads/operations.ts";
+import { CLAUDE_FACTS, fakeTraits } from "./driverContract.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { makeFakeHookRunner } from "./fakeHookRunner.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
@@ -180,7 +181,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
 
     const fakes: WorldFakes = {
       pi: makeFakeDriver(options.pi),
-      claude: makeFakeDriver({ startsTurnOnPrompt: true, ...options.claude }),
+      claude: makeFakeDriver({ ...fakeTraits(CLAUDE_FACTS), ...options.claude }),
       codex: makeFakeDriver(options.codex),
     };
     const drivers = options.drivers?.(fakes) ?? {
@@ -366,6 +367,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       stateDir,
       configDir,
       socketPath: daemon.socketPath,
+      drain: daemon.drain,
       dir,
       writeProject,
       writeConfig,

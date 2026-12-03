@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import { agentInstructions, agentTools } from "../src/adapters/AgentLink.ts";
-import { ASK_DENIED, PLAN_DENIED, permissionResult } from "../src/claude/ClaudeDriver.ts";
+import { ASK_DENIED, PLAN_DENIED } from "../src/claude/ClaudeDriver.ts";
 import { formatPrompt, type EnvelopeRequest } from "../src/headless/envelope.ts";
 
 const NAMES_BEN = /.*\bben\b.*/gi;
@@ -64,14 +64,8 @@ describe("text only agents read", () => {
     expect(prompts[4]).toMatch(/^\[regent: the human answered your Question q-1/);
   });
 
-  it("calls the human the human when Claude's tool call or question is turned away", () => {
-    const denied = permissionResult({
-      toolName: "Write",
-      toolInput: {},
-      toolUseID: "toolu_1",
-      suggestions: [],
-      answer: { decision: "deny", reason: "No." },
-    });
-    expect([ASK_DENIED, PLAN_DENIED, ...strings(denied)].flatMap(namesOf)).toEqual([]);
+  // A denied tool call's text is asked for whole in `claudeDriver.test.ts`.
+  it("calls the human the human when Claude's question or plan is turned away", () => {
+    expect([ASK_DENIED, PLAN_DENIED].flatMap(namesOf)).toEqual([]);
   });
 });

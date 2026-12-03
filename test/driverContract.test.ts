@@ -1,0 +1,251 @@
+/**
+ * The Driver contract (#295): what every Driver does, whichever Harness it runs, so the Daemon's
+ * turn and Inbox logic is the same for each. Every row runs against every entry, through the
+ * Driver's interface, with the entry's adapter playing the Harness (`driverContract.ts`).
+ *
+ * A Harness's real difference is a fact on its entry, and has a row of its own. The fake Driver
+ * the Daemon tests use runs the table made from a real Driver's facts, so it cannot drift from
+ * that Driver. Each Driver's own test file keeps only what no other Harness does.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { ASK_REDIRECT } from "../src/headless/Driver.ts";
+import {
+  CLAUDE_FACTS,
+  type DriverEntry,
+  type HarnessFacts,
+  scriptFake,
+  watchEvents,
+} from "./driverContract.ts";
+import { scriptClaude } from "./scriptedClaude.ts";
+
+/** The fake Driver with none of a Harness's traits, as the Daemon tests make it by default. */
+const FAKE_DEFAULTS: HarnessFacts = {
+  turnStartsOnPrompt: false,
+  sharesProcess: false,
+  liveSettings: true,
+};
+
+const ENTRIES: ReadonlyArray<DriverEntry> = [
+  {
+    name: "the Claude Driver",
+    facts: CLAUDE_FACTS,
+    roleArgs: ["--effort", "high"],
+    script: scriptClaude,
+  },
+  {
+    name: "the fake Driver as Claude",
+    facts: CLAUDE_FACTS,
+    roleArgs: ["--effort", "high"],
+    script: scriptFake(CLAUDE_FACTS),
+  },
+  {
+    name: "the fake Driver with no traits",
+    facts: FAKE_DEFAULTS,
+    roleArgs: ["--any", "arg"],
+    script: scriptFake(FAKE_DEFAULTS),
+  },
+];
+
+const SESSION = "33333333-3333-3333-3333-333333333333";
+
+/** The prompt's ref as the Harness names it when its turn ends. */
+const refsOf = (sent: { readonly ref?: string }) => (sent.ref === undefined ? [] : [sent.ref]);
+
+describe.each(ENTRIES)("$name", (entry) => {
+  it.effect("runs a prompt to its turn's end", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      const sent = yield* process.prompt("Say hello.");
+      expect(sent.disposition).toBe("started");
+      expect((yield* driver.received(1)).prompts).toEqual(["Say hello."]);
+      yield* driver.harness.beginTurn;
+      yield* events.next("turn-started");
+      const refs = refsOf(sent);
+      yield* driver.harness.endTurn("Hello.", refs);
+      const ended = yield* events.next("turn-ended");
+      expect(ended).toMatchObject({ outcome: "completed", finalText: "Hello." });
+      // A Harness that names the prompts its turn consumed names this one.
+      expect(ended.promptRefs ?? refs).toEqual(refs);
+      yield* process.stop;
+      const turns = (yield* events.all).filter(
+        (event) => event.type === "turn-started" || event.type === "turn-ended",
+      );
+      expect(turns.map((event) => event.type)).toEqual(["turn-started", "turn-ended"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("launches with the model and the Role's [launch] args, in a new session", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start({ model: "model-7", launchArgs: entry.roleArgs });
+      expect(yield* driver.launched).toEqual({
+        model: "model-7",
+        resumed: undefined,
+        roleArgs: entry.roleArgs,
+      });
+      expect(process.sessionRef).not.toBe("");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "with no model asked for, launches with none and reports the one the Harness runs",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* entry.script;
+        const process = yield* driver.start({ model: undefined });
+        const events = yield* watchEvents(process);
+        expect((yield* driver.launched).model).toBeUndefined();
+        yield* driver.harness.reportModel("model-9");
+        expect(yield* events.next("model-reported")).toEqual({
+          type: "model-reported",
+          model: "model-9",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("resumes a session that has a conversation", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      yield* driver.seedSession(SESSION);
+      const process = yield* driver.start({ sessionRef: SESSION, mustResume: true });
+      expect((yield* driver.launched).resumed).toBe(SESSION);
+      expect(process.sessionRef).toBe(SESSION);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to start a session with turns that is gone, as SessionLost", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      yield* driver.loseSession(SESSION);
+      const lost = yield* Effect.flip(driver.start({ sessionRef: SESSION, mustResume: true }));
+      expect(lost).toMatchObject({ _tag: "SessionLost", sessionRef: SESSION });
+      expect(lost._tag === "SessionLost" && lost.detail).toBeTruthy();
+      // No file, so nothing says another writer might hold it.
+      expect(lost._tag === "SessionLost" && lost.modifiedAt).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("steers the running turn, and reports a steer read or dropped", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      yield* process.prompt("Work.");
+      yield* driver.harness.beginTurn;
+      yield* events.next("turn-started");
+
+      const read = yield* process.steer("Change course.");
+      expect(read.disposition).toBe("queued");
+      expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
+      yield* driver.harness.readSteer(read.ref);
+      expect(yield* events.next("steer-read")).toEqual({ type: "steer-read", ref: read.ref });
+
+      const dropped = yield* process.steer("Drop me.");
+      yield* driver.harness.dropInput(dropped.ref);
+      expect(yield* events.next("input-dropped")).toEqual({
+        type: "input-dropped",
+        ref: dropped.ref,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts the running turn and keeps the process for the next prompt", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      yield* process.prompt("A long task.");
+      yield* driver.harness.beginTurn;
+      yield* events.next("turn-started");
+      yield* process.interrupt;
+      expect(yield* driver.interrupts).toBe(1);
+      yield* driver.harness.endInterruptedTurn;
+      expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
+
+      const next = yield* process.prompt("Then this.");
+      expect(next.disposition).toBe("started");
+      yield* driver.harness.beginTurn;
+      yield* driver.harness.endTurn("Done.", refsOf(next));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "completed",
+        finalText: "Done.",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops an idle process without an interrupt, resolving once it has exited", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      const exit = yield* process.stop;
+      expect(yield* process.exited).toEqual(exit);
+      yield* events.all;
+      expect(yield* driver.interrupts).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports the process exiting by itself, and ends its events", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      yield* driver.harness.exit(3);
+      const exit = yield* process.exited;
+      expect(exit.code).toBe(3);
+      yield* events.all;
+      expect(yield* process.stop).toEqual(exit);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a Child's own question to regent_ask, and reports anyone else's", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const child = yield* driver.start({ hasParent: true });
+      const childEvents = yield* watchEvents(child);
+      expect(yield* driver.harness.ask("Which database?")).toBe(ASK_REDIRECT);
+      yield* child.stop;
+      expect((yield* childEvents.all).some((event) => event.type === "dialog-cancelled")).toBe(
+        false,
+      );
+
+      const lead = yield* driver.start();
+      const leadEvents = yield* watchEvents(lead);
+      expect(yield* driver.harness.ask("Which database?")).not.toBe(ASK_REDIRECT);
+      expect(yield* leadEvents.next("dialog-cancelled")).toMatchObject({
+        title: "Which database?",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(`a prompt starts the turn: ${entry.facts.turnStartsOnPrompt}`, () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      yield* process.prompt("Work.");
+      // The Harness says nothing before the process stops.
+      yield* process.stop;
+      const started = (yield* events.all).some((event) => event.type === "turn-started");
+      expect(started).toBe(entry.facts.turnStartsOnPrompt);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(`shares its process with a TUI: ${entry.facts.sharesProcess}`, () =>
+    Effect.gen(function* () {
+      const process = yield* (yield* entry.script).start();
+      expect(process.attachEndpoint !== undefined).toBe(entry.facts.sharesProcess);
+      expect(process.setTuiAttached !== undefined).toBe(entry.facts.sharesProcess);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(`applies settings to the running process: ${entry.facts.liveSettings}`, () =>
+    Effect.gen(function* () {
+      const process = yield* (yield* entry.script).start();
+      expect(process.applySettings !== undefined).toBe(entry.facts.liveSettings);
+    }).pipe(Effect.scoped),
+  );
+});

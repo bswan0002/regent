@@ -1,15 +1,14 @@
-import { assert, describe } from "@effect/vitest";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
+import rule from "./no-polling-loop-in-tests.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const POLLING = /^Polling loop in a test\..*Await the `Deferred`/;
 
-const rule = createOxlintRuleHarness("regent/no-polling-loop-in-tests", {
-  filename: "fixture.test.ts",
-});
-
-describe("regent/no-polling-loop-in-tests", () => {
-  rule.valid(
-    "allows a fixed-count flush followed by unrelated error handling",
-    `
+ruleTester.run("no-polling-loop-in-tests", rule, {
+  valid: [
+    {
+      name: "allows a fixed-count flush followed by unrelated error handling",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
       it.effect("flushes", () =>
@@ -19,22 +18,22 @@ describe("regent/no-polling-loop-in-tests", () => {
         }),
       );
     `,
-  );
-
-  rule.valid(
-    "allows a fixed-N flush with a literal bound",
-    `
+    },
+    {
+      name: "allows a fixed-N flush with a literal bound",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const flush = Effect.gen(function* () {
         for (let i = 0; i < 3; i++) yield* Effect.yieldNow;
       });
     `,
-  );
-
-  rule.valid(
-    "allows a fixed-N while flush with a counter bound",
-    `
+    },
+    {
+      name: "allows a fixed-N while flush with a counter bound",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const flush = Effect.gen(function* () {
@@ -45,11 +44,11 @@ describe("regent/no-polling-loop-in-tests", () => {
         }
       });
     `,
-  );
-
-  rule.valid(
-    "allows a fixed-N do-while flush against a named bound",
-    `
+    },
+    {
+      name: "allows a fixed-N do-while flush against a named bound",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const flush = (turns: number) =>
@@ -61,11 +60,11 @@ describe("regent/no-polling-loop-in-tests", () => {
           } while (i < turns);
         });
     `,
-  );
-
-  rule.valid(
-    "allows a loop that takes from a queue",
-    `
+    },
+    {
+      name: "allows a loop that takes from a queue",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
       import * as Queue from "effect/Queue";
 
@@ -77,11 +76,11 @@ describe("regent/no-polling-loop-in-tests", () => {
           }
         });
     `,
-  );
-
-  rule.valid(
-    "ignores waits inside nested callbacks",
-    `
+    },
+    {
+      name: "ignores waits inside nested callbacks",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const run = (items: ReadonlyArray<number>, done: () => boolean) =>
@@ -94,11 +93,22 @@ describe("regent/no-polling-loop-in-tests", () => {
           }
         });
     `,
-  );
-
-  rule.invalid(
-    "reports a budgeted yieldNow poll that dies after the loop",
-    `
+    },
+    {
+      name: "ignores non-test files",
+      filename: "src/fixture.ts",
+      code: `
+    export const waitFor = async (done: () => boolean) => {
+      while (!done()) await Promise.resolve();
+    };
+  `,
+    },
+  ],
+  invalid: [
+    {
+      name: "reports a budgeted yieldNow poll that dies after the loop",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const awaitUntil = (predicate: () => boolean) =>
@@ -110,14 +120,12 @@ describe("regent/no-polling-loop-in-tests", () => {
           return yield* Effect.die("Timed out");
         });
     `,
-    (output) => {
-      assert.match(output, /Await the `Deferred`/);
+      errors: [{ message: POLLING, line: 6, column: 10 }],
     },
-  );
-
-  rule.invalid(
-    "reports a while loop spinning on a predicate",
-    `
+    {
+      name: "reports a while loop spinning on a predicate",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const wait = (turns: Array<number>) =>
@@ -125,11 +133,12 @@ describe("regent/no-polling-loop-in-tests", () => {
           while (turns.length === 0) yield* Effect.yieldNow;
         });
     `,
-  );
-
-  rule.invalid(
-    "reports a while loop bounded by a length predicate",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports a while loop bounded by a length predicate",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const wait = (events: Array<number>) =>
@@ -137,11 +146,12 @@ describe("regent/no-polling-loop-in-tests", () => {
           while (events.length < 1) yield* Effect.yieldNow;
         });
     `,
-  );
-
-  rule.invalid(
-    "reports a comparison against an identifier the loop never advances",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports a comparison against an identifier the loop never advances",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const wait = (state: { count: number }) =>
@@ -153,11 +163,12 @@ describe("regent/no-polling-loop-in-tests", () => {
           }
         });
     `,
-  );
-
-  rule.invalid(
-    "reports a for loop bounded by a length predicate",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports a for loop bounded by a length predicate",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const wait = (events: Array<number>) =>
@@ -165,11 +176,12 @@ describe("regent/no-polling-loop-in-tests", () => {
           for (; events.length < 1; ) yield* Effect.yieldNow;
         });
     `,
-  );
-
-  rule.invalid(
-    "reports a sleep poll with a counter bound and an early return",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports a sleep poll with a counter bound and an early return",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const waitFor = (done: () => boolean) =>
@@ -180,11 +192,12 @@ describe("regent/no-polling-loop-in-tests", () => {
           }
         });
     `,
-  );
-
-  rule.invalid(
-    "reports a microtask poll keyed on the loop condition",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports a microtask poll keyed on the loop condition",
+      filename: TEST_FILE,
+      code: `
       import * as Effect from "effect/Effect";
 
       export const settle = function* (until: () => boolean) {
@@ -193,22 +206,24 @@ describe("regent/no-polling-loop-in-tests", () => {
         }
       };
     `,
-  );
-
-  rule.invalid(
-    "reports an awaited setTimeout poll",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports an awaited setTimeout poll",
+      filename: TEST_FILE,
+      code: `
       export const waitFor = async (done: () => boolean) => {
         do {
           await new Promise((resolve) => setTimeout(resolve, 10));
         } while (!done());
       };
     `,
-  );
-
-  rule.invalid(
-    "reports an awaited Promise.resolve poll that breaks",
-    `
+      errors: [{ message: POLLING }],
+    },
+    {
+      name: "reports an awaited Promise.resolve poll that breaks",
+      filename: TEST_FILE,
+      code: `
       export const waitFor = async (done: () => boolean) => {
         while (true) {
           if (done()) break;
@@ -216,16 +231,7 @@ describe("regent/no-polling-loop-in-tests", () => {
         }
       };
     `,
-  );
+      errors: [{ message: POLLING }],
+    },
+  ],
 });
-
-const productionRule = createOxlintRuleHarness("regent/no-polling-loop-in-tests");
-
-productionRule.valid(
-  "ignores non-test files",
-  `
-    export const waitFor = async (done: () => boolean) => {
-      while (!done()) await Promise.resolve();
-    };
-  `,
-);
