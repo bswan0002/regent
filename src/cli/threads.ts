@@ -1054,6 +1054,8 @@ export const formatPeek = (
       return `${time} steering ${count(event.messageIds)} Message(s) into the running turn`;
     case "outcome":
       return `${time} ${count(event.messageIds)} Message(s) now ${event.outcome}`;
+    case "sent":
+      return `${time} sent ${count(event.messageIds)} Message(s) to the Harness`;
     case "accepted":
       return `${time} prompt accepted by the Harness`;
     case "delivered":

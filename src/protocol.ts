@@ -18,7 +18,6 @@
  * (Messages between Threads, see GLOSSARY.md).
  */
 import * as Schema from "effect/Schema";
-import packageJson from "../package.json" with { type: "json" };
 import { readBuild } from "./buildIdentity.ts";
 import { REGENT_ROOT } from "./regentFiles.ts";
 
@@ -29,8 +28,8 @@ export const PROTOCOL_VERSION = 4;
  * so a commit to the checkout mid-run does not make its later CLIs newer than its Daemon (#193).
  */
 export const PINNED_BUILD: string | undefined = process.env["REGENT_BUILD"];
-/** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the package version. */
-export const BUILD_VERSION: string = PINNED_BUILD ?? readBuild(REGENT_ROOT, packageJson.version);
+/** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the stamped version. */
+export const BUILD_VERSION: string = PINNED_BUILD ?? readBuild(REGENT_ROOT);
 
 export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"]);
 export type ClientKind = typeof ClientKind.Type;

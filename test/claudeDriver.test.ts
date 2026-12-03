@@ -111,8 +111,8 @@ describe("the Claude Driver", () => {
   it.effect("gives each prompt a UUIDv5 of its delivery id, as its message uuid", () =>
     Effect.gen(function* () {
       const { claude, sdk, process } = yield* start();
-      yield* process.prompt({ deliveryId: "delivery:a", text: "One." });
-      yield* process.prompt({ deliveryId: "delivery:b", text: "Two." });
+      yield* process.prompt({ deliveryId: "delivery:a", text: "One.", handOver: Effect.void });
+      yield* process.prompt({ deliveryId: "delivery:b", text: "Two.", handOver: Effect.void });
       yield* claude.received(2);
       const [one, two] = sdk.received.map((message) => message.uuid);
       expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);

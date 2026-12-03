@@ -98,7 +98,11 @@ export interface ScriptedAppServer {
   /** Ends the running turn, with the agent's final message first if any. */
   readonly endTurn: (
     status: "completed" | "interrupted" | "failed",
-    options?: { readonly text?: string; readonly error?: string },
+    options?: {
+      readonly text?: string;
+      /** Codex's `TurnError`: its message, with the `codexErrorInfo` that classes it. */
+      readonly error?: string | { readonly message: string; readonly codexErrorInfo: unknown };
+    },
   ) => Effect.Effect<void>;
   /** Sends a server request and returns its id. The Driver's answer comes from `answerOf`. */
   readonly ask: (method: string, params: Record<string, unknown>) => Effect.Effect<number>;
@@ -346,7 +350,12 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
               turn: {
                 id: turnId,
                 status,
-                error: options.error === undefined ? null : { message: options.error },
+                error:
+                  options.error === undefined
+                    ? null
+                    : typeof options.error === "string"
+                      ? { message: options.error, codexErrorInfo: null }
+                      : options.error,
               },
             });
           });
