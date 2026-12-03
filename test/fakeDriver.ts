@@ -366,12 +366,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               : Effect.gen(function* () {
                   const ref = `steer-${fake.pid}-${fake.steers.length + 1}`;
                   fake.steers.push({ text, ref });
-                  steerCount.check();
                   if (options.echoSteersEarly === true) {
                     yield* fake.readSteer(ref);
+                    // After the echo, so `handled` after `steered` waits for it.
+                    steerCount.check();
                     yield* Deferred.await(steerRelease);
                     steerRelease = yield* Deferred.make<void>();
-                  }
+                  } else steerCount.check();
                   return { disposition: "queued" as const, ref };
                 }),
           interrupt: Effect.gen(function* () {

@@ -7,7 +7,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type { FakeDriverOptions } from "./fakeDriver.ts";
+import * as Stream from "effect/Stream";
+import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 import { makeWorld } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
@@ -96,5 +97,42 @@ describe("a drain with held effects", () => {
       yield* world.drain();
       expect((yield* world.regent.show(held.id)).archivedAt).not.toBeNull();
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("the fake Driver's steered", () => {
+  it.effect(
+    "under echoSteersEarly, resolves once the echo is emitted, so handled waits for it",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeDriver({ echoSteersEarly: true });
+        const spawned = yield* fake.driver.start({
+          threadId: "t-1",
+          cwd: "/",
+          model: undefined,
+          permissionMode: "default",
+          sessionRef: undefined,
+          mustResume: false,
+          env: {},
+          launchArgs: [],
+        });
+        const process = fake.processes[0]!;
+        yield* Effect.forkScoped(spawned.steer("Steer."));
+        yield* process.steered(1);
+
+        // Nothing has pulled the echo yet, so the Supervisor would not have handled it.
+        // Started at once, so it reads which event is the last before the steer can go on.
+        const handled = yield* Effect.forkScoped(process.handled, { startImmediately: true });
+        expect(handled.pollUnsafe()).toBeUndefined();
+        // Pulling it, as the Supervisor's pump does, handles it.
+        const pulled: Array<unknown> = [];
+        yield* spawned.events.pipe(
+          Stream.runForEach((event) => Effect.sync(() => pulled.push(event))),
+          Effect.forkScoped,
+        );
+        yield* Fiber.join(handled);
+        expect(pulled).toEqual([{ type: "steer-read", ref: process.steers[0]!.ref }]);
+        yield* process.releaseSteer;
+      }).pipe(Effect.scoped),
   );
 });
