@@ -29,6 +29,11 @@ describe("the delivery transition table", () => {
     }
   });
 
+  it("moves a delivery to sent only by its send, and only from scheduled (#412)", () => {
+    expect(CAUSES.filter((cause) => DELIVERY_TRANSITIONS[cause].to === "sent")).toEqual(["send"]);
+    expect(DELIVERY_TRANSITIONS.send.from).toEqual(["scheduled"]);
+  });
+
   it("requeues a sent delivery only on evidence it was not read, or on a temporary row", () => {
     const requeuesSent = CAUSES.filter((cause) => {
       const transition = DELIVERY_TRANSITIONS[cause];

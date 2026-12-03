@@ -193,6 +193,38 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "leaves a delivery sent before the Attach to the process that has it, so it runs once (#379)",
+    () =>
+      Effect.gen(function* () {
+        const { fake, verbs, attachRunning, drain } = yield* setupAttach({ holdStops: true });
+        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        // The process has the prompt, and the delivery's effect has not returned yet.
+        fake.holdNextWrites(1, "after-send");
+        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Only once." });
+        yield* fake.writeHeld;
+        const process = fake.latest;
+        expect(process.prompts).toHaveLength(1);
+
+        const attaching = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
+        yield* process.stopRequest;
+        // The Harness reads the prompt before it exits.
+        yield* process.startTurn;
+        yield* process.endTurn("completed", "Did it once.");
+        yield* process.handled;
+        yield* process.exit(0);
+        const { wrapper, pi } = yield* Fiber.join(attaching);
+        yield* drain();
+        yield* wrapper.exited(0);
+        yield* drain();
+
+        const reached = [...fake.prompts, ...pi.sent.map((sent) => String(sent.content))].filter(
+          (text) => text.includes("Only once."),
+        );
+        expect(reached).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("focuses the TUI of an already Attached Thread", () =>
     Effect.gen(function* () {
       const { layout, verbs, idleThread, attachRunning, drain } = yield* setupAttach();

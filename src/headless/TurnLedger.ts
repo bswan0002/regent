@@ -45,7 +45,7 @@ import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
-import type { TurnRow } from "./readModel.ts";
+import { isAccepted, type TurnRow } from "./readModel.ts";
 import type { TurnFailure } from "./turnFailure.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
@@ -260,7 +260,11 @@ export const make = (
     } satisfies BenConfirmed;
   });
 
-  /** Deliveries the Harness read in the turn that are still unfinished, marked sent. */
+  /**
+   * Deliveries the Harness read in the turn that are still unfinished: the ones it listed, or,
+   * for a source whose idle Harness holds nothing, every one it accepted. A delivery sent but not
+   * yet accepted may still be on its way to the Harness, so a turn end says nothing of it.
+   */
   const readDeliveries = Effect.fn("TurnLedger.readDeliveries")(function* (
     threadId: string,
     source: TurnSource,
@@ -270,7 +274,7 @@ export const make = (
     const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter(
       (delivery) =>
         Transitions.allows("read", delivery.status) &&
-        (source.idleHoldsNothing ? delivery.status === "sent" : listed.has(delivery.delivery_id)),
+        (source.idleHoldsNothing ? isAccepted(delivery) : listed.has(delivery.delivery_id)),
     );
     const events: Array<NewEvent> = [];
     for (const delivery of folded) {

@@ -417,10 +417,14 @@ describe("archive-when-closed.sh, against a fake regent", () => {
 });
 
 describe("nudge-stalled.sh, against a fake regent", () => {
-  /** A post-attention input for an item `item` of `kind` about Request r-1, served by t-1. */
+  /** A post-attention input for an item `item` of `kind` on t-1, about Request r-1 if `request`. */
   const input = (
     item: string,
-    { kind = "request-stalled", parent = true }: { kind?: string; parent?: boolean } = {},
+    {
+      kind = "request-stalled",
+      parent = true,
+      request = true,
+    }: { kind?: string; parent?: boolean; request?: boolean } = {},
   ) =>
     JSON.stringify({
       version: 1,
@@ -429,7 +433,7 @@ describe("nudge-stalled.sh, against a fake regent", () => {
       thread: { id: "t-1", name: "worker" },
       parent: parent ? { id: "t-0", name: "lead" } : null,
       attention: { id: item, kind },
-      ...(kind === "request-stalled" ? { request: { id: "r-1", state: "open" } } : {}),
+      ...(request ? { request: { id: "r-1", state: "open" } } : {}),
       depth: 0,
     }) + "\n";
 
@@ -469,7 +473,7 @@ describe("nudge-stalled.sh, against a fake regent", () => {
   it.effect("never resends the task, and keeps its record under HOME by default", () =>
     Effect.gen(function* () {
       const { dir, calls } = yield* runAll([input("a-1"), input("a-2")]);
-      expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled/);
+      expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled: .* --mode queue$/);
       expect(calls[1]).toMatch(/^send t-0 Your Child worker stalled again on Request r-1/);
       expect(
         NodeFS.readFileSync(
@@ -503,11 +507,52 @@ describe("nudge-stalled.sh, against a fake regent", () => {
   it.effect("ignores any other item, and tells no one when there is no Parent", () =>
     Effect.gen(function* () {
       const { targets } = yield* runAll([
-        input("a-1", { kind: "wake-budget-spent" }),
-        input("a-2", { parent: false }),
+        input("a-1", { kind: "wake-budget-spent", request: false }),
+        input("a-2", { kind: "question-unanswered" }),
         input("a-3", { parent: false }),
+        input("a-4", { parent: false }),
       ]);
       expect(targets).toEqual([["send", "t-1"]]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("treats a silent turn serving the Request as a stall of it", () =>
+    Effect.gen(function* () {
+      const { calls, targets } = yield* runAll([
+        input("a-1", { kind: "turn-silent" }),
+        input("a-2", { kind: "turn-silent" }),
+      ]);
+      expect(targets).toEqual([
+        ["send", "t-1"],
+        ["send", "t-0"],
+      ]);
+      expect(calls[0]).toMatch(
+        /^send t-1 Request r-1 has stalled: your turn has gone quiet\..* --mode steer$/,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts both kinds of stall toward one Request's two messages", () =>
+    Effect.gen(function* () {
+      const { targets } = yield* runAll([
+        input("a-1", { kind: "turn-silent" }),
+        input("a-2"),
+        input("a-3", { kind: "turn-silent" }),
+      ]);
+      expect(targets).toEqual([
+        ["send", "t-1"],
+        ["send", "t-0"],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ignores a silent turn that serves no Request", () =>
+    Effect.gen(function* () {
+      const { targets } = yield* runAll([
+        input("a-1", { kind: "turn-silent", request: false }),
+        input("a-2", { kind: "turn-silent", request: false }),
+      ]);
+      expect(targets).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
