@@ -911,7 +911,7 @@ const FAILURE_CLASS: Record<FailureClass, string> = {
   "usage-limit": "usage limit",
   credentials: "credentials",
   billing: "billing",
-  thread: "refused",
+  thread: "Thread-specific",
   transient: "transient error",
   unknown: "unknown error",
 };
@@ -921,26 +921,27 @@ const FAILURE_CLASS: Record<FailureClass, string> = {
  * the CLI prints, and dated only when it falls on another day than `at`.
  */
 const formatFailure = (failure: FailureView | null | undefined, at: string) => {
-  if (failure == null || (failure.class === "unknown" && failure.label === null)) return undefined;
+  if (failure == null) return undefined;
+  // Claude names an error it cannot class `unknown` too.
+  const label = failure.label === failure.class ? null : failure.label;
+  if (failure.class === "unknown" && label === null) return undefined;
   const { resetsAt } = failure;
   const reset =
     resetsAt === null
       ? ""
       : `, resets ${resetsAt.slice(0, 10) === at.slice(0, 10) ? "" : `${resetsAt.slice(0, 10)} `}${resetsAt.slice(11, 16)}`;
-  return `${FAILURE_CLASS[failure.class]}${failure.label === null ? "" : ` (${failure.label})`}${reset}`;
+  return `${FAILURE_CLASS[failure.class]}${label === null ? "" : ` (${label})`}${reset}`;
 };
 
-/** A turn's status, why it failed, and its final text's first line. */
-const turnSummary = (failure: string | undefined, finalText: string | null | undefined) =>
-  [failure, typeof finalText === "string" ? firstLine(finalText) : undefined]
-    .filter((part) => part !== undefined)
-    .join("; ");
+/** Why a turn failed, and its final text's first line. */
+const turnSummary = (failure: string | undefined, line: string | undefined) =>
+  [failure, line].filter((part) => part !== undefined).join("; ");
 
 /** One of `regent show`'s recent turns. */
 export const formatTurn = (turn: TurnView, party: (id: string | undefined) => string) => {
   const summary = turnSummary(
     formatFailure(turn.failure, turn.endedAt ?? turn.startedAt),
-    turn.finalText,
+    turn.finalText === null ? undefined : firstLine(turn.finalText),
   );
   return `${turn.startedAt}  ${turn.status} (${party(turn.origin)})${summary === "" ? "" : `: ${summary}`}`;
 };
@@ -989,7 +990,10 @@ export const formatPeek = (
     case "turn-started":
       return `${time} turn started (${party(event.origin)})`;
     case "turn-ended": {
-      const summary = turnSummary(formatFailure(event.failure, event.at), event.finalText);
+      const summary = turnSummary(
+        formatFailure(event.failure, event.at),
+        typeof event.finalText === "string" ? event.finalText.split("\n")[0] : undefined,
+      );
       return `${time} turn ${event.outcome}${summary === "" ? "" : `: ${summary}`}`;
     }
     case "process-started":

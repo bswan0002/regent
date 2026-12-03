@@ -23,7 +23,7 @@ const idleThread = Effect.gen(function* () {
 describe("a failed turn's failure", () => {
   it.effect("keeps the class, reset time and label the Driver reported, and Peek shows them", () =>
     Effect.gen(function* () {
-      const { regent, thread, process } = yield* idleThread;
+      const { regent, drain, thread, process } = yield* idleThread;
       const events = yield* Queue.unbounded<PeekEvent>();
       yield* regent.peek(thread.id).pipe(
         Stream.runForEach((event) => Queue.offer(events, event)),
@@ -38,6 +38,7 @@ describe("a failed turn's failure", () => {
         label: "rate_limit",
       });
       yield* process.handled;
+      yield* drain();
       expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
         status: "failed",
         failure: { class: "usage-limit", resetsAt: RESETS, label: "rate_limit" },
@@ -71,10 +72,11 @@ describe("a failed turn's failure", () => {
 
   it.effect("is absent from a turn that did not fail", () =>
     Effect.gen(function* () {
-      const { regent, thread, process } = yield* idleThread;
+      const { regent, drain, thread, process } = yield* idleThread;
       yield* process.startTurn;
       yield* process.endTurn("completed", "Done.");
       yield* process.handled;
+      yield* drain();
       expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
         status: "completed",
         failure: null,

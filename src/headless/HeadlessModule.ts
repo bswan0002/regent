@@ -423,7 +423,7 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
       turnId,
       outcome,
       ...(finalText === undefined ? {} : { finalText }),
-      ...(outcome === "failed" ? { failure: failureView(failure) } : {}),
+      ...(outcome === "failed" ? { failure: failureView(failure ?? {}) } : {}),
     };
   }
   if (isEvent(SessionReplaced, event)) {

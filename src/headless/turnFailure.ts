@@ -34,12 +34,17 @@ export const FailureView = Schema.Struct({
 });
 export type FailureView = typeof FailureView.Type;
 
-/** A failed turn's failure as shown: one its source did not name is `unknown`. */
-export const failureView = (failure: TurnFailure | undefined): FailureView => ({
-  class: failure?.class ?? "unknown",
+/**
+ * A failed turn's failure as shown, from an event's payload or a turn's columns: a failed turn
+ * whose source named no failure is `unknown`.
+ */
+export const failureView = (failure: {
+  readonly class?: FailureClass | null;
+  readonly resetsAt?: number | null;
+  readonly label?: string | null;
+}): FailureView => ({
+  class: failure.class ?? "unknown",
   resetsAt:
-    failure?.resetsAt === undefined
-      ? null
-      : DateTime.formatIso(DateTime.makeUnsafe(failure.resetsAt)),
-  label: failure?.label ?? null,
+    failure.resetsAt == null ? null : DateTime.formatIso(DateTime.makeUnsafe(failure.resetsAt)),
+  label: failure.label ?? null,
 });

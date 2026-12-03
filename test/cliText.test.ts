@@ -141,6 +141,12 @@ describe("a failed turn's text (#420)", () => {
         party,
       ),
     ).toBe(`${at}  failed (regent): Gave up.`);
+    expect(
+      formatTurn(
+        { ...turn, failure: { class: "unknown", resetsAt: null, label: "unknown" } },
+        party,
+      ),
+    ).toBe(`${at}  failed (regent)`);
   });
 });
 
