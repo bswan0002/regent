@@ -57,6 +57,7 @@ export type DaemonStartError =
   | OwnershipLock.DaemonAlreadyRunning
   | OwnershipLock.OwnershipLockError
   | Database.DatabaseTooNew
+  | Database.DatabaseSkipsMigrations
   | Database.DatabaseDamaged
   | Database.DatabaseOpenError
   | SocketServer.SocketListenError;
