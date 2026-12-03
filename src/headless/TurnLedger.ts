@@ -40,6 +40,7 @@ import {
   TurnStartedEvent,
 } from "./decisions.ts";
 import * as Decisions from "./decisions.ts";
+import * as Transitions from "./deliveryTransitions.ts";
 import type { Inbox } from "./inbox.ts";
 import * as ReadModel from "./readModel.ts";
 import type { TurnRow } from "./readModel.ts";
@@ -259,8 +260,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     read: ReadonlyArray<string> | undefined,
   ) {
     const listed = new Set(read);
-    const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter((delivery) =>
-      source.idleHoldsNothing ? delivery.status === "sent" : listed.has(delivery.delivery_id),
+    const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter(
+      (delivery) =>
+        Transitions.allows("read", delivery.status) &&
+        (source.idleHoldsNothing ? delivery.status === "sent" : listed.has(delivery.delivery_id)),
     );
     const events: Array<NewEvent> = [];
     for (const delivery of folded) {
@@ -274,13 +277,18 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return { events };
   });
 
+  /** A delivery the turn starting now may read: its start moves it to `done`. */
+  const readable = Effect.fn("TurnLedger.readable")(function* (deliveryId: string | undefined) {
+    if (deliveryId === undefined) return undefined;
+    return (yield* inbox.movable(deliveryId, "read"))?.delivery;
+  });
+
   /** The origin a turn takes from its delivery or, without one, from who typed it. */
   const originOf = Effect.fn("TurnLedger.originOf")(function* (
     deliveryId: string | undefined,
     byBen: boolean,
   ) {
-    const fromDelivery =
-      deliveryId === undefined ? undefined : (yield* inbox.unfinished(deliveryId))?.delivery;
+    const fromDelivery = yield* readable(deliveryId);
     const origin: TurnOrigin =
       fromDelivery !== undefined
         ? yield* deliveryOrigin(fromDelivery.delivery_id)
@@ -294,8 +302,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   const unfinishedDelivery = Effect.fn("TurnLedger.unfinishedDelivery")(function* (
     deliveryId: string | undefined,
   ) {
-    if (deliveryId === undefined) return undefined;
-    return (yield* inbox.unfinished(deliveryId))?.delivery.delivery_id;
+    return (yield* readable(deliveryId))?.delivery_id;
   });
 
   const startEvents = Effect.fn("TurnLedger.startEvents")(function* (
@@ -386,7 +393,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         ...(yield* startEvents(threadId, {
           turnId: input.turnId,
           origin: started.origin,
-          deliveryId,
+          deliveryId: yield* unfinishedDelivery(deliveryId),
           promptId: started.promptId,
         })),
       );
@@ -442,7 +449,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       effects.push(...expired.effects);
     }
     // Dropped unread, and the Harness holds nothing: back to the Inbox.
-    yield* stage((yield* inbox.requeue(input.dropped)).events);
+    yield* stage((yield* inbox.requeue("input-dropped", input.dropped)).events);
     // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1).
     if (input.benStopped) {
       yield* stage(yield* inbox.hold(threadId));

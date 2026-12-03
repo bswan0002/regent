@@ -82,6 +82,9 @@ describe("a Claude Thread after compaction", () => {
         expect(reminder).toContain(
           `You are serving Request ${result.requestId} from Thread "lead".`,
         );
+        expect(reminder).toContain(
+          "If you can't do the task, call regent_fail with why, instead of replying.",
+        );
         // After compaction the task is cut to its first ~2 KB, with a pointer to the rest.
         expect(reminder).toContain("Review the diff.");
         expect(reminder).not.toContain("TAIL-OF-TASK");

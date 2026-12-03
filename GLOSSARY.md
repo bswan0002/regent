@@ -157,6 +157,10 @@ _Avoid_: Hop limit, rate limit
 The **Messages** addressed to a **Thread** that it has not yet received.
 _Avoid_: Queue, mailbox
 
+**Delivery**:
+One attempt to give a **Thread** **Messages** from its **Inbox**, as a prompt or a steer. It is _sent_ from the moment regent starts writing it to the **Harness**. Past that point regent treats it as possibly read, and puts its Messages back in the Inbox only with evidence that the Harness never read them.
+_Avoid_: Hand-off, handing over (an **Attach**'s handoff passes the **Lease**, not a prompt)
+
 **Delivery mode**:
 How a **Message** reaches a **Thread** that is mid-turn: queued for its next turn, steered into the running one, or delivered after interrupting it. **Requests** are always queued. A _quiet_ Message, which only regent composes, never **Wakes** a Thread, even an idle one, and spends no **Wake budget**: it waits in the **Inbox** and goes with the next prompt regent delivers, or with any turn of a Claude Thread or an Attached pi Thread.
 
