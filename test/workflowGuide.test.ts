@@ -624,13 +624,13 @@ describe("work in another Project", () => {
 
         // The implementor Role tells its agent to use the script.
         expect(role).toContain("regent delegate-to <project>");
-        const impl = yield* fixture.dispatch("thread.create", {
-          project: "alpha",
+        const impl = (yield* fixture.verbs.ben.create({
+          where: { project: "alpha" },
           name: "impl",
           role: "implementor",
           harness,
           model: MODEL[harness],
-        });
+        })).thread;
         expect(impl.harness).toBe(harness);
         const implProcess = yield* fixture.wake(fixture[harness], impl.id);
         const shell = {

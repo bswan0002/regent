@@ -39,7 +39,7 @@ describe.skipIf(!LIVE)("the Harness's own model, live", () => {
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   /** Creates a Thread with no model in a Project of `harness`, and returns what it recorded. */
-  const recordedModel = async (harness: string) => {
+  const recordedModel = async (harness: "claude" | "pi" | "codex") => {
     live.project(harness, { harness });
     const created = await live.regent(
       "new",

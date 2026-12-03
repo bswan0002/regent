@@ -9,6 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type { CreateInput } from "../src/client/Verbs.ts";
 import { rejected } from "./harness.ts";
 import { type DelegateFixture, gitIn, piTurn, setupDelegate } from "./delegateFixture.ts";
 import { eventually, settle, waitFor } from "./probe.ts";
@@ -36,9 +37,9 @@ const setup = (options: Parameters<typeof setupDelegate>[0] = {}) =>
   });
 
 /** A running pi Thread with a live process and Adapter, idle after its first turn. */
-const agent = (fixture: DelegateFixture, payload: Record<string, unknown>) =>
+const agent = (fixture: DelegateFixture, input: CreateInput) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.dispatch("thread.create", payload);
+    const { thread } = yield* fixture.verbs.ben.create(input);
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -57,7 +58,7 @@ describe("regent new outside every Project's directories", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const first = yield* fixture.dispatch("thread.create", { cwd: scratch, ...PI });
+      const first = (yield* fixture.verbs.ben.create({ where: { cwd: scratch }, ...PI })).thread;
       expect(first).toMatchObject({
         project: "~",
         name: "pi-1",
@@ -65,7 +66,8 @@ describe("regent new outside every Project's directories", () => {
         workspace: { path: scratch, provider: "shared" },
       });
       // From another directory, the next free name among Threads outside any Project.
-      const second = yield* fixture.dispatch("thread.create", { cwd: outside("other"), ...PI });
+      const second = (yield* fixture.verbs.ben.create({ where: { cwd: outside("other") }, ...PI }))
+        .thread;
       expect(second).toMatchObject({ project: "~", name: "pi-2" });
       // A Project's Thread may share the name.
       const inAlpha = (yield* fixture.verbs.ben.create({
@@ -75,7 +77,7 @@ describe("regent new outside every Project's directories", () => {
       expect(inAlpha).toMatchObject({ project: "alpha", name: "pi-1" });
 
       expect(
-        yield* rejected(fixture.dispatch("thread.create", { cwd: scratch, name: "pi-2", ...PI })),
+        yield* rejected(fixture.verbs.ben.create({ where: { cwd: scratch }, name: "pi-2", ...PI })),
       ).toMatchObject({
         error: {
           message:
@@ -89,7 +91,7 @@ describe("regent new outside every Project's directories", () => {
     Effect.gen(function* () {
       const { fixture } = yield* setup();
       const refused = yield* rejected(
-        fixture.dispatch("thread.create", { cwd: fixture.alpha, project: "~", ...PI }),
+        fixture.verbs.ben.create({ where: { cwd: fixture.alpha, project: "~" }, ...PI }),
       );
       expect(refused.error.message).toContain("outside every Project's directories");
     }).pipe(Effect.scoped),
@@ -100,11 +102,11 @@ describe("regent new outside every Project's directories", () => {
       const { fixture, outside } = yield* setup({ git: true });
       const worktree = NodePath.join(outside("wt"), "alpha.feature");
       gitIn(fixture.alpha, "worktree", "add", "-q", "-b", "feature", worktree);
-      const created = yield* fixture.dispatch("thread.create", { cwd: worktree });
+      const created = (yield* fixture.verbs.ben.create({ where: { cwd: worktree } })).thread;
       expect(created).toMatchObject({ project: "alpha" });
       const sub = NodePath.join(worktree, "sub");
       NodeFS.mkdirSync(sub);
-      expect(yield* fixture.dispatch("thread.create", { cwd: sub })).toMatchObject({
+      expect((yield* fixture.verbs.ben.create({ where: { cwd: sub } })).thread).toMatchObject({
         project: "alpha",
       });
       // A disabled Project still claims its worktrees, so the command is refused, not widened.
@@ -112,7 +114,7 @@ describe("regent new outside every Project's directories", () => {
       const valid = NodeFS.readFileSync(file, "utf8");
       NodeFS.writeFileSync(file, `${valid}\nbogus = 1\n`);
       expect(
-        yield* rejected(fixture.dispatch("thread.create", { cwd: worktree, ...PI })),
+        yield* rejected(fixture.verbs.ben.create({ where: { cwd: worktree }, ...PI })),
       ).toMatchObject({
         error: { message: expect.stringContaining('Project "alpha" is disabled') },
       });
@@ -120,7 +122,9 @@ describe("regent new outside every Project's directories", () => {
       // Another repository is no Project's.
       const other = outside("other-repo");
       gitIn(other, "init", "-q");
-      expect(yield* fixture.dispatch("thread.create", { cwd: other, ...PI })).toMatchObject({
+      expect(
+        (yield* fixture.verbs.ben.create({ where: { cwd: other }, ...PI })).thread,
+      ).toMatchObject({
         project: "~",
       });
     }).pipe(Effect.scoped),
@@ -132,7 +136,8 @@ describe("regent new outside every Project's directories", () => {
         roles: { placed: `layout = "layouts/beside.sh"\nmodel = "m"\nharness = "pi"\n` },
       });
       const scratch = outside("scratch");
-      const helper = yield* fixture.dispatch("thread.create", { cwd: scratch, role: "helper" });
+      const helper = (yield* fixture.verbs.ben.create({ where: { cwd: scratch }, role: "helper" }))
+        .thread;
       expect(helper).toMatchObject({
         project: "~",
         harness: "pi",
@@ -140,7 +145,7 @@ describe("regent new outside every Project's directories", () => {
         permissionMode: "manual",
       });
       const refused = yield* rejected(
-        fixture.dispatch("thread.create", { cwd: scratch, role: "placed" }),
+        fixture.verbs.ben.create({ where: { cwd: scratch }, role: "placed" }),
       );
       expect(refused.error.message).toBe(
         'Role "placed"\'s layout layouts/beside.sh is a relative path, and a Thread outside any Project has no Project root to resolve it against. Make it absolute or start it with ~/.',
@@ -154,11 +159,11 @@ describe("addressing Threads outside any Project", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const loose = yield* fixture.dispatch("thread.create", {
-        cwd: scratch,
+      const loose = (yield* fixture.verbs.ben.create({
+        where: { cwd: scratch },
         name: "dev",
         ...PI,
-      });
+      })).thread;
       const inAlpha = (yield* fixture.verbs.ben.create({
         where: { project: "alpha" },
         name: "dev",
@@ -189,7 +194,7 @@ describe("a Thread outside any Project as Parent", () => {
         roles: { apart: `isolation = "isolated"\noverridable = ["isolation"]\n` },
       });
       const scratch = outside("scratch");
-      const lead = yield* agent(fixture, { cwd: scratch, name: "lead", ...PI });
+      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
       const reply = yield* lead.link.delegate({ task: "Look around." });
       expect(reply.isError, reply.text).toBe(false);
       expect(field(reply.text, "thread")).toBe("general-1");
@@ -223,8 +228,8 @@ describe("a Thread outside any Project as Parent", () => {
       Effect.gen(function* () {
         const { fixture, outside } = yield* setup();
         const scratch = outside("scratch");
-        const lead = yield* agent(fixture, { cwd: scratch, name: "lead", ...PI });
-        const impl = yield* agent(fixture, { project: "alpha", name: "impl" });
+        const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
+        const impl = yield* agent(fixture, { where: { project: "alpha" }, name: "impl" });
         const reply = yield* impl.link.delegate({
           task: "Fix it.",
           parent: "~/lead",
@@ -262,19 +267,14 @@ describe("a Thread outside any Project as Parent", () => {
       Effect.gen(function* () {
         const { fixture, outside } = yield* setup();
         const lead = yield* agent(fixture, {
-          cwd: outside("scratch"),
+          where: { cwd: outside("scratch") },
           name: "lead",
           ...PI,
           permissionMode: "bypassPermissions",
         });
-        const created = yield* fixture.dispatch("thread.create", {
-          project: "alpha",
-          from: {
-            threadId: lead.thread.id,
-            token: lead.process.spec.env["REGENT_TOKEN"]!,
-            session: lead.process.sessionRef,
-          },
-        });
+        const created = (yield* fixture.verbs
+          .of(lead.process)
+          .create({ where: { project: "alpha" } })).thread;
         expect(created).toMatchObject({
           project: "alpha",
           model: "openai-codex/gpt-6.2-sol",
@@ -289,9 +289,9 @@ describe("what an agent outside any Project reads", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const lead = yield* agent(fixture, { cwd: scratch, name: "lead", ...PI });
-      yield* fixture.dispatch("thread.create", { cwd: scratch, name: "peer", ...PI });
-      const impl = yield* agent(fixture, { project: "alpha", name: "impl" });
+      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
+      yield* fixture.verbs.ben.create({ where: { cwd: scratch }, name: "peer", ...PI });
+      const impl = yield* agent(fixture, { where: { project: "alpha" }, name: "impl" });
 
       const listed = yield* lead.link.threads;
       expect(listed.text.split("\n")[0]).toBe("Threads outside any Project:");
@@ -331,7 +331,7 @@ describe("archiving a Thread outside any Project", () => {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
       NodeFS.writeFileSync(NodePath.join(scratch, "notes.md"), "keep\n");
-      const thread = yield* fixture.dispatch("thread.create", { cwd: scratch, ...PI });
+      const thread = (yield* fixture.verbs.ben.create({ where: { cwd: scratch }, ...PI })).thread;
       yield* fixture.regent.archive(thread.id);
       expect(NodeFS.readFileSync(NodePath.join(scratch, "notes.md"), "utf8")).toBe("keep\n");
       expect(
@@ -348,7 +348,7 @@ describe("a Thread outside any Project whose directory is missing", () => {
       Effect.gen(function* () {
         const { fixture, outside } = yield* setup();
         const scratch = outside("scratch");
-        const { thread, process } = yield* agent(fixture, { cwd: scratch, ...PI });
+        const { thread, process } = yield* agent(fixture, { where: { cwd: scratch }, ...PI });
         NodeFS.rmSync(scratch, { recursive: true });
 
         expect(
@@ -372,7 +372,7 @@ describe("a Thread outside any Project whose directory is missing", () => {
 
         // An agent's Message waits too. Ben's tries again: the directory is still gone, so a new
         // item opens.
-        const peer = yield* agent(fixture, { project: "alpha", name: "peer" });
+        const peer = yield* agent(fixture, { where: { project: "alpha" }, name: "peer" });
         const fromPeer = yield* peer.link.send({ to: "~/pi-1", body: "From a peer." });
         expect(fromPeer.isError, fromPeer.text).toBe(false);
         expect(
@@ -413,8 +413,8 @@ describe("a Thread outside any Project whose directory is missing", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const lead = yield* agent(fixture, { cwd: scratch, name: "lead", ...PI });
-      const peer = yield* agent(fixture, { project: "alpha", name: "peer" });
+      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
+      const peer = yield* agent(fixture, { where: { project: "alpha" }, name: "peer" });
       NodeFS.rmSync(scratch, { recursive: true });
 
       // The lead's process still runs, and its Child shares the directory that is now gone.
