@@ -27,6 +27,8 @@ export interface FakeQuery {
   drained: () => boolean;
   /** Resolves once the Driver has sent this many messages. */
   untilReceived: (count: number) => Promise<void>;
+  /** Resolves once `drained` holds: the Driver has handled every message pushed so far. */
+  untilDrained: () => Promise<void>;
   /** The CLI exits by itself with this code, as on a crash. */
   exit: (code: number) => void;
 }
@@ -43,6 +45,7 @@ export const makeFakeQuery = () => {
     interruptStyle: "throws",
     drained: () => false,
     untilReceived: () => Promise.reject(new Error("query() was not called")),
+    untilDrained: () => Promise.reject(new Error("query() was not called")),
     exit: () => {},
   };
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
@@ -88,13 +91,20 @@ export const makeFakeQuery = () => {
     };
     fake.push = (message) => deliver({ done: false, value: message });
     fake.drained = () => buffered.length === 0 && waiting.length > 0;
+    const drainers: Array<() => void> = [];
+    fake.untilDrained = () =>
+      fake.drained() ? Promise.resolve() : new Promise((resolve) => drainers.push(resolve));
     child.once("exit", () => deliver({ done: true, value: undefined }));
     return {
       next: () => {
         if (failure !== undefined) return Promise.reject(failure);
         const ready = buffered.shift();
         if (ready !== undefined) return Promise.resolve(ready);
-        return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+        const waited = new Promise<IteratorResult<unknown>>((resolve, reject) =>
+          waiting.push({ resolve, reject }),
+        );
+        for (const resolve of drainers.splice(0)) resolve();
+        return waited;
       },
       return: () => Promise.resolve({ done: true, value: undefined }),
       [Symbol.asyncIterator]() {

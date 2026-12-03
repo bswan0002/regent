@@ -7,10 +7,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import * as Console from "effect/Console";
-import { MessageSend, messagePayload, ThreadPeek } from "../src/headless/operations.ts";
+import { MessageSend, messagePayload } from "../src/headless/operations.ts";
 import { ThreadShow } from "../src/threads/operations.ts";
 import { connectOrStart, type DaemonLauncher, restartBlocker } from "../src/client/ensureDaemon.ts";
 import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts";
@@ -18,7 +17,6 @@ import { statePaths } from "../src/paths.ts";
 import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
 import { bootDaemon, tempStateDir } from "./harness.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { eventually, waitFor } from "./probe.ts";
 import { makeWorld } from "./world.ts";
 
 const OLD: Versions = { protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" };
@@ -77,9 +75,11 @@ const busyOldDaemon = (next: Versions = NEW_BUILD) =>
       id: string;
     };
     yield* old.verbs.ben.send({ to: { ref: created.id }, body: "Work." });
-    yield* waitFor(() => old.pi.prompts.length === 1);
+    yield* old.drain();
+    expect(old.pi.prompts).toHaveLength(1);
     return {
       ...rest,
+      drain: old.drain,
       socketPath: old.socketPath,
       fake: old.pi,
       client: old.client,
@@ -97,21 +97,20 @@ const codexAttachedOldDaemon = (next: Versions) =>
     // The root outlives the old Daemon's scope.
     const root = yield* tempStateDir;
     const thread = yield* Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, wrapperFor } = yield* setupAttach({
+      const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
         harness: "codex",
         versions: OLD,
         dirs: { root, stateDir },
       });
       const { thread } = yield* idleThread;
       yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      yield* waitFor(() => layout.opens.length === 1);
+      yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
-      const detail = yield* eventually(
-        regent.show(thread.id),
-        (detail) => detail.attach?.status === "running",
-      );
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.attach?.status).toBe("running");
       expect(detail.attach).toMatchObject({ shared: true });
       expect(detail.lease).toMatchObject({ holder: "headless" });
       return thread;
@@ -206,15 +205,13 @@ describe("a CLI newer than the Daemon", () => {
     "refuses to restart a Daemon on an older protocol whose idle Harness has background work pending",
     () =>
       Effect.gen(function* () {
-        const { fake, paths, launcher, log, client, threadId } = yield* busyOldDaemon(NEW_PROTOCOL);
-        const peeked: Array<{ readonly type?: string }> = [];
-        yield* client.subscribe(ThreadPeek, { threadId }).pipe(
-          Stream.runForEach((event) => Effect.sync(() => peeked.push(event))),
-          Effect.forkScoped,
-        );
+        const { fake, paths, launcher, log, client, threadId, drain } =
+          yield* busyOldDaemon(NEW_PROTOCOL);
         yield* fake.latest.startTurn;
         yield* fake.latest.endTurn();
-        yield* waitFor(() => peeked.some((event) => event.type === "turn-ended"));
+        yield* fake.latest.handled;
+        yield* drain();
+        expect((yield* client.query(ThreadShow, { ref: threadId })).turnState).toBe("idle");
         fake.latest.pendingWork = true;
 
         const refused = yield* Effect.flip(

@@ -12,7 +12,6 @@ import {
 } from "../src/adapters/pi/extension.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { setupMessaging } from "./messagingFixture.ts";
-import { waitFor } from "./probe.ts";
 
 const fakePi = (sessionFile: string) => {
   const tools = new Map<string, PiTool>();
@@ -47,7 +46,7 @@ const envOf = (socketPath: string, process: FakeProcess) => ({
 describe("the pi Adapter extension", () => {
   it.effect("registers every regent tool up front and sends as its Thread", () =>
     Effect.gen(function* () {
-      const { fake, verbs, wake, socketPath } = yield* setupMessaging;
+      const { fake, verbs, wake, socketPath, drain } = yield* setupMessaging;
       const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
       const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
@@ -73,8 +72,9 @@ describe("the pi Adapter extension", () => {
       const sent = yield* pi.call("regent_send", { to: "b", body: "From pi a." });
       expect(sent).toMatchObject({ content: [{ text: expect.stringMatching(/^Delivered: b/) }] });
       expect(sent.isError).toBeUndefined();
-      yield* waitFor(() =>
-        fake.processes.some((p) => p.spec.threadId === b.id && p.prompts.length === 1),
+      yield* drain();
+      expect(fake.processes.some((p) => p.spec.threadId === b.id && p.prompts.length === 1)).toBe(
+        true,
       );
       yield* pi.emit("session_shutdown");
     }).pipe(Effect.scoped),
