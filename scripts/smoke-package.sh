@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
-# Installs regent's tarball into a scratch npm prefix and runs it there, as a machine with no
-# checkout would (#397). Every regent command runs under `env -i`, from a scratch directory, with
-# scratch home, state, and config directories, and a PATH of the prefix, Node, and the system.
-#
-# Usage: scripts/smoke-package.sh [tarball]   (default: dist/regent-*.tgz, from `vp run build:package`)
-#
-# Checks: the package holds no `.ts` file and no `.js` file in it names one; `regent --help` and
-# `regent doctor` run; the first command needing the Daemon starts one from the installed copy;
-# `regent daemon status`, `restart`, and `stop` work. The Daemon is stopped through regent only.
+# Installs regent's tarball into a scratch npm prefix and runs it as a machine with no checkout
+# would (#397): `env -i`, scratch home, state, and config, and no checkout on PATH.
+# Usage: scripts/smoke-package.sh [tarball]   (default: the one `vp run build:package` left in dist/)
+# Deviation from t3code's `scripts/smoke-cli-archive.ts`, an Effect program: this runs only
+# shell commands against the install, and imports nothing from the checkout it must not use.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)

@@ -33,7 +33,7 @@ const codexCheck = Effect.fn("doctor.codexCheck")(function* (host: DoctorHost) {
   return { id: "codex", status: "ok", summary: `Codex ${version}.` } satisfies Check;
 });
 
-/** The Driver runs the Adapter from this checkout, so existence is the whole check. */
+/** The Driver runs the Adapter from this regent, so existence is the whole check. */
 const codexAdapterCheck = (host: DoctorHost): Check => {
   const adapter = entryFile("codexAdapter", host.repoRoot);
   return NodeFS.existsSync(adapter)

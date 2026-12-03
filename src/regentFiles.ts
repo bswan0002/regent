@@ -31,6 +31,8 @@ export const ENTRIES = {
 
 export type Entry = keyof typeof ENTRIES;
 
+export const ENTRY_NAMES = Object.keys(ENTRIES) as ReadonlyArray<Entry>;
+
 /** The entry's path from the root, in this layout. */
 export const entryPath = (entry: Entry): string => `${ENTRIES[entry]}${EXTENSION}`;
 

@@ -7,10 +7,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  type Entry,
   ENTRIES,
   entryFile,
   entryPath,
+  ENTRY_NAMES,
   isDaemonCommand,
   REGENT_ROOT,
 } from "../src/regentFiles.ts";
@@ -18,7 +18,7 @@ import {
 describe("regentFiles", () => {
   it("finds each entry's source in a checkout", () => {
     expect(REGENT_ROOT).toBe(NodePath.resolve(import.meta.dirname, ".."));
-    for (const entry of Object.keys(ENTRIES) as Array<Entry>) {
+    for (const entry of ENTRY_NAMES) {
       expect(entryPath(entry)).toBe(`${ENTRIES[entry]}.ts`);
       expect(NodeFS.existsSync(entryFile(entry))).toBe(true);
     }

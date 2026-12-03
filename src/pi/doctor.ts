@@ -30,7 +30,7 @@ const piCheck = Effect.fn("doctor.piCheck")(function* (host: DoctorHost) {
 });
 
 /**
- * The pi Driver loads the extension from this checkout with `-e` (`src/pi/PiDriver.ts`), so it
+ * The pi Driver loads the extension from this regent with `-e` (`src/pi/PiDriver.ts`), so it
  * always has this build's protocol. Unlike the Claude plugin, there is no installed copy that
  * could drift, and existence is the whole check.
  */

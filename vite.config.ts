@@ -51,7 +51,7 @@
  */
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
-import { type Entry, ENTRIES, entryPath } from "./src/regentFiles.ts";
+import { ENTRY_NAMES, entryPath } from "./src/regentFiles.ts";
 
 const RESTRICTED_IMPORT_PATHS = [
   {
@@ -76,7 +76,7 @@ export default defineConfig({
   // (`apps/server/vite.config.ts`), but unbundled: each module keeps its path, so the package
   // has the checkout's layout with `.js` for `.ts` (src/regentFiles.ts).
   pack: {
-    entry: (Object.keys(ENTRIES) as Array<Entry>).map(entryPath),
+    entry: ENTRY_NAMES.map(entryPath),
     unbundle: true,
     root: ".",
     outDir: "dist/package",
