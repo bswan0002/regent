@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { processStart } from "../src/headless/processIdentity.ts";
+import type { TurnFailure } from "../src/headless/turnFailure.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
@@ -75,7 +76,12 @@ export interface FakeProcess {
   readonly startTurn: Effect.Effect<void>;
   /** A turn Ben typed, in a TUI that shares the process (Codex, ADR-0012). */
   readonly startTurnByBen: Effect.Effect<void>;
-  readonly endTurn: (outcome?: TurnOutcome, finalText?: string) => Effect.Effect<void>;
+  /** `failure`: why a failed turn failed, as a Driver classes its Harness's error (#418). */
+  readonly endTurn: (
+    outcome?: TurnOutcome,
+    finalText?: string,
+    failure?: TurnFailure,
+  ) => Effect.Effect<void>;
   /** Ben's Esc in a TUI that shares the process (Codex, #60). */
   readonly endTurnByBen: Effect.Effect<void>;
   /** What `setTuiAttached` was told, in order, under `sharesProcess`. */
@@ -310,8 +316,13 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           released: Deferred.await(releasedDeferred),
           startTurn: emit({ type: "turn-started" }),
           startTurnByBen: emit({ type: "turn-started", byBen: true }),
-          endTurn: (outcome = "completed", finalText) =>
-            emit({ type: "turn-ended", outcome, finalText }),
+          endTurn: (outcome = "completed", finalText, failure) =>
+            emit({
+              type: "turn-ended",
+              outcome,
+              finalText,
+              ...(failure === undefined ? {} : { failure }),
+            }),
           endTurnByBen: emit({
             type: "turn-ended",
             outcome: "interrupted",

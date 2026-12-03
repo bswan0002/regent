@@ -585,6 +585,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         startedAt: iso(turn.started_at)!,
         endedAt: iso(turn.ended_at),
         finalText: turn.final_text,
+        failure:
+          turn.failure_class === null
+            ? null
+            : {
+                class: turn.failure_class,
+                resetsAt: iso(turn.failure_resets_at),
+                label: turn.failure_label,
+              },
       })),
       recentMessages: messages.map((message) => ({
         id: message.message_id,

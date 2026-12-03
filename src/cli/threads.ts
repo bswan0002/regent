@@ -47,8 +47,10 @@ import {
   ThreadSet,
   ThreadShow,
   type ThreadView,
+  type TurnView,
   WakePolicy,
 } from "../threads/operations.ts";
+import type { FailureClass, FailureView } from "../headless/turnFailure.ts";
 import {
   AttachDryRun,
   type AttachResult,
@@ -473,10 +475,6 @@ const showCommand = Command.make("show", {
         const thread = yield* daemon.query(ThreadShow, { ...where, ref });
         if (flags.json) return yield* printJson(thread);
         const none = "(none)";
-        const firstLine = (text: string) => {
-          const line = text.split("\n")[0]!;
-          return line.length > 100 ? `${line.slice(0, 99)}…` : line;
-        };
         yield* Console.log(
           [
             `Thread ${qualified(thread)}${thread.archivedAt === null ? "" : " (archived)"}`,
@@ -519,10 +517,7 @@ const showCommand = Command.make("show", {
                     : [`    closing        asked by ${party(thread.attach.closingBy)}`]),
                 ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
-            ...thread.recentTurns.map(
-              (turn) =>
-                `    ${turn.startedAt}  ${turn.status} (${party(turn.origin)})${turn.finalText === null ? "" : `: ${firstLine(turn.finalText)}`}`,
-            ),
+            ...thread.recentTurns.map((turn) => `    ${formatTurn(turn, party)}`),
             `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
             ...thread.recentMessages.map(
               (message) =>
@@ -907,6 +902,49 @@ const sendCommand = Command.make("send", {
   ),
 );
 
+const firstLine = (text: string) => {
+  const line = text.split("\n")[0]!;
+  return line.length > 100 ? `${line.slice(0, 99)}…` : line;
+};
+
+const FAILURE_CLASS: Record<FailureClass, string> = {
+  "usage-limit": "usage limit",
+  credentials: "credentials",
+  billing: "billing",
+  thread: "refused",
+  transient: "transient error",
+  unknown: "unknown error",
+};
+
+/**
+ * Why a turn failed, or undefined when nothing is known. The reset time is UTC, as every time
+ * the CLI prints, and dated only when it falls on another day than `at`.
+ */
+const formatFailure = (failure: FailureView | null | undefined, at: string) => {
+  if (failure == null || (failure.class === "unknown" && failure.label === null)) return undefined;
+  const { resetsAt } = failure;
+  const reset =
+    resetsAt === null
+      ? ""
+      : `, resets ${resetsAt.slice(0, 10) === at.slice(0, 10) ? "" : `${resetsAt.slice(0, 10)} `}${resetsAt.slice(11, 16)}`;
+  return `${FAILURE_CLASS[failure.class]}${failure.label === null ? "" : ` (${failure.label})`}${reset}`;
+};
+
+/** A turn's status, why it failed, and its final text's first line. */
+const turnSummary = (failure: string | undefined, finalText: string | null | undefined) =>
+  [failure, typeof finalText === "string" ? firstLine(finalText) : undefined]
+    .filter((part) => part !== undefined)
+    .join("; ");
+
+/** One of `regent show`'s recent turns. */
+export const formatTurn = (turn: TurnView, party: (id: string | undefined) => string) => {
+  const summary = turnSummary(
+    formatFailure(turn.failure, turn.endedAt ?? turn.startedAt),
+    turn.finalText,
+  );
+  return `${turn.startedAt}  ${turn.status} (${party(turn.origin)})${summary === "" ? "" : `: ${summary}`}`;
+};
+
 const clock = (at: string) => at.slice(11, 19);
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
@@ -950,8 +988,10 @@ export const formatPeek = (
       return `${time} ${count(event.messageIds)} Message(s) failed: ${event.reason}`;
     case "turn-started":
       return `${time} turn started (${party(event.origin)})`;
-    case "turn-ended":
-      return `${time} turn ${event.outcome}${typeof event.finalText === "string" ? `: ${event.finalText.split("\n")[0]}` : ""}`;
+    case "turn-ended": {
+      const summary = turnSummary(formatFailure(event.failure, event.at), event.finalText);
+      return `${time} turn ${event.outcome}${summary === "" ? "" : `: ${summary}`}`;
+    }
     case "process-started":
       return `${time} Headless process started, pid ${event.pid}`;
     case "process-exited":
