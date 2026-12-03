@@ -145,6 +145,30 @@ describe("a Thread that keeps hitting the usage limit", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("counts only failed resumes, so not with resume_after_usage_limit off", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setupAttach({ config: "resume_after_usage_limit = false\n" });
+      const { parent, child } = yield* delegated(daemon);
+      yield* failsAtLimit(daemon, child.id);
+      for (let i = 0; i < 4; i++) {
+        const prompts = promptsOf(daemon, child.id).length;
+        yield* daemon.drain({ advance: true });
+        expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
+        // The reset continued nothing, so the Parent, woken by Ben, asks again.
+        yield* daemon.verbs.ben.send({ to: { ref: parent.thread.id }, body: "Nudge it." });
+        yield* daemon.drain();
+        yield* daemon.verbs
+          .of(latestOf(daemon, parent.thread.id))
+          .send({ to: { ref: child.id }, body: `Go on, ${i}.` });
+        yield* daemon.drain();
+        expect(promptsOf(daemon, child.id).at(-1)).toContain(`Go on, ${i}.`);
+        yield* failsAtLimit(daemon, child.id);
+      }
+
+      expect(yield* loopItems(daemon)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("does not count a failure that follows one with no reset time", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach();

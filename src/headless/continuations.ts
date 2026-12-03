@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { continuationBlocked } from "../approvals/approvals.ts";
-import { openAttention } from "../attention/attention.ts";
+import { type AttentionKind, openAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEvent, planners } from "../engine/Module.ts";
 import { failServedRequests, servedRequests } from "../requests/requests.ts";
@@ -23,6 +23,7 @@ import {
   type ThreadRow,
 } from "./decisions.ts";
 import { type ContinueOptions, type DeliverIntent, deliverable, type Inbox } from "./inbox.ts";
+import type { TurnRow } from "./readModel.ts";
 import { isKnownReset } from "./turnFailure.ts";
 
 /**
@@ -113,14 +114,14 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
 
   /**
    * The crash-loop cap, or the usage limit's loop bound (`kind`), stops a Thread: its Inbox is
-   * held until Ben speaks to it, and Ben hears why. `what` says what happened too often.
+   * held until Ben speaks to it, and Ben hears why. Both hold as `crash-loop`.
    */
-  const crashLoopStop = Effect.fn("continuations.crashLoopStop")(function* (
+  const loopStop = Effect.fn("continuations.loopStop")(function* (
     commandId: string,
     now: number,
     thread: ThreadRow,
     what: string,
-    kind: "crash-loop" | "usage-limit-loop" = "crash-loop",
+    kind: Extract<AttentionKind, "crash-loop" | "usage-limit-loop"> = "crash-loop",
   ) {
     const threadId = thread.thread_id;
     const label = `${thread.project}/${thread.name}`;
@@ -200,7 +201,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const counted: Array<NewEvent> = [];
     if (!planned) {
       if ((yield* recentContinuations(threadId, now)) >= CONTINUATION_CAP) {
-        return yield* crashLoopStop(
+        return yield* loopStop(
           commandId,
           now,
           thread,
@@ -254,7 +255,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const thread = yield* threadById(threadId);
     if (thread === undefined) return undefined;
     if ((yield* recentContinuations(threadId, now)) >= CONTINUATION_CAP) {
-      const stopped = yield* crashLoopStop(
+      const stopped = yield* loopStop(
         commandId,
         now,
         thread,
@@ -333,12 +334,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   /**
-   * The Thread's turn failed at its Account's usage limit (#426). Counts the Thread's
-   * `usage-limit` failures since its last completed turn that each came right after a known reset:
-   * after an earlier `usage-limit` failure whose Harness reported a reset still ahead and within
-   * the horizon. A failure after one with no reset, or a far one, does not count: the fallback
-   * pause's back-off bounds those. Ben's own turn starts the count again, and is never counted.
-   * At the bound, the Thread stops as the crash-loop cap stops one.
+   * The Thread's turn failed at its Account's usage limit (#426). A failure counts only in a
+   * Continuation that follows a `usage-limit` failure with a known reset: a fallback pause's
+   * back-off already bounds the rest, and an Attached Thread is never continued.
    */
   const usageLimitFailed = Effect.fn("continuations.usageLimitFailed")(function* (
     commandId: string,
@@ -346,8 +344,8 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     now: number,
   ) {
     const turns = yield* sql<{
-      readonly origin: string;
-      readonly status: string;
+      readonly origin: TurnRow["origin"];
+      readonly status: TurnRow["status"];
       readonly ended_at: number | null;
       readonly failure_class: string | null;
       readonly failure_resets_at: number | null;
@@ -365,7 +363,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     for (const turn of turns) {
       if (turn.origin === "ben") inRow = 0;
       if (turn.status !== "failed" || turn.failure_class !== "usage-limit") continue;
-      if (turn.origin !== "ben" && afterKnownReset) inRow++;
+      if (turn.origin === "continuation" && afterKnownReset) inRow++;
       afterKnownReset =
         turn.ended_at !== null &&
         turn.failure_resets_at !== null &&
@@ -374,7 +372,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     if (inRow < USAGE_LIMIT_LOOP_CAP) return NOTHING();
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return NOTHING();
-    return yield* crashLoopStop(
+    return yield* loopStop(
       commandId,
       now,
       thread,

@@ -52,10 +52,7 @@ export const failureView = (failure: {
   label: failure.label ?? null,
 });
 
-/**
- * How far ahead a reported reset may be and still be trusted (#418): one past it pauses the
- * Account with no automatic resume.
- */
+/** How far ahead a reported reset may be and still be trusted (#418's 8-day rule). */
 const RESET_HORIZON_MS = 8 * 24 * 60 * 60_000;
 
 /** Whether a reset the Harness reported at `at` is ahead of it, and within the horizon. */
