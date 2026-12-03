@@ -17,7 +17,7 @@ import { BenInboxRead } from "../src/attention/operations.ts";
 import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
 import { QuestionAnswer } from "../src/requests/operations.ts";
 import { ThreadArchive, ThreadCreate } from "../src/threads/operations.ts";
-import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { type DelegateFixture, field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection, tempStateDir } from "./harness.ts";
 
@@ -423,15 +423,8 @@ describe("lifecycle Hooks", () => {
   );
 });
 
-/** Field `key` of a tool reply's `key: value` lines. */
-const field = (text: string, key: string) =>
-  text
-    .split("\n")
-    .find((line) => line.startsWith(`${key}: `))
-    ?.slice(key.length + 2);
-
 /** Each post-attention run's payload, with the kind of item it ran for. */
-const toldOf = (fixture: DelegateFixture) =>
+const postAttentionRuns = (fixture: DelegateFixture) =>
   runsOf(fixture, "post-attention").map((run) => ({
     kind: (run.payload["attention"] as { readonly kind: string }).kind,
     payload: run.payload,
@@ -456,7 +449,7 @@ describe("post-attention and the Request an item is about", () => {
       yield* piTurn(process, "Half.", "interrupted");
       yield* fixture.drain({ advance: true });
 
-      const told = toldOf(fixture);
+      const told = postAttentionRuns(fixture);
       expect(told.map((each) => each.kind)).toEqual(["request-stalled"]);
       const payload = told[0]!.payload;
       // The same shape post-request-end gives, and the payload is still version 1.
@@ -521,7 +514,7 @@ describe("post-attention and the Request an item is about", () => {
         expect(workerProcess.prompts).toHaveLength(2);
         const second = yield* ask("Second?");
 
-        const told = toldOf(fixture);
+        const told = postAttentionRuns(fixture);
         const question = told.find((each) => each.kind === "question-unanswered");
         expect(question?.payload).toMatchObject({
           thread: { id: worker.id },

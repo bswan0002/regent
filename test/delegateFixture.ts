@@ -75,6 +75,13 @@ export const initRepo = (dir: string) => {
 
 type AnyDelegate = DelegateResult | FinishedDelegate;
 
+/** Field `key` of a tool reply's `key: value` lines. */
+export const field = (text: string, key: string) =>
+  text
+    .split("\n")
+    .find((line) => line.startsWith(`${key}: `))
+    ?.slice(key.length + 2);
+
 /** A Delegate's result, the Daemon's or the verb's, known to have one target. */
 export const single = <R extends AnyDelegate>(result: R): Exclude<R, { children: unknown }> => {
   if ("children" in result)

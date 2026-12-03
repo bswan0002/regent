@@ -211,7 +211,6 @@ export interface OpenAttention {
   readonly causeKey: string;
   readonly summary: string;
   readonly hint: string;
-  /** The Request the item is about, when it is about one. */
   readonly requestId?: string;
 }
 
