@@ -26,7 +26,6 @@ const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
     return thread;
   });
 
-/** `regent <args>`, run in-process from alpha's directory. */
 const cliOf = (fixture: DelegateFixture) => {
   const { run } = makeCli(fixture);
   return (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });

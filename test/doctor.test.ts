@@ -660,7 +660,7 @@ describe("regent doctor CLI", () => {
   it.live("prints JSON, exits nonzero when a check fails, and starts no Daemon", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
-      // The real CLI reads the real checkout and managed settings, but this home has no plugin.
+      // The CLI reads the real checkout and managed settings, but this home has no plugin.
       NodeFS.rmSync(NodePath.join(machine.claudeDir, "plugins", "known_marketplaces.json"));
       const cli = makeCli({ root: machine.root, stateDir: machine.host.stateDir });
       const shell = {

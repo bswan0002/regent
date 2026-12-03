@@ -1,7 +1,8 @@
 /**
  * `regent archive --if-idle` (#174), driven over the Daemon socket as the CLI drives it, and the
- * CLI itself run in-process (`cliInProcess.ts`). Fake pi Drivers play every Thread. A Hook may run it more than once (ADR-0015), so it never archives a
- * Thread with work outstanding and is a no-op on one already archived.
+ * CLI itself run in-process (`cliInProcess.ts`). Fake pi Drivers play every Thread. A Hook may run
+ * it more than once (ADR-0015), so it never archives a Thread with work outstanding and is a no-op
+ * on one already archived.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
