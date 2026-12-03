@@ -13,6 +13,7 @@ import { ASK_REDIRECT } from "../src/headless/Driver.ts";
 import {
   CLAUDE_FACTS,
   CODEX_FACTS,
+  delivering,
   type DriverEntry,
   PI_FACTS,
   type HarnessFacts,
@@ -30,6 +31,7 @@ const FAKE_DEFAULTS: HarnessFacts = {
   liveSettings: true,
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
+  promptId: undefined,
 };
 
 const ENTRIES: ReadonlyArray<DriverEntry> = [
@@ -86,7 +88,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       const driver = yield* entry.script;
       const process = yield* driver.start();
       const events = yield* watchEvents(process);
-      const sent = yield* process.prompt("Say hello.");
+      const sent = yield* process.prompt(delivering("Say hello."));
       expect(sent.disposition).toBe("started");
       expect((yield* driver.received(1)).prompts).toEqual(["Say hello."]);
       yield* driver.harness.beginTurn;
@@ -164,11 +166,11 @@ describe.each(ENTRIES)("$name", (entry) => {
       const driver = yield* entry.script;
       const process = yield* driver.start();
       const events = yield* watchEvents(process);
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       yield* driver.harness.beginTurn;
       yield* events.next("turn-started");
 
-      const read = yield* process.steer("Change course.");
+      const read = yield* process.steer(delivering("Change course."));
       expect(read.disposition).toBe("queued");
       expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
       yield* driver.harness.readSteer(read.ref);
@@ -176,12 +178,47 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    `records an id with each prompt and steer, rebuilt from the delivery id: ${entry.facts.promptId !== undefined}`,
+    () =>
+      Effect.gen(function* () {
+        const { promptId } = entry.facts;
+        const driver = yield* entry.script;
+        const process = yield* driver.start();
+        const events = yield* watchEvents(process);
+        const work = delivering("Work.");
+        const sent = yield* process.prompt(work);
+        yield* driver.harness.beginTurn;
+        yield* events.next("turn-started");
+        const change = delivering("Change course.");
+        const steered = yield* process.steer(change);
+        yield* driver.received(2);
+        expect(yield* driver.promptIds).toEqual(
+          promptId === undefined ? [] : [promptId(work.deliveryId), promptId(change.deliveryId)],
+        );
+        // The Tracker matches the Harness's events to the delivery by this same id.
+        if (promptId !== undefined) {
+          expect([sent.ref, steered.ref]).toEqual(yield* driver.promptIds);
+        }
+        yield* process.stop;
+
+        // The id depends on the delivery alone: a later attempt, here in a later process,
+        // carries the same one.
+        const again = yield* driver.start();
+        yield* again.prompt(work);
+        yield* driver.received(1);
+        expect(yield* driver.promptIds).toEqual(
+          promptId === undefined ? [] : [promptId(work.deliveryId)],
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("interrupts the running turn and keeps the process for the next prompt", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
       const process = yield* driver.start();
       const events = yield* watchEvents(process);
-      yield* process.prompt("A long task.");
+      yield* process.prompt(delivering("A long task."));
       yield* driver.harness.beginTurn;
       yield* events.next("turn-started");
       yield* process.interrupt;
@@ -189,7 +226,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       yield* driver.harness.endInterruptedTurn;
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
 
-      const next = yield* process.prompt("Then this.");
+      const next = yield* process.prompt(delivering("Then this."));
       expect(next.disposition).toBe("started");
       yield* driver.harness.beginTurn;
       yield* driver.harness.endTurn("Done.", refsOf(next));
@@ -242,7 +279,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       const driver = yield* entry.script;
       const process = yield* driver.start();
       const events = yield* watchEvents(process);
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       // The Harness says nothing before the process stops.
       yield* process.stop;
       const started = (yield* events.all).some((event) => event.type === "turn-started");
@@ -273,10 +310,10 @@ describe.each(ENTRIES)("$name", (entry) => {
         const driver = yield* entry.script;
         const process = yield* driver.start();
         const events = yield* watchEvents(process);
-        yield* process.prompt("A long task.");
+        yield* process.prompt(delivering("A long task."));
         yield* driver.harness.beginTurn;
         yield* events.next("turn-started");
-        const queued = yield* process.prompt("Then this.");
+        const queued = yield* process.prompt(delivering("Then this."));
         expect((yield* driver.received(2)).prompts).toEqual(["A long task.", "Then this."]);
         yield* process.interrupt;
         yield* driver.harness.endInterruptedTurn;

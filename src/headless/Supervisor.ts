@@ -791,7 +791,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const entry = live.get(threadId) ?? (yield* start(threadId));
     yield* track(entry, { type: "prompt-writing", deliveryId });
     const accepted = yield* entry.process
-      .prompt(prompt)
+      .prompt({ deliveryId, text: prompt })
       .pipe(Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })));
     yield* track(entry, {
       type: "prompt-written",
@@ -851,7 +851,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
-          const accepted = yield* entry.process.steer(prompt);
+          const accepted = yield* entry.process.steer({ deliveryId, text: prompt });
           yield* track(entry, {
             type: "steer-returned",
             deliveryId,

@@ -158,6 +158,7 @@ import { lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Continuations from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
+import * as Transitions from "./deliveryTransitions.ts";
 import * as Inbox from "./inbox.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
@@ -225,6 +226,7 @@ import {
   WakeBudgetReset,
 } from "./operations.ts";
 import * as TurnLedger from "./TurnLedger.ts";
+import { failureView } from "./turnFailure.ts";
 import { cutOpenTurn, type TurnSource } from "./TurnLedger.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
@@ -428,13 +430,14 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
     return { type: "turn-started", at, turnId, origin };
   }
   if (isEvent(TurnEndedEvent, event)) {
-    const { turnId, outcome, finalText } = event.payload;
+    const { turnId, outcome, finalText, failure } = event.payload;
     return {
       type: "turn-ended",
       at,
       turnId,
       outcome,
       ...(finalText === undefined ? {} : { finalText }),
+      ...(outcome === "failed" ? { failure: failureView(failure ?? {}) } : {}),
     };
   }
   if (isEvent(SessionReplaced, event)) {
@@ -486,7 +489,9 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
   const failedMessages: Array<FailedMessage> = (yield* readModel.inbox(threadId)).map(
     (message) => ({ messageId: message.message_id, sender: message.sender, body: message.body }),
   );
-  const deliveries = yield* readModel.unfinishedDeliveries(threadId);
+  const deliveries = (yield* readModel.unfinishedDeliveries(threadId)).filter((delivery) =>
+    Transitions.allows("archive", delivery.status),
+  );
   const events: Array<NewEvent> = deliveries.map((delivery) =>
     newEvent(DeliveryCancelled, { deliveryId: delivery.delivery_id, requeue: [] }),
   );
@@ -549,13 +554,14 @@ export const stopContribution = Effect.fn("HeadlessModule.stopContribution")(fun
   }
   const withdrawn = new Set(input.withdrawn);
   const cancelledRequests = new Set(input.cancelledRequests);
-  const unclaimed = yield* sql<{ readonly delivery_id: string }>`
-    SELECT d.delivery_id FROM deliveries d
+  const unclaimed = yield* sql<Pick<ReadModel.DeliveryRow, "delivery_id" | "status">>`
+    SELECT d.delivery_id, d.status FROM deliveries d
     JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
-    WHERE d.thread_id = ${threadId} AND d.status = 'scheduled' AND e.status = 'pending'
+    WHERE d.thread_id = ${threadId} AND e.status = 'pending'
     ORDER BY d.rowid
   `;
-  for (const { delivery_id } of unclaimed) {
+  for (const { delivery_id, status } of unclaimed) {
+    if (!Transitions.allows("stop", status)) continue;
     const carried = yield* sql<{
       readonly message_id: string;
       readonly request_id: string | null;
@@ -948,7 +954,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // A prompt pi accepted but never started a turn for was never read: its Messages go back to
     // the Inbox. They are held back, not redelivered at once, so a pi that dies on every prompt
     // cannot loop; the next send or turn end takes them.
-    const requeued = yield* inbox.requeue({ threadId, status: "sent" });
+    const requeued = yield* inbox.requeue("blind-requeue-on-exit", { threadId });
     events.push(...requeued.events);
     yield* stage(events);
     const holdBack = requeued.messageIds;
@@ -1179,10 +1185,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delivery = found?.delivery;
           const delivering = found?.messages ?? [];
           const messageIds = delivering.map((message) => message.message_id);
+          const handled = payload.disposition === "handled";
+          const allowed =
+            delivery !== undefined &&
+            Transitions.allows(handled ? "handled" : "accepted", delivery.status);
           const events: Array<NewEvent> =
-            payload.late === true && delivery?.status === "scheduled" ? inbox.late(delivering) : [];
-          if (delivery?.status === "scheduled") {
-            const handled = payload.disposition === "handled";
+            payload.late === true && allowed ? inbox.late(delivering) : [];
+          if (allowed) {
             events.push(
               newEvent(DeliverySent, {
                 deliveryId: payload.deliveryId,
@@ -1215,8 +1224,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
-          const found = yield* inbox.unfinished(payload.deliveryId);
-          if (found?.delivery.status !== "scheduled") return {};
+          const found = yield* inbox.movable(payload.deliveryId, "retries-exhausted");
+          if (found === undefined) return {};
           const messageIds = found.messages.map((message) => message.message_id);
           const failed = newEvent(DeliveryFailed, {
             deliveryId: payload.deliveryId,
@@ -1265,7 +1274,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // arrival slots, and go out with the next delivery.
       [Reports.INPUT_DROPPED]: command(InputDropped, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
-          const requeued = yield* inbox.requeue([payload.deliveryId]);
+          const requeued = yield* inbox.requeue("input-dropped", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           const idle =
             threadId !== undefined && (yield* readModel.openTurn(threadId)) === undefined;
@@ -1350,7 +1359,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [SESSION_LOST]: command(SessionLost, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const requeued = yield* inbox.requeue([payload.deliveryId]);
+          const requeued = yield* inbox.requeue("session-lost", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           return yield* decideLost(commandId, threadId, now, {
@@ -1366,7 +1375,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [DIRECTORY_MISSING]: command(DirectoryMissing, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const requeued = yield* inbox.requeue([payload.deliveryId]);
+          const requeued = yield* inbox.requeue("directory-missing", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           const thread = yield* threadById(threadId);
@@ -1407,6 +1416,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
               benStopped: payload.byBen === true && payload.outcome === "interrupted",
               dropped: [],
+              ...(payload.failure === undefined ? {} : { failure: payload.failure }),
             }),
       ),
       // Ben resets the Wake budget by hand; what it held goes out if the Thread is idle. His
@@ -1547,7 +1557,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           if (attached?.status === "running" && payload.attachedAlive) {
-            events.push(...(yield* inbox.requeue({ threadId, status: "scheduled" })).events);
+            events.push(...(yield* inbox.requeue("recovery", { threadId })).events);
             if (attached.adapter !== null) {
               events.push(newEvent(AttachAdapter, { connection: null }));
             }
@@ -1601,7 +1611,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           const open = yield* readModel.openTurn(threadId);
           events.push(...(yield* cutOpenTurn(readModel, threadId, "the previous Daemon ended")));
-          const requeued = yield* inbox.requeue({ threadId, status: "unfinished" });
+          const requeued = yield* inbox.requeue(["recovery", "blind-requeue-on-recovery"], {
+            threadId,
+          });
           events.push(...requeued.events);
           // Staged before resuming reads them: the ended Attach no longer waits for its TUI, and
           // an expired Approval blocks Continuation.
@@ -1892,9 +1904,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       projector(TurnEndedEvent, (event) => {
         const p = event.payload;
+        // A failed turn always has a class; a later end with no failure keeps the first one's.
+        const failure =
+          p.outcome !== "failed"
+            ? sql`failure_class = NULL, failure_resets_at = NULL, failure_label = NULL`
+            : p.failure === undefined
+              ? sql`failure_class = COALESCE(failure_class, 'unknown')`
+              : sql`failure_class = ${p.failure.class},
+                  failure_resets_at = ${p.failure.resetsAt ?? null},
+                  failure_label = ${p.failure.label ?? null}`;
         return sql`
             UPDATE turns SET status = ${p.outcome}, ended_at = COALESCE(ended_at, ${event.occurredAt}),
-              final_text = COALESCE(final_text, ${p.finalText ?? null}),
+              final_text = COALESCE(final_text, ${p.finalText ?? null}), ${failure},
               background_pending = ${
                 p.backgroundPending === undefined
                   ? sql`background_pending`

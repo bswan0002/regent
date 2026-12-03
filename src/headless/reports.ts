@@ -11,6 +11,7 @@ import {
   NoResult,
   type PayloadOf,
 } from "../engine/Operation.ts";
+import { TurnFailure } from "./turnFailure.ts";
 
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
@@ -86,6 +87,7 @@ export const TurnResultPayload = Schema.Struct({
   deliveryIds: Schema.Array(Schema.String),
   finalText: Schema.optionalKey(Schema.String),
   detail: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(TurnFailure),
 });
 const DeliveryPayload = Schema.Struct({ deliveryId: Schema.String });
 
@@ -183,6 +185,7 @@ export const TurnEnded = commandOperation(TURN_ENDED, {
     finalText: Schema.optionalKey(Schema.String),
     /** Ben stopped it in a TUI that shares the process (Codex, #60). */
     byBen: Schema.optionalKey(Schema.Boolean),
+    failure: Schema.optionalKey(TurnFailure),
   }),
   result: NoResult,
 });
