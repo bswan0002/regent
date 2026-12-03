@@ -10,6 +10,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -548,6 +549,85 @@ describe("cleanup races and checks", () => {
         expect(kept.state).toBe("kept");
         expect(kept.reason).toContain("unsaved.txt");
         expect(NodeFS.existsSync(NodePath.join(settled.path, "unsaved.txt"))).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("a session lost while it may be live (#326)", () => {
+  // A Delegate's Request Message is read by its Child's first turn, and only a session with turns
+  // can be lost, so the Message is in a lost delivery only when the Child ran a turn first. Here
+  // Ben messages an isolated Child while its Workspace is being made: his Message is queued
+  // before the Request is sent, so it reaches the Child first.
+  it.effect(
+    "fails the Request, and its Message with it, when the Message was being delivered",
+    () =>
+      Effect.gen(function* () {
+        const bin = yield* tempStateDir;
+        const made = NodePath.join(bin, "made");
+        const release = NodePath.join(bin, "release");
+        const create = script(
+          bin,
+          "create.sh",
+          [
+            'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2',
+            `touch ${made}`,
+            `while [ ! -e ${release} ]; do sleep 0.05; done`,
+            'echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+          ].join("\n"),
+        );
+        const fixture = yield* setupDelegate({
+          git: true,
+          project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "git -C \\"$REGENT_PROJECT_ROOT\\" worktree remove \\"$REGENT_WORKSPACE_PATH\\""\n`,
+        });
+        const started = yield* startDelegate(fixture, {
+          task: "Fix the parser.",
+          name: "impl",
+          isolation: "isolated",
+        });
+        const childId = started.thread.id;
+        // The create script holds the Workspace's effect until `release`, so a drain would hang.
+        yield* waitOutsideDaemon("the create script has made the worktree", () =>
+          NodeFS.existsSync(made),
+        );
+        yield* fixture.verbs.ben.send({ to: { ref: childId }, body: "Look around first." });
+        NodeFS.writeFileSync(release, "");
+        expect((yield* fixture.regent.settled(childId)).state).toBe("ready");
+        yield* fixture.drain();
+        const processes = () => fixture.pi.processes.filter((p) => p.spec.threadId === childId);
+        const first = processes()[0]!;
+        expect(first.prompts).toEqual(["Look around first."]);
+        yield* piTurn(first, "Looked around.");
+        yield* fixture.drain();
+        // The Request went to pi after that turn, and pi died before it started a turn on it: its
+        // Message goes back to the Inbox, behind a session that has a turn.
+        expect(first.prompts).toHaveLength(2);
+        expect(first.prompts[1]).toContain("Fix the parser.");
+        yield* first.exit(0);
+        yield* first.released;
+        yield* fixture.drain();
+        fixture.pi.loseSession(first.sessionRef, yield* Clock.currentTimeMillis);
+
+        // The next delivery carries the Request Message, and finds the session lost but written
+        // just now, so it may be live: the Thread is held.
+        yield* fixture.verbs.ben.send({ to: { ref: childId }, body: "Carry on." });
+        yield* fixture.drain();
+        const held = yield* fixture.regent.show(childId);
+        expect(held.session.held).toBe(true);
+        expect(processes()).toHaveLength(1);
+        const [request] = yield* fixture.regent.requests(true);
+        expect(request).toMatchObject({ state: "failed" });
+        expect(held.recentMessages.find((m) => m.body === "Fix the parser.")).toMatchObject({
+          status: "failed",
+          failure: expect.stringContaining("Its Request failed"),
+        });
+
+        // Ben's word replaces the session, which is handed his Message and not the ended Request.
+        yield* fixture.verbs.ben.send({ to: { ref: childId }, body: "Start over." });
+        yield* fixture.drain();
+        expect(processes()).toHaveLength(2);
+        const prompts = processes()[1]!.prompts.join("\n");
+        expect(prompts).toContain("Start over.");
+        expect(prompts).not.toContain("delegated this Request");
       }).pipe(Effect.scoped),
   );
 });

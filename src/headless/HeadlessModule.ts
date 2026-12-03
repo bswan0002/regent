@@ -753,7 +753,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ? "a process holding its Lease may still be running"
         : `its session file changed ${seconds} second${seconds === 1 ? "" : "s"} ago`;
       // regent cannot re-seed it on its own, so the Requests it serves end now (#44, story 35):
-      // Ben's word replaces the session later, but the requester should not wait for that.
+      // Ben's word replaces the session later, but the requester should not wait for that. The
+      // caller staged the requeue first, so a Request Message the lost delivery carried is
+      // pending here and fails with its Request (#326).
       const failed = yield* Requests.failServedRequests(
         sql,
         commandId,
@@ -1462,12 +1464,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (planned !== undefined) events.push(newEvent(ResumeTaken, {}));
           const lease = yield* readModel.lease(threadId);
           const attached = yield* decisions.attachment(threadId);
-          // A TUI that shared the lost Headless process lost it too (Codex, #60): the Thread
-          // recovers as Headless.
-          const shared = yield* decisions.anyAttachment(threadId);
-          if (shared?.shared === 1) {
+          // A TUI that shared the lost Headless process lost it too (Codex, #60), and an Attach
+          // still waiting for the Headless start never began (#363): the Thread recovers as
+          // Headless.
+          const attachRow = yield* decisions.anyAttachment(threadId);
+          if (attachRow?.shared === 1) {
             events.push(
-              attachEnded(shared, "the Daemon ended, and the Headless process the TUI shared"),
+              attachEnded(attachRow, "the Daemon ended, and the Headless process the TUI shared"),
+            );
+          } else if (attachRow?.awaiting_session === 1) {
+            events.push(
+              attachEnded(attachRow, "the Daemon stopped before the Headless start made a session"),
             );
           }
           if (attached?.status === "running" && payload.attachedAlive) {
