@@ -109,13 +109,14 @@ describe.each(ENTRIES)("$name", (entry) => {
     () =>
       Effect.gen(function* () {
         const driver = yield* entry.script;
-        yield* driver.defaultModel("model-9");
+        // pi reports its model as `provider/id`.
+        yield* driver.defaultModel("openai/model-9");
         const process = yield* driver.start({ model: undefined });
         const events = yield* watchEvents(process);
         expect((yield* driver.launched).model).toBeUndefined();
         expect(yield* events.next("model-reported")).toEqual({
           type: "model-reported",
-          model: "model-9",
+          model: "openai/model-9",
         });
       }).pipe(Effect.scoped),
   );

@@ -51,6 +51,11 @@ export interface FakeProcess {
    * on the state from before it.
    */
   readonly handled: Effect.Effect<void>;
+  /**
+   * Waits until the Supervisor has let go of the process: its exit is recorded, or its Lease was
+   * refused. The Supervisor closes the process's scope only after it reports the exit.
+   */
+  readonly released: Effect.Effect<void>;
   readonly startTurn: Effect.Effect<void>;
   /** A turn Ben typed, in a TUI that shares the process (Codex, ADR-0012). */
   readonly startTurnByBen: Effect.Effect<void>;
@@ -214,6 +219,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             yield* Queue.offer(events, { event, handled });
           });
         const exitDeferred = yield* Deferred.make<ProcessExit>();
+        const releasedDeferred = yield* Deferred.make<void>();
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
@@ -249,6 +255,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           handled: Effect.suspend(() =>
             lastHandled === undefined ? Effect.void : Deferred.await(lastHandled),
           ),
+          released: Deferred.await(releasedDeferred),
           startTurn: emit({ type: "turn-started" }),
           startTurnByBen: emit({ type: "turn-started", byBen: true }),
           endTurn: (outcome = "completed", finalText) =>
@@ -306,7 +313,9 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
         processes.push(fake);
-        yield* Effect.addFinalizer(() => exit(0));
+        yield* Effect.addFinalizer(() =>
+          exit(0).pipe(Effect.andThen(Deferred.succeed(releasedDeferred, undefined))),
+        );
         return {
           pid: fake.pid,
           processStart:

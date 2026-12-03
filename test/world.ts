@@ -42,7 +42,6 @@ import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
 import { catalogue } from "./catalogue.ts";
 import { bootDaemon, connect, isRejection, type Rejection, tempStateDir } from "./harness.ts";
-import { waitFor } from "./probe.ts";
 
 export type FakeDriver = ReturnType<typeof makeFakeDriver>;
 
@@ -321,26 +320,38 @@ export const makeWorld = (options: WorldOptions = {}) =>
         ),
     };
 
-    /** The newest process of a Thread on `fake`, once it has one. */
+    /**
+     * The newest process of a Thread on `fake`, once the Daemon has drained the work that starts
+     * it. Dies when the drained Daemon has started none.
+     */
     const processOf = (fake: FakeDriver, threadId: string) =>
       Effect.gen(function* () {
-        yield* waitFor(() => fake.processes.some((p) => p.spec.threadId === threadId));
-        return fake.processes.findLast((p) => p.spec.threadId === threadId)!;
+        yield* daemon.drain();
+        const found = fake.processes.findLast((p) => p.spec.threadId === threadId);
+        if (found === undefined) {
+          return yield* Effect.die(new Error(`No process started for Thread ${threadId}`));
+        }
+        return found;
       });
 
     /**
      * Wakes a Thread with a Message from Ben, so it has a live process, a Lease, and a prompt.
      * A process that has exited does not count, so this wakes a Thread whose process died.
+     * Returns once the Daemon has handled what the prompt set off, such as Claude's turn start.
      */
     const wake = (fake: FakeDriver, threadId: string, body = "Start.") =>
       Effect.gen(function* () {
         yield* verbs.ben.send({ to: { ref: threadId }, body });
-        const live = () =>
-          fake.processes.findLast(
-            (p) => p.spec.threadId === threadId && !p.exited && p.prompts.length > 0,
-          );
-        yield* waitFor(() => live() !== undefined);
-        return live()!;
+        yield* daemon.drain();
+        const live = fake.processes.findLast(
+          (p) => p.spec.threadId === threadId && !p.exited && p.prompts.length > 0,
+        );
+        if (live === undefined) {
+          return yield* Effect.die(new Error(`Waking Thread ${threadId} prompted no live process`));
+        }
+        yield* live.handled;
+        yield* daemon.drain();
+        return live;
       });
 
     /** The Adapter of a running process, as the channel server or pi extension makes it. */

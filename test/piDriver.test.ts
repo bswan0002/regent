@@ -1,11 +1,11 @@
 /**
  * What only the pi Driver does, against a scripted pi connection (`scriptedPi.ts`). The lifecycle
  * every Driver shares is in the Driver contract table (`driverContract.test.ts`). The transport
- * tests at the end spawn `fixtures/fake-pi.ts`, for JSONL framing, stop, and the watchdog.
+ * tests at the end spawn `fixtures/fake-pi.ts`, for JSONL framing, stop, and exit. The
+ * watchdog is `watchedProcess.test.ts`'s.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns and kills real fake-pi and holder processes, and reads their log files.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- Sessions are real files, and the fake pi writes a log.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,6 @@ import { PI_ADAPTER_EXTENSION } from "../src/pi/launch.ts";
 import { makePiDriver } from "../src/pi/PiDriver.ts";
 import { watchEvents } from "./driverContract.ts";
 import { tempStateDir } from "./harness.ts";
-import { waitOutsideDaemon } from "./realWait.ts";
 import { type PiState, scriptPiWith } from "./scriptedPi.ts";
 
 const start = (spec: Partial<StartSpec> = {}, initial: Partial<PiState> = {}) =>
@@ -300,16 +299,6 @@ const isAlive = (pid: number) => {
   }
 };
 
-/** Whether any process is left in pi's process group, such as its pipe watchdog. */
-const groupAlive = (pid: number) => {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-};
-
 /** The real transport: fake-pi spawned under the watchdog, with its log of what it was sent. */
 const spawnFakePi = Effect.gen(function* () {
   const dir = yield* tempStateDir;
@@ -364,40 +353,11 @@ describe("the pi RPC transport, against fake-pi", () => {
     }).pipe(Effect.scoped),
   );
 
-  // `it.effect`: `waitOutsideDaemon` waits on real time under the TestClock.
-  it.effect("reports a process that exits by itself, and ends its watchdog", () =>
+  it.live("reports a process that exits by itself", () =>
     Effect.gen(function* () {
       const { process: pi } = yield* spawnFakePi;
       process.kill(pi.pid, "SIGKILL");
-      const exit = yield* pi.exited;
-      expect(exit.detail).toBeTypeOf("string");
-      // A signal ends pi as an exit code does. While the watchdog outlived it, every stop of pi
-      // waited out its whole termination grace (#258).
-      yield* waitOutsideDaemon("pi's watchdog exits", () => !groupAlive(pi.pid), {
-        timeoutMs: 10_000,
-      });
+      expect((yield* pi.exited).detail).toBeTypeOf("string");
     }).pipe(Effect.scoped),
-  );
-
-  it.effect("stops pi when the Daemon that started it dies (pipe watchdog)", () =>
-    Effect.gen(function* () {
-      const holder = NodeChildProcess.spawn(
-        process.execPath,
-        [NodePath.join(import.meta.dirname, "fixtures", "hold-pi.ts")],
-        { stdio: ["ignore", "pipe", "inherit"] },
-      );
-      const piPid = yield* Effect.promise(
-        () =>
-          new Promise<number>((resolve) =>
-            holder.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))),
-          ),
-      );
-      expect(isAlive(piPid)).toBe(true);
-
-      holder.kill("SIGKILL");
-      yield* waitOutsideDaemon("the watchdog stops pi", () => !isAlive(piPid), {
-        timeoutMs: 10_000,
-      });
-    }),
   );
 });

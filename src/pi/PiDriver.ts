@@ -35,7 +35,6 @@
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous check that a session file is there to resume.
 import * as NodeFS from "node:fs";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -125,10 +124,6 @@ export type PiConnect = (
   options: PiRpcSpawnOptions,
 ) => Effect.Effect<PiRpcConnection, PiRpcError, Scope.Scope>;
 
-/** Spawns `pi --mode rpc` under its watchdog. */
-const spawnPi: PiConnect = (options) =>
-  makePiRpcConnection(options).pipe(Effect.provide(NodeServices.layer));
-
 export interface PiDriverOptions {
   /** The pi launcher. Defaults to `pi` on PATH, Ben's normal launcher. */
   readonly command?: string;
@@ -157,7 +152,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
         });
       }
     }
-    const connection = yield* (options.connect ?? spawnPi)({
+    const connect: PiConnect = options.connect ?? makePiRpcConnection;
+    const connection = yield* connect({
       command: options.command ?? "pi",
       args: buildPiRpcLaunch({
         sessionPath: spec.sessionRef,
@@ -342,7 +338,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       Effect.catch((error) => Effect.succeed({ code: undefined, detail: error.message })),
     );
 
-    // The watchdog shell exec'd pi, so the pid and its start time are pi's. Without a start
+    // The watcher's shell exec'd pi, so the pid and its start time are pi's. Without a start
     // time the Lease could not tell this pi from a later process that reuses its pid.
     const started = processStart(connection.pid);
     if (started === undefined) {
