@@ -1,8 +1,8 @@
 /**
  * Migrations that change rows a live database may hold, run against a database migrated to the
- * migration before them.
+ * migration before them; and the CI check that keeps new migrations numbered above main's (#455).
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures create a real database file in a temporary directory.
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures create a real database file in a temporary directory, and the order check reads the manifest's source.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
+import { manifestKeys, misnumbered } from "../scripts/check-migration-order.ts";
 import { migrations } from "../src/daemon/migrations.ts";
 import * as NodeSqliteClient from "../src/sqlite/NodeSqliteClient.ts";
 
@@ -176,4 +177,28 @@ describe("25_turn_failures", () => {
       }),
     ),
   );
+});
+
+describe("the migration order check", () => {
+  it("reads every migration key from the manifest's source", () => {
+    const source = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "../src/daemon/migrations.ts"),
+      "utf8",
+    );
+    expect(manifestKeys(source)).toEqual(Object.keys(migrations));
+  });
+
+  it("passes migrations numbered above every migration on main", () => {
+    expect(misnumbered(["1_a", "2_b"], ["1_a", "2_b", "3_c", "4_d"])).toEqual([]);
+  });
+
+  it("fails a migration numbered at or below main's highest, naming the renumber", () => {
+    // A branch took 27 while main merged 28, or took the 27 that main gave another migration.
+    expect(misnumbered(["26_a", "28_c"], ["26_a", "27_b", "28_c"])).toEqual([
+      "src/daemon/migrations.ts adds 27_b, but main already has migrations up to 28, so a database that ran 28 never runs it. Renumber it above 28.",
+    ]);
+    expect(misnumbered(["26_a", "27_c"], ["26_a", "27_b", "27_c"])).toEqual([
+      "src/daemon/migrations.ts adds 27_b, but main already has migrations up to 27, so a database that ran 27 never runs it. Renumber it above 27.",
+    ]);
+  });
 });
