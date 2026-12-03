@@ -48,10 +48,29 @@ export type Answer = (params: WireParams) => Reply | Effect.Effect<Reply>;
 
 const rpcError = (message: string): Reply => ({ error: { code: -32600, message } });
 
-/** State that outlives one app-server, as Codex's rollouts outlive its process. */
+/** An entry in a thread's queue, which Codex keeps on disk. */
+export interface QueuedInput {
+  readonly id: string;
+  readonly clientUserMessageId: string;
+}
+
+/** A turn in a thread's rollout, as `thread/read` with turns returns it. */
+export interface RolloutTurn {
+  readonly id: string;
+  status: string;
+  readonly items: Array<Record<string, unknown>>;
+  /** Codex's `itemsView`: whether `items` holds every item. */
+  itemsView?: "full" | "summary" | "notLoaded";
+}
+
+/** State that outlives one app-server, as Codex's rollouts and queue outlive its process. */
 export interface CodexHome {
   /** Threads Codex has a rollout for, which `thread/resume` opens. */
   readonly threads: Set<string>;
+  /** Each thread's queued input. */
+  readonly queues: Map<string, Array<QueuedInput>>;
+  /** Each thread's turns. */
+  readonly turns: Map<string, Array<RolloutTurn>>;
   /** Threads another writer holds. */
   readonly locked: Set<string>;
   /** The model Codex runs when the thread names none. */
@@ -60,8 +79,10 @@ export interface CodexHome {
   readonly answers: Map<string, Answer>;
 }
 
-const makeCodexHome = (): CodexHome => ({
+export const makeCodexHome = (): CodexHome => ({
   threads: new Set(),
+  queues: new Map(),
+  turns: new Map(),
   locked: new Set(),
   defaultModel: "codex-default",
   answers: new Map(),
@@ -117,7 +138,7 @@ export interface ScriptedAppServer {
 }
 
 /** An app-server factory for `makeCodexDriver`, and the app-servers it started. */
-const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
+export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
   const started: Array<ScriptedAppServer> = [];
   let threadsOpened = 0;
   const factory = Effect.fn("ScriptedAppServer.start")(function* (options: AppServerOptions) {
@@ -133,8 +154,22 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
     }>();
     const replies = new Map<number, Deferred.Deferred<WireMessage>>();
     const overrides = new Map<string, Answer>();
+    const queueOf = (thread: string) => {
+      const found = home.queues.get(thread);
+      if (found !== undefined) return found;
+      const made: Array<QueuedInput> = [];
+      home.queues.set(thread, made);
+      return made;
+    };
+    const turnsOf = (thread: string) => {
+      const found = home.turns.get(thread);
+      if (found !== undefined) return found;
+      const made: Array<RolloutTurn> = [];
+      home.turns.set(thread, made);
+      return made;
+    };
+    let nextQueued = 0;
     let next: { readonly methods: ReadonlyArray<string>; readonly reply: Answer } | undefined;
-    const queued: Array<{ readonly id: string }> = [];
     const terminals = new Set<string>();
     let threadId = "";
     let activeTurn: string | undefined;
@@ -175,19 +210,41 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
         case "thread/name/set":
           return { result: {} };
         case "thread/queue/delete": {
+          const queued = queueOf(params.threadId);
           const index = queued.findIndex((entry) => entry.id === params.queuedSubmissionId);
           if (index !== -1) queued.splice(index, 1);
-          return { result: {} };
+          return { result: { deleted: index !== -1 } };
         }
         case "turn/start":
           return { result: { turn: { id: `turn-${turns + 1}`, status: "inProgress" } } };
         case "thread/queue/add": {
-          const id = `q-${queued.length + 1}`;
-          queued.push({ id });
-          return { result: { queuedSubmission: { id } } };
+          const queuedSubmission = {
+            id: `q-${++nextQueued}`,
+            clientUserMessageId: params.clientUserMessageId,
+          };
+          queueOf(params.threadId).push(queuedSubmission);
+          return { result: { queuedSubmission } };
         }
         case "thread/queue/list":
-          return { result: { data: [...queued], nextCursor: null } };
+          // As Codex 0.173.0 answers for a thread it has no rollout for.
+          if (!home.threads.has(params.threadId)) {
+            return rpcError(
+              `failed to read thread: invalid thread-store request: no rollout found for thread id ${params.threadId}`,
+            );
+          }
+          return { result: { data: [...queueOf(params.threadId)], nextCursor: null } };
+        case "thread/read":
+          if (!home.threads.has(params.threadId)) {
+            return rpcError(`thread not found: ${params.threadId}`);
+          }
+          return {
+            result: {
+              thread: {
+                id: params.threadId,
+                turns: params.includeTurns === true ? turnsOf(params.threadId) : [],
+              },
+            },
+          };
         case "turn/steer":
           return activeTurn === undefined
             ? rpcError("no active turn to steer")
@@ -286,9 +343,12 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       write({ method, params: { threadId, ...params } });
 
     const readInput = (text: string, clientId: string) =>
-      notify("item/started", {
-        turnId: activeTurn,
-        item: { type: "userMessage", id: `u-${clientId}`, clientId, content: [{ text }] },
+      Effect.suspend(() => {
+        const item = { type: "userMessage", id: `u-${clientId}`, clientId, content: [{ text }] };
+        turnsOf(threadId)
+          .find((turn) => turn.id === activeTurn)
+          ?.items.push(item);
+        return notify("item/started", { turnId: activeTurn, item });
       });
 
     /** Checked each time the Driver sends a message. */
@@ -336,6 +396,11 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
         Effect.suspend(() => {
           const turnId = `turn-${++turns}`;
           activeTurn = turnId;
+          turnsOf(threadId).push({ id: turnId, status: "inProgress", items: [] });
+          // A queued prompt leaves Codex's queue as its turn starts.
+          const queued = queueOf(threadId);
+          const taken = queued.findIndex((entry) => entry.clientUserMessageId === input?.clientId);
+          if (taken !== -1) queued.splice(taken, 1);
           return notify("turn/started", { turn: { id: turnId, status: "inProgress" } }).pipe(
             Effect.andThen(
               input === undefined ? Effect.void : readInput(input.text, input.clientId),
@@ -348,6 +413,8 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
         Effect.suspend(() => {
           const turnId = activeTurn;
           activeTurn = undefined;
+          const turn = turnsOf(threadId).find((entry) => entry.id === turnId);
+          if (turn !== undefined) turn.status = status;
           return Effect.gen(function* () {
             if (options.text !== undefined) {
               yield* notify("item/completed", {
@@ -388,17 +455,20 @@ const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
     };
     started.push(server);
 
+    // As a stopped app-server: its socket closes and it exits.
+    const terminate = Effect.suspend(() =>
+      Deferred.isDoneUnsafe(exited) ? Effect.void : exit(0),
+    ).pipe(Effect.andThen(Deferred.await(exited)), Effect.asVoid);
+    // The real transport stops its process when the starter's scope closes.
+    yield* Effect.addFinalizer(() => terminate);
+
     return {
       pid: process.pid,
       socketPath: "/scripted-codex/s.sock",
       request: protocol.request,
       notify: protocol.notify,
       exited: Deferred.await(exited),
-      // As a stopped app-server: its socket closes and it exits.
-      terminate: Effect.suspend(() => (Deferred.isDoneUnsafe(exited) ? Effect.void : exit(0))).pipe(
-        Effect.andThen(Deferred.await(exited)),
-        Effect.asVoid,
-      ),
+      terminate,
     } satisfies AppServer;
   });
   return {

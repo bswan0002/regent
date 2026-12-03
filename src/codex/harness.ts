@@ -1,4 +1,6 @@
 /** Codex's entry in the Harness registry (ADR-0010, ADR-0012). */
+import * as Effect from "effect/Effect";
+import type { AppServerFactory } from "./CodexDriver.ts";
 import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { codexChecks } from "./doctor.ts";
@@ -8,6 +10,8 @@ import { buildAttachArgs, CODEX_ROLE_LAUNCH } from "./launch.ts";
 export interface CodexHarnessOptions {
   /** The `codex` CLI. Defaults to `codex` on PATH. */
   readonly command?: string;
+  /** Starts the app-server the evidence reader asks. Defaults to `codex app-server`. */
+  readonly appServer?: AppServerFactory;
 }
 
 export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefinition => {
@@ -27,9 +31,18 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     },
     // regent reads no Codex rollout: the TUI shares the process, whose events say it all.
     transcript: undefined,
+    // Codex's queue and turns, by the id regent gives each prompt (#416). Loaded on demand, as
+    // the Driver is: the reader runs an app-server.
+    evidence: (spec) =>
+      Effect.promise(() => import("./evidence.ts")).pipe(
+        Effect.flatMap((module) =>
+          module.codexEvidence({
+            command,
+            ...(options.appServer === undefined ? {} : { appServer: options.appServer }),
+          })(spec),
+        ),
+      ),
     // Each mode maps to an approval policy, sandbox, and reviewer (`./policy.ts`).
-    // Settled by the id regent gives each prompt (#415, #416); until then it can't tell.
-    evidence: undefined,
     enforcesPermissionModes: true,
     steersWhileAttached: true,
     subagentTool: undefined,

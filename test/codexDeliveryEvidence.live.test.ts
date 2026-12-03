@@ -17,7 +17,8 @@
  *   read before it resumes, or count that self-started turn as read.
  *
  * It drives the app-server itself, as `CodexDriver.ts` does, with no Daemon: the facts are
- * Codex's, not regent's.
+ * Codex's, not regent's. The last case runs regent's reader (`src/codex/evidence.ts`, #416) on
+ * the same leftover.
  *
  * Deviation from #408: it runs on Ben's `~/.codex`, as `attachCodex.live.test.ts` does, not a
  * scratch `CODEX_HOME`, which would hold no ChatGPT login; auth.json is not copied. Each case
@@ -32,6 +33,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { afterAll, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { codexEvidence } from "../src/codex/evidence.ts";
 import { scrubbedEnv } from "../src/env.ts";
 import { CLEANUP_TIMEOUT, LIVE, POLL, SCENARIO_TIMEOUT } from "./liveFixture.ts";
 
@@ -260,6 +263,47 @@ describe.skipIf(!LIVE)("Codex delivery evidence, live (#408)", () => {
         await server.kill();
       }
     },
+    SCENARIO_TIMEOUT,
+  );
+
+  // Live, on the real clock: the transport's dial retry and the reader's timeout wait in real time.
+  it.live(
+    "regent's reader settles the leftover unread and the killed turn's prompt read (#416)",
+    () =>
+      Effect.gen(function* () {
+        const left = yield* Effect.promise(leaveQueuedPrompt);
+        const { threadId } = left;
+        const deliveryOf = (ref: string) => ref.slice("regent:".length);
+        const [running, queued] = [deliveryOf(left.running), deliveryOf(left.queued)];
+        const verdicts = yield* codexEvidence({ command: "codex" })({
+          cwd: left.cwd,
+          sessionRef: threadId,
+          env,
+          launchArgs: [],
+          mode: "headless",
+          deliveries: [running, queued].map((deliveryId) => ({ deliveryId, text: "", sentAt: 0 })),
+        });
+        expect(verdicts).toEqual({ [running]: "read", [queued]: "unread" });
+
+        // The reader's app-server is gone, and Codex's queue holds nothing a resume would run.
+        yield* Effect.promise(async () => {
+          const server = startAppServer(left.cwd);
+          try {
+            await server.initialize();
+            expect((await server.request("thread/queue/list", { threadId })).data).toEqual([]);
+            await server.request("thread/resume", {
+              threadId,
+              ...left.threadParams,
+              excludeTurns: true,
+            });
+            await watchIdle(IDLE_WATCH_MS);
+            expect(turnStarted(server)).toBe(false);
+            await server.request("thread/archive", { threadId });
+          } finally {
+            await server.kill();
+          }
+        });
+      }),
     SCENARIO_TIMEOUT,
   );
 });

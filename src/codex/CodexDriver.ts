@@ -105,6 +105,9 @@ const REGENT_INPUT_PREFIX = "regent:";
 
 /** The `clientUserMessageId` regent gives the prompt or steer that carries this delivery. */
 export const codexPromptId = (deliveryId: string): string => `${REGENT_INPUT_PREFIX}${deliveryId}`;
+/** Whether a `clientUserMessageId` is one regent gave. */
+export const isRegentPrompt = (clientId: string): boolean =>
+  clientId.startsWith(REGENT_INPUT_PREFIX);
 /**
  * How long a request may wait for its answer, as t3code's `CODEX_APP_SERVER_REQUEST_DEADLINE`
  * (`CodexAdapterV2.ts:635`). An unanswered prompt's fate is unknown, so the Supervisor stops the
@@ -117,9 +120,9 @@ const TURN_START_WAIT = Duration.seconds(10);
 const RATE_LIMITS_READ_WAIT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
 
-const field = (value: unknown, key: string): unknown =>
+export const field = (value: unknown, key: string): unknown =>
   Predicate.isObject(value) ? (value as Record<string, unknown>)[key] : undefined;
-const stringField = (value: unknown, key: string): string | undefined => {
+export const stringField = (value: unknown, key: string): string | undefined => {
   const found = field(value, key);
   return typeof found === "string" ? found : undefined;
 };
@@ -150,7 +153,7 @@ const toInputError =
       : toDriverError(operation)(error);
 
 /** Codex cannot find the thread: no rollout for its id. */
-const isThreadMissing = (error: CodexFailure) =>
+export const isThreadMissing = (error: CodexFailure) =>
   isRequestError(error) && /not found|no rollout/i.test(error.errorMessage);
 
 /** Codex's writer lock: another app-server or TUI holds the thread. */
@@ -267,6 +270,18 @@ const itemFailed = (item: unknown) => {
   const status = stringField(item, "status");
   return status === "failed" || status === "declined";
 };
+
+/** The handshake every client of an app-server opens with. */
+export const initializeAppServer = <E>(server: {
+  readonly request: (method: string, params?: unknown) => Effect.Effect<unknown, E>;
+  readonly notify: AppServer["notify"];
+}) =>
+  server
+    .request("initialize", {
+      clientInfo: { name: "regent", title: "regent", version: BUILD_VERSION },
+      capabilities: { experimentalApi: true },
+    })
+    .pipe(Effect.andThen(server.notify("initialized")));
 
 /** Starts the app-server a process runs on: the real one, or a test's scripted one. */
 export type AppServerFactory = (
@@ -407,14 +422,14 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
                 : undefined;
             unannounced = false;
             yield* emit(
-              clientId !== undefined && !clientId.startsWith(REGENT_INPUT_PREFIX)
+              clientId !== undefined && !isRegentPrompt(clientId)
                 ? { type: "turn-started", byBen: true }
                 : { type: "turn-started" },
             );
           }
           if (stringField(item, "type") === "userMessage") {
             const clientId = stringField(item, "clientId");
-            if (clientId === undefined || !clientId.startsWith(REGENT_INPUT_PREFIX)) return;
+            if (clientId === undefined || !isRegentPrompt(clientId)) return;
             turnRefs.push(clientId);
             for (const [id, ref] of regentQueued) if (ref === clientId) regentQueued.delete(id);
             if (pendingSteers.delete(clientId)) {
@@ -682,12 +697,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         ),
     };
 
-    yield* server
-      .request("initialize", {
-        clientInfo: { name: "regent", title: "regent", version: BUILD_VERSION },
-        capabilities: { experimentalApi: true },
-      })
-      .pipe(Effect.andThen(server.notify("initialized")), Effect.mapError(toDriverError("start")));
+    yield* initializeAppServer(server).pipe(Effect.mapError(toDriverError("start")));
 
     const threadParams = {
       ...(model === undefined ? {} : { model }),

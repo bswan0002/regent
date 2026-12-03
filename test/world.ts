@@ -19,7 +19,7 @@ import {
 } from "../src/daemon/composition.ts";
 import type { ModuleFactory } from "../src/engine/Module.ts";
 import { makeClaudeHarness } from "../src/claude/harness.ts";
-import { CODEX_HARNESS } from "../src/codex/harness.ts";
+import { makeCodexHarness } from "../src/codex/harness.ts";
 import type {
   DeliveryVerdict,
   HarnessDefinition,
@@ -46,6 +46,7 @@ import { makeFakeHookRunner } from "./fakeHookRunner.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
 import { catalogue } from "./catalogue.ts";
+import { type CodexHome, makeCodexHome, makeScriptedAppServers } from "./scriptedCodex.ts";
 import { bootDaemon, connect, isRejection, type Rejection, tempStateDir } from "./harness.ts";
 
 export type FakeDriver = ReturnType<typeof makeFakeDriver>;
@@ -100,6 +101,11 @@ export interface WorldOptions {
   readonly settle?: SettleScript;
   /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
   readonly transcriptTips?: Readonly<Record<string, number>>;
+  /**
+   * Codex's queue and rollouts, which its evidence reader asks a scripted app-server about. A
+   * fresh, empty one by default. Pass one in to keep it across a restart.
+   */
+  readonly codexHome?: CodexHome;
   readonly workspaces?: DaemonPorts["workspaces"];
   /** Reuse a root (config and Projects) and state directory, to boot a second Daemon on them. */
   readonly root?: string;
@@ -120,11 +126,13 @@ export interface WorldOptions {
  * The built-in registry entries on the test machine: the real facts, with Claude's transcripts
  * where the test puts them, and a `pi` that loads no Adapter, since its TUI never runs (tests
  * load regent's extension into a fake pi instead), and whose agent directory, where a session
- * born in its TUI is named, is `piAgentDir`.
+ * born in its TUI is named, is `piAgentDir`; and a `codex` whose evidence reader asks a scripted
+ * app-server over `codexHome`.
  */
 const testMachineHarnesses = (
   transcriptOf: ((sessionRef: string) => string) | undefined,
   piAgentDir: string,
+  codexHome: CodexHome,
 ): ReadonlyArray<HarnessDefinition> => [
   makeClaudeHarness({
     transcriptPath: (_env, _cwd, sessionRef) =>
@@ -142,7 +150,7 @@ const testMachineHarnesses = (
         },
       }),
   }),
-  CODEX_HARNESS,
+  makeCodexHarness({ appServer: makeScriptedAppServers(codexHome).factory }),
 ];
 
 let counter = 0;
@@ -213,7 +221,12 @@ export const makeWorld = (options: WorldOptions = {}) =>
      */
     const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
     let settle: SettleScript = options.settle ?? (() => "unread");
-    const builtIn = testMachineHarnesses(options.transcriptOf, NodePath.join(root, "pi-agent"));
+    const codexHome = options.codexHome ?? makeCodexHome();
+    const builtIn = testMachineHarnesses(
+      options.transcriptOf,
+      NodePath.join(root, "pi-agent"),
+      codexHome,
+    );
     const definitions = (options.definitions?.(builtIn) ?? builtIn).map(
       (definition): HarnessDefinition => ({
         ...definition,
@@ -418,6 +431,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       writeConfig,
       writeRole,
       ...fakes,
+      codexHome,
       layout,
       notifier,
       hooks,
