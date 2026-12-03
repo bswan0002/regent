@@ -544,19 +544,23 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Titled by its first question, as Claude's AskUserQuestion is (#346).
   it.effect("answers request_user_input empty and reports it, for a Thread with no Parent", () =>
     Effect.gen(function* () {
       const { server, events } = yield* start();
       const id = yield* server.ask("item/tool/requestUserInput", {
         itemId: "input-1",
-        questions: [{ id: "branch", header: "Branch", question: "Which branch?" }],
+        questions: [
+          { id: "branch", header: "Branch", question: "Which branch?" },
+          { id: "tests", header: "Tests", question: "Run the tests?" },
+        ],
       });
       expect((yield* server.answerOf(id))["result"]).toEqual({ answers: {} });
       expect(yield* events.next("dialog-cancelled")).toEqual({
         type: "dialog-cancelled",
         method: "item/tool/requestUserInput",
-        title: "Codex asked for input",
-        detail: "Which branch?",
+        title: "Which branch?",
+        detail: "Which branch?\nRun the tests?",
       });
     }).pipe(Effect.scoped),
   );
