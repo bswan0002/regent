@@ -14,11 +14,10 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
-import { connectOrStart } from "../client/ensureDaemon.ts";
 import type { PayloadOf } from "../engine/Operation.ts";
-import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
+import { CliHost, daemonClient } from "./CliHost.ts";
+import { AgentShellRefused, benOnly } from "./shellIdentity.ts";
 
 const idArgument = Argument.String("id").pipe(
   Argument.withDescription("The Approval's id, as `regent attention` shows it."),
@@ -28,12 +27,10 @@ const answer = Effect.fn("cli/approvals.answer")(function* (
   approvalId: string,
   payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId">,
 ) {
-  const refused = benOnly(process.env, "answer an Approval");
+  const { env } = yield* CliHost;
+  const refused = benOnly(env, "answer an Approval");
   if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
-  const daemon = yield* connectOrStart(
-    statePaths(defaultStateDir()),
-    cliConnectOptions(process.env),
-  );
+  const daemon = yield* daemonClient;
   const approval = yield* daemon.query(ApprovalGet, { approvalId });
   return yield* daemon.dispatch(
     ApprovalAnswer,

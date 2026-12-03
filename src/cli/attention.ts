@@ -13,9 +13,8 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import type { AttentionItemView } from "../attention/attention.ts";
 import { AttentionList, BenInbox, BenInboxRead } from "../attention/operations.ts";
-import { connectOrStart } from "../client/ensureDaemon.ts";
-import { defaultStateDir, statePaths } from "../paths.ts";
 import { jsonFlag, printJson } from "./output.ts";
+import { CliHost, connect, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 
 /** An Attention item as `regent attention` prints it. `--json` keeps the kind's id. */
@@ -38,10 +37,7 @@ const attentionCommand = Command.make("attention", {
   ),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(
-        statePaths(defaultStateDir()),
-        cliConnectOptions(process.env),
-      );
+      const daemon = yield* daemonClient;
       const { items } = yield* daemon.query(AttentionList, { all });
       if (json) return yield* printJson({ items });
       if (items.length === 0) return yield* Console.log("Nothing needs your attention.");
@@ -59,8 +55,8 @@ const inboxCommand = Command.make("inbox", {
   Command.withDescription("Read the Messages Threads sent you, oldest first, and mark them read."),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const options = cliConnectOptions(process.env);
-      const daemon = yield* connectOrStart(statePaths(defaultStateDir()), options);
+      const options = cliConnectOptions((yield* CliHost).env);
+      const daemon = yield* connect(options);
       const { messages } = yield* daemon.query(BenInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
       // A Hook reads Ben's Inbox but leaves it unread for him.

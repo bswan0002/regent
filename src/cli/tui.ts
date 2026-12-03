@@ -13,41 +13,41 @@ import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { ThreadAttach } from "../attach/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
-import { connectOrStart } from "../client/ensureDaemon.ts";
 import { defaultConfigDir } from "../config/Config.ts";
-import { defaultStateDir, REGENT_ROOT, statePaths } from "../paths.ts";
+import { REGENT_ROOT } from "../paths.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, benOnly, cliConnectOptions } from "./shellIdentity.ts";
+import { CliHost, daemonClient } from "./CliHost.ts";
+import { AgentShellRefused, benOnly, type ShellEnv } from "./shellIdentity.ts";
 
 /**
  * This regent, as Peek's command runs it. Rex starts a block's command in its own environment,
  * not this one's, so the state and config directories are passed on: Peek must reach this TUI's
  * Daemon, not start one of its own.
  */
-const regentCommand = (env: NodeJS.ProcessEnv) => [
+const regentCommand = (env: ShellEnv, stateDir: string) => [
   "/usr/bin/env",
-  `REGENT_STATE_DIR=${defaultStateDir(env)}`,
+  `REGENT_STATE_DIR=${stateDir}`,
   `REGENT_CONFIG_DIR=${defaultConfigDir(env)}`,
   process.execPath,
   NodePath.join(REGENT_ROOT, "bin", "regent.ts"),
 ];
 
 /** The Rex block this shell runs in: the Origin of its Attaches and of Peek. */
-const rexBlock = (env: NodeJS.ProcessEnv) => env["REX_BLOCK"] || undefined;
+const rexBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
 
 /**
  * The TUI's own Project: `--project`, checked by the Daemon, or the one whose directory holds the
  * cwd, resolved as `regent list` resolves it. Null outside any Project.
  */
-const homeProject = (daemon: DaemonClient, project: Option.Option<string>) =>
+const homeProject = (daemon: DaemonClient, cwd: string, project: Option.Option<string>) =>
   daemon
     .query(ThreadList, {
-      cwd: process.cwd(),
+      cwd,
       ...Option.match(project, { onNone: () => ({}), onSome: (name) => ({ project: name }) }),
     })
     .pipe(Effect.map((list) => list.project));
@@ -87,13 +87,11 @@ export const tuiCommand = Command.make("tui", {
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
       // Enter Attaches as Ben, so only Ben's shell may run it.
-      const refused = json ? undefined : benOnly(process.env, "open Threads from regent tui");
+      const { env, cwd, paths } = yield* CliHost;
+      const refused = json ? undefined : benOnly(env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
-      const daemon = yield* connectOrStart(
-        statePaths(defaultStateDir()),
-        cliConnectOptions(process.env),
-      );
-      const home = yield* homeProject(daemon, project);
+      const daemon = yield* daemonClient;
+      const home = yield* homeProject(daemon, cwd, project);
       if (json) {
         const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);
         if (first._tag === "None") return yield* printJson(null);
@@ -101,12 +99,12 @@ export const tuiCommand = Command.make("tui", {
         const { threads, attention } = fleetIn(applyFleetEvent(emptyFleet, first.value), shown);
         return yield* printJson({ project: shown, threads, attention });
       }
-      const block = rexBlock(process.env);
+      const block = rexBlock(env);
       const peek = peekFromTui({
         rex: makeRexLayout(),
         origin: block,
-        regent: regentCommand(process.env),
-        configDir: defaultConfigDir(),
+        regent: regentCommand(env, paths.stateDir),
+        configDir: defaultConfigDir(env),
       });
       const attach = attachFromTui({
         dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),

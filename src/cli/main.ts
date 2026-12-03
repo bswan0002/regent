@@ -2,25 +2,21 @@
  * The `regent` CLI. Built on `effect/cli`, as t3code's `apps/server/src/binCli.ts` is.
  * Every command supports `--json`.
  */
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CliOutput, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { describeBuild } from "../buildIdentity.ts";
-import { connectOrStart } from "../client/ensureDaemon.ts";
 import { restartDaemon, type RestartPlan } from "../client/restartDaemon.ts";
 import { stopDaemon, type StopOutcome } from "../client/stopDaemon.ts";
-import { defaultStateDir, statePaths } from "../paths.ts";
 import { BUILD_VERSION } from "../protocol.ts";
+import { CliHost, daemonClient } from "./CliHost.ts";
 import { doctorCommand } from "./doctor.ts";
-import { errorJson, jsonFlag, jsonRequested, printJson } from "./output.ts";
-import { benOnly, cliConnectOptions, refuseUnless } from "./shellIdentity.ts";
+import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./output.ts";
+import { benOnly, refuseUnless } from "./shellIdentity.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
-import { findCustomSubcommand, runCustomSubcommand } from "./customSubcommand.ts";
 import { hooksCommand } from "./hooks.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
@@ -31,10 +27,7 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      const daemon = yield* connectOrStart(
-        statePaths(defaultStateDir()),
-        cliConnectOptions(process.env),
-      );
+      const daemon = yield* daemonClient;
       const status = yield* daemon.status;
       const { type: _type, ...fields } = status;
       yield* json
@@ -87,10 +80,11 @@ const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
     "Stop the Daemon and wait for it to exit. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Only you can run it, not an agent or a Hook.",
   ),
   Command.withHandler(({ json }) =>
-    refuseUnless(benOnly(process.env, "stop the Daemon")).pipe(
-      Effect.andThen(stopDaemon(statePaths(defaultStateDir()), { client: "cli" })),
-      Effect.flatMap((outcome) => reportStop(outcome, json)),
-    ),
+    Effect.gen(function* () {
+      const { env, paths } = yield* CliHost;
+      yield* refuseUnless(benOnly(env, "stop the Daemon"));
+      yield* reportStop(yield* stopDaemon(paths, { client: "cli" }), json);
+    }),
   ),
 );
 
@@ -127,11 +121,13 @@ const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      yield* refuseUnless(benOnly(process.env, "restart the Daemon"));
+      const { env, paths, launcher } = yield* CliHost;
+      yield* refuseUnless(benOnly(env, "restart the Daemon"));
       const outcome = yield* restartDaemon(
-        statePaths(defaultStateDir()),
+        paths,
         { client: "cli" },
         json ? () => Effect.void : announceRestart,
+        launcher,
       );
       const { to } = outcome;
       if (json) {
@@ -168,30 +164,30 @@ const cli = Command.make("regent").pipe(
   ]),
 );
 
-const json = jsonRequested(process.argv.slice(2));
+const isExitCode = Schema.is(ExitCode);
 
 /**
  * Prints a command's failure as its message alone; `effect/cli` has already shown its own parse
  * errors. With `--json`, every failure, parse errors included, prints one JSON error object to
- * stdout instead.
+ * stdout instead. `ExitCode` has printed its outcome already, and only sets the code.
  */
-const reportFailure = Effect.fn("cli/main.reportFailure")(function* (error: unknown) {
+const reportFailure = Effect.fn("cli/main.reportFailure")(function* (
+  error: unknown,
+  json: boolean,
+) {
+  if (isExitCode(error)) return error.code;
   if (json) yield* printJson(errorJson(error, false));
   else if (!CliError.isCliError(error)) {
     yield* Console.error(`regent: ${error instanceof Error ? error.message : String(error)}`);
   }
-  yield* Effect.sync(() => {
-    process.exitCode = 1;
-  });
+  return 1;
 });
 
 /** With `--json`, a defect prints as a JSON error too; without, it reaches `runMain` as before. */
-const reportDefect = Effect.fn("cli/main.reportDefect")(function* (defect: unknown) {
+const reportDefect = Effect.fn("cli/main.reportDefect")(function* (defect: unknown, json: boolean) {
   if (!json) return yield* Effect.die(defect);
   yield* printJson(errorJson(defect, true));
-  yield* Effect.sync(() => {
-    process.exitCode = 1;
-  });
+  return 1;
 });
 
 /** With `--json`, an invalid invocation's help and errors go to stderr, so stdout holds only JSON. */
@@ -204,7 +200,8 @@ const jsonPresenter = CliOutput.layerPresenter({
   }),
 });
 
-const builtinNames = new Set(
+/** The built-in commands' names and aliases, which a custom subcommand never shadows. */
+export const builtinNames: ReadonlySet<string> = new Set(
   cli.subcommands.flatMap((group) =>
     group.commands.flatMap((command) =>
       command.alias === undefined ? [command.name] : [command.name, command.alias],
@@ -212,16 +209,17 @@ const builtinNames = new Set(
   ),
 );
 
-const runBuiltin = () =>
-  Command.run(cli, { version: BUILD_VERSION }).pipe(
-    Effect.catch(reportFailure),
-    Effect.catchDefect(reportDefect),
-    Effect.provide(json ? Layer.merge(NodeServices.layer, jsonPresenter) : NodeServices.layer),
-    NodeRuntime.runMain,
+/**
+ * Runs a built-in command on `argv` (the arguments after `regent`) against the `CliHost`, and
+ * returns its exit code. `--json` in `argv` chooses the JSON presenter. A defect without `--json`
+ * dies, for the entry's `runMain` to report.
+ */
+export const runBuiltin = (argv: ReadonlyArray<string>) => {
+  const json = jsonRequested(argv);
+  const run = Command.runWith(cli, { version: BUILD_VERSION })(argv).pipe(
+    Effect.as(0),
+    Effect.catch((error) => reportFailure(error, json)),
+    Effect.catchDefect((defect) => reportDefect(defect, json)),
   );
-
-export const runCli = () => {
-  const custom = findCustomSubcommand(process.argv.slice(2), builtinNames, process.env);
-  if (custom === undefined) runBuiltin();
-  else runCustomSubcommand(custom);
+  return json ? Effect.provide(run, jsonPresenter) : run;
 };
