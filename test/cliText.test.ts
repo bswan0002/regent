@@ -150,6 +150,32 @@ describe("a failed turn's text (#420)", () => {
   });
 });
 
+describe("a paused Account's text (#421)", () => {
+  it("says in Peek's first line that the Inbox waits for the Account, until when", () => {
+    const snapshot = {
+      type: "snapshot" as const,
+      thread: "alpha/a",
+      turnState: "idle" as const,
+      pid: null,
+      inbox: [],
+    };
+    expect(formatPeek(snapshot, partyNamer(HUMAN_SHELL))).toBe(
+      "Peeking at alpha/a: idle, no process, 0 in Inbox. Ctrl-C stops.",
+    );
+    expect(
+      formatPeek(
+        {
+          ...snapshot,
+          paused: { account: "claude:/home/b/.claude", until: "2026-12-03T18:00:00.000Z" },
+        },
+        partyNamer(HUMAN_SHELL),
+      ),
+    ).toBe(
+      "Peeking at alpha/a: idle, no process, 0 in Inbox, which waits for Account claude:/home/b/.claude, paused at its usage limit until 2026-12-03T18:00:00.000Z. Ctrl-C stops.",
+    );
+  });
+});
+
 describe("regent delegate's text", () => {
   /** A Child with the fields the text reads; the rest of its Thread view is never printed. */
   const child = (name: string) =>

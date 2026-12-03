@@ -111,8 +111,8 @@ describe("the Claude Driver", () => {
   it.effect("gives each prompt a UUIDv5 of its delivery id, as its message uuid", () =>
     Effect.gen(function* () {
       const { claude, sdk, process } = yield* start();
-      yield* process.prompt({ deliveryId: "delivery:a", text: "One." });
-      yield* process.prompt({ deliveryId: "delivery:b", text: "Two." });
+      yield* process.prompt({ deliveryId: "delivery:a", text: "One.", handOver: Effect.void });
+      yield* process.prompt({ deliveryId: "delivery:b", text: "Two.", handOver: Effect.void });
       yield* claude.received(2);
       const [one, two] = sdk.received.map((message) => message.uuid);
       expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -322,6 +322,33 @@ describe("the Claude Driver", () => {
       expect(sdk.interrupts).toBe(1);
       expect(exit.code).toBe(0);
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
+      expect(processStart(process.pid)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not ask again on stop for an interrupt already asked of the turn", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      yield* process.prompt(delivering("A long task."));
+      yield* claude.received(1);
+      yield* process.interrupt;
+      yield* process.stop;
+      expect(sdk.interrupts).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("kills claude when its stop is cut short, and another stop waits for that exit", () =>
+    Effect.gen(function* () {
+      const claude = yield* scriptClaude;
+      yield* claude.fakeCli("ignores-stop");
+      const process = yield* claude.start();
+      yield* Effect.promise(() => claude.sdk.untilIgnoringStop());
+      // Each stop runs until it waits for claude to exit after its input ends.
+      const first = yield* Effect.forkChild(process.stop, { startImmediately: true });
+      const second = yield* Effect.forkChild(process.stop, { startImmediately: true });
+      yield* Fiber.interrupt(first);
+      expect(yield* Fiber.join(second)).toMatchObject({ detail: "claude exited on SIGKILL" });
+      expect(claude.sdk.closed).toBe(false);
       expect(processStart(process.pid)).toBeUndefined();
     }).pipe(Effect.scoped),
   );

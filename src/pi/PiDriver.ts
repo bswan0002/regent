@@ -28,6 +28,10 @@
  * Deviations:
  * - t3code's adapter also owns runs, compaction commands, and usage. Those are the Daemon's or
  *   out of scope here, so this Driver is the small part that reads pi's stream.
+ * - t3code takes a run's first failed reply as the turn's failure, and clears it when pi's
+ *   retry or compaction succeeds (`:2427,2497,2543-2560`). regent takes the run's last reply,
+ *   which covers both, and also a follow-up that succeeds after a failure pi did not retry.
+ *   Its `errorMessage` is classed by `failure.ts` (#423).
  * - t3code matches an echoed steer to the oldest unread one (`:2367`); regent matches it by
  *   text, so the turn's own prompt, echoed late, is never taken for a steer.
  * - During compaction t3code terminates pi instead of aborting (`:3770-3800`). regent aborts;
@@ -48,9 +52,11 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   type ProcessExit,
+  type PromptInput,
   SessionLost,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import { piFailure } from "./failure.ts";
 import { buildPiRpcLaunch, PI_ADAPTER_EXTENSION } from "./launch.ts";
 import {
   makePiRpcConnection,
@@ -193,7 +199,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     /** Steers and queued prompts pi holds unread, by ref, with their text. */
     const pendingSteers = new Map<string, string>();
     const pendingPrompts = new Map<string, string>();
-    let failed = false;
+    /** The run's last reply failed, with this `errorMessage`, if pi gave one. */
+    let failure: { readonly errorMessage: string | undefined } | undefined;
     let finalText: string | undefined;
 
     const settle = Effect.gen(function* () {
@@ -212,35 +219,49 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       }
       // Idle, or pi stopped answering probes: either way the turn is over.
       inRun = false;
-      const outcome = aborted || abortRequested ? "interrupted" : failed ? "failed" : "completed";
+      const outcome = aborted || abortRequested ? "interrupted" : failure ? "failed" : "completed";
       abortRequested = false;
-      yield* emit({ type: "turn-ended", outcome, finalText });
+      yield* emit({
+        type: "turn-ended",
+        outcome,
+        finalText,
+        ...(outcome === "failed" ? { failure: piFailure(failure?.errorMessage) } : {}),
+      });
     });
 
     const noteStopReason = (message: unknown) => {
       const stopReason = piRecordString(message, "stopReason");
+      if (stopReason === undefined) return;
       if (stopReason === "aborted") aborted = true;
-      if (stopReason === "error") failed = true;
+      failure =
+        stopReason === "error"
+          ? { errorMessage: piRecordString(message, "errorMessage") }
+          : undefined;
     };
 
     /**
      * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
-     * (`steer`). Registered before the request: pi can echo a steer before its reply is read.
+     * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412).
+     * Registered before the request: pi can echo a steer before its reply is read.
      */
-    const offer = (text: string, streamingBehavior: "followUp" | "steer") => {
+    const offer = ({ text, handOver }: PromptInput, streamingBehavior: "followUp" | "steer") => {
       const ref = SecureRandom.uuidV4Unsafe();
       const pending = streamingBehavior === "steer" ? pendingSteers : pendingPrompts;
-      pending.set(ref, text);
-      return connection.request({ type: "prompt", message: text, streamingBehavior }).pipe(
-        Effect.map((data) => {
-          const accepted = disposition(data);
-          if (accepted !== "queued") pending.delete(ref);
-          return { disposition: accepted, ref };
+      return handOver.pipe(
+        Effect.andThen(() => {
+          pending.set(ref, text);
+          return connection.request({ type: "prompt", message: text, streamingBehavior }).pipe(
+            Effect.map((data) => {
+              const accepted = disposition(data);
+              if (accepted !== "queued") pending.delete(ref);
+              return { disposition: accepted, ref };
+            }),
+            Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
+            Effect.mapError(
+              toDriverError(streamingBehavior === "steer" ? "steer" : "deliver a prompt"),
+            ),
+          );
         }),
-        Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
-        Effect.mapError(
-          toDriverError(streamingBehavior === "steer" ? "steer" : "deliver a prompt"),
-        ),
       );
     };
 
@@ -251,7 +272,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
             if (inRun) return;
             inRun = true;
             aborted = false;
-            failed = false;
+            failure = undefined;
             finalText = undefined;
             return yield* emit({ type: "turn-started" });
           case "message_start": {
@@ -354,8 +375,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       get sessionRef() {
         return sessionRef!;
       },
-      prompt: ({ text }) => offer(text, "followUp"),
-      steer: ({ text }) => offer(text, "steer"),
+      prompt: (input) => offer(input, "followUp"),
+      steer: (input) => offer(input, "steer"),
       interrupt: Effect.gen(function* () {
         abortRequested = true;
         // pi before 0.84.4 rejects clear_queue; then the abort alone still stops the turn.

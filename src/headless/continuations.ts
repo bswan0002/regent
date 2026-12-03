@@ -1,7 +1,8 @@
 /**
  * Continuations: when regent resumes a Thread by itself, and with what. A turn cut off by an
  * Attach, a Detach, or a lost process gets a Continuation; a Thread Ben left idle mid-Request
- * gets one to finish it; and the crash-loop cap stops a Thread that keeps losing its process.
+ * gets one to finish it; a turn its Account's usage limit cut off gets one when the pause lifts
+ * (`accounts.ts`); and the crash-loop cap stops a Thread that keeps losing its process.
  * Delivering one is the Inbox's (`./inbox.ts`).
  *
  * Reads read models and returns events and effects. Never writes.
@@ -51,7 +52,7 @@ const continuationText = (context: {
   ].join("\n");
 
 export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
-  const { readModel, threadById } = Decisions.make(sql);
+  const { readModel, threadById, anyAttachment } = Decisions.make(sql);
 
   /**
    * A Continuation for the cut-off turn, delivered alone so it runs before anything else
@@ -87,11 +88,19 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     return yield* inbox.continueWith(commandId, threadId, body, continueOptions);
   });
 
-  /** Automatic Continuations the Thread had within the cap's window. */
+  /**
+   * Whether the Thread's Inbox waits for Ben. A paused Account's wait is not his: a Continuation
+   * is still queued during it, and goes out when the pause lifts (#421).
+   */
+  const heldForBen = (threadId: string) =>
+    inbox.holdOf(threadId).pipe(Effect.map((hold) => hold !== undefined && hold !== "usage-limit"));
+
+  /** Automatic Continuations the Thread had within the cap's window. A limit's resume is free. */
   const recentContinuations = (threadId: string, now: number) =>
     sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM automatic_continuations
       WHERE thread_id = ${threadId} AND created_at > ${now - CONTINUATION_WINDOW_MS}
+        AND cause <> 'usage-limit'
     `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
 
   /**
@@ -162,7 +171,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const thread = yield* threadById(threadId);
     if (thread === undefined || thread.archived_at !== null) return NOTHING();
     if (yield* continuationBlocked(sql, threadId)) return NOTHING();
-    if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
+    if (yield* heldForBen(threadId)) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
       (row) => deliverable(row) && holdBack?.has(row.message_id) !== true,
     );
@@ -226,10 +235,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     }
     const served = yield* servedRequests(sql, threadId);
     if (served.length !== 1) return undefined;
-    if (
-      (yield* inbox.holdOf(threadId)) !== undefined ||
-      (yield* continuationBlocked(sql, threadId))
-    ) {
+    if ((yield* heldForBen(threadId)) || (yield* continuationBlocked(sql, threadId))) {
       return undefined;
     }
     const thread = yield* threadById(threadId);
@@ -263,7 +269,57 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     };
   });
 
-  return planners({ continuation, resumeAfterLoss, servingContinuation });
+  /**
+   * The Thread's Account's pause lifted (#421): a Headless Thread whose latest turn failed at the
+   * limit is continued, and anything else delivers what waited. The Continuation is free: it
+   * spends no Wake and the crash-loop cap does not count it. Nothing is continued while the
+   * Thread is Attached, as a TUI continues by itself or Ben does (#418, story 20), or with
+   * `resume_after_usage_limit` off. A hold that remains (a new pause, Ben's stop) waits on.
+   */
+  const afterUsageLimit = Effect.fn("continuations.afterUsageLimit")(function* (
+    commandId: string,
+    threadId: string,
+    resumes: boolean,
+  ) {
+    const thread = yield* threadById(threadId);
+    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
+    // A running turn, or a delivery under way, delivers what waits when it ends.
+    if (
+      (yield* readModel.openTurn(threadId)) !== undefined ||
+      (yield* readModel.unfinishedDeliveries(threadId)).length > 0
+    ) {
+      return NOTHING();
+    }
+    const latest = (yield* readModel.recentTurns(threadId, 1))[0];
+    const cutOff =
+      resumes &&
+      latest?.status === "failed" &&
+      latest.failure_class === "usage-limit" &&
+      (yield* anyAttachment(threadId)) === undefined &&
+      !(yield* continuationBlocked(sql, threadId)) &&
+      // One that waited through the pause goes instead.
+      !(yield* readModel.inbox(threadId)).some(
+        (row) => row.status === "pending" && row.sender === REGENT_SENDER,
+      );
+    if (!cutOff) return yield* inbox.deliver(commandId, threadId);
+    const continued = yield* inbox.continueWith(
+      commandId,
+      threadId,
+      continuationText({
+        why: "Your Account hit its usage limit, which cut your turn short. The limit has reset, so you are resuming.",
+        startedAt: DateTime.formatIso(DateTime.makeUnsafe(latest.started_at)),
+        lastText: latest.final_text,
+      }),
+      { free: true },
+    );
+    return {
+      events: [newEvent(ContinuationCounted, { cause: "usage-limit" }), ...continued.events],
+      effects: continued.effects,
+    };
+  });
+
+  return planners({ continuation, resumeAfterLoss, servingContinuation, afterUsageLimit });
 };
 
 export type Continuations = ReturnType<typeof make>;

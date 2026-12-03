@@ -30,8 +30,9 @@ export type ResumeCause = typeof ResumeCause.Type;
 /**
  * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
  * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
- * Message waits in its Inbox until Ben speaks to it (ticket #7). Changes after that are recorded
- * on the Message as a `MessageOutcome`.
+ * Message waits in its Inbox until Ben speaks to it (ticket #7). `delayed`: sent with `after`, it
+ * waits in the Inbox until its time (#388). Changes after that are recorded on the Message as a
+ * `MessageOutcome`.
  */
 export const SendOutcome = Schema.Literals([
   "woke",
@@ -39,6 +40,7 @@ export const SendOutcome = Schema.Literals([
   "held",
   "steer-requested",
   "interrupt-requested",
+  "delayed",
 ]);
 export type SendOutcome = typeof SendOutcome.Type;
 
@@ -72,7 +74,13 @@ export const MessageQueued = eventDefinition("message.queued", {
     /** The Request it carries (#48). */
     requestId: Schema.optionalKey(Schema.String),
     requestPart: Schema.optionalKey(Schema.Literals(["request", "ending"])),
+    /** A delayed Message's time, in epoch milliseconds: it waits until `MessageReleased` (#388). */
+    notBefore: Schema.optionalKey(Schema.Number),
   }),
+});
+/** A delayed Message's time came: it was sent then, with `outcome` (#388). */
+export const MessageReleased = eventDefinition("message.released", {
+  payload: Schema.Struct({ messageId: Schema.String, outcome: SendOutcome }),
 });
 /** The Messages will never be delivered (the Requests module fails a Request's waiting ones). */
 export const MessageFailed = eventDefinition("message.failed", {
@@ -84,7 +92,22 @@ export const MessageOutcomeChanged = eventDefinition("message.outcome", {
 export const DeliveryScheduled = eventDefinition("delivery.scheduled", {
   payload: Schema.Struct({ deliveryId: Schema.String, messageIds: MessageIds, kind: DeliveryKind }),
 });
-/** The Harness took the delivery. `done`: its Messages are delivered, not only accepted. */
+/**
+ * The send (#412): the delivery's prompt is about to be written to the process that holds the
+ * Lease as `generation`, and from now on it may have been read. Stores the exact text.
+ */
+export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
+  payload: Schema.Struct({
+    deliveryId: Schema.String,
+    messageIds: MessageIds,
+    text: Schema.String,
+    generation: Schema.String,
+  }),
+});
+/**
+ * The Harness answered a sent delivery. `done`: it read it, so its Messages are delivered.
+ * Otherwise it accepted it, which changes no status and records when.
+ */
 export const DeliverySent = eventDefinition("delivery.sent", {
   payload: Schema.Struct({
     deliveryId: Schema.String,
@@ -187,9 +210,32 @@ export const InboxHeld = eventDefinition("inbox.held", {
   payload: Schema.Struct({ reason: Schema.optionalKey(InboxHoldReason) }),
 });
 export const InboxReleased = eventDefinition("inbox.released", { payload: Schema.Struct({}) });
-/** An automatic Continuation after a lost process, which the crash-loop cap counts. */
+/**
+ * An automatic Continuation regent sent. The crash-loop cap counts all but `usage-limit`: a
+ * paused Account's resume (#421) is free.
+ */
 export const ContinuationCounted = eventDefinition("continuation.counted", {
-  payload: Schema.Struct({ cause: Schema.Literals([...ResumeCause.literals, "detach"]) }),
+  payload: Schema.Struct({
+    cause: Schema.Literals([...ResumeCause.literals, "detach", "usage-limit"]),
+  }),
+});
+/**
+ * A turn failed at its Account's usage limit (#418): the Account is paused until `pausedUntil`,
+ * epoch milliseconds, and its Threads' Inboxes wait. A pause already running is extended, never
+ * shortened. Recorded on the Thread whose failure paused it.
+ */
+export const AccountPaused = eventDefinition("account.paused", {
+  payload: Schema.Struct({
+    account: Schema.String,
+    harness: Schema.String,
+    pausedUntil: Schema.Number,
+    /** The Harness reported the reset time; false for a fallback period. */
+    reported: Schema.Boolean,
+  }),
+});
+/** The Account's pause lifted: its Threads' Inboxes deliver again. */
+export const AccountLifted = eventDefinition("account.lifted", {
+  payload: Schema.Struct({ account: Schema.String }),
 });
 /** `regent daemon stop` cut the Thread's turn: the next start continues it, free. */
 export const ResumePlanned = eventDefinition("resume.planned", {
@@ -215,6 +261,8 @@ export const HEADLESS_TUI_LEFT_EFFECT = "headless.tui-left";
 export const HEADLESS_DELIVER_EFFECT = "headless.deliver";
 export const HEADLESS_STEER_EFFECT = "headless.steer";
 export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
+/** A delayed Message's timer (#388): due at its time, it sends the Message. */
+export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
 /** The sender of a Continuation: regent itself, neither Ben nor a Thread. */
 export const REGENT_SENDER = "regent";
