@@ -8,6 +8,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import { delivering } from "./driverContract.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 import { makeWorld } from "./world.ts";
 
@@ -117,7 +118,7 @@ describe("the fake Driver's steered", () => {
           launchArgs: [],
         });
         const process = fake.processes[0]!;
-        yield* Effect.forkScoped(spawned.steer("Steer."));
+        yield* Effect.forkScoped(spawned.steer(delivering("Steer.")));
         yield* process.steered(1);
 
         // Nothing has pulled the echo yet, so the Supervisor would not have handled it.
