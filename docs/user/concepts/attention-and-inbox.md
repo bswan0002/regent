@@ -32,7 +32,7 @@ An Approval is a Headless Thread asking to do something outside its Permission m
 - `regent approve <id>` lets the call run. Add `--session` to allow the same call for the rest of the Thread's session.
 - `regent deny <id> [reason]` refuses it. The agent hears your reason.
 
-An Approval expires if it can no longer be answered: its turn ended or its process went away. The action didn't run, and the Thread doesn't continue on its own until you message it.
+An Approval expires if it can no longer be answered: its turn ended, its process exited, or the Daemon restarted. The action didn't run, and the Thread doesn't continue on its own until you message it.
 
 When you Attach a Thread, its TUI asks you natively instead, and regent raises no Approval. Not every Harness asks for Approvals. See [Harnesses](./harnesses.md).
 

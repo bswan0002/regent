@@ -166,6 +166,57 @@ describe("turn-silent", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("looks again sooner once a running tool ends", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { process } = yield* headlessTurn(fixture);
+      yield* TestClock.adjust("1 minute");
+      yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "tool-started", tool: "bash", summary: "make test" }),
+      );
+      // The first watch runs at 5 minutes, and finds the tool running: it waits for 30.
+      yield* TestClock.adjust("4 minutes");
+      yield* fixture.drain();
+      yield* TestClock.adjust("1 minute");
+      const endedAt = yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "tool-ended", tool: "bash", isError: false }),
+      );
+      yield* fixture.drain({ advance: true });
+      expect(openSilent(yield* fixture.regent.attention()).map(openedAt)).toEqual([
+        endedAt + 5 * MINUTE,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a turn waiting on an Approval to it, and watches again once answered", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { thread, process } = yield* headlessTurn(fixture);
+      yield* event(
+        fixture,
+        process,
+        process.requestApproval({ requestId: "toolu_1", tool: "Write", input: {} }),
+      );
+      const approvalId = (yield* fixture.regent.show(thread.id)).approvals[0]!.id;
+      yield* TestClock.adjust("10 minutes");
+      yield* fixture.drain();
+      expect(silentItems(yield* fixture.regent.attention())).toEqual([]);
+
+      yield* fixture.dispatch("approval.answer", { approvalId, decision: "allow" }, thread.id);
+      yield* fixture.drain();
+      const answeredAt = yield* Clock.currentTimeMillis;
+      expect(process.answers).toHaveLength(1);
+      yield* fixture.drain({ advance: true });
+      expect(openSilent(yield* fixture.regent.attention()).map(openedAt)).toEqual([
+        answeredAt + 5 * MINUTE,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("resolves when the Headless process exits", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

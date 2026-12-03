@@ -124,7 +124,7 @@ export const HeadlessIdleArmed = commandOperation(HEADLESS_IDLE_ARMED, {
   payload: IdleArmedPayload,
   result: NoResult,
 });
-/** `watch` counts the turn's watches: only the latest one may open an item. */
+/** `watch` numbers the process's silence watches: only a turn's latest one may open its item. */
 export const TurnWatchPayload = Schema.Struct({
   generation: Schema.String,
   turnId: Schema.String,
