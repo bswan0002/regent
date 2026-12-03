@@ -27,9 +27,10 @@
  *   Codex's persistent queue implements the `queue` Delivery mode. t3code queues in its own
  *   orchestrator. Every regent prompt is tagged `turnTrigger: "regent"` and
  *   `clientUserMessageId: "regent:<delivery id>"` (`codexPromptId`), which a restarted Daemon
- *   can rebuild to find the prompt in the thread's turns or queue (ADR-0017). A turn that starts while regent has nothing waiting
- *   is reported once its first item shows whose it is: Ben's (`byBen`) when it opens with
- *   input from another client (an attached TUI), Codex's own otherwise.
+ *   can rebuild to find the prompt in the thread's turns or queue (ADR-0017). A turn that
+ *   starts while regent has nothing waiting is reported once its first item shows whose it is:
+ *   Ben's (`byBen`) when it opens with input from another client (an attached TUI), Codex's
+ *   own otherwise.
  * - An interrupt also removes regent's queued prompts first (reported `input-dropped`) and then
  *   stops the turn's background terminals with `thread/backgroundTerminals/clean`, the method
  *   behind the TUI's `/stop`: Codex leaves an interrupted command running (Codex spike, Q1 #1d).

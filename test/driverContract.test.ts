@@ -202,7 +202,8 @@ describe.each(ENTRIES)("$name", (entry) => {
         }
         yield* process.stop;
 
-        // A delivery that goes again, to a later process, carries the same id.
+        // The id depends on the delivery alone: a later attempt, here in a later process,
+        // carries the same one.
         const again = yield* driver.start();
         yield* again.prompt(work);
         yield* driver.received(1);
