@@ -344,8 +344,18 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           reason: `${label} has had no Attention item, so post-attention has nothing to show. Test it once it has one.`,
         });
       }
-      // As the item was when it opened, which is when post-attention runs.
-      return { attention: toItemView({ ...row, resolved_at: null, resolution: null }, label) };
+      // The Request it is about, as the event that opened it names it.
+      const opened = yield* sql<{ readonly request_id: string | null }>`
+        SELECT json_extract(payload_json, '$.requestId') AS request_id FROM events
+        WHERE event_type = ${AttentionOpened.name}
+          AND json_extract(payload_json, '$.itemId') = ${row.item_id}
+      `;
+      const requestId = opened[0]?.request_id ?? null;
+      return {
+        // As the item was when it opened, which is when post-attention runs.
+        attention: toItemView({ ...row, resolved_at: null, resolution: null }, label),
+        ...(requestId === null ? {} : { requestId }),
+      };
     }
     const mode = MODE_EVENTS[event as ModeEvent];
     if (mode !== undefined) {
@@ -542,7 +552,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       reaction(
         AttentionOpened,
         Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
-          const itemId = event.payload.itemId;
+          const { itemId, requestId } = event.payload;
           const rows = yield* sql<AttentionRow & { readonly label: string | null }>`
           SELECT a.*, t.project || '/' || t.name AS label FROM attention_items a
           LEFT JOIN threads t ON t.thread_id = a.thread_id
@@ -554,7 +564,10 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           // at the cap, so nothing that Hook causes runs another. Its own items open at most once.
           const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
           return yield* hooksFor("post-attention", row.thread_id, event, cause, {
-            data: { attention: toItemView(row, row.label) },
+            data: {
+              attention: toItemView(row, row.label),
+              ...(requestId === undefined ? {} : { requestId }),
+            },
             maxDepth: aboutHooks ? MAX_HOOK_DEPTH : Infinity,
           });
         }),
