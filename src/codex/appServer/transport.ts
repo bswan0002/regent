@@ -16,10 +16,10 @@
  *   a unix socket.
  * - The socket lives in a fresh `0700` directory: the app-server authenticates no one on it,
  *   so only Ben's user may connect.
- * - The process runs under the pi transport's group watchdog (`../../pi/rpc.ts`): it leads its
- *   own process group, and a pipe only the Daemon holds stops the group if the Daemon dies.
- *   Its stdin is a pipe the Driver never closes: the app-server exits when stdin ends, even
- *   when it listens on a socket (observed on 0.172.0).
+ * - The process runs under `../../headless/watchedProcess.ts`, which stops it if the Daemon
+ *   dies and removes the socket's directory, which a dead Daemon cannot. Its stdin is a pipe
+ *   that module never closes: the app-server exits when stdin ends, even when it listens on a
+ *   socket (observed on 0.172.0).
  * - One app-server serves one Thread, so t3code's `thread_unload_delay_secs=0` and its
  *   originator override, which serve its many-thread process, are left out.
  */
@@ -30,7 +30,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 import type * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -39,28 +38,13 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { spawnWatched } from "../../headless/watchedProcess.ts";
 import * as CodexError from "./errors.ts";
 import * as CodexProtocol from "./protocol.ts";
 
 /** How long the app-server may take to create its socket. */
 const LISTEN_TIMEOUT = Duration.seconds(20);
 const LISTEN_POLL = Duration.millis(25);
-const TERMINATION_GRACE = Duration.seconds(2);
-const TERMINATION_POLL = Duration.millis(20);
-
-/**
- * As the pi transport's watchdog (`../../pi/rpc.ts`), and it also removes the socket's
- * directory, which a dead Daemon cannot. `$1` is that directory, `$2` the cwd.
- */
-const GROUP_WATCH_SCRIPT = [
-  "D=$1; shift",
-  "{ trap '' TERM; read -r _ <&3; kill -TERM 0; sleep 5; rm -rf -- \"$D\"; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
-  'cd -P -- "$1" || exit 125',
-  "shift",
-  'exec "$@" 3<&-',
-].join("\n");
 
 export interface AppServerOptions {
   /** The `codex` CLI. */
@@ -94,26 +78,6 @@ export interface AppServer {
   /** Stops the process group and resolves once it is gone. */
   readonly terminate: Effect.Effect<void>;
 }
-
-/** Signals the process group. False when it is gone. */
-const signalGroup = (pid: number, signal: NodeJS.Signals | 0): boolean => {
-  try {
-    process.kill(-pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** EPERM means a member still lives, so only ESRCH says the group is gone. */
-const groupGone = (pid: number): boolean => {
-  try {
-    process.kill(-pid, 0);
-    return false;
-  } catch (cause) {
-    return (cause as NodeJS.ErrnoException).code === "ESRCH";
-  }
-};
 
 /** Opens a WebSocket on the unix socket, or fails with why it could not. */
 const dial = (socketPath: string) =>
@@ -165,82 +129,37 @@ export const startAppServer = Effect.fn("CodexTransport.startAppServer")(functio
   options: AppServerOptions,
 ) {
   const scope = yield* Effect.scope;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   // Short and private: socket paths have a ~104-byte limit, and the socket has no auth.
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgx-"));
   NodeFS.chmodSync(directory, 0o700);
+  // For a spawn that fails; once the process runs, the watched process removes it.
   yield* Scope.addFinalizer(
     scope,
     Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
   );
   const socketPath = NodePath.join(directory, "s.sock");
 
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make(
-        "/bin/sh",
-        [
-          "-c",
-          GROUP_WATCH_SCRIPT,
-          "regent-codex",
-          directory,
-          options.cwd,
-          options.command,
-          "app-server",
-          "--listen",
-          `unix://${socketPath}`,
-          ...options.args,
-        ],
-        {
-          env: options.env,
-          extendEnv: false,
-          detached: true,
-          stdin: { stream: "pipe", endOnDone: false },
-          additionalFds: { fd3: { type: "input" } },
-        },
-      ),
-    )
-    .pipe(
-      Effect.mapError(
-        (cause) => new CodexError.CodexAppServerSpawnError({ command: options.command, cause }),
-      ),
-    );
-  const pid = Number(child.pid);
-
-  const exit = yield* Deferred.make<number | undefined>();
-  yield* child.exitCode.pipe(
-    Effect.map(Number),
-    Effect.orElseSucceed(() => undefined),
-    Effect.flatMap((code) =>
-      // The watchdog outlives the app-server and ignores TERM; its group is still ours. The
-      // socket is dead with its server: removed now, as a Daemon shutting down may not close
-      // this scope before it exits.
-      Effect.sync(() => {
-        signalGroup(pid, "SIGKILL");
-        NodeFS.rmSync(directory, { recursive: true, force: true });
-      }).pipe(Effect.andThen(Deferred.succeed(exit, code))),
+  const child = yield* spawnWatched({
+    name: "regent-codex",
+    command: options.command,
+    args: ["app-server", "--listen", `unix://${socketPath}`, ...options.args],
+    cwd: options.cwd,
+    env: options.env,
+    grace: "2 seconds",
+    cleanupDirectory: directory,
+  }).pipe(
+    Effect.mapError(
+      (cause) => new CodexError.CodexAppServerSpawnError({ command: options.command, cause }),
     ),
-    Effect.forkIn(scope),
   );
+  const pid = child.pid;
+
+  const exited = child.exited.pipe(Effect.map(({ code }) => code ?? undefined));
   // stderr carries Codex's logs; drained so the pipe never fills. Not logged: it may hold prompts.
   yield* child.stderr.pipe(Stream.runDrain, Effect.ignore, Effect.forkIn(scope));
   yield* child.stdout.pipe(Stream.runDrain, Effect.ignore, Effect.forkIn(scope));
-
-  const hasExited = () => Deferred.isDoneUnsafe(exit);
-  const terminate = Effect.gen(function* () {
-    if (hasExited() || !signalGroup(pid, "SIGTERM")) return yield* Deferred.await(exit);
-    yield* Effect.sleep(TERMINATION_POLL).pipe(
-      Effect.repeat({ until: () => groupGone(pid) }),
-      Effect.timeoutOption(TERMINATION_GRACE),
-    );
-    if (!hasExited()) signalGroup(pid, "SIGKILL");
-    yield* Deferred.await(exit);
-  }).pipe(Effect.asVoid, Effect.uninterruptible);
-  // Registered right after spawn, so interrupted setup cannot leak the process.
-  yield* Scope.addFinalizer(scope, terminate);
-
-  const exitedEarly = Deferred.await(exit).pipe(
+  const exitedEarly = exited.pipe(
     Effect.flatMap((code) =>
       Effect.fail(
         new CodexError.CodexAppServerProcessExitedError({
@@ -275,7 +194,7 @@ export const startAppServer = Effect.fn("CodexTransport.startAppServer")(functio
   const stdio = yield* webSocketStdio(ws);
   const protocol = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
     stdio,
-    terminationError: Deferred.await(exit).pipe(
+    terminationError: exited.pipe(
       Effect.map(
         (code) =>
           new CodexError.CodexAppServerProcessExitedError({
@@ -293,7 +212,7 @@ export const startAppServer = Effect.fn("CodexTransport.startAppServer")(functio
     socketPath,
     request: protocol.request,
     notify: protocol.notify,
-    exited: Deferred.await(exit),
-    terminate,
+    exited,
+    terminate: child.terminate,
   } satisfies AppServer;
 });
