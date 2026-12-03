@@ -334,6 +334,14 @@ export const SettlePlan = Schema.Union([
   }),
 ]);
 export type SettlePlan = typeof SettlePlan.Type;
+/**
+ * Whether a TUI whose Lease was `generation` was handed `delivery`, or may have been: one sent
+ * before regent recorded generations settles as unknown with it.
+ */
+export const handedTo = (
+  generation: string,
+  delivery: Pick<ReadModel.DeliveryRow, "sent_generation">,
+): boolean => delivery.sent_generation === null || delivery.sent_generation === generation;
 export const settleEffect = (commandId: string, plan: SettlePlan): NewEffect => ({
   id: `effect:settle:${commandId}`,
   type: SETTLE_EFFECT,

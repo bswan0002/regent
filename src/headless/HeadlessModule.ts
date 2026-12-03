@@ -155,7 +155,7 @@ import { scrubbedEnv } from "../env.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
@@ -195,6 +195,9 @@ import {
   ResumePlanned,
   ResumeTaken,
   SessionChanged,
+  SETTLE_EFFECT,
+  settleEffect,
+  SettlePlan,
   SessionEnding,
   SessionReleased,
   SubagentEnded,
@@ -376,14 +379,11 @@ const dialogText = (payload: typeof Reports.DialogCancelledPayload.Type): string
 };
 const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
 
-const SettlePlan = Decisions.SettlePlan;
-type SettlePlan = Decisions.SettlePlan;
 const SettleEffectPayload = Schema.Struct({ plan: SettlePlan });
 const DeliverySettlePayload = Schema.Struct({
   verdicts: Schema.Array(Schema.Struct({ deliveryId: Schema.String, verdict: DeliveryVerdict })),
   plan: SettlePlan,
 });
-const { settleEffect, SETTLE_EFFECT } = Decisions;
 /** A plan carried out with nothing settled: an exit or recovery that had nothing sent. */
 const NOTHING_SETTLED = { requeued: new Set<string>(), cutTurnId: undefined };
 
@@ -1150,7 +1150,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const settleVerdicts = Effect.fn("HeadlessModule.settleVerdicts")(function* (
     thread: ThreadRow,
     deliveries: ReadonlyArray<ReadModel.DeliveryRow>,
-    mode: "headless" | "attached",
+    mode: EvidenceSpec["mode"],
     lastAttempt: boolean,
   ) {
     const asked = deliveries.flatMap((delivery) =>
@@ -1528,7 +1528,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             events.push(...read.events);
             cutTurnId = read.turnId;
           }
-          if (events.length === 0) return {};
+          // The effect's report has its id, so only a Detach's, which settles once, resumes
+          // with nothing moved.
+          if (events.length === 0 && payload.plan.after !== "detach") return {};
           yield* stage(events);
           return yield* afterSettle(commandId, threadId, now, payload.plan, {
             requeued,
@@ -2381,11 +2383,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const thread = yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return;
           const { plan } = payload;
-          // A Detach settles only what its TUI was handed; an exit or recovery, the rest.
           const unsettled = (yield* readModel.unsettledDeliveries(threadId)).filter(
-            (delivery) => plan.after !== "detach" || delivery.sent_generation === plan.generation,
+            (delivery) => plan.after !== "detach" || Decisions.handedTo(plan.generation, delivery),
           );
-          if (unsettled.length === 0) return;
+          // A Detach's verdict resumes the Thread even when a late report left nothing to settle.
+          if (unsettled.length === 0 && plan.after !== "detach") return;
           const verdicts = yield* settleVerdicts(
             thread,
             unsettled,

@@ -161,9 +161,9 @@ const awaitingToolBoundary = (events: Queue.Queue<PeekEvent>) =>
     }
   });
 
-/** The prompt Claude Code makes of a channel push. */
+/** The prompt Claude Code makes of a channel push: its source is the plugin's server name. */
 const channelPrompt = (push: { readonly content: string; readonly meta: Record<string, string> }) =>
-  `<channel source="regent"${Object.entries(push.meta)
+  `<channel source="plugin:regent:regent"${Object.entries(push.meta)
     .map(([key, value]) => ` ${key}="${value}"`)
     .join("")}>\n${push.content}\n</channel>`;
 

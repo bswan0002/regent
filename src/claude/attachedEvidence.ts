@@ -1,17 +1,13 @@
 /**
- * Attached Claude's evidence for settling a delivery its TUI was handed (#414, ADR-0017), from
- * the session's transcript. The channel push carries no id Claude records as its own, so the
- * delivery's stored text is the match. Claude Code writes a channel Message that starts a turn
- * as a `user` row wrapping the text, and one it absorbs mid-turn as a `queued_command`
- * attachment whose `prompt` wraps it. One still queued when the TUI exits leaves at most a
- * `queue-operation` row, which is not a read.
- * - read: such a row after the send holds the delivery's exact text;
- * - unread: none does. Rows Ben typed are expected and say nothing of it;
- * - lost: the transcript is gone.
+ * Attached Claude's evidence for settling what its TUI was handed (#414, ADR-0017). Claude Code
+ * writes a channel Message as a `user` row, or, absorbed mid-turn, a `queued_command` attachment;
+ * one still queued at exit leaves only a `queue-operation` row. Read: such a row after the send
+ * holds the stored text, or its channel wrapper names the delivery. Unread: none does.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous read of a transcript, once per settle.
 import * as NodeFS from "node:fs";
 import type { DeliveryVerdict, SentDelivery } from "../harness/HarnessDefinition.ts";
+import { channelDeliveryId } from "./channelWrapper.ts";
 
 interface Prompt {
   readonly at: number;
@@ -81,7 +77,11 @@ export const claudeAttachedEvidence = (
   const verdictOf = (delivery: SentDelivery): DeliveryVerdict => {
     if (prompts === "lost") return "lost";
     const text = delivery.text.trim();
-    return prompts.some((prompt) => prompt.at >= delivery.sentAt && prompt.text.includes(text))
+    return prompts.some(
+      (prompt) =>
+        prompt.at >= delivery.sentAt &&
+        (prompt.text.includes(text) || channelDeliveryId(prompt.text) === delivery.deliveryId),
+    )
       ? "read"
       : "unread";
   };

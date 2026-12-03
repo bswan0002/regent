@@ -66,13 +66,10 @@ interface DetachKit {
 type DetachPlan = Extract<Decisions.SettlePlan, { readonly after: "detach" }>;
 
 /**
- * Detach: the TUI is gone (or never started). A TUI that shared the Headless process (Codex)
- * only leaves it, and its deliveries carry on there. Otherwise, releases the Lease, cuts a turn
- * still open, and settles what the TUI's Adapter was handed on the Harness's record (#414,
- * ADR-0017): a Message the TUI never showed goes out again Headless, and one it read does not.
- * The Thread then resumes as `resumeDetached` decides, at once if the TUI was handed nothing,
- * else at the settle's verdict. `afterCrash`: the Daemon ended meanwhile, so deliveries
- * scheduled for the TUI lost their effects and go back to the Inbox too.
+ * Detach: the TUI is gone (or never started). A Codex TUI only leaves the Headless process it
+ * shared, which keeps its deliveries. Otherwise releases the Lease, cuts an open turn, and settles
+ * what the TUI's Adapter was handed (#414, ADR-0017); `resumeDetached` runs at the verdict, or at
+ * once if it was handed nothing. `afterCrash`: deliveries scheduled for the TUI lost their effects.
  */
 export const detach = Effect.fn("detach")(function* (
   kit: DetachKit,
@@ -131,8 +128,8 @@ export const detach = Effect.fn("detach")(function* (
   };
   const cut = yield* cutOpenTurn(readModel, threadId, benStopped ? "the human stopped it" : detail);
   yield* stage([...requeued.events, ...cut]);
-  const handed = (yield* readModel.unsettledDeliveries(threadId)).filter(
-    (delivery) => delivery.sent_generation === row.attach_id,
+  const handed = (yield* readModel.unsettledDeliveries(threadId)).filter((delivery) =>
+    Decisions.handedTo(row.attach_id, delivery),
   );
   if (handed.length === 0) {
     return yield* resumeDetached(kit, commandId, now, threadId, plan, {
@@ -159,12 +156,9 @@ export const detach = Effect.fn("detach")(function* (
 });
 
 /**
- * Resumes a Detached Thread, once what its TUI was handed is settled. By the Turn ledger (#1,
- * "Attach / Detach"): a turn the Detach cut died mid-turn and resumes Headless with a
- * Continuation, unless Ben stopped it, which holds the Inbox (amendment 11 of #1). So does a
- * turn the settle found read but never saw start. Otherwise the Thread is idle and its waiting
- * Messages go out Headless. An idle Thread whose last turn was Ben's and that still serves a
- * Request gets one Continuation to finish it first (`servingContinuation`).
+ * Resumes a Detached Thread by the Turn ledger (#1, "Attach / Detach"): a cut turn gets a
+ * Continuation unless Ben stopped it (amendment 11 of #1), an idle Thread still serving a Request
+ * gets one to finish it (`servingContinuation`), and otherwise what waits goes out Headless.
  */
 export const resumeDetached = Effect.fn("resumeDetached")(function* (
   kit: DetachKit,
@@ -179,6 +173,8 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   },
 ) {
   const { inbox, continuations } = kit;
+  // Attached again before the verdict: the new Attach's TUI has the session.
+  if ((yield* kit.decisions.anyAttachment(threadId)) !== undefined) return {};
   if (plan.benStopped) {
     yield* stage(yield* inbox.hold(threadId));
     return {

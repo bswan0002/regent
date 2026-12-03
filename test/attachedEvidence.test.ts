@@ -163,6 +163,22 @@ describe("Attached Claude's settle evidence", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "is read when the channel wrapper names the delivery, though Claude changed the text",
+    () =>
+      Effect.gen(function* () {
+        const path = write(yield* tempStateDir, [
+          channelRow(2, "delivery:a&amp;1", "Reply with just: pong (as Claude Code rewrote it)"),
+        ]);
+        expect(
+          claudeAttachedEvidence(path, [
+            delivery("delivery:a&1", "Reply with just: pong"),
+            delivery("delivery:b", "Reply with just: ping"),
+          ]),
+        ).toEqual({ "delivery:a&1": "read", "delivery:b": "unread" });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("is unread when only Ben's rows, an earlier send, or a queue entry hold it", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
