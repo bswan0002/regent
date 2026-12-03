@@ -1,0 +1,288 @@
+/**
+ * `turn-silent` (#385): a turn regent watches, with no Driver event for too long, opens an
+ * Attention item; its next event or its end resolves it. Driven over the Daemon socket, with fake
+ * Drivers playing the Harness and the TestClock standing in for the wait.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import type { AttentionItemView } from "../src/attention/attention.ts";
+import { setupAttach } from "./attachFixture.ts";
+import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
+import type { FakeProcess } from "./fakeDriver.ts";
+
+const MINUTE = 60_000;
+
+const silentItems = (items: ReadonlyArray<AttentionItemView>) =>
+  items.filter((item) => item.kind === "turn-silent");
+const openSilent = (items: ReadonlyArray<AttentionItemView>) =>
+  silentItems(items).filter((item) => item.resolvedAt === null);
+
+const openedAt = (item: AttentionItemView) =>
+  DateTime.toEpochMillis(DateTime.makeUnsafe(item.createdAt));
+
+/** Plays a Driver event, waits until the Daemon has acted on it, and gives the time. */
+const event = (
+  fixture: { readonly drain: DelegateFixture["drain"] },
+  process: FakeProcess,
+  played: Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    yield* played;
+    yield* process.handled;
+    yield* fixture.drain();
+    return yield* Clock.currentTimeMillis;
+  });
+
+/** A Headless Thread in a turn Ben's Message started, and when it started. */
+const headlessTurn = (fixture: DelegateFixture) =>
+  Effect.gen(function* () {
+    const { thread } = yield* fixture.verbs.ben.create({ where: { project: "alpha" } });
+    yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Work quietly." });
+    yield* fixture.drain();
+    const process = yield* fixture.processOf(fixture.pi, thread.id);
+    const startedAt = yield* event(fixture, process, process.startTurn);
+    return { thread, process, startedAt };
+  });
+
+describe("turn-silent", () => {
+  it.effect(
+    "opens one item for a Headless turn silent past the threshold, with the Request it serves",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ config: '[hooks]\npost-attention = ["told"]' });
+        const delegated = single(
+          (yield* fixture.verbs.ben.delegate({
+            where: { project: "alpha" },
+            task: "Work quietly.",
+            name: "kid",
+          })).delegated,
+        );
+        const process = yield* fixture.processOf(fixture.pi, delegated.thread.id);
+        const startedAt = yield* event(fixture, process, process.startTurn);
+
+        yield* TestClock.adjust("299 seconds");
+        yield* fixture.drain();
+        expect(silentItems(yield* fixture.regent.attention())).toEqual([]);
+
+        // On through the Request's own stall watch, at 30 minutes: still one item.
+        yield* fixture.drain({ advance: true });
+        const items = silentItems(yield* fixture.regent.attention());
+        expect(items).toHaveLength(1);
+        const item = items[0]!;
+        expect(openedAt(item)).toBe(startedAt + 5 * MINUTE);
+        expect(item).toMatchObject({ threadId: delegated.thread.id, resolvedAt: null });
+        expect(item.summary).toMatch(
+          /^alpha\/kid's turn \S+ has had no event from its Harness for 5 minutes\.$/,
+        );
+
+        const told = fixture.hooks.runs.filter(
+          (run) =>
+            run.payload.event === "post-attention" &&
+            (run.payload["attention"] as AttentionItemView).kind === "turn-silent",
+        );
+        expect(told).toHaveLength(1);
+        expect(told[0]!.payload).toMatchObject({
+          thread: { id: delegated.thread.id },
+          attention: { summary: item.summary },
+          request: { id: delegated.requestId, state: "open" },
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts from the latest event, which resolves the item, and opens again", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { process, startedAt } = yield* headlessTurn(fixture);
+
+      // An event before the threshold starts the silence again.
+      yield* TestClock.adjust("4 minutes");
+      yield* event(fixture, process, process.activity({ kind: "text", text: "Thinking." }));
+      yield* fixture.drain({ advance: true });
+      const first = openSilent(yield* fixture.regent.attention());
+      expect(first.map(openedAt)).toEqual([startedAt + 9 * MINUTE]);
+
+      yield* TestClock.adjust("1 minute");
+      const heardAt = yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "text", text: "Still here." }),
+      );
+      expect(openSilent(yield* fixture.regent.attention())).toEqual([]);
+      expect(silentItems(yield* fixture.regent.attention())).toMatchObject([
+        { id: first[0]!.id, resolution: "Its Harness reported again." },
+      ]);
+
+      // The same turn's next silence opens it again.
+      yield* fixture.drain({ advance: true });
+      const again = openSilent(yield* fixture.regent.attention());
+      expect(again.map(openedAt)).toEqual([heardAt + 5 * MINUTE]);
+      expect(again[0]!.id).not.toBe(first[0]!.id);
+
+      // The turn's end resolves it.
+      yield* event(fixture, process, process.endTurn("completed", "Done."));
+      expect(openSilent(yield* fixture.regent.attention())).toEqual([]);
+      expect(silentItems(yield* fixture.regent.attention()).at(-1)).toMatchObject({
+        id: again[0]!.id,
+        resolution: "Its turn ended.",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits the longer threshold while a tool runs, and names the tool", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        config: "turn_silent_after_seconds = 120\nturn_silent_tool_after_seconds = 600\n",
+      });
+      const { process } = yield* headlessTurn(fixture);
+      const toolAt = yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "tool-started", tool: "bash", summary: "make test" }),
+      );
+
+      // Past the shorter threshold: nothing yet.
+      yield* TestClock.adjust("9 minutes");
+      yield* fixture.drain();
+      expect(silentItems(yield* fixture.regent.attention())).toEqual([]);
+
+      yield* fixture.drain({ advance: true });
+      const items = openSilent(yield* fixture.regent.attention());
+      expect(items.map(openedAt)).toEqual([toolAt + 10 * MINUTE]);
+      expect(items[0]!.summary).toMatch(/for 10 minutes, while bash runs\.$/);
+
+      // With the tool done, the shorter threshold applies again.
+      const endedAt = yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "tool-ended", tool: "bash", isError: false }),
+      );
+      yield* fixture.drain({ advance: true });
+      const next = openSilent(yield* fixture.regent.attention());
+      expect(next.map(openedAt)).toEqual([endedAt + 2 * MINUTE]);
+      expect(next[0]!.summary).toMatch(/for 2 minutes\.$/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("looks again sooner once a running tool ends", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { process } = yield* headlessTurn(fixture);
+      yield* TestClock.adjust("1 minute");
+      yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "tool-started", tool: "bash", summary: "make test" }),
+      );
+      // The first watch runs at 5 minutes, and finds the tool running: it waits for 30.
+      yield* TestClock.adjust("4 minutes");
+      yield* fixture.drain();
+      yield* TestClock.adjust("1 minute");
+      const endedAt = yield* event(
+        fixture,
+        process,
+        process.activity({ kind: "tool-ended", tool: "bash", isError: false }),
+      );
+      yield* fixture.drain({ advance: true });
+      expect(openSilent(yield* fixture.regent.attention()).map(openedAt)).toEqual([
+        endedAt + 5 * MINUTE,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a turn waiting on an Approval to it, and watches again once answered", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { thread, process } = yield* headlessTurn(fixture);
+      yield* event(
+        fixture,
+        process,
+        process.requestApproval({ requestId: "toolu_1", tool: "Write", input: {} }),
+      );
+      const approvalId = (yield* fixture.regent.show(thread.id)).approvals[0]!.id;
+      yield* TestClock.adjust("10 minutes");
+      yield* fixture.drain();
+      expect(silentItems(yield* fixture.regent.attention())).toEqual([]);
+
+      yield* fixture.dispatch("approval.answer", { approvalId, decision: "allow" }, thread.id);
+      yield* fixture.drain();
+      const answeredAt = yield* Clock.currentTimeMillis;
+      expect(process.answers).toHaveLength(1);
+      yield* fixture.drain({ advance: true });
+      expect(openSilent(yield* fixture.regent.attention()).map(openedAt)).toEqual([
+        answeredAt + 5 * MINUTE,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resolves when the Headless process exits", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { process } = yield* headlessTurn(fixture);
+      yield* fixture.drain({ advance: true });
+      expect(openSilent(yield* fixture.regent.attention())).toHaveLength(1);
+
+      yield* process.exit(1);
+      yield* process.released;
+      yield* fixture.drain();
+      expect(silentItems(yield* fixture.regent.attention())).toMatchObject([
+        { resolution: "Its Headless process exited." },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("turn-silent and Attached Threads", () => {
+  it.effect("watches an Attached Codex turn a delivery started, not one Ben started", () =>
+    Effect.gen(function* () {
+      const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
+        harness: "codex",
+      });
+      const { thread, process } = yield* idleThread;
+      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* drain();
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
+
+      // Ben types in the TUI: his turn, which he watches.
+      yield* event({ drain }, process, process.startTurnByBen);
+      yield* drain({ advance: true });
+      expect(silentItems(yield* regent.attention)).toEqual([]);
+      yield* event({ drain }, process, process.endTurn("completed", "Answered Ben."));
+
+      // A delivery's turn, which nobody watches but regent.
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next task." });
+      yield* drain();
+      expect(process.prompts).toHaveLength(2);
+      // The Attach's own watch is quiet, and the drain reaches the turn's watch past it (#443).
+      const startedAt = yield* event({ drain }, process, process.startTurn);
+      yield* drain({ advance: true });
+      const items = silentItems(yield* regent.attention);
+      expect(items).toMatchObject([{ threadId: thread.id }]);
+      expect(items.map(openedAt)).toEqual([startedAt + 5 * MINUTE]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never watches an Attached pi turn", () =>
+    Effect.gen(function* () {
+      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* drain();
+      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work in the TUI." });
+      yield* pi.received(1);
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      yield* drain();
+      expect((yield* regent.show(thread.id)).turnState).toBe("working");
+
+      yield* TestClock.adjust("30 minutes");
+      yield* drain({ advance: true });
+      expect(silentItems(yield* regent.attention)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});

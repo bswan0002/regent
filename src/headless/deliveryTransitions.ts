@@ -22,16 +22,19 @@ interface Transition {
 }
 
 export const DELIVERY_TRANSITIONS = {
-  /** The Harness accepted the prompt (`DELIVERY_CONFIRM`, started or queued). */
-  accepted: { from: ["scheduled"], to: "sent", requeues: false },
+  /**
+   * The send: the Driver is about to write the prompt to the Harness (`delivery.send`, #412).
+   * The command also requires that the receiving process still holds the Lease.
+   */
+  send: { from: ["scheduled"], to: "sent", requeues: false },
   /** The Harness consumed the prompt and starts no turn for it (`DELIVERY_CONFIRM`, handled). */
-  handled: { from: ["scheduled"], to: "done", requeues: false },
+  handled: { from: ["sent"], to: "done", requeues: false },
   /**
    * Evidence of reading: the turn it started began, the Harness read its steer, a turn ended
    * having read it, or a hook joined it to the prompt that started a turn.
    */
   read: { from: ["scheduled", "sent"], to: "done", requeues: false },
-  /** The retries ran out on errors raised before the Harness took it. */
+  /** The retries ran out on errors raised before the send. */
   "retries-exhausted": { from: ["scheduled"], to: "failed", requeues: false },
   /** Evidence of not reading: the Harness, or the TUI's Adapter, dropped it unread. */
   "input-dropped": { from: ["scheduled", "sent"], to: "cancelled", requeues: true },

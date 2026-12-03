@@ -100,8 +100,12 @@ export interface NewEffect {
    * Thread's effects that are due before it.
    */
   readonly delayMs?: number;
-  /** The Thread whose effect queue it joins, when not the command's (a cascade, #50). */
-  readonly threadId?: string;
+  /**
+   * The Thread whose effect queue it joins, when not the command's (a cascade, #50). Null: no
+   * Thread's, so archiving or stopping the command's Thread leaves it be (a paused Account's
+   * timer, #421).
+   */
+  readonly threadId?: string | null;
 }
 
 export interface Decision<Result = never> {

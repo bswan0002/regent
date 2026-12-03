@@ -69,6 +69,9 @@ const SettingsFile = Schema.Struct({
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
   request_attention_after_seconds: Schema.optionalKey(PositiveInt),
+  turn_silent_after_seconds: Schema.optionalKey(PositiveInt),
+  turn_silent_tool_after_seconds: Schema.optionalKey(PositiveInt),
+  resume_after_usage_limit: Schema.optionalKey(Schema.Boolean),
 });
 
 export interface DaemonSettings {
@@ -89,6 +92,15 @@ export interface DaemonSettings {
   readonly questionAttentionAfterSeconds: number;
   /** How long a Request stays open before it becomes an Attention item. */
   readonly requestAttentionAfterSeconds: number;
+  /** How long a watched turn goes without a Driver event before it becomes an Attention item. */
+  readonly turnSilentAfterSeconds: number;
+  /** The same, while a tool runs. */
+  readonly turnSilentToolAfterSeconds: number;
+  /**
+   * Whether a paused Account's resume continues the Headless Threads its limit cut off (#421).
+   * Off, the pause still holds their Inboxes until the reset.
+   */
+  readonly resumeAfterUsageLimit: boolean;
 }
 
 export interface DelegationLimits {
@@ -100,7 +112,7 @@ export interface DelegationLimits {
 
 /**
  * #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). #44
- * sets the delegation limits and the Attention timers.
+ * sets the delegation limits and the Attention timers; #385 the turn-silent ones.
  */
 export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
@@ -110,6 +122,9 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
+  turnSilentAfterSeconds: 300,
+  turnSilentToolAfterSeconds: 1800,
+  resumeAfterUsageLimit: true,
 };
 
 /** The Workspace providers (#44, "Workspace providers"). */
@@ -346,6 +361,12 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
     requestAttentionAfterSeconds:
       decoded.value.request_attention_after_seconds ??
       DEFAULT_SETTINGS.requestAttentionAfterSeconds,
+    turnSilentAfterSeconds:
+      decoded.value.turn_silent_after_seconds ?? DEFAULT_SETTINGS.turnSilentAfterSeconds,
+    turnSilentToolAfterSeconds:
+      decoded.value.turn_silent_tool_after_seconds ?? DEFAULT_SETTINGS.turnSilentToolAfterSeconds,
+    resumeAfterUsageLimit:
+      decoded.value.resume_after_usage_limit ?? DEFAULT_SETTINGS.resumeAfterUsageLimit,
   };
 };
 

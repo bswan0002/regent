@@ -25,6 +25,15 @@ export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
 export const HEADLESS_STOPPING = "headless.stopping";
 /** The process went quiet: its idle timer starts, as an outbox timer (#343). */
 export const HEADLESS_IDLE_ARMED = "headless.idle-armed";
+/**
+ * A watched turn's silence clock starts again (#385): at the turn's start, or at the first event
+ * after a `turn-silent` item, which it resolves. Its watch is an outbox timer.
+ */
+export const TURN_WATCH_ARMED = "turn.watch-armed";
+/** A watched turn has been silent past its threshold: opens its `turn-silent` item. */
+export const TURN_SILENT = "turn.silent";
+/** The turn whose silence opened an item ended, or its process: resolves the item. */
+export const TURN_SILENCE_OVER = "turn.silence-over";
 /** A tool call waits for Ben's answer (#12). */
 export const APPROVAL_REQUEST = "approval.request";
 /** The Harness withdrew a pending Approval's request. */
@@ -39,6 +48,12 @@ export const STEER_READ = "steer.read";
 export const STEER_LATE = "steer.late";
 /** The Harness dropped a delivery's prompt or steer unread: its Messages go back to the Inbox. */
 export const INPUT_DROPPED = "input.dropped";
+/**
+ * The send (#412, ADR-0017): a Driver, or the Attached path, is about to write a delivery's
+ * prompt to the process that holds the Lease as `generation`. From its commit the delivery is
+ * sent.
+ */
+export const DELIVERY_SEND = "delivery.send";
 
 const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
 
@@ -117,6 +132,31 @@ export const HeadlessIdleArmed = commandOperation(HEADLESS_IDLE_ARMED, {
   payload: IdleArmedPayload,
   result: NoResult,
 });
+/** `watch` numbers the process's silence watches: only a turn's latest one may open its item. */
+export const TurnWatchPayload = Schema.Struct({
+  generation: Schema.String,
+  turnId: Schema.String,
+  watch: Schema.Number,
+  /** When the watch is next due: its delay, then when the silence would reach its threshold. */
+  dueAt: Schema.Number,
+});
+export type TurnWatchPayload = typeof TurnWatchPayload.Type;
+export const TurnWatchArmed = commandOperation(TURN_WATCH_ARMED, {
+  payload: TurnWatchPayload,
+  result: NoResult,
+});
+export const TurnSilent = commandOperation(TURN_SILENT, {
+  payload: Schema.Struct({
+    silentForMs: Schema.Number,
+    /** The tool running, if one is. */
+    tool: Schema.optionalKey(Schema.String),
+  }),
+  result: NoResult,
+});
+export const TurnSilenceOver = commandOperation(TURN_SILENCE_OVER, {
+  payload: Schema.Struct({ resolution: Schema.String }),
+  result: NoResult,
+});
 /** The Supervisor records a held tool call. */
 export const ApprovalRequest = commandOperation(APPROVAL_REQUEST, {
   payload: Schema.Struct({
@@ -169,6 +209,17 @@ export const SteerLate = commandOperation(STEER_LATE, {
 });
 export const InputDropped = commandOperation(INPUT_DROPPED, {
   payload: DeliveryPayload,
+  result: NoResult,
+});
+export const SendPayload = Schema.Struct({
+  deliveryId: Schema.String,
+  /** The exact prompt text the process is given. */
+  text: Schema.String,
+  /** The Lease generation of the process about to receive it. */
+  generation: Schema.String,
+});
+export const DeliverySend = commandOperation(DELIVERY_SEND, {
+  payload: SendPayload,
   result: NoResult,
 });
 

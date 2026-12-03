@@ -138,6 +138,7 @@ import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
 import {
   acknowledgeExpired,
+  pendingApprovals,
   ApprovalAnswered,
   ApprovalExpired,
   ApprovalOpened,
@@ -153,8 +154,9 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach } from "../attach/detach.ts";
 import { roleBlock } from "../roles/Roles.ts";
-import { lostReport } from "./Driver.ts";
+import { DriverError, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
+import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
@@ -162,13 +164,17 @@ import * as Inbox from "./inbox.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
 import {
+  AccountLifted,
+  AccountPaused,
   ContinuationCounted,
   DeliveryCancelled,
   DeliveryFailed,
   DeliveryScheduled,
+  DeliverySendRecorded,
   DeliverySent,
   HEADLESS_DELIVER_EFFECT,
   HEADLESS_INTERRUPT_EFFECT,
+  HEADLESS_RELEASE_EFFECT,
   HEADLESS_STEER_EFFECT,
   InboxHeld,
   InboxReleased,
@@ -177,6 +183,7 @@ import {
   MessageFailed,
   MessageOutcomeChanged,
   MessageQueued,
+  MessageReleased,
   ResumePlanned,
   ResumeTaken,
   SessionChanged,
@@ -194,6 +201,7 @@ import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as Reports from "./reports.ts";
 import {
+  DeliverySend,
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
@@ -206,7 +214,11 @@ import {
   SteerLate,
   SteerRead,
   TurnEnded,
+  TurnSilenceOver,
+  TurnSilent,
   TurnStarted,
+  TurnWatchArmed,
+  TurnWatchPayload,
 } from "./reports.ts";
 
 export type { MessageOutcome, SendOutcome } from "./decisions.ts";
@@ -245,11 +257,18 @@ const ORPHAN_EXIT_WAIT_MS = 5_000;
 const DELIVERY_CONFIRM = "delivery.confirm";
 const DELIVERY_FAIL = "delivery.fail";
 const HEADLESS_RECOVER = "headless.recover";
+// A paused Account's timer, and each of its Threads' resume (#421).
+const ACCOUNT_LIFT = "account.lift";
+const ACCOUNT_RESUME = "account.resume";
 const INTERRUPT_SETTLED = "interrupt.settled";
+/** A delayed Message's timer is due: it is sent now (#388). */
+const MESSAGE_RELEASE = "message.release";
 const HEADLESS_STOP_EFFECT = "headless.stop";
 const HEADLESS_APPLY_SETTINGS_EFFECT = "headless.apply-settings";
 /** A process's idle timer: it stops the process if it is still quiet (`Supervisor.ts`). */
 const HEADLESS_IDLE_EFFECT = "headless.idle";
+/** A watched turn's silence watch: it opens `turn-silent` once the turn is quiet too long. */
+const TURN_SILENCE_EFFECT = "turn.silence";
 /** A delivery's start found the Thread's session lost (#14). */
 const SESSION_LOST = "session.lost";
 /** A delivery's start found the directory of a Thread outside any Project missing (#242). */
@@ -352,6 +371,11 @@ const DeliveryConfirm = commandOperation(DELIVERY_CONFIRM, {
   payload: DeliverySentPayload,
   result: NoResult,
 });
+const ReleasePayload = Schema.Struct({ messageId: Schema.String });
+const MessageRelease = commandOperation(MESSAGE_RELEASE, {
+  payload: ReleasePayload,
+  result: NoResult,
+});
 const DeliveryFail = commandOperation(DELIVERY_FAIL, {
   payload: DeliveryFailedPayload,
   result: NoResult,
@@ -372,8 +396,20 @@ const HeadlessRecover = commandOperation(HEADLESS_RECOVER, {
   payload: RecoverPayload,
   result: NoResult,
 });
+const LiftPayload = Schema.Struct({ account: Schema.String, pausedUntil: Schema.Number });
+const AccountLift = commandOperation(ACCOUNT_LIFT, { payload: LiftPayload, result: NoResult });
+const AccountResume = commandOperation(ACCOUNT_RESUME, {
+  payload: Schema.Struct({}),
+  result: NoResult,
+});
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
+
+/** A silence as a `turn-silent` item gives it: whole minutes, or seconds under two. */
+const silentFor = (ms: number) => {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 120 ? `${seconds} seconds` : `${Math.floor(seconds / 60)} minutes`;
+};
 
 /** What Peek shows for a committed event, or undefined for events it does not show. */
 const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
@@ -404,9 +440,17 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
     const { messageIds, outcome } = event.payload;
     return { type: "outcome", at, messageIds, outcome };
   }
+  if (isEvent(MessageReleased, event)) {
+    const { messageId, outcome } = event.payload;
+    return { type: "outcome", at, messageIds: [messageId], outcome };
+  }
   if (isEvent(DeliveryScheduled, event)) {
     const { kind, messageIds } = event.payload;
     return { type: kind === "steer" ? "steering" : "delivering", at, messageIds };
+  }
+  if (isEvent(DeliverySendRecorded, event)) {
+    const { deliveryId, messageIds } = event.payload;
+    return { type: "sent", at, deliveryId, messageIds };
   }
   if (isEvent(DeliverySent, event)) {
     const { done, messageIds, deliveryId } = event.payload;
@@ -638,6 +682,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const { readModel, threadById } = decisions;
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
+  const accounts = Accounts.make(sql, options.configDir, options.harnesses);
   const { adapters } = options;
   const supervisor = yield* Supervisor.make({
     sql,
@@ -648,7 +693,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   const approvals = makeApprovalCommands({ sql, supervisor });
-  const ledger = TurnLedger.make(sql, inbox);
+  const ledger = TurnLedger.make(sql, inbox, accounts);
   const translated: Record<string, CommandHandler> = {};
   for (const translate of options.turnTranslators) {
     const commands = translate({ sql, decisions, inbox, ledger, harnesses: options.harnesses });
@@ -660,6 +705,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   }
 
   const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
+  /** Resolves the Thread's `turn-silent` item, if one is open. */
+  const resolveSilent = (threadId: string, resolution: string) =>
+    resolveAttention(sql, { threadId, kinds: ["turn-silent"] }, resolution);
 
   const budgetSize = () => WakeBudget.budgetSize(options.configDir);
 
@@ -923,6 +971,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       newEvent(LeaseReleased, { generation: payload.generation, detail: payload.detail }),
       ...(yield* cutOpenTurn(readModel, threadId, payload.detail)),
       ...orphaned.events,
+      ...(yield* resolveSilent(threadId, "Its Headless process exited.")),
     ];
     // A TUI that shared the process (Codex, #60) lost it: its Attach ends with it, and a
     // later process serves no TUI.
@@ -987,6 +1036,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         attempt,
       }) {
         if (threadId === undefined) return;
+        // A failure after the send is never retried: the prompt may be in the process (ADR-0017).
+        const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
+          failure: DriverError,
+        ) {
+          const after = yield* inbox.unfinished(payload.deliveryId);
+          if (after?.delivery.status !== "scheduled") return undefined;
+          if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
+          return {
+            type: DELIVERY_FAIL,
+            threadId,
+            payload: { deliveryId: payload.deliveryId, error: failure.message },
+          };
+        });
         const found = yield* inbox.unfinished(payload.deliveryId);
         if (found?.delivery.status !== "scheduled") return;
         const { messages } = found;
@@ -1008,15 +1070,34 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             ? `${roleBlock(role, instructions)}\n\n${seeded}`
             : seeded;
         if ((yield* decisions.attachment(threadId)) !== undefined) {
-          // Attached: through the TUI's Adapter. If it has none, the Messages go back to the
-          // Inbox, and the next Adapter's registration delivers them.
-          const pushed = yield* adapters.push(threadId, {
-            type: "deliver",
-            deliveryId: payload.deliveryId,
-            prompt,
-            deliverAs: kind === "steer" ? "steer" : "followUp",
-          });
-          return pushed
+          // Attached: through the TUI's Adapter, the send recorded for the TUI's Lease just
+          // before the push. If it has no Adapter, the Messages go back to the Inbox, and the
+          // next Adapter's registration delivers them.
+          const lease = yield* readModel.lease(threadId);
+          if (lease === undefined) {
+            return yield* failedToSend(
+              new DriverError({ operation: "record the send", detail: "no TUI holds the Lease" }),
+            );
+          }
+          const pushed = yield* Effect.result(
+            adapters.push(
+              threadId,
+              {
+                type: "deliver",
+                deliveryId: payload.deliveryId,
+                prompt,
+                deliverAs: kind === "steer" ? "steer" : "followUp",
+              },
+              Supervisor.recordSend(engine, {
+                threadId,
+                deliveryId: payload.deliveryId,
+                text: prompt,
+                generation: lease.generation,
+              }),
+            ),
+          );
+          if (pushed._tag === "Failure") return yield* failedToSend(pushed.failure);
+          return pushed.success
             ? {
                 type: DELIVERY_CONFIRM,
                 threadId,
@@ -1069,14 +1150,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             },
           };
         }
-        // Retried with backoff; the last attempt fails the Messages rather than the effect,
-        // so they leave the Inbox with a reason.
-        if (attempt < MAX_EFFECT_ATTEMPTS) return yield* sent.failure;
-        return {
-          type: DELIVERY_FAIL,
-          threadId,
-          payload: { deliveryId: payload.deliveryId, error: sent.failure.message },
-        };
+        return yield* failedToSend(sent.failure);
       }),
     });
 
@@ -1084,7 +1158,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     name: "headless",
     commands: {
       ...approvals.commands,
-      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }) =>
+      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
           // An agent proves which Thread it speaks for, and a Hook is itself (ADR-0015); anything
@@ -1093,8 +1167,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
           const hookSender =
             sender === undefined && hook !== undefined ? hookSenderOf(hook.name) : undefined;
-          if (sender?.thread_id === threadId) {
-            return yield* reject("A Thread cannot send a Message to itself.");
+          const { afterMs } = payload;
+          // Only a delayed Message to itself is a Thread's own later Wake (#388).
+          if (sender?.thread_id === threadId && afterMs === undefined) {
+            return yield* reject(
+              "A Thread cannot send a Message to itself, except one delayed with `after` to Wake itself later.",
+            );
           }
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
@@ -1110,7 +1188,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           const messageId = SecureRandom.uuidV4Unsafe();
-          const fromBen = sender === undefined && hookSender === undefined;
+          // A delayed Message of Ben's is his speaking to the Thread neither now nor at its time:
+          // a stop he makes meanwhile still holds it.
+          const fromBen = sender === undefined && hookSender === undefined && afterMs === undefined;
           // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
           // him stay open until he reads them, so `attention` and `inbox` always agree. Read as
           // the command found them, before anything is staged.
@@ -1141,6 +1221,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // send routes past them.
           const ben = fromBen ? yield* inbox.benSends(thread) : { events: [], effects: [] };
           yield* stage(ben.events);
+          const delayed = afterMs === undefined ? undefined : { ms: afterMs, dueAt: now + afterMs };
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
             sender: sender?.thread_id ?? hookSender ?? "ben",
@@ -1148,6 +1229,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               sender === undefined ? (hookSender ?? "ben") : `${sender.project}/${sender.name}`,
             body: payload.body,
             deliveryMode,
+            ...(delayed === undefined ? {} : { delayed }),
           });
           yield* stage([...sent.events, ...answered]);
           return {
@@ -1156,8 +1238,24 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               messageId,
               outcome: sent.outcome,
               ...(sent.fallback === undefined ? {} : { fallback: sent.fallback }),
+              ...(delayed === undefined
+                ? {}
+                : { dueAt: DateTime.formatIso(DateTime.makeUnsafe(delayed.dueAt)) }),
             },
           };
+        }),
+      ),
+      [MESSAGE_RELEASE]: command(MessageRelease, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const message = yield* readModel.message(payload.messageId);
+          // Archive failed it, or a replay already released it.
+          if (message?.status !== "pending" || message.not_before === null) return {};
+          const thread = yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          const sent = yield* inbox.release(commandId, thread, message);
+          yield* stage(sent.events);
+          return { effects: sent.effects };
         }),
       ),
       [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>
@@ -1169,9 +1267,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delivering = found?.messages ?? [];
           const messageIds = delivering.map((message) => message.message_id);
           const handled = payload.disposition === "handled";
+          // The send already made it `sent` (#412). Accepting it records when and moves nothing;
+          // a `handled` answer is evidence of reading.
           const allowed =
             delivery !== undefined &&
-            Transitions.allows(handled ? "handled" : "accepted", delivery.status);
+            (handled ? Transitions.allows("handled", delivery.status) : delivery.status === "sent");
           const events: Array<NewEvent> =
             payload.late === true && allowed ? inbox.late(delivering) : [];
           if (allowed) {
@@ -1203,6 +1303,35 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
           yield* stage(next.events);
           return { effects: next.effects };
+        }),
+      ),
+      // The send (#412, ADR-0017): committed just before the Driver writes the prompt, and only
+      // while the delivery is scheduled and the receiving process still holds the Lease. It is
+      // ordered against an Attach's requeue, the process's exit, and a stop: whichever commits
+      // first wins. A refusal fails the Driver's write before it puts anything in the process.
+      [Reports.DELIVERY_SEND]: command(DeliverySend, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          const found = yield* inbox.movable(payload.deliveryId, "send");
+          if (found === undefined || found.delivery.thread_id !== threadId) {
+            return yield* reject(
+              `Delivery ${payload.deliveryId} is not scheduled for this Thread, so it is not sent.`,
+            );
+          }
+          const lease = yield* readModel.lease(found.delivery.thread_id);
+          if (lease?.generation !== payload.generation) {
+            return yield* reject(
+              `The process the delivery was for (Lease generation ${payload.generation}) no longer holds the Thread's Lease.`,
+            );
+          }
+          yield* stage([
+            newEvent(DeliverySendRecorded, {
+              deliveryId: payload.deliveryId,
+              messageIds: found.messages.map((message) => message.message_id),
+              text: payload.text,
+              generation: payload.generation,
+            }),
+          ]);
+          return {};
         }),
       ),
       [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
@@ -1429,6 +1558,25 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }),
       ),
       ...translated,
+      [ACCOUNT_LIFT]: command(AccountLift, ({ commandId, payload }) =>
+        Effect.gen(function* () {
+          const lifted = yield* accounts.lift(commandId, payload.account, payload.pausedUntil);
+          yield* stage(lifted.events);
+          return { effects: lifted.effects };
+        }),
+      ),
+      [ACCOUNT_RESUME]: command(AccountResume, ({ commandId, threadId }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const resumed = yield* continuations.afterUsageLimit(
+            commandId,
+            threadId,
+            Accounts.resumesAfterUsageLimit(options.configDir),
+          );
+          yield* stage(resumed.events);
+          return { effects: resumed.effects };
+        }),
+      ),
       [Reports.HEADLESS_IDLE_ARMED]: command(HeadlessIdleArmed, ({ payload }) =>
         Effect.succeed({
           effects: [
@@ -1439,6 +1587,55 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               delayMs: Duration.toMillis(Supervisor.idleTimeout(options.configDir)),
             },
           ],
+        }),
+      ),
+      // A watched turn's silence clock started again: its earlier item, if any, resolves (#385).
+      [Reports.TURN_WATCH_ARMED]: command(TurnWatchArmed, ({ threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          yield* stage(yield* resolveSilent(threadId, "Its Harness reported again."));
+          return {
+            effects: [
+              {
+                id: `effect:turn-silence:${payload.turnId}:${payload.watch}`,
+                type: TURN_SILENCE_EFFECT,
+                payload,
+                delayMs: Math.max(0, payload.dueAt - now),
+              },
+            ],
+          };
+        }),
+      ),
+      [Reports.TURN_SILENT]: command(TurnSilent, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          // The ledger's turn, which a hook may already have ended.
+          const open = yield* readModel.openTurn(threadId);
+          if (open === undefined) return {};
+          // It waits for Ben's answer, which `approval-pending` already asks of him.
+          if ((yield* pendingApprovals(sql, threadId)).length > 0) return {};
+          const thread = yield* threadById(threadId);
+          if (thread === undefined || thread.archived_at !== null) return {};
+          const label = describe(thread);
+          // The Request whose requester waits on this turn: the oldest, when it serves several.
+          const served = (yield* Requests.servedRequests(sql, threadId))[0];
+          const opened = yield* openAttention(sql, commandId, now, {
+            kind: "turn-silent",
+            threadId,
+            causeKey: `turn-silent:${open.turn_id}`,
+            ...(served === undefined ? {} : { requestId: served.request_id }),
+            summary: `${label}'s turn ${open.turn_id} has had no event from its Harness for ${silentFor(payload.silentForMs)}${payload.tool === undefined ? "" : `, while ${payload.tool} runs`}.`,
+            hint: `See what it last did with \`regent peek ${label}\`. regent stopped nothing: \`regent stop ${label}\` ends the turn. This clears at the turn's next event, or its end.`,
+          });
+          yield* stage(opened.events);
+          return {};
+        }),
+      ),
+      [Reports.TURN_SILENCE_OVER]: command(TurnSilenceOver, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          yield* stage(yield* resolveSilent(threadId, payload.resolution));
+          return {};
         }),
       ),
       // The Daemon is stopping as planned (`regent daemon stop`, or a signal): the turn it is
@@ -1467,7 +1664,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [HEADLESS_RECOVER]: command(HeadlessRecover, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const events: Array<NewEvent> = [];
+          // The process whose silence opened it is gone.
+          const events: Array<NewEvent> = [
+            ...(yield* resolveSilent(threadId, "The Daemon restarted.")),
+          ];
           const planned = (yield* sql<{ readonly turn_id: string | null }>`
             SELECT turn_id FROM planned_resumes WHERE thread_id = ${threadId}
           `)[0];
@@ -1588,6 +1788,32 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           VALUES (${event.threadId!}, ${event.payload.cause}, ${event.occurredAt})
         `.pipe(Effect.asVoid),
       ),
+      // A pause already running is extended, never shortened; a lifted one starts again.
+      projector(AccountPaused, (event) => {
+        const p = event.payload;
+        return sql`
+          INSERT INTO paused_accounts (
+            account, harness, paused_at, paused_until, reported, paused_by
+          ) VALUES (
+            ${p.account}, ${p.harness}, ${event.occurredAt}, ${p.pausedUntil},
+            ${p.reported ? 1 : 0}, ${event.threadId!}
+          )
+          ON CONFLICT (account) DO UPDATE SET
+            paused_at = CASE WHEN lifted_at IS NULL THEN paused_at ELSE excluded.paused_at END,
+            paused_by = CASE WHEN lifted_at IS NULL THEN paused_by ELSE excluded.paused_by END,
+            reported = CASE WHEN lifted_at IS NOT NULL OR excluded.paused_until > paused_until
+              THEN excluded.reported ELSE reported END,
+            paused_until = CASE WHEN lifted_at IS NULL
+              THEN MAX(paused_until, excluded.paused_until) ELSE excluded.paused_until END,
+            lifted_at = NULL
+        `.pipe(Effect.asVoid);
+      }),
+      projector(AccountLifted, (event) =>
+        sql`
+          UPDATE paused_accounts SET lifted_at = ${event.occurredAt}
+          WHERE account = ${event.payload.account}
+        `.pipe(Effect.asVoid),
+      ),
       projector(ResumePlanned, (event) =>
         sql`
           INSERT INTO planned_resumes (thread_id, turn_id, created_at)
@@ -1607,12 +1833,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         return sql`
             INSERT INTO messages (
               message_id, thread_id, sender, body, requested_mode, outcome, status, created_at,
-              budget_spent, request_id, request_part
+              budget_spent, request_id, request_part, not_before
             ) VALUES (
               ${p.messageId}, ${event.threadId!}, ${p.sender}, ${p.body}, ${p.deliveryMode}, ${p.outcome},
               'pending', ${event.occurredAt}, ${p.free === true ? 1 : 0}, ${p.requestId ?? null},
-              ${p.requestPart ?? null}
+              ${p.requestPart ?? null}, ${p.notBefore ?? null}
             )
+          `.pipe(Effect.asVoid);
+      }),
+      projector(MessageReleased, (event) => {
+        const p = event.payload;
+        return sql`
+            UPDATE messages SET not_before = NULL, outcome = ${p.outcome}
+            WHERE message_id = ${p.messageId}
           `.pipe(Effect.asVoid);
       }),
       projector(
@@ -1632,14 +1865,28 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
+      projector(DeliverySendRecorded, (event) => {
+        const p = event.payload;
+        return sql`
+            UPDATE deliveries SET status = 'sent', sent_text = ${p.text},
+              sent_generation = ${p.generation}, sent_at = ${event.occurredAt},
+              updated_at = ${event.occurredAt}
+            WHERE delivery_id = ${p.deliveryId} AND status = 'scheduled'
+          `.pipe(Effect.asVoid);
+      }),
       projector(
         DeliverySent,
         Effect.fn("HeadlessModule.projectDeliverySent")(function* (event) {
           const p = event.payload;
-          yield* sql`
-              UPDATE deliveries SET status = ${p.done ? "done" : "sent"}, updated_at = ${event.occurredAt}
-              WHERE delivery_id = ${p.deliveryId} AND status IN ('scheduled', 'sent')
-            `;
+          yield* p.done
+            ? sql`
+                UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
+                WHERE delivery_id = ${p.deliveryId} AND status IN ('scheduled', 'sent')
+              `
+            : sql`
+                UPDATE deliveries SET accepted_at = ${event.occurredAt}
+                WHERE delivery_id = ${p.deliveryId} AND accepted_at IS NULL
+              `;
           if (p.messageIds.length > 0) {
             yield* sql`
                 UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
@@ -1879,6 +2126,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     effects: {
       ...approvals.effects,
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
+      [HEADLESS_RELEASE_EFFECT]: effect(ReleasePayload, {
+        processBound: false,
+        execute: ({ threadId, payload }) =>
+          Effect.succeed(
+            threadId === undefined ? undefined : { type: MESSAGE_RELEASE, threadId, payload },
+          ),
+      }),
       [HEADLESS_STEER_EFFECT]: deliveryEffect("steer"),
       // Stops the running turn for an interrupt-mode Message, then reports how it went. A
       // Harness that never acknowledges is killed (amendment 14 of #1).
@@ -1912,6 +2166,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         processBound: true,
         execute: ({ threadId, payload }) =>
           threadId === undefined ? Effect.void : supervisor.idleCheck(threadId, payload),
+      }),
+      // Process-bound: the silence clock is the process's, and the Daemon's end cuts the turn.
+      [TURN_SILENCE_EFFECT]: effect(TurnWatchPayload, {
+        processBound: true,
+        execute: ({ threadId, payload }) =>
+          threadId === undefined ? Effect.void : supervisor.silenceCheck(threadId, payload),
       }),
       // Process-bound: after a crash the process is gone, and the next launch reads the Thread.
       [HEADLESS_APPLY_SETTINGS_EFFECT]: effect(ApplySettingsPayload, {
@@ -1963,6 +2223,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         execute: ({ threadId }) =>
           threadId === undefined ? Effect.void : supervisor.tuiLeft(threadId),
       }),
+      // Replay-safe: the lift checks the pause it is for, and each resume reads the Thread.
+      [Accounts.ACCOUNT_LIFT_EFFECT]: effect(LiftPayload, {
+        processBound: false,
+        execute: ({ payload }) => Effect.succeed({ type: ACCOUNT_LIFT, payload }),
+      }),
+      [Accounts.ACCOUNT_RESUME_EFFECT]: effect(Schema.Struct({}), {
+        processBound: false,
+        execute: ({ threadId }) =>
+          Effect.succeed(
+            threadId === undefined ? undefined : { type: ACCOUNT_RESUME, threadId, payload: {} },
+          ),
+      }),
       // What Ben speaking released in a descendant goes out under the descendant's lock.
       [WakeBudget.WAKE_RELEASE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {
         processBound: false,
@@ -1984,6 +2256,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // Subscribe before reading the snapshot, so nothing falls between them.
           const committed = yield* engine.subscribe;
           const activity = yield* supervisor.activity(threadId);
+          const paused = yield* accounts.pauseView(threadId);
           const snapshot: PeekEvent = {
             type: "snapshot",
             thread: describe(thread),
@@ -1993,7 +2266,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               messageId: message.message_id,
               sender: message.sender,
               body: message.body,
+              ...(message.not_before === null
+                ? {}
+                : { dueAt: DateTime.formatIso(DateTime.makeUnsafe(message.not_before)) }),
             })),
+            ...(paused === undefined ? {} : { paused }),
           };
           const recorded = committed.pipe(
             Stream.filter((event) => event.threadId === threadId),

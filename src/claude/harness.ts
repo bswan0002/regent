@@ -1,5 +1,6 @@
 /** Claude Code's entry in the Harness registry (ADR-0010). */
 import * as Effect from "effect/Effect";
+import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { transcriptTip } from "../headless/transcriptTip.ts";
 import { claudeChecks, claudeTrustChecks } from "./doctor.ts";
@@ -47,6 +48,7 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
     // Claude Code sets it in its tools' env, and gives a nested `claude` its own.
     shellSession: { proof: "CLAUDE_CODE_SESSION_ID", marks: ["CLAUDE_CODE_SESSION_ID"] },
     roleLaunch: CLAUDE_ROLE_LAUNCH,
+    account: configDirAccount("claude", "CLAUDE_CONFIG_DIR", ".claude"),
     doctor: { checks: claudeChecks, projectChecks: claudeTrustChecks },
   };
 };

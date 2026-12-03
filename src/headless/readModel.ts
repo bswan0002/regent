@@ -36,6 +36,8 @@ export interface MessageRow {
   readonly request_id: string | null;
   /** `request` to the responder, or `ending` to the requester. */
   readonly request_part: "request" | "ending" | null;
+  /** A delayed Message's time, until its release (#388); null for any other. */
+  readonly not_before: number | null;
 }
 
 export interface TurnRow {
@@ -79,7 +81,18 @@ export interface DeliveryRow {
   readonly thread_id: string;
   readonly status: "scheduled" | "sent" | "done" | "failed" | "cancelled";
   readonly kind: DeliveryKind;
+  /** The exact prompt text the send stored (#412). Null before the send. */
+  readonly sent_text: string | null;
+  /** The Lease generation of the process the delivery was sent to. */
+  readonly sent_generation: string | null;
+  readonly sent_at: number | null;
+  /** When the Harness answered that it accepted the prompt, if it did. */
+  readonly accepted_at: number | null;
 }
+
+/** Sent, and the Harness said it took it: a delivery a turn may have read without naming it. */
+export const isAccepted = (delivery: DeliveryRow) =>
+  delivery.status === "sent" && delivery.accepted_at !== null;
 
 /** A Message in the Inbox, and the `all` Batch it ends a Request of, if any (#147). */
 export interface InboxRow extends MessageRow {
@@ -101,6 +114,11 @@ export const make = (sql: SqlClient.SqlClient) => {
       WHERE m.thread_id = ${threadId} AND m.status IN ('pending', 'held', 'delivering')
       ORDER BY m.rowid
     `;
+
+  const message = (messageId: string) =>
+    sql<MessageRow>`SELECT * FROM messages WHERE message_id = ${messageId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
 
   const turn = (turnId: string) =>
     sql<TurnRow>`SELECT * FROM turns WHERE turn_id = ${turnId}`.pipe(Effect.map((rows) => rows[0]));
@@ -154,6 +172,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   return {
     inbox,
+    message,
     turn,
     openTurn,
     unfinishedDeliveries,

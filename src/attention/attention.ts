@@ -88,6 +88,12 @@ const AttentionKind = Schema.Literals([
    */
   "request-stalled",
   /**
+   * A turn regent watches (Headless, or an Attached Codex turn Ben did not start) has had no
+   * Driver event for `turn_silent_after_seconds`, or `turn_silent_tool_after_seconds` while a tool
+   * runs (#385). Nothing is stopped. Resolved by the turn's next event, or its end.
+   */
+  "turn-silent",
+  /**
    * A Child's Question (#51) is unanswered after `question_attention_after_seconds`, or at once
    * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
    * or a parentless Thread asked Ben. Resolved when the Question ends.
@@ -122,6 +128,11 @@ const AttentionKind = Schema.Literals([
    * archived.
    */
   "directory-missing",
+  /**
+   * An Account hit its usage limit, so its Threads' Inboxes wait until it resets (#421). One per
+   * Account, on the Thread whose failure paused it. Resolved when the pause lifts.
+   */
+  "usage-limit",
 ]);
 export type AttentionKind = typeof AttentionKind.Type;
 

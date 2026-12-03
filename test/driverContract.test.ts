@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { ASK_REDIRECT } from "../src/headless/Driver.ts";
+import { ASK_REDIRECT, DriverError } from "../src/headless/Driver.ts";
 import {
   CLAUDE_FACTS,
   CODEX_FACTS,
@@ -175,6 +175,57 @@ describe.each(ENTRIES)("$name", (entry) => {
       expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
       yield* driver.harness.readSteer(read.ref);
       expect(yield* events.next("steer-read")).toEqual({ type: "steer-read", ref: read.ref });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records the send just before its write, and writes nothing when it is refused", () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      const events = yield* watchEvents(process);
+      const refused = Effect.fail(
+        new DriverError({ operation: "record the send", detail: "the Lease moved on" }),
+      );
+      const received = driver.received(0);
+      type Received = Effect.Success<typeof received>;
+
+      expect(yield* Effect.flip(process.prompt(delivering("Refused.", refused)))).toMatchObject({
+        _tag: "DriverError",
+        detail: "the Lease moved on",
+      });
+      let beforePrompt: Received | undefined;
+      yield* process.prompt(
+        delivering(
+          "Work.",
+          received.pipe(
+            Effect.map((seen) => {
+              beforePrompt = seen;
+            }),
+          ),
+        ),
+      );
+      expect(beforePrompt).toEqual({ prompts: [], steers: [] });
+      // The Harness got the prompt after the refused one, and never the refused one.
+      expect((yield* driver.received(1)).prompts).toEqual(["Work."]);
+      yield* driver.harness.beginTurn;
+      yield* events.next("turn-started");
+
+      expect(
+        yield* Effect.flip(process.steer(delivering("Refused steer.", refused))),
+      ).toMatchObject({ _tag: "DriverError", detail: "the Lease moved on" });
+      let beforeSteer: Received | undefined;
+      yield* process.steer(
+        delivering(
+          "Change course.",
+          received.pipe(
+            Effect.map((seen) => {
+              beforeSteer = seen;
+            }),
+          ),
+        ),
+      );
+      expect(beforeSteer).toEqual({ prompts: ["Work."], steers: [] });
+      expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
     }).pipe(Effect.scoped),
   );
 

@@ -127,7 +127,7 @@ import { launchPath } from "../headless/launchEnv.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { scrubbedEnv } from "../env.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
-import { REGENT_ROOT } from "../paths.ts";
+import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
@@ -210,8 +210,8 @@ const PID_WATCH_INTERVAL = Duration.seconds(2);
 /** How long the Layout has to get the wrapper's TUI running before the Attach is given up. */
 const OPEN_TIMEOUT = Duration.seconds(60);
 
-/** This checkout's CLI, which a Layout's command runs. */
-const REGENT_BIN = NodePath.join(REGENT_ROOT, "bin", "regent.ts");
+/** This regent's CLI, which a Layout's command runs. */
+const REGENT_BIN = entryFile("cli");
 
 const AttachIdPayload = Schema.Struct({ attachId: Schema.String });
 /** `missed`: the last run found the TUI gone. */
@@ -562,10 +562,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       ],
       // A pre-start Hook that asked for this Attach finishes first (`HooksModule`), the
       // after-start effect that asked for this handoff is still running, and a Request's stall
-      // watch outlasts the handoff.
+      // watch and a delayed Message's timer (#388) outlast the handoff.
       cancelUnsettledEffects: {
         reason: "The Thread is being Attached.",
-        spareEffectTypes: [HOOK_RUN_EFFECT, ATTACH_AFTER_START_EFFECT, REQUEST_STALL_WATCH_EFFECT],
+        spareEffectTypes: [
+          HOOK_RUN_EFFECT,
+          ATTACH_AFTER_START_EFFECT,
+          REQUEST_STALL_WATCH_EFFECT,
+          Decisions.HEADLESS_RELEASE_EFFECT,
+        ],
       },
     } satisfies Decision;
   });

@@ -23,6 +23,9 @@
  *   the Inbox's routing does (`inbox.ts`), since a hook can open the turn before this process's events say so (#65).
  *   t3code has one ledger, its own, and parks a steer into a starting turn instead
  *   (`Orchestrator.ts:8149-8181`).
+ * - A turn Ben did not start gets a silence clock here, beside the activity hub, and an outbox
+ *   watch that opens its `turn-silent` item (#385). t3code has no counterpart: it never flags a
+ *   running turn gone quiet.
  */
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -33,12 +36,13 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Config from "../config/Config.ts";
 import type { CommandOperation, PayloadOf } from "../engine/Operation.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
-import type { EngineHandle } from "../engine/Module.ts";
+import { again, type Again, type EngineHandle } from "../engine/Module.ts";
 import { launchEnv } from "./launchEnv.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
@@ -61,6 +65,7 @@ import * as ReadModel from "./readModel.ts";
 import {
   ApprovalRequest,
   ApprovalWithdrawn,
+  DeliverySend,
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
   HeadlessExited,
@@ -72,6 +77,10 @@ import {
   HeadlessStopping,
   type Report,
   report as reportOf,
+  TurnSilenceOver,
+  TurnSilent,
+  TurnWatchArmed,
+  type TurnWatchPayload,
 } from "./reports.ts";
 
 /**
@@ -83,6 +92,36 @@ export interface HandOff {
   readonly late: boolean;
 }
 
+/**
+ * Records a delivery's send for the process that holds the Lease as `generation` (ADR-0017): the
+ * `handOver` a Driver runs just before its write. Its command id is per process and delivery, so
+ * running it twice for one process replays the first answer.
+ */
+export const recordSend = (
+  engine: EngineHandle,
+  input: {
+    readonly threadId: string;
+    readonly deliveryId: string;
+    readonly text: string;
+    readonly generation: string;
+  },
+): Effect.Effect<void, DriverError> => {
+  const { threadId, deliveryId, text, generation } = input;
+  return engine
+    .dispatch({
+      commandId: `${generation}:send:${deliveryId}`,
+      type: DeliverySend.name,
+      threadId,
+      payload: { deliveryId, text, generation } satisfies PayloadOf<typeof DeliverySend>,
+    })
+    .pipe(
+      Effect.asVoid,
+      Effect.mapError(
+        (error) => new DriverError({ operation: "record the send", detail: error.message }),
+      ),
+    );
+};
+
 /** How long pending background work may keep an idle process warm (amendment 12 of #1). */
 const PENDING_WORK_CAP = Duration.hours(4);
 
@@ -91,6 +130,20 @@ export type Activity =
   | Extract<DriverEvent, { readonly type: "activity" }>["activity"]
   /** An interrupt (an Attach's) waits for the running turn's next tool boundary. */
   | { readonly kind: "awaiting-tool-boundary" };
+
+/** A watched turn's silence clock (#385). */
+interface Silence {
+  readonly turnId: string;
+  /** The latest watch armed for it: an older one finds itself stale. */
+  watch: number;
+  /** When that watch next runs. */
+  watchDueAt: number;
+  lastEventAt: number;
+  /** Tools started and not yet ended, oldest first. Drivers give no call ids, so by name. */
+  readonly tools: Array<string>;
+  /** The latest watch reported the silence; the turn's next event or end resolves its item. */
+  reported: boolean;
+}
 
 interface Live {
   readonly threadId: string;
@@ -121,6 +174,12 @@ interface Live {
    * while the TUI is on it.
    */
   tuiAttached: boolean;
+  /** The running turn's silence clock, when regent watches the turn. */
+  silence: Silence | undefined;
+  /** How many silence watches this process has armed. */
+  silenceWatches: number;
+  /** Orders a watch's item against the event that resolves it. */
+  readonly silenceLock: Semaphore.Semaphore;
 }
 
 interface ThreadRow {
@@ -155,6 +214,16 @@ export const idleTimeout = (configDir: string): Duration.Duration => {
       ? Config.DEFAULT_SETTINGS.headlessIdleTimeoutSeconds
       : settings.headlessIdleTimeoutSeconds,
   );
+};
+
+/** How long a watched turn may go without a Driver event, with no tool running and with one. */
+const turnSilentAfter = (configDir: string) => {
+  const loaded = Config.load(configDir).settings;
+  const settings = "problem" in loaded ? Config.DEFAULT_SETTINGS : loaded;
+  return {
+    quietMs: settings.turnSilentAfterSeconds * 1000,
+    toolMs: settings.turnSilentToolAfterSeconds * 1000,
+  };
 };
 
 export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorOptions) {
@@ -289,7 +358,160 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }
   });
 
+  /** When the silence reaches its threshold: the longer one while a tool runs. */
+  const silenceDueAt = (silence: Silence) => {
+    const thresholds = turnSilentAfter(options.configDir);
+    return (
+      silence.lastEventAt + (silence.tools.length > 0 ? thresholds.toolMs : thresholds.quietMs)
+    );
+  };
+
+  /** Arms a new watch, due when the silence reaches its threshold. Older watches find it stale. */
+  const armSilenceWatch = Effect.fn("Supervisor.armSilenceWatch")(function* (
+    entry: Live,
+    silence: Silence,
+  ) {
+    silence.watch = ++entry.silenceWatches;
+    silence.reported = false;
+    silence.watchDueAt = silenceDueAt(silence);
+    yield* report(TurnWatchArmed, `${entry.generation}:silence:${silence.watch}`, entry.threadId, {
+      generation: entry.generation,
+      turnId: silence.turnId,
+      watch: silence.watch,
+      dueAt: silence.watchDueAt,
+    });
+  });
+
+  /**
+   * The silence starts again. A new watch replaces the latest one when that one opened an item,
+   * which the new one's arming resolves, or when it would run too late: a tool ended.
+   */
+  const silenceBroken = Effect.fn("Supervisor.silenceBroken")(function* (
+    entry: Live,
+    silence: Silence,
+    now: number,
+  ) {
+    silence.lastEventAt = now;
+    if (silence.reported || silenceDueAt(silence) < silence.watchDueAt) {
+      yield* armSilenceWatch(entry, silence);
+    }
+  });
+
+  /** Ben answered an Approval the turn waited on: its silence starts again. */
+  const answeredSilence = Effect.fn("Supervisor.answeredSilence")(function* (entry: Live) {
+    const now = yield* Clock.currentTimeMillis;
+    yield* entry.silenceLock.withPermits(1)(
+      Effect.suspend(() =>
+        entry.silence === undefined ? Effect.void : silenceBroken(entry, entry.silence, now),
+      ),
+    );
+  });
+
+  /**
+   * After each Driver event: starts or ends a watched turn's silence clock, or starts its silence
+   * again. A turn Ben started, typing in a TUI that shares the process, is his to watch.
+   */
+  const trackSilence = Effect.fn("Supervisor.trackSilence")(function* (
+    entry: Live,
+    event: DriverEvent,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const turnId = entry.tracker.openTurnId;
+    yield* entry.silenceLock.withPermits(1)(
+      Effect.gen(function* () {
+        const silence = entry.silence;
+        if (silence !== undefined && silence.turnId !== turnId) {
+          entry.silence = undefined;
+          if (silence.reported) {
+            yield* report(
+              TurnSilenceOver,
+              `${entry.generation}:silence-over:${silence.watch}`,
+              entry.threadId,
+              { resolution: "Its turn ended." },
+            );
+          }
+        }
+        if (entry.silence !== undefined) {
+          const current = entry.silence;
+          if (event.type === "activity" && event.activity.kind === "tool-started") {
+            current.tools.push(event.activity.tool);
+          } else if (event.type === "activity" && event.activity.kind === "tool-ended") {
+            const at = current.tools.lastIndexOf(event.activity.tool);
+            if (at >= 0) current.tools.splice(at, 1);
+          }
+          return yield* silenceBroken(entry, current, now);
+        }
+        if (
+          turnId === undefined ||
+          event.type !== "turn-started" ||
+          (event.byBen === true && entry.tracker.turnDeliveryId === undefined)
+        ) {
+          return;
+        }
+        const started: Silence = {
+          turnId,
+          watch: 0,
+          watchDueAt: 0,
+          lastEventAt: now,
+          tools: [],
+          reported: false,
+        };
+        entry.silence = started;
+        yield* armSilenceWatch(entry, started);
+      }),
+    );
+  });
+
+  /**
+   * A silence watch is due: opens the turn's item once the silence has reached its threshold, or
+   * runs again when it would. The watch ends with the turn, its process, or its report.
+   */
+  const silenceCheck = Effect.fn("Supervisor.silenceCheck")(function* (
+    threadId: string,
+    watch: TurnWatchPayload,
+  ): Effect.fn.Return<Again<TurnWatchPayload> | undefined> {
+    const entry = live.get(threadId);
+    if (entry === undefined || entry.generation !== watch.generation) return undefined;
+    return yield* entry.silenceLock.withPermits(1)(
+      Effect.gen(function* () {
+        const silence = entry.silence;
+        if (
+          silence === undefined ||
+          silence.turnId !== watch.turnId ||
+          silence.watch !== watch.watch ||
+          silence.reported
+        ) {
+          return undefined;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        const dueAt = silenceDueAt(silence);
+        if (now < dueAt) {
+          silence.watchDueAt = dueAt;
+          // A new payload, so a drain moves the clock to it (#343).
+          return again(dueAt - now, { ...watch, dueAt });
+        }
+        // Set even if the decider opens nothing (an Approval pending): the next event, or Ben's
+        // answer, arms the next watch.
+        silence.reported = true;
+        const tool = silence.tools.at(-1);
+        yield* report(TurnSilent, `${entry.generation}:silent:${silence.watch}`, threadId, {
+          silentForMs: now - silence.lastEventAt,
+          ...(tool === undefined ? {} : { tool }),
+        });
+        return undefined;
+      }),
+    );
+  });
+
   const onEvent = Effect.fn("Supervisor.onEvent")(function* (entry: Live, event: DriverEvent) {
+    yield* applyEvent(entry, event);
+    yield* trackSilence(entry, event);
+  });
+
+  const applyEvent = Effect.fn("Supervisor.applyEvent")(function* (
+    entry: Live,
+    event: DriverEvent,
+  ) {
     const { threadId, generation } = entry;
     switch (event.type) {
       case "turn-started":
@@ -483,6 +705,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       shuttingDown: false,
       staleSettings: false,
       tuiAttached: false,
+      silence: undefined,
+      silenceWatches: 0,
+      silenceLock: yield* Semaphore.make(1),
     };
     live.set(threadId, entry);
 
@@ -577,6 +802,18 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }).pipe(Effect.timeoutOption(SHUTDOWN_TIMEOUT), Effect.asVoid),
   );
 
+  /** A prompt or steer for the entry's process, whose send records this process's generation. */
+  const promptInput = (entry: Live, deliveryId: string, text: string) => ({
+    deliveryId,
+    text,
+    handOver: recordSend(engine, {
+      threadId: entry.threadId,
+      deliveryId,
+      text,
+      generation: entry.generation,
+    }),
+  });
+
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
@@ -594,7 +831,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const entry = live.get(threadId) ?? (yield* start(threadId));
     yield* track(entry, { type: "prompt-writing", deliveryId });
     const accepted = yield* entry.process
-      .prompt({ deliveryId, text: prompt })
+      .prompt(promptInput(entry, deliveryId, prompt))
       .pipe(Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })));
     yield* track(entry, {
       type: "prompt-written",
@@ -654,7 +891,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
-          const accepted = yield* entry.process.steer({ deliveryId, text: prompt });
+          const accepted = yield* entry.process.steer(promptInput(entry, deliveryId, prompt));
           yield* track(entry, {
             type: "steer-returned",
             deliveryId,
@@ -693,7 +930,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         ) {
           return Effect.succeed(false);
         }
-        return entry.process.answerApproval(requestId, answer);
+        return entry.process.answerApproval(requestId, answer).pipe(
+          // The turn waited for Ben, not its Harness: its silence starts now.
+          Effect.tap((answered) => (answered ? answeredSilence(entry) : Effect.void)),
+        );
       }),
     /**
      * Applies `regent set`'s new settings to the Thread's process, if one runs. One that cannot
@@ -767,6 +1007,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     /** An idle timer is due (`armIdle`). Under the Thread's lock, as a delivery is. */
     idleCheck: (threadId: string, timer: IdleArmedPayload): Effect.Effect<void> =>
       lock.withLock(threadId, idleCheck(threadId, timer)),
+    /** A silence watch is due (`armSilenceWatch`). Its result is the watch's next run, if any. */
+    silenceCheck,
     /** Stops the Thread's process, if any, and waits until its exit is recorded. */
     stop: (threadId: string) =>
       lock.withLock(
