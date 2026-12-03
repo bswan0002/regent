@@ -116,7 +116,7 @@ const announceRestart = (plan: RestartPlan) => {
 
 const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull`. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Only you can run it, not an agent or a Hook.",
+    "Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Only you can run it, not an agent or a Hook.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
