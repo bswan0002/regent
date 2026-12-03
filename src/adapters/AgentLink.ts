@@ -32,7 +32,12 @@ import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { AdapterDeliveries } from "../attach/operations.ts";
 import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
-import { DeliveryMode, parseAfter, type SendResult } from "../headless/operations.ts";
+import {
+  DeliveryMode,
+  isDeliveryMode,
+  parseAfter,
+  type SendResult,
+} from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
 import {
   type DelegatedChild,
@@ -461,8 +466,6 @@ export interface AgentLink {
 const LISTEN_BACKOFF_START_MS = 500;
 const TURN_STARTING_TIMEOUT = Duration.seconds(1);
 const LISTEN_BACKOFF_MAX_MS = 30_000;
-
-const isDeliveryMode = Schema.is(DeliveryMode);
 
 /** The link has no connection to call a verb over: it is inert, or the Daemon is unreachable. */
 class LinkUnavailable extends Schema.TaggedError<LinkUnavailable>()("LinkUnavailable", {

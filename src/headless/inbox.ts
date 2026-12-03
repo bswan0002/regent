@@ -31,7 +31,6 @@
  * (`docs/research/prior-art-openrig.md`, section 3); t3code has none.
  */
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
@@ -64,7 +63,7 @@ import * as Decisions from "./decisions.ts";
 import { formatPrompt, type SenderLabel } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
-import { DeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
+import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
@@ -75,8 +74,6 @@ interface Planned {
 }
 
 const NOTHING = (): Planned => ({ events: [], effects: [] });
-
-const isDeliveryMode = Schema.is(DeliveryMode);
 
 /**
  * Queues a quiet Message: it waits in the Inbox, whatever the Thread is doing, until a turn takes
@@ -592,10 +589,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     } satisfies Sent;
   });
 
-  /**
-   * A delayed Message's time came (#388): it is sent now, as a send at this time would be. Ben's
-   * caller stages `benSends` first.
-   */
+  /** A delayed Message's time came (#388): it is sent now, as a send at this time would be. */
   const release = Effect.fn("inbox.release")(function* (
     commandId: string,
     thread: ThreadRow,
@@ -769,9 +763,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     /** The turn had ended before the interrupt reached it. */
     idle: boolean,
   ) {
-    const message = (yield* sql<ReadModel.MessageRow>`
-      SELECT * FROM messages WHERE message_id = ${messageId}
-    `)[0];
+    const message = yield* readModel.message(messageId);
     if (message === undefined || message.status === "failed") return NOTHING();
     const events = outcomeChange([message], idle ? "queued" : "interrupted");
     if (message.status !== "pending" || (yield* readModel.openTurn(threadId)) !== undefined) {

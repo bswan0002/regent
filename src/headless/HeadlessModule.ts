@@ -671,41 +671,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const budgetSize = () => WakeBudget.budgetSize(options.configDir);
 
   /**
-   * Ben's Message reaches the Thread: it answers the dialogs the Thread could not ask him (its
-   * Messages to him stay open until he reads them, so `attention` and `inbox` agree), read before
-   * anything is staged. It also resets the Wake budget, releases what the budget and his stop
-   * held, and replaces a session held as lost (#7, #14, amendment 11 of #1): staged now, so the
-   * send routes past them. The caller stages `answered` with its send.
-   */
-  const benSpeaks = Effect.fn("HeadlessModule.benSpeaks")(function* (thread: ThreadRow) {
-    const threadId = thread.thread_id;
-    const why = "You sent the Thread a Message.";
-    const answered = [
-      ...(yield* resolveAttention(
-        sql,
-        {
-          threadId,
-          kinds: [
-            "dialog-cancelled",
-            // No longer raised (#208), but items from before still clear.
-            "birth-fallback",
-            "lost-session",
-            "session-held",
-            "crash-loop",
-            "session-diverged",
-          ],
-        },
-        why,
-      )),
-      // Ben has seen the expired Approval, so Continuation may run again.
-      ...(yield* acknowledgeExpired(sql, threadId, why)),
-    ];
-    const ben = yield* inbox.benSends(thread);
-    yield* stage(ben.events);
-    return { answered, effects: ben.effects };
-  });
-
-  /**
    * The summary a replacement session's first prompt opens with: the Thread's Messages and the
    * final text of each turn, oldest first, as regent recorded them (#1, "Session changes").
    */
@@ -1156,9 +1121,39 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           const messageId = SecureRandom.uuidV4Unsafe();
-          const fromBen = sender === undefined && hookSender === undefined;
-          // A delayed Message of Ben's speaks to the Thread when it is released, not now.
-          const ben = fromBen && afterMs === undefined ? yield* benSpeaks(thread) : undefined;
+          // A delayed Message of Ben's is his speaking to the Thread neither now nor at its time:
+          // a stop he makes meanwhile still holds it.
+          const fromBen = sender === undefined && hookSender === undefined && afterMs === undefined;
+          // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
+          // him stay open until he reads them, so `attention` and `inbox` always agree. Read as
+          // the command found them, before anything is staged.
+          const answered = fromBen
+            ? [
+                ...(yield* resolveAttention(
+                  sql,
+                  {
+                    threadId,
+                    kinds: [
+                      "dialog-cancelled",
+                      // No longer raised (#208), but items from before still clear.
+                      "birth-fallback",
+                      "lost-session",
+                      "session-held",
+                      "crash-loop",
+                      "session-diverged",
+                    ],
+                  },
+                  "You sent the Thread a Message.",
+                )),
+                // Ben has seen the expired Approval, so Continuation may run again.
+                ...(yield* acknowledgeExpired(sql, threadId, "You sent the Thread a Message.")),
+              ]
+            : [];
+          // Ben's Message also resets the Wake budget, releases what it and his stop held, and
+          // replaces a session held as lost (#7, #14, amendment 11 of #1): staged first, so the
+          // send routes past them.
+          const ben = fromBen ? yield* inbox.benSends(thread) : { events: [], effects: [] };
+          yield* stage(ben.events);
           const delayed = afterMs === undefined ? undefined : { ms: afterMs, dueAt: now + afterMs };
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
@@ -1169,9 +1164,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             deliveryMode,
             ...(delayed === undefined ? {} : { delayed }),
           });
-          yield* stage([...sent.events, ...(ben?.answered ?? [])]);
+          yield* stage([...sent.events, ...answered]);
           return {
-            effects: [...sent.effects, ...(ben?.effects ?? [])],
+            effects: [...sent.effects, ...ben.effects],
             result: {
               messageId,
               outcome: sent.outcome,
@@ -1186,17 +1181,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [MESSAGE_RELEASE]: command(MessageRelease, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const message = (yield* sql<ReadModel.MessageRow>`
-            SELECT * FROM messages WHERE message_id = ${payload.messageId}
-          `)[0];
+          const message = yield* readModel.message(payload.messageId);
           // Archive failed it, or a replay already released it.
           if (message?.status !== "pending" || message.not_before === null) return {};
           const thread = yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return {};
-          const ben = message.sender === "ben" ? yield* benSpeaks(thread) : undefined;
           const sent = yield* inbox.release(commandId, thread, message);
-          yield* stage([...sent.events, ...(ben?.answered ?? [])]);
-          return { effects: [...sent.effects, ...(ben?.effects ?? [])] };
+          yield* stage(sent.events);
+          return { effects: sent.effects };
         }),
       ),
       [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>

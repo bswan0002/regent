@@ -97,6 +97,11 @@ export const make = (sql: SqlClient.SqlClient) => {
       ORDER BY m.rowid
     `;
 
+  const message = (messageId: string) =>
+    sql<MessageRow>`SELECT * FROM messages WHERE message_id = ${messageId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
   const turn = (turnId: string) =>
     sql<TurnRow>`SELECT * FROM turns WHERE turn_id = ${turnId}`.pipe(Effect.map((rows) => rows[0]));
 
@@ -149,6 +154,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   return {
     inbox,
+    message,
     turn,
     openTurn,
     unfinishedDeliveries,

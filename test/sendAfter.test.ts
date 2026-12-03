@@ -186,6 +186,28 @@ describe("a delayed Message", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("of the human's waits for him too, if he stops the Thread before its time", () =>
+    Effect.gen(function* () {
+      const { fake, verbs, drain, regent } = yield* setupMessaging;
+      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      yield* verbs.ben.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
+      yield* verbs.ben.stop({ thread: { ref: b.id } });
+
+      yield* drain({ advance: true });
+      expect(fake.prompts).toEqual([]);
+      expect((yield* regent.show(b.id)).recentMessages[0]).toMatchObject({
+        body: "Later.",
+        outcome: "queued",
+        status: "pending",
+      });
+
+      yield* verbs.ben.send({ to: { ref: b.id }, body: "Go." });
+      yield* drain();
+      expect(fake.prompts.at(-1)).toContain("Later.");
+      expect(fake.prompts.at(-1)).toContain("Go.");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is held when its recipient's Wake budget is spent by its time", () =>
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;

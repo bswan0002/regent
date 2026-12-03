@@ -185,7 +185,6 @@ export interface SendInput {
   readonly to: ThreadReference;
   readonly body: string;
   readonly mode?: DeliveryMode | undefined;
-  /** Hold it in the Inbox this long, then send it (#388). */
   readonly afterMs?: number | undefined;
   /** Stable across retries of the same Message. Defaults to a fresh id. */
   readonly commandId?: string | undefined;

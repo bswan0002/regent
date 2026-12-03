@@ -15,6 +15,7 @@ export const THREAD_PEEK = "thread.peek";
 
 export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
 export type DeliveryMode = typeof DeliveryMode.Type;
+export const isDeliveryMode = Schema.is(DeliveryMode);
 
 /**
  * The Delivery mode of a quiet Message, which only regent composes (#227): it never starts a
@@ -44,30 +45,25 @@ const SendOutcome = Schema.Literals([
   "delayed",
 ]);
 
-const AFTER_UNITS: Record<string, number> = {
-  d: 86_400_000,
-  h: 3_600_000,
-  m: 60_000,
-  s: 1_000,
-};
+const AFTER_PATTERN = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/u;
+const AFTER_UNIT_MS = [86_400_000, 3_600_000, 60_000, 1_000];
 
 /**
- * A send's `--after` (#388) in milliseconds: whole numbers of days, hours, minutes and seconds,
- * largest first, such as `30m`, `2h` or `1h30m`. Undefined for anything else, or no time at all.
+ * A send's `--after` (#388) in milliseconds: whole days, hours, minutes and seconds, largest
+ * first, such as `30m`, `2h` or `1h30m`. Undefined for anything else, or no time at all.
  */
 export const parseAfter = (text: string): number | undefined => {
-  if (!/^(\d+d)?(\d+h)?(\d+m)?(\d+s)?$/u.test(text) || text === "") return undefined;
-  let ms = 0;
-  for (const [, amount, unit] of text.matchAll(/(\d+)([dhms])/gu)) {
-    ms += Number(amount) * AFTER_UNITS[unit!]!;
-  }
+  const parts = AFTER_PATTERN.exec(text)?.slice(1);
+  const ms = (parts ?? []).reduce(
+    (total, amount, unit) => total + Number(amount ?? 0) * AFTER_UNIT_MS[unit]!,
+    0,
+  );
   return ms > 0 ? ms : undefined;
 };
 
 const SendPayload = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
   deliveryMode: Schema.optionalKey(DeliveryMode),
-  /** Hold the Message in the Inbox this long, then send it (#388). */
   afterMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   /** An agent sender's credentials. Absent, the sender is `ben`. */
   from: Schema.optionalKey(AgentCredentials),

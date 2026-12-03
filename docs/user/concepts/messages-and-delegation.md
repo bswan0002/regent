@@ -14,7 +14,7 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 
 ## A Message can wait for its time
 
-`regent send --after 30m` holds a Message in the Inbox until then, and sends it as if sent then. An agent can send itself one, to Wake later. Stopping the Thread holds it with the rest of the Inbox; archiving fails it.
+`regent send --after 30m` holds a Message in the Inbox until then, and sends it as if sent then. An agent can send itself one, to Wake later.
 
 ## A Request expects a Reply
 
