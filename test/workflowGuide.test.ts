@@ -55,6 +55,8 @@ const runScript = (script: string, path: string, options: ScriptOptions = {}) =>
         child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
         child.on("error", reject);
         child.on("close", (code) => resolve({ code, stdout, stderr }));
+        // A script that exits without reading its input closes the pipe first.
+        child.stdin.on("error", () => {});
         child.stdin.end(options.input ?? "");
       }),
   );
