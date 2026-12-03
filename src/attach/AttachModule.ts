@@ -8,7 +8,9 @@
  *    of one already Attached, and
  *    otherwise records the Attach, cancels the Thread's unsettled effects (amendment 2), and
  *    asks the Headless module to yield: interrupt a running turn at its next tool boundary, then
- *    stop the process and wait for its exit.
+ *    stop the process and wait for its exit. A Thread whose TUI cannot make its session, and
+ *    whose Headless start is pending, is Attached once that start has made one
+ *    (`attach.start-settled`, #363).
  * 2. `attach.handed-off` takes the `attached` Lease and runs the Layout, which starts
  *    `regent attach --here` in a Rex block (ADR-0013). Until the TUI runs, the Lease holds no
  *    process; it keeps Headless from starting another. An Attach `--here` asked for opens no
@@ -145,6 +147,10 @@ const ADAPTER_LIVE = "adapter.live";
 const ADAPTER_GONE = "adapter.gone";
 
 const ATTACH_OPEN_EFFECT = "attach.open";
+/** Queued behind the Thread's pending Headless start, so it runs once the start has settled. */
+const ATTACH_AFTER_START_EFFECT = "attach.after-start";
+/** The Headless start an Attach waited for has settled: hand off, or give the Attach up. */
+const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
 
 const AttachRequested = eventDefinition("attach.requested", {
@@ -154,6 +160,8 @@ const AttachRequested = eventDefinition("attach.requested", {
     at: Schema.Number,
     /** A shared Attach has no Headless process to stop: it opens once the process serves. */
     shared: Schema.optionalKey(Schema.Literal(true)),
+    /** The Thread's Headless start is pending: the Attach hands off once it has a session. */
+    awaitingSession: Schema.optionalKey(Schema.Literal(true)),
     requestedBy: RequestedBy,
     origin: Schema.NullOr(Schema.String),
     focus: Schema.Boolean,
@@ -161,6 +169,8 @@ const AttachRequested = eventDefinition("attach.requested", {
     hook: Schema.optionalKey(HookPrincipal),
   }),
 });
+/** The Headless start an Attach waited for made the session: the handoff begins. */
+const AttachHandingOff = eventDefinition("attach.handing-off", { payload: Schema.Struct({}) });
 const AttachOpening = eventDefinition("attach.opening", {
   payload: Schema.Struct({ cutTurnId: Schema.NullOr(Schema.String) }),
 });
@@ -229,6 +239,10 @@ const AttachServed = commandOperation(Decisions.ATTACH_SERVED, {
   result: NoResult,
 });
 const AdapterPayload = Schema.Struct({ attachId: Schema.String, connection: Schema.String });
+const AttachStartSettled = commandOperation(ATTACH_START_SETTLED, {
+  payload: AttachIdPayload,
+  result: Schema.NullOr(DetachResult),
+});
 /** The Adapter of an Attached Thread registered, or went away. */
 const AdapterLive = commandOperation(ADAPTER_LIVE, { payload: AdapterPayload, result: NoResult });
 const AdapterGone = commandOperation(ADAPTER_GONE, { payload: AdapterPayload, result: NoResult });
@@ -477,8 +491,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   /**
    * Whether a Thread not yet Attached can be. A Thread with no session can when its TUI creates
-   * one regent names (it is born in the TUI). A shared Attach (Codex) joins any session the
-   * process makes.
+   * one regent names (it is born in the TUI), or when its Headless start is pending: the Attach
+   * then waits for the session that start makes (#363). A shared Attach (Codex) joins any session
+   * the process makes.
    */
   const attachable = Effect.fn("AttachModule.attachable")(function* (
     thread: Decisions.ThreadRow,
@@ -489,7 +504,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       return yield* reject(`regent cannot Attach ${thread.harness} Threads yet.`);
     }
     if (project === undefined) return yield* reject(undeclared(thread));
-    if (attach.style !== "shared" && thread.session_ref === null && !attach.newSessionRef) {
+    const awaitsStart =
+      attach.style !== "shared" && thread.session_ref === null && !attach.newSessionRef;
+    if (awaitsStart && (yield* readModel.unfinishedDeliveries(thread.thread_id)).length === 0) {
       return yield* reject(
         `${describe(thread)} has no Harness session yet. Send it a first Message, then Attach.`,
       );
@@ -500,7 +517,38 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         `${describe(thread)}'s Lease is held by a ${lease.holder_kind} process (pid ${lease.pid}), so it cannot be Attached now.`,
       );
     }
-    return { attach, project, lease };
+    return { attach, project, lease, awaitsStart };
+  });
+
+  /**
+   * Begins an Attach's handoff: stages `begin`, then asks the Headless module to yield the
+   * Thread's process. Deliveries whose effects this cancels go back to the Inbox, for the TUI's
+   * Adapter. The TUI asks Ben natively, so pending Approvals are superseded (#12). A call blocked
+   * on one never reaches a tool boundary, so the yield interrupts at once instead.
+   */
+  const handOff = Effect.fn("AttachModule.handOff")(function* (
+    commandId: string,
+    threadId: string,
+    attachId: string,
+    begin: NewEvent,
+  ) {
+    const requeue = (yield* inbox.requeue({ threadId, status: "scheduled" })).events;
+    const superseded = yield* supersedeApprovals(sql, threadId);
+    yield* stage([...superseded, begin, ...requeue]);
+    return {
+      effects: [
+        {
+          id: `effect:yield:${commandId}`,
+          type: HEADLESS_YIELD_EFFECT,
+          payload: { attachId, atToolBoundary: superseded.length === 0 },
+        },
+      ],
+      // A pre-start Hook that asked for this Attach finishes first (`HooksModule`).
+      cancelUnsettledEffects: {
+        reason: "The Thread is being Attached.",
+        spareEffectTypes: [HOOK_RUN_EFFECT],
+      },
+    } satisfies Decision;
   });
 
   /** The session a Thread born in its TUI starts: the Harness names it. */
@@ -723,7 +771,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               },
             } satisfies Decision<AttachResult>;
           }
-          const { attach, lease } = yield* attachable(thread, project);
+          const { attach, lease, awaitsStart } = yield* attachable(thread, project);
           const requested = {
             ...asked,
             here: payload.here === true,
@@ -761,39 +809,52 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               },
             } satisfies Decision<AttachResult>;
           }
+          const attachId = SecureRandom.uuidV4Unsafe();
+          // The Thread's pending Headless start makes its session (#363). The Outbox runs a
+          // Thread's effects in order, so this one runs once that start's delivery has settled,
+          // and the Thread stays Headless until then.
+          if (awaitsStart) {
+            yield* stage([
+              newEvent(AttachRequested, {
+                attachId,
+                cutTurnId: null,
+                at: now,
+                awaitingSession: true,
+                ...requested,
+              }),
+            ]);
+            return {
+              effects: [
+                {
+                  id: `effect:after-start:${commandId}`,
+                  type: ATTACH_AFTER_START_EFFECT,
+                  payload: { attachId },
+                },
+              ],
+              result: {
+                outcome: "attaching",
+                thread: describe(thread),
+                midTurn: false,
+                rexSession,
+                ...forHere(attachId),
+              },
+            } satisfies Decision<AttachResult>;
+          }
           // A Thread with no session yet is born in the TUI, under a ref regent picks, when the
           // Harness can (#10, `regent new --attach`; #215).
-          const born: NewEvent | undefined =
-            thread.session_ref === null && attach.newSessionRef !== undefined
-              ? yield* bornSession(thread.thread_id, attach.newSessionRef, now)
-              : undefined;
+          if (thread.session_ref === null && attach.newSessionRef !== undefined) {
+            yield* stage([yield* bornSession(thread.thread_id, attach.newSessionRef, now)]);
+          }
           const open = yield* readModel.openTurn(threadId);
           const midTurn = open !== undefined && lease !== undefined;
-          const attachId = SecureRandom.uuidV4Unsafe();
-          // Deliveries whose effects this cancels go back to the Inbox, for the TUI's Adapter.
-          const requeue = (yield* inbox.requeue({ threadId, status: "scheduled" })).events;
-          // The TUI asks Ben natively, so pending Approvals are superseded (#12). A call blocked
-          // on one never reaches a tool boundary, so the yield interrupts at once instead.
-          const superseded = yield* supersedeApprovals(sql, threadId);
-          yield* stage([
-            ...(born === undefined ? [] : [born]),
-            ...superseded,
+          const handingOff = yield* handOff(
+            commandId,
+            threadId,
+            attachId,
             newEvent(AttachRequested, { attachId, cutTurnId: null, at: now, ...requested }),
-            ...requeue,
-          ]);
+          );
           return {
-            effects: [
-              {
-                id: `effect:yield:${commandId}`,
-                type: HEADLESS_YIELD_EFFECT,
-                payload: { attachId, atToolBoundary: superseded.length === 0 },
-              },
-            ],
-            // A pre-start Hook that asked for this Attach finishes first (`HooksModule`).
-            cancelUnsettledEffects: {
-              reason: "The Thread is being Attached.",
-              spareEffectTypes: [HOOK_RUN_EFFECT],
-            },
+            ...handingOff,
             result: {
               outcome: "attaching",
               thread: describe(thread),
@@ -894,6 +955,52 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ],
           } satisfies Decision;
         }),
+      ),
+      [ATTACH_START_SETTLED]: command(
+        AttachStartSettled,
+        ({ commandId, threadId, payload }, { now }) =>
+          Effect.gen(function* () {
+            if (threadId === undefined) return {};
+            const row = yield* attachmentById(threadId, payload.attachId);
+            if (row?.awaiting_session !== 1) return {};
+            if (row.closing_by !== null) {
+              return yield* detach(
+                kit,
+                commandId,
+                now,
+                row,
+                "regent detach closed it before its TUI opened",
+              );
+            }
+            const thread = (yield* threadById(threadId))!;
+            if (thread.session_ref !== null && thread.archived_at === null) {
+              return yield* handOff(
+                commandId,
+                threadId,
+                row.attach_id,
+                newEvent(AttachHandingOff, {}),
+              );
+            }
+            const reason =
+              thread.archived_at === null
+                ? "its Headless start made no Harness session"
+                : "it was archived before its Headless start made a session";
+            const replaced = yield* resolveAttention(
+              sql,
+              { threadId, kinds: ["attach-failed"] },
+              "Another Attach failed.",
+            );
+            const raised = yield* openAttention(sql, commandId, now, {
+              kind: "attach-failed",
+              threadId,
+              causeKey: `attach-failed:${threadId}:${row.attach_id}`,
+              summary: `${describe(thread)}'s TUI did not open: ${reason}.`,
+              hint: `Check \`regent show ${describe(thread)}\` for why its first Message did not start it, then send it one and run \`regent attach ${describe(thread)}\` again.`,
+            });
+            const detached = yield* detach(kit, commandId, now, row, reason);
+            yield* stage([...replaced, ...raised.events]);
+            return detached;
+          }),
       ),
       // A shared Attach's Headless process runs: the Layout opens the TUI on its endpoint.
       [Decisions.ATTACH_SERVED]: command(AttachServed, ({ threadId, payload }) =>
@@ -1074,16 +1181,21 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         return sql`
           INSERT INTO attachments (
             thread_id, attach_id, status, cut_turn_id, created_at, shared, requested_by, origin,
-            focus, here, hook
+            focus, here, hook, awaiting_session
           )
           VALUES (
             ${event.threadId!}, ${p.attachId}, ${shared ? "opening" : "handoff"}, ${p.cutTurnId},
             ${event.occurredAt}, ${shared ? 1 : 0}, ${p.requestedBy}, ${p.origin},
             ${p.focus ? 1 : 0}, ${p.here ? 1 : 0},
-            ${p.hook === undefined ? null : encodePrincipal(p.hook)}
+            ${p.hook === undefined ? null : encodePrincipal(p.hook)}, ${p.awaitingSession ? 1 : 0}
           )
         `.pipe(Effect.asVoid);
       }),
+      projector(AttachHandingOff, (event) =>
+        sql`UPDATE attachments SET awaiting_session = 0 WHERE thread_id = ${event.threadId!}`.pipe(
+          Effect.asVoid,
+        ),
+      ),
       projector(AttachClosing, (event) => {
         const p = event.payload;
         return sql`
@@ -1143,6 +1255,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     ],
     effects: {
       // Replay-safe: it runs the Layout only while no wrapper has taken the Attach.
+      // Replay-safe: the command it asks for checks the Attach is still waiting.
+      [ATTACH_AFTER_START_EFFECT]: effect(AttachIdPayload, {
+        processBound: false,
+        execute: ({ threadId, payload }) =>
+          Effect.succeed(
+            threadId === undefined
+              ? undefined
+              : { type: ATTACH_START_SETTLED, threadId, payload: { attachId: payload.attachId } },
+          ),
+      }),
       [ATTACH_OPEN_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
         execute: Effect.fn("AttachModule.executeOpen")(function* ({ threadId, payload }) {

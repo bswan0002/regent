@@ -601,7 +601,7 @@ export const make = <E = never, R = never>(
       );
       // Attach first, so that a Claude or pi Thread is born in its TUI and gets the Message
       // there. A Harness whose TUI cannot create a session needs the Message to start one
-      // Headless first, and is then Attached.
+      // Headless first; the Daemon's second Attach then waits for that session (#363).
       const first = yield* Effect.result(attachThread);
       if (first._tag === "Success") attached = first.success;
       else if (send === undefined) return yield* first.failure;

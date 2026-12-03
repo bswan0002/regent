@@ -264,6 +264,11 @@ export interface AttachmentRow {
    * for delivery and its Lease, so `attachment` leaves such a row out; `anyAttachment` has it.
    */
   readonly shared: number;
+  /**
+   * 1: asked while the Thread's Headless start was pending, so it hands off once that start has
+   * made the session (#363). Until then the Thread stays Headless, so `attachment` leaves it out.
+   */
+  readonly awaiting_session: number;
   /** A shared Attach's endpoint, once the Headless process serves it. */
   readonly endpoint: string | null;
   /** A shared Attach's wrapper token hash, and its TUI's pid and start time. */
@@ -296,12 +301,14 @@ export const make = (sql: SqlClient.SqlClient) => {
       `.pipe(Effect.map((rows) => rows[0]));
 
   /**
-   * The Thread's Attach that took its session from Headless. A shared one (Codex) leaves the
-   * Thread Headless, so it is not here.
+   * The Thread's Attach that took its session from Headless. A shared one (Codex), or one still
+   * waiting for the Headless start to make the session, leaves the Thread Headless, so it is not
+   * here.
    */
   const attachment = (threadId: string) =>
     sql<AttachmentRow>`
-      SELECT * FROM attachments WHERE thread_id = ${threadId} AND shared = 0
+      SELECT * FROM attachments
+      WHERE thread_id = ${threadId} AND shared = 0 AND awaiting_session = 0
     `.pipe(Effect.map((rows) => rows[0]));
 
   /** The Thread's Attach, shared or not. */

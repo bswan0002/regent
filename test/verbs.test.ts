@@ -214,21 +214,15 @@ const noTuiSessions = makeWorld({
   drivers: ({ pi }) => ({ pi: pi.driver }),
 });
 
-/**
- * Ben's verbs on `client`, recording the name of each command they dispatch, in order. `before`
- * runs before each dispatch, with the names so far, the current one last.
- */
-const recordingBen = (
-  client: DaemonClient,
-  before: (dispatched: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void,
-) => {
+/** Ben's verbs on `client`, recording the name of each command they dispatch, in order. */
+const recordingBen = (client: DaemonClient) => {
   const dispatched: Array<string> = [];
   const recording: DaemonClient = {
     ...client,
     dispatch: (operation, payload, options) =>
       Effect.suspend(() => {
         dispatched.push(operation.name);
-        return Effect.andThen(before(dispatched), client.dispatch(operation, payload, options));
+        return client.dispatch(operation, payload, options);
       }),
   };
   return { verbs: Verbs.make({ kind: "ben" }, () => Effect.succeed(recording)), dispatched };
@@ -299,14 +293,9 @@ describe("The create verb", () => {
   it.effect("sends between two Attaches when the TUI cannot make the Thread's session", () =>
     Effect.gen(function* () {
       const world = yield* noTuiSessions;
-      // The second Attach waits until the process the Message woke has reported its session.
-      // The verb itself doesn't wait, so in a real run the second Attach races that report and
-      // almost always fails (#363). With no Message there is no second Attach (the next test).
-      const { verbs, dispatched } = recordingBen(world.client, (sent) =>
-        sent.filter((name) => name === "thread.attach").length === 2
-          ? Effect.orDie(Effect.asVoid(world.drain()))
-          : Effect.void,
-      );
+      // The second Attach comes before the woken process reports its session: the Daemon
+      // accepts it and hands off once the start has made one (#363).
+      const { verbs, dispatched } = recordingBen(world.client);
       const { sent, attached } = yield* verbs.create({
         where: { project: "alpha" },
         message: "First task.",
@@ -320,10 +309,10 @@ describe("The create verb", () => {
       ]);
       expect(sent?.outcome).toBe("woke");
       expect(attached).toMatchObject({ outcome: "attaching" });
-      expect(world.pi.processes).toHaveLength(1);
       // The open effect runs until a TUI reports, which none does here, so a drain would wait
       // on it for good.
       yield* world.layout.opened(1);
+      expect(world.pi.processes).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
@@ -339,6 +328,33 @@ describe("The create verb", () => {
       });
       // The Thread was made; only its Attach failed.
       expect((yield* world.regent.show("alpha/bare")).name).toBe("bare");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("An Attach that waits for the Headless start", () => {
+  it.effect("is given up, with an Attention item, when the start makes no session", () =>
+    Effect.gen(function* () {
+      const world = yield* noTuiSessions;
+      const { thread } = yield* world.verbs.ben.create({ where: { project: "alpha" } });
+      // Every attempt of the first delivery fails to start the process.
+      world.pi.failNextStarts(5);
+      yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      const { attached } = yield* world.verbs.ben.attach({ thread: { ref: thread.id } });
+      expect(attached).toMatchObject({ outcome: "attaching" });
+
+      yield* world.drain({ advance: true });
+      const detail = yield* world.regent.show(thread.id);
+      expect(detail.mode).toBe("headless");
+      expect(detail.attach).toBeNull();
+      expect(world.layout.opens).toHaveLength(0);
+      expect(yield* world.regent.attention()).toContainEqual(
+        expect.objectContaining({
+          kind: "attach-failed",
+          threadId: thread.id,
+          summary: expect.stringMatching(/its Headless start made no Harness session/),
+        }),
+      );
     }).pipe(Effect.scoped),
   );
 });

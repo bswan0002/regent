@@ -1445,12 +1445,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (planned !== undefined) events.push(newEvent(ResumeTaken, {}));
           const lease = yield* readModel.lease(threadId);
           const attached = yield* decisions.attachment(threadId);
-          // A TUI that shared the lost Headless process lost it too (Codex, #60): the Thread
-          // recovers as Headless.
-          const shared = yield* decisions.anyAttachment(threadId);
-          if (shared?.shared === 1) {
+          // A TUI that shared the lost Headless process lost it too (Codex, #60), and an Attach
+          // still waiting for the Headless start never began (#363): the Thread recovers as
+          // Headless.
+          const unattached = yield* decisions.anyAttachment(threadId);
+          if (unattached?.shared === 1) {
             events.push(
-              attachEnded(shared, "the Daemon ended, and the Headless process the TUI shared"),
+              attachEnded(unattached, "the Daemon ended, and the Headless process the TUI shared"),
+            );
+          } else if (unattached?.awaiting_session === 1) {
+            events.push(
+              attachEnded(
+                unattached,
+                "the Daemon stopped before the Headless start made a session",
+              ),
             );
           }
           if (attached?.status === "running" && payload.attachedAlive) {
