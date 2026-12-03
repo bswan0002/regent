@@ -129,7 +129,12 @@ export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void
  * rule 1). To kill a test's Daemons, use `killDaemonsIn`.
  */
 export const daemonsFor = (stateDir: string): Array<number> =>
-  NodeChildProcess.execFileSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8" })
+  NodeChildProcess.execFileSync("ps", ["axeww", "-o", "pid=,command="], {
+    encoding: "utf8",
+    // `e` prints every process's environment: on a Mac busy with agents that passes the default
+    // 1 MiB and the call throws ENOBUFS (#352).
+    maxBuffer: 64 * 1024 * 1024,
+  })
     .split("\n")
     .filter(
       (line) => line.includes("daemon/main.ts") && line.includes(`REGENT_STATE_DIR=${stateDir}`),
