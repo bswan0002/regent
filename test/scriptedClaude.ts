@@ -32,6 +32,19 @@ export const scriptClaude = Effect.gen(function* () {
     return current;
   };
   const push = (message: unknown) => Effect.sync(() => latest().fake.push(message));
+  /**
+   * Waits until Claude has received a message with this uuid: the Harness can only name what it
+   * got, so a ref the Driver returned but never sent fails here.
+   */
+  const heard = (ref: string): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const { fake } = latest();
+      return fake.received.some((message) => message.uuid === ref)
+        ? Effect.void
+        : Effect.promise(() => fake.untilReceived(fake.received.length + 1)).pipe(
+            Effect.andThen(heard(ref)),
+          );
+    });
 
   /** Writes the session's transcript, as Claude Code keeps it under the cwd's project folder. */
   const writeTranscript = (sessionRef: string, text: string) =>
@@ -99,7 +112,9 @@ export const scriptClaude = Effect.gen(function* () {
       // Any message of the turn opens it; Claude's first is its init.
       beginTurn: push({ type: "assistant", parent_tool_use_id: null, message: { content: [] } }),
       endTurn: (finalText: string, promptRefs: ReadonlyArray<string>) =>
-        push(result({ result: finalText, user_message_uuids: promptRefs })),
+        Effect.forEach(promptRefs, heard).pipe(
+          Effect.andThen(push(result({ result: finalText, user_message_uuids: promptRefs }))),
+        ),
       endInterruptedTurn: push(
         result({ subtype: "error_during_execution", terminal_reason: "aborted_tools", errors: [] }),
       ),
@@ -111,9 +126,15 @@ export const scriptClaude = Effect.gen(function* () {
           model,
         }),
       readSteer: (ref: string) =>
-        push({ type: "command_lifecycle", command_uuid: ref, state: "started" }),
+        heard(ref).pipe(
+          Effect.andThen(push({ type: "command_lifecycle", command_uuid: ref, state: "started" })),
+        ),
       dropInput: (ref: string) =>
-        push({ type: "command_lifecycle", command_uuid: ref, state: "discarded" }),
+        heard(ref).pipe(
+          Effect.andThen(
+            push({ type: "command_lifecycle", command_uuid: ref, state: "discarded" }),
+          ),
+        ),
       ask: (question: string) =>
         Effect.promise(() =>
           latest().fake.options!.canUseTool!(

@@ -124,11 +124,25 @@ describe("the Claude Driver", () => {
         uuid: second.ref,
       });
       yield* claude.harness.endTurn("Hello.", [first.ref!]);
-      yield* events.next("turn-ended");
+      // Claude names the prompts a turn consumed.
+      expect(yield* events.next("turn-ended")).toMatchObject({ promptRefs: [first.ref] });
       sdk.push({ type: "command_lifecycle", command_uuid: second.ref, state: "started" });
       yield* events.next("turn-started");
       // Started, the turn is running: a steer goes into it.
       expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads a steer once Claude starts it, not when Claude queues it", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt("Work.");
+      const steered = yield* process.steer("Change course.");
+      sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "queued" });
+      sdk.push(result());
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      expect((yield* events.all).some((event) => event.type === "steer-read")).toBe(false);
     }).pipe(Effect.scoped),
   );
 
@@ -178,6 +192,7 @@ describe("the Claude Driver", () => {
       const { sdk, process, events } = yield* start();
       yield* process.prompt("Work.");
       sdk.push(result({ terminal_reason: "aborted_streaming" }));
+      sdk.push(result({ terminal_reason: "aborted_tools" }));
       sdk.push(result({ result: "Worked." }));
       expect(yield* events.next("turn-ended")).toMatchObject({
         outcome: "completed",
@@ -274,6 +289,16 @@ describe("the Claude Driver", () => {
       expect(sdk.interrupts).toBe(1);
       expect(exit.code).toBe(0);
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
+      expect(processStart(process.pid)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops an idle process by ending its input, and leaves no process", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.stop;
+      expect(sdk.closed).toBe(false);
+      expect(turnEvents(yield* events.all)).toEqual([]);
       expect(processStart(process.pid)).toBeUndefined();
     }).pipe(Effect.scoped),
   );
@@ -568,8 +593,10 @@ describe("the Claude Driver's Approvals", () => {
 });
 
 describe("the Claude Driver and lost sessions (#14)", () => {
-  it.effect("refuses a session with turns whose transcript holds no conversation", () =>
+  it.effect("refuses a session with turns whose transcript is missing or empty", () =>
     Effect.gen(function* () {
+      const missing = yield* Effect.flip(start({ sessionRef: SESSION, mustResume: true }));
+      expect(missing).toMatchObject({ detail: "its transcript is missing" });
       const empty = yield* Effect.flip(
         start({ sessionRef: SESSION, mustResume: true }, '{"type":"summary"}\n'),
       );
@@ -597,6 +624,8 @@ describe("the Claude Driver and lost sessions (#14)", () => {
         CONVERSATION,
       );
       expect(sdk.options).toMatchObject({ resume: SESSION });
+      // Reusing `sessionId` on a session with turns fails "already in use".
+      expect(sdk.options?.sessionId).toBeUndefined();
       yield* process.prompt("Hello.");
       sdk.push(
         result({

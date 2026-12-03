@@ -69,7 +69,6 @@ export interface ScriptedDriver {
     readonly prompts: ReadonlyArray<string>;
     readonly steers: ReadonlyArray<string>;
   }>;
-  /** How many interrupts the Harness got. */
   readonly interrupts: Effect.Effect<number>;
   readonly harness: {
     /** The Harness starts working on what it was given. */
@@ -78,15 +77,12 @@ export interface ScriptedDriver {
     readonly endTurn: (finalText: string, promptRefs: ReadonlyArray<string>) => Effect.Effect<void>;
     /** The Harness stops its turn for the interrupt it got. */
     readonly endInterruptedTurn: Effect.Effect<void>;
-    /** The Harness says which model it runs. */
     readonly reportModel: (model: string) => Effect.Effect<void>;
     /** The Harness reads a steer into its running turn. */
     readonly readSteer: (ref: string) => Effect.Effect<void>;
-    /** The Harness drops a steer unread. */
     readonly dropInput: (ref: string) => Effect.Effect<void>;
     /** The Harness asks a person a question of its own, and returns what it was told. */
     readonly ask: (question: string) => Effect.Effect<string>;
-    /** The process exits by itself. */
     readonly exit: (code: number) => Effect.Effect<void>;
   };
 }

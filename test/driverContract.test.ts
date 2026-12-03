@@ -20,7 +20,7 @@ import {
 import { scriptClaude } from "./scriptedClaude.ts";
 
 /** The fake Driver with none of a Harness's traits, as the Daemon tests make it by default. */
-const NO_TRAITS: HarnessFacts = {
+const FAKE_DEFAULTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,
   liveSettings: true,
@@ -41,13 +41,16 @@ const ENTRIES: ReadonlyArray<DriverEntry> = [
   },
   {
     name: "the fake Driver with no traits",
-    facts: NO_TRAITS,
+    facts: FAKE_DEFAULTS,
     roleArgs: ["--any", "arg"],
-    script: scriptFake(NO_TRAITS),
+    script: scriptFake(FAKE_DEFAULTS),
   },
 ];
 
 const SESSION = "33333333-3333-3333-3333-333333333333";
+
+/** The prompt's ref as the Harness names it when its turn ends. */
+const refsOf = (sent: { readonly ref?: string }) => (sent.ref === undefined ? [] : [sent.ref]);
 
 describe.each(ENTRIES)("$name", (entry) => {
   it.effect("runs a prompt to its turn's end", () =>
@@ -60,7 +63,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       expect((yield* driver.received(1)).prompts).toEqual(["Say hello."]);
       yield* driver.harness.beginTurn;
       yield* events.next("turn-started");
-      const refs = sent.ref === undefined ? [] : [sent.ref];
+      const refs = refsOf(sent);
       yield* driver.harness.endTurn("Hello.", refs);
       const ended = yield* events.next("turn-ended");
       expect(ended).toMatchObject({ outcome: "completed", finalText: "Hello." });
@@ -165,7 +168,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       const next = yield* process.prompt("Then this.");
       expect(next.disposition).toBe("started");
       yield* driver.harness.beginTurn;
-      yield* driver.harness.endTurn("Done.", next.ref === undefined ? [] : [next.ref]);
+      yield* driver.harness.endTurn("Done.", refsOf(next));
       expect(yield* events.next("turn-ended")).toMatchObject({
         outcome: "completed",
         finalText: "Done.",
