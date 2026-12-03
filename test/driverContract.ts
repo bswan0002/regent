@@ -55,6 +55,8 @@ export const CODEX_FACTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: true,
   liveSettings: false,
+  redirectsChildQuestions: true,
+  dropsQueuedPromptsOnInterrupt: true,
 };
 
 /** The fake Driver's trait options that make it behave as a Harness with these facts. */

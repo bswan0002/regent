@@ -117,6 +117,16 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("reports the model it passed as the one Codex runs (#245)", () =>
+    Effect.gen(function* () {
+      const { events } = yield* start();
+      expect(yield* events.next("model-reported")).toEqual({
+        type: "model-reported",
+        model: "gpt-6-luna",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends no model when the Thread names none, so Codex runs its own (#245)", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start({ model: undefined });
@@ -273,6 +283,9 @@ describe("the Codex Driver", () => {
           { threadId: process.sessionRef, turnId },
         ]);
         expect(server.requests("thread/backgroundTerminals/clean")).toHaveLength(1);
+        // Nothing left running, and the queued prompt never started a turn.
+        expect(yield* process.pendingWork!).toBe(false);
+        expect(server.requests("turn/start")).toHaveLength(1);
         // Codex can finish the turn `completed` after the interrupt: regent asked, so it was cut.
         yield* server.endTurn("completed");
         yield* process.stop;
@@ -487,25 +500,27 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports an Approval withdrawn when Codex settles it at its turn's end", () =>
-    Effect.gen(function* () {
-      const { server, process, events } = yield* start({ permissionMode: "manual" });
-      const first = yield* withRef(process.prompt("approve"));
-      yield* server.startTurn({ text: "approve", clientId: first.ref });
-      const id = yield* server.ask("item/commandExecution/requestApproval", COMMAND_APPROVAL);
-      const { request } = yield* events.next("approval-requested");
-      yield* server.settle(id);
-      yield* server.endTurn("interrupted");
-      expect(yield* events.next("approval-withdrawn")).toEqual({
-        type: "approval-withdrawn",
-        requestId: request.requestId,
-      });
-      expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
-      // Nothing is left for Ben to answer.
-      expect(
-        yield* process.answerApproval!(request.requestId, { decision: "allow", scope: "once" }),
-      ).toBe(false);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "reports an Approval withdrawn when Codex settles it, as it does when a turn ends",
+    () =>
+      Effect.gen(function* () {
+        const { server, process, events } = yield* start({ permissionMode: "manual" });
+        const first = yield* withRef(process.prompt("approve"));
+        yield* server.startTurn({ text: "approve", clientId: first.ref });
+        const id = yield* server.ask("item/commandExecution/requestApproval", COMMAND_APPROVAL);
+        const { request } = yield* events.next("approval-requested");
+        yield* server.settle(id);
+        yield* server.endTurn("interrupted");
+        expect(yield* events.next("approval-withdrawn")).toEqual({
+          type: "approval-withdrawn",
+          requestId: request.requestId,
+        });
+        expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
+        // Nothing is left for Ben to answer.
+        expect(
+          yield* process.answerApproval!(request.requestId, { decision: "allow", scope: "once" }),
+        ).toBe(false);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("cancels an MCP elicitation so Headless Codex never hangs, and reports it", () =>

@@ -422,6 +422,8 @@ export const scriptCodex = Effect.sync(() => {
   const read = new Set<string>();
 
   const scripted = {
+    // Codex names a thread with a UUIDv7.
+    sessionRef: "019a0000-0000-7000-8000-000000000000",
     servers,
     get server(): ScriptedAppServer {
       return latest();
@@ -485,8 +487,6 @@ export const scriptCodex = Effect.sync(() => {
           Effect.tap(() => Effect.sync(() => read.add(ref))),
           Effect.flatMap((input) => latest().readInput(input.text, ref)),
         ),
-      dropInput: (_ref: string) =>
-        Effect.die(new Error("Codex drops regent's input only at an interrupt")),
       // `request_user_input`: a Child's is answered at once; anyone else's is cancelled.
       ask: (question: string) =>
         Effect.gen(function* () {
