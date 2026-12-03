@@ -1,9 +1,10 @@
 # Compose workflows
 
-Build four workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
+Build five workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
 
 - an implementor whose pull requests a reviewer on another Harness reviews, in a minimized pane beside the implementor while you work with it
 - a Claude Code implementor that hands UI checks to several Headless Codex Threads at once
+- a skill that has Claude Code, Codex, and pi review the same pull request, then merges what they find
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
 - an implementor that hands work in another Project to that Project's orchestrator
 
@@ -58,7 +59,21 @@ regent delegate --role ui-check "Check the new login form at http://localhost:30
 
 Each task gets its own Child, and their Replies come back together. An agent does the same with the `regent_delegate` tool. To watch one, Peek at it from `regent tui`.
 
-## 4. The Advisor
+## 4. Ask several Harnesses the same question
+
+Section 3 is a split: each Child gets its own piece of the work. An ensemble gives several Children the same task, each on a different Harness or model, and compares their Replies. Use a split when the work divides into parts that no two Children share. Use an ensemble when one model's blind spot could hide a problem, as in a review or a diagnosis. It costs a Child per opinion, so keep it for work where a miss costs more.
+
+Copy `docs/user/examples/roles/ensemble-reviewer.toml` to `~/.config/regent/roles/`. It names no Harness and lets an agent choose one, so one Role serves every reviewer:
+
+<<< @/examples/roles/ensemble-reviewer.toml
+
+Save this skill as `~/.claude/skills/ensemble-review/SKILL.md`, and replace its three models:
+
+<<< @/examples/skills/ensemble-review/SKILL.md{md}
+
+With `wake` `all`, the implementor Wakes once, with every Reply. A reviewer that fails still ends its Request, so the others' Replies still come back.
+
+## 5. The Advisor
 
 The Advisor is a Claude Code Thread that floats over your current tab. Copy `docs/user/examples/roles/advisor.toml` to `~/.config/regent/roles/`:
 
@@ -78,7 +93,7 @@ Run `regent advisor` in a Rex tab to try it. To open it with a key, add a Rex ac
 
 Press Cmd-Shift-A in any tab. The Advisor joins the Project whose directory holds that pane's working directory.
 
-## 5. Work in another Project
+## 6. Work in another Project
 
 An implementor sometimes finds work that belongs to another Project. The work should answer to that Project's orchestrator, not to the implementor. The convention here is that a Project's orchestrator is the Thread named `<project>-main`. Change it to suit your own.
 
