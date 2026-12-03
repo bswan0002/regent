@@ -1,56 +1,74 @@
-import { assert, describe } from "@effect/vitest";
+import { TEST_FILE, ruleTester } from "../test/ruleTester.ts";
+import rule from "./no-manual-effect-runtime-in-tests.ts";
 
-import { createOxlintRuleHarness } from "../test/utils.ts";
+const runnerMessage = (runner: string) =>
+  `Do not use ${runner} in tests. Use @effect/vitest with it.effect(...) and test layers instead.`;
 
-const rule = createOxlintRuleHarness("regent/no-manual-effect-runtime-in-tests", {
-  filename: "fixture.test.ts",
-});
+const RUNTIME_METHODS = [
+  "runCallback",
+  "runCallbackWith",
+  "runFork",
+  "runForkWith",
+  "runPromise",
+  "runPromiseExit",
+  "runPromiseExitWith",
+  "runPromiseWith",
+  "runSync",
+  "runSyncExit",
+  "runSyncExitWith",
+  "runSyncWith",
+] as const;
 
-describe("regent/no-manual-effect-runtime-in-tests", () => {
-  rule.valid(
-    "allows @effect/vitest effect tests",
-    `
+ruleTester.run("no-manual-effect-runtime-in-tests", rule, {
+  valid: [
+    {
+      name: "allows @effect/vitest effect tests",
+      filename: TEST_FILE,
+      code: `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
 
       it.effect("runs an Effect", () => Effect.succeed("ok"));
     `,
-  );
+    },
+    {
+      name: "allows production runtime boundaries",
+      filename: "src/fixture.ts",
+      code: `
+    import * as Effect from "effect/Effect";
 
-  const runtimeMethods = [
-    "runCallback",
-    "runCallbackWith",
-    "runFork",
-    "runForkWith",
-    "runPromise",
-    "runPromiseExit",
-    "runPromiseExitWith",
-    "runPromiseWith",
-    "runSync",
-    "runSyncExit",
-    "runSyncExitWith",
-    "runSyncWith",
-  ] as const;
+    export const main = () => Effect.runPromise(Effect.void);
+  `,
+    },
+    {
+      name: "allows occurrences up to the ceiling",
+      filename: "legacy.test.ts",
+      options: [{ maxOccurrences: 2 }],
+      code: `
+      import * as Effect from "effect/Effect";
 
-  for (const method of runtimeMethods) {
-    rule.invalid(
-      `reports Effect.${method}`,
-      `
+      test("first", () => Effect.runSync(Effect.void));
+      test("second", () => Effect.runSync(Effect.void));
+    `,
+    },
+  ],
+  invalid: [
+    ...RUNTIME_METHODS.map((method) => ({
+      name: `reports Effect.${method}`,
+      filename: TEST_FILE,
+      code: `
         import * as Effect from "effect/Effect";
 
         test("runs an Effect", () => {
           Effect.${method}(Effect.succeed("ok"));
         });
       `,
-      (output) => {
-        assert.match(output, /Use @effect\/vitest with it\.effect/);
-      },
-    );
-  }
-
-  rule.invalid(
-    "reports ManagedRuntime.make",
-    `
+      errors: [{ message: runnerMessage(`Effect.${method}`) }],
+    })),
+    {
+      name: "reports ManagedRuntime.make",
+      filename: TEST_FILE,
+      code: `
       import * as Layer from "effect/Layer";
       import * as ManagedRuntime from "effect/ManagedRuntime";
 
@@ -58,47 +76,20 @@ describe("regent/no-manual-effect-runtime-in-tests", () => {
         ManagedRuntime.make(Layer.empty);
       });
     `,
-  );
-});
-
-const productionRule = createOxlintRuleHarness("regent/no-manual-effect-runtime-in-tests");
-
-productionRule.valid(
-  "allows production runtime boundaries",
-  `
-    import * as Effect from "effect/Effect";
-
-    export const main = () => Effect.runPromise(Effect.void);
-  `,
-);
-
-const legacyRule = createOxlintRuleHarness("regent/no-manual-effect-runtime-in-tests", {
-  filename: "legacy.test.ts",
-  ruleOptions: [{ maxOccurrences: 2 }],
-});
-
-describe("regent/no-manual-effect-runtime-in-tests with maxOccurrences", () => {
-  legacyRule.valid(
-    "allows occurrences up to the ceiling",
-    `
-      import * as Effect from "effect/Effect";
-
-      test("first", () => Effect.runSync(Effect.void));
-      test("second", () => Effect.runSync(Effect.void));
-    `,
-  );
-
-  legacyRule.invalid(
-    "reports occurrences beyond the ceiling",
-    `
+      errors: [{ message: runnerMessage("ManagedRuntime.make") }],
+    },
+    {
+      name: "reports occurrences beyond the ceiling",
+      filename: "legacy.test.ts",
+      options: [{ maxOccurrences: 2 }],
+      code: `
       import * as Effect from "effect/Effect";
 
       test("first", () => Effect.runSync(Effect.void));
       test("second", () => Effect.runSync(Effect.void));
       test("third", () => Effect.runSync(Effect.void));
     `,
-    (output) => {
-      assert.equal(output.match(/no-manual-effect-runtime-in-tests/g)?.length, 1);
+      errors: [{ message: runnerMessage("Effect.runSync"), line: 6 }],
     },
-  );
+  ],
 });

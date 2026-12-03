@@ -11,7 +11,7 @@ import type { ConfiguredHook, HookProblem } from "../hooks/hookConfig.ts";
 import { HookList, HookTest } from "../hooks/operations.ts";
 import { scopePhrase } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { projectFlag, scopeOf, table, threadArgument, withDaemon } from "./threads.ts";
+import { projectFlag, scopeOf, table, threadArgument, threadRef, withDaemon } from "./threads.ts";
 
 /** An argv as a shell would read it back; a script is its path. */
 const commandLine = (argv: ReadonlyArray<string>) =>
@@ -34,7 +34,7 @@ const listCommand = Command.make("hooks", { project: projectFlag, json: jsonFlag
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const list = yield* daemon.query(HookList, scopeOf(flags.project));
+        const list = yield* daemon.query(HookList, yield* scopeOf(flags.project));
         if (flags.json) return yield* printJson(list);
         const lines = [
           list.project === null
@@ -80,17 +80,14 @@ const testCommand = Command.make("test", {
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
       Effect.gen(function* () {
-        const preview = yield* daemon.query(HookTest, {
-          ...scopeOf(flags.project),
-          event: flags.event,
-          ref: flags.thread,
-        });
+        const { ref, where } = yield* threadRef(flags.thread, flags.project);
+        const preview = yield* daemon.query(HookTest, { ...where, event: flags.event, ref });
         if (flags.json) return yield* printJson(preview);
         const lines =
           preview.hooks.length === 0
-            ? [`No ${preview.event} Hooks run for ${flags.thread}.`]
+            ? [`No ${preview.event} Hooks run for ${ref}.`]
             : [
-                `${preview.event} for ${flags.thread} would run ${preview.hooks.length} Hook${preview.hooks.length === 1 ? "" : "s"}, in this order. Nothing ran.`,
+                `${preview.event} for ${ref} would run ${preview.hooks.length} Hook${preview.hooks.length === 1 ? "" : "s"}, in this order. Nothing ran.`,
               ];
         for (const hook of preview.hooks) {
           lines.push(

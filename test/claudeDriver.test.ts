@@ -1,105 +1,56 @@
-/** The Claude Driver against a fake Agent SDK `query()` (`fakeClaudeQuery.ts`). */
+/**
+ * What only the Claude Driver does, against a fake Agent SDK `query()` (`scriptedClaude.ts`). The
+ * lifecycle every Driver shares is in the Driver contract table (`driverContract.test.ts`).
+ */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real transcript files.
+// @effect-diagnostics nodeBuiltinImport:off -- Checks the adapter plugin on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Stream from "effect/Stream";
-import {
-  ASK_DENIED,
-  makeClaudeDriver,
-  PLAN_DENIED,
-  permissionResult,
-  readResult,
-} from "../src/claude/ClaudeDriver.ts";
+import { ASK_DENIED, PLAN_DENIED } from "../src/claude/ClaudeDriver.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { ADAPTER_PLUGIN_DIR } from "../src/claude/launch.ts";
-import { claudeTranscriptPath } from "../src/claude/transcript.ts";
-import {
-  CONTINUATION_TEXT,
-  claudeTurnOrigin,
-  unstartedTurnOrigin,
-} from "../src/claude/turnOrigin.ts";
-import type { DriverEvent } from "../src/headless/Driver.ts";
+import type { DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import { type FakeQuery, makeFakeQuery, result } from "./fakeClaudeQuery.ts";
-import { tempStateDir } from "./harness.ts";
-import { waitFor } from "./probe.ts";
+import { watchEvents } from "./driverContract.ts";
+import { type FakeQuery, result } from "./fakeClaudeQuery.ts";
+import { CONVERSATION, scriptClaude } from "./scriptedClaude.ts";
 
-const TEST_PATH = process.env["PATH"] ?? "";
 /** A scheduled wakeup far in the future. */
 const FAR_FUTURE = 4_102_444_800_000;
+const SESSION = "33333333-3333-3333-3333-333333333333";
 
-const start = (
-  options: {
-    sessionRef?: string;
-    configDir?: string;
-    mustResume?: boolean;
-    launchArgs?: ReadonlyArray<string>;
-    hasParent?: boolean;
-    /** The session's transcript, written before the start. */
-    transcript?: string;
-    /** More launch env, as a Role's `[launch] env` gives it. */
-    env?: Readonly<Record<string, string>>;
-    /** Undefined: Claude Code's own default (#245). */
-    model?: string | undefined;
-  } = {},
-) =>
+const start = (spec: Partial<StartSpec> = {}, transcript?: string) =>
   Effect.gen(function* () {
-    const dir = yield* tempStateDir;
-    const cwd = NodeFS.realpathSync(dir);
-    const { fake, query } = makeFakeQuery();
-    const env = {
-      PATH: TEST_PATH,
-      REGENT_THREAD: "thread-1",
-      CLAUDE_CONFIG_DIR: options.configDir ?? NodePath.join(cwd, "claude-config"),
-      ...options.env,
-    };
-    if (options.transcript !== undefined && options.sessionRef !== undefined) {
-      const path = claudeTranscriptPath(env, cwd, options.sessionRef);
-      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-      NodeFS.writeFileSync(path, options.transcript);
+    const claude = yield* scriptClaude;
+    if (transcript !== undefined && spec.sessionRef !== undefined) {
+      yield* claude.writeTranscript(spec.sessionRef, transcript);
     }
-    const driver = makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" });
-    const process_ = yield* driver.start({
-      threadId: "thread-1",
-      cwd,
-      model: "model" in options ? options.model : "claude-opus-5-5",
-      permissionMode: "manual",
-      sessionRef: options.sessionRef,
-      mustResume: options.mustResume ?? false,
-      launchArgs: options.launchArgs ?? [],
-      ...(options.hasParent === undefined ? {} : { hasParent: options.hasParent }),
-      env,
-    });
-    const events: Array<DriverEvent> = [];
-    yield* process_.events.pipe(
-      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-      Effect.forkScoped,
-    );
-    return { fake, process: process_, events, cwd, env };
+    const process = yield* claude.start(spec);
+    const events = yield* watchEvents(process);
+    return { claude, sdk: claude.sdk, process, events };
   });
 
-const turnEvents = (events: Array<DriverEvent>) =>
+const turnEvents = (events: ReadonlyArray<DriverEvent>) =>
   events.filter((event) => event.type === "turn-started" || event.type === "turn-ended");
 
 describe("the Claude Driver", () => {
   it.effect("launches with the fixed options, the Adapter plugin, and a fresh session id", () =>
     Effect.gen(function* () {
-      const { fake, process, cwd, env } = yield* start();
-      expect(fake.options).toMatchObject({
+      const { claude, sdk, process } = yield* start();
+      expect(sdk.options).toMatchObject({
         systemPrompt: { type: "preset", preset: "claude_code" },
         settingSources: ["user", "project", "local"],
         permissionMode: "manual",
-        cwd,
+        cwd: claude.cwd,
         pathToClaudeCodeExecutable: "/usr/local/bin/claude-fake",
         model: "claude-opus-5-5",
-        env: { CLAUDE_CODE_ARTIFACT: "1", ...env },
+        env: { CLAUDE_CODE_ARTIFACT: "1", ...claude.env },
         plugins: [{ type: "local", path: ADAPTER_PLUGIN_DIR }],
         sessionId: process.sessionRef,
       });
-      expect(fake.options?.resume).toBeUndefined();
+      expect(sdk.options?.resume).toBeUndefined();
       expect(
         NodeFS.existsSync(NodePath.join(ADAPTER_PLUGIN_DIR, ".claude-plugin", "plugin.json")),
       ).toBe(true);
@@ -110,16 +61,16 @@ describe("the Claude Driver", () => {
   it.effect("turns on artifacts Headless, unless the launch env already decides", () =>
     Effect.gen(function* () {
       const on = yield* start();
-      expect(on.fake.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("1");
-      expect(on.fake.options?.env?.["CLAUDE_CODE_ENTRYPOINT"]).toBeUndefined();
+      expect(on.sdk.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("1");
+      expect(on.sdk.options?.env?.["CLAUDE_CODE_ENTRYPOINT"]).toBeUndefined();
       const off = yield* start({ env: { CLAUDE_CODE_ARTIFACT: "0" } });
-      expect(off.fake.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("0");
+      expect(off.sdk.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("0");
     }).pipe(Effect.scoped),
   );
 
   it.effect("maps a Role's [launch] args onto the Agent SDK's options", () =>
     Effect.gen(function* () {
-      const { fake } = yield* start({
+      const { sdk } = yield* start({
         launchArgs: [
           "--add-dir",
           "/a",
@@ -133,7 +84,7 @@ describe("the Claude Driver", () => {
           "--debug",
         ],
       });
-      expect(fake.options).toMatchObject({
+      expect(sdk.options).toMatchObject({
         systemPrompt: { type: "preset", preset: "claude_code", append: "Be terse." },
         additionalDirectories: ["/a", "/b"],
         plugins: [
@@ -156,173 +107,70 @@ describe("the Claude Driver", () => {
     expect(attach.args.slice(-2)).toEqual(["--effort", "high"]);
   });
 
-  it.effect("resumes a session that has a transcript, and starts one that has none by id", () =>
-    Effect.gen(function* () {
-      const configDir = NodePath.join(yield* tempStateDir, "config");
-      const fresh = yield* start({ sessionRef: "11111111-1111-1111-1111-111111111111", configDir });
-      expect(fresh.fake.options).toMatchObject({
-        sessionId: "11111111-1111-1111-1111-111111111111",
-      });
-
-      const sessionId = "22222222-2222-2222-2222-222222222222";
-      const dir = NodeFS.realpathSync(yield* tempStateDir);
-      const transcript = claudeTranscriptPath({ CLAUDE_CONFIG_DIR: configDir }, dir, sessionId);
-      NodeFS.mkdirSync(NodePath.dirname(transcript), { recursive: true });
-      NodeFS.writeFileSync(transcript, '{"type":"summary"}\n{"type":"user","message":{}}\n');
-      expect(transcript).toContain(dir.replace(/[^A-Za-z0-9]/g, "-"));
-      const { query, fake } = makeFakeQuery();
-      yield* makeClaudeDriver({ query, claudePath: "/bin/true" }).start({
-        threadId: "t",
-        cwd: dir,
-        model: "m",
-        permissionMode: "auto",
-        sessionRef: sessionId,
-        mustResume: true,
-        launchArgs: [],
-        env: { PATH: TEST_PATH, CLAUDE_CONFIG_DIR: configDir },
-      });
-      expect(fake.options).toMatchObject({ resume: sessionId });
-      expect(fake.options?.sessionId).toBeUndefined();
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("with no model, leaves it to Claude Code and reports the one its init names", () =>
-    Effect.gen(function* () {
-      const { fake, process, events } = yield* start({ model: undefined });
-      expect(fake.options).not.toHaveProperty("model");
-      fake.push({
-        type: "system",
-        subtype: "init",
-        session_id: process.sessionRef,
-        model: "claude-opus-5-5",
-      });
-      yield* waitFor(() => events.some((event) => event.type === "model-reported"));
-      expect(events.filter((event) => event.type === "model-reported")).toEqual([
-        { type: "model-reported", model: "claude-opus-5-5" },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("queues prompts after the running turn and reports the prompts a turn consumed", () =>
-    Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
-      const first = yield* process.prompt("Say hello.");
-      const second = yield* process.prompt("Then this.");
-      expect(first.disposition).toBe("started");
-      expect(second.disposition).toBe("queued");
-      yield* waitFor(() => fake.received.length === 2);
-      expect(fake.received[0]).toMatchObject({
-        type: "user",
-        message: { role: "user", content: "Say hello." },
-        priority: "later",
-        uuid: first.ref,
-      });
-
-      fake.push(result({ result: "Hello.", user_message_uuids: [first.ref] }));
-      fake.push({
-        type: "assistant",
-        parent_tool_use_id: null,
-        message: { content: [{ type: "text", text: "Next" }] },
-      });
-      fake.push(result({ result: "Next.", user_message_uuids: [second.ref] }));
-      yield* waitFor(() => turnEvents(events).length === 4);
-      expect(turnEvents(events)).toEqual([
-        { type: "turn-started" },
-        { type: "turn-ended", outcome: "completed", finalText: "Hello.", promptRefs: [first.ref] },
-        { type: "turn-started" },
-        { type: "turn-ended", outcome: "completed", finalText: "Next.", promptRefs: [second.ref] },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
   // #65: the hook opens that turn at once, so the Driver must not wait for its first message.
-  it.effect("starts a queued prompt's turn when Claude starts the prompt", () =>
+  it.effect("queues a prompt behind the running turn, and starts its turn when Claude does", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { claude, sdk, process, events } = yield* start();
       const first = yield* process.prompt("Say hello.");
       const second = yield* process.prompt("Then this.");
-      fake.push(result({ result: "Hello.", user_message_uuids: [first.ref] }));
-      fake.push({ type: "command_lifecycle", command_uuid: second.ref, state: "started" });
-      yield* waitFor(() => turnEvents(events).length === 3);
-      expect(turnEvents(events)[2]).toEqual({ type: "turn-started" });
+      expect(second.disposition).toBe("queued");
+      yield* claude.received(2);
+      expect(sdk.received[1]).toMatchObject({
+        type: "user",
+        message: { role: "user", content: "Then this." },
+        priority: "later",
+        uuid: second.ref,
+      });
+      yield* claude.harness.endTurn("Hello.", [first.ref!]);
+      // Claude names the prompts a turn consumed.
+      expect(yield* events.next("turn-ended")).toMatchObject({ promptRefs: [first.ref] });
+      sdk.push({ type: "command_lifecycle", command_uuid: second.ref, state: "started" });
+      yield* events.next("turn-started");
       // Started, the turn is running: a steer goes into it.
       expect((yield* process.steer("Also this.")).disposition).toBe("queued");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("steers with priority next and reports the steer read once Claude starts it", () =>
+  it.effect("reads a steer once Claude starts it, not when Claude queues it", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { sdk, process, events } = yield* start();
       yield* process.prompt("Work.");
       const steered = yield* process.steer("Change course.");
-      expect(steered.disposition).toBe("queued");
-      yield* waitFor(() => fake.received.length === 2);
-      expect(fake.received[1]).toMatchObject({
-        message: { role: "user", content: "Change course." },
-        priority: "next",
-        uuid: steered.ref,
-      });
-      fake.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "queued" });
-      fake.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "started" });
-      yield* waitFor(() => events.some((event) => event.type === "steer-read"));
-      expect(events).toContainEqual({ type: "steer-read", ref: steered.ref });
+      sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "queued" });
+      sdk.push(result());
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      expect((yield* events.all).some((event) => event.type === "steer-read")).toBe(false);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports a steer Claude cancels unread as dropped, but not a cancelled turn", () =>
+  it.effect("does not report the started prompt of a turn Claude cancels as dropped", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { sdk, process, events } = yield* start();
       const first = yield* process.prompt("Work.");
-      const steered = yield* process.steer("Drop me.");
-      fake.push({ type: "command_lifecycle", command_uuid: first.ref, state: "started" });
-      fake.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "discarded" });
-      // Claude cancels the started prompt of a turn it interrupted: not a dropped input.
-      fake.push({ type: "command_lifecycle", command_uuid: first.ref, state: "cancelled" });
-      fake.push(result());
-      yield* waitFor(() => turnEvents(events).length === 2);
-      expect(events.filter((event) => event.type === "input-dropped")).toEqual([
-        { type: "input-dropped", ref: steered.ref },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("interrupts the running turn and keeps the process for the next prompt", () =>
-    Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
-      fake.interruptStyle = "result";
-      yield* process.prompt("A long task.");
-      yield* waitFor(() => fake.received.length === 1);
-      yield* process.interrupt;
-      expect(fake.interrupts).toBe(1);
-      yield* waitFor(() => turnEvents(events).length === 2);
-      expect(turnEvents(events)[1]).toMatchObject({ type: "turn-ended", outcome: "interrupted" });
-
-      const next = yield* process.prompt("Then this.");
-      expect(next.disposition).toBe("started");
-      fake.push(result({ result: "Done.", user_message_uuids: [next.ref] }));
-      yield* waitFor(() => turnEvents(events).length === 4);
-      expect(turnEvents(events)[3]).toMatchObject({ outcome: "completed", finalText: "Done." });
-      expect(fake.closed).toBe(false);
+      sdk.push({ type: "command_lifecycle", command_uuid: first.ref, state: "started" });
+      sdk.push({ type: "command_lifecycle", command_uuid: first.ref, state: "cancelled" });
+      sdk.push(result());
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      expect((yield* events.all).filter((event) => event.type === "input-dropped")).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("forgets an interrupt once its turn ends normally", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
-      fake.interruptStyle = "ignored";
+      const { sdk, process, events } = yield* start();
       const first = yield* process.prompt("Nearly done.");
       yield* process.interrupt;
       // The turn finished before the interrupt reached it.
-      fake.push(result({ result: "Done.", user_message_uuids: [first.ref] }));
-      yield* waitFor(() => turnEvents(events).length === 2);
-      expect(turnEvents(events)[1]).toMatchObject({ outcome: "completed" });
+      sdk.push(result({ result: "Done.", user_message_uuids: [first.ref] }));
+      expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
 
       yield* process.prompt("Next.");
       // A later steer's extra mid-turn result is not an interruption.
-      fake.push(result({ terminal_reason: "aborted_streaming" }));
-      fake.push(result({ result: "Next done." }));
-      yield* waitFor(() => turnEvents(events).length === 4);
-      expect(turnEvents(events)[3]).toMatchObject({
+      sdk.push(result({ terminal_reason: "aborted_streaming" }));
+      sdk.push(result({ result: "Next done." }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
         outcome: "completed",
         finalText: "Next done.",
       });
@@ -331,41 +179,82 @@ describe("the Claude Driver", () => {
 
   it.effect("does not interrupt an idle process", () =>
     Effect.gen(function* () {
-      const { fake, process } = yield* start();
+      const { sdk, process } = yield* start();
       yield* process.interrupt;
-      expect(fake.interrupts).toBe(0);
+      expect(sdk.interrupts).toBe(0);
     }).pipe(Effect.scoped),
   );
 
   it.effect("ignores the extra mid-turn result a steer produces", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { sdk, process, events } = yield* start();
       yield* process.prompt("Work.");
-      fake.push(result({ terminal_reason: "aborted_streaming" }));
-      fake.push(result({ result: "Worked." }));
-      yield* waitFor(() => turnEvents(events).length === 2);
-      expect(turnEvents(events)[1]).toMatchObject({ outcome: "completed", finalText: "Worked." });
+      sdk.push(result({ terminal_reason: "aborted_streaming" }));
+      sdk.push(result({ terminal_reason: "aborted_tools" }));
+      sdk.push(result({ result: "Worked." }));
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "completed",
+        finalText: "Worked.",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    {
+      reads: "an error result as failed",
+      fields: { is_error: true, result: "API Error: 500" },
+      interrupted: false,
+      ended: { outcome: "failed", detail: "API Error: 500" },
+    },
+    {
+      reads: "a rate limit as failed",
+      fields: { api_error_status: 429 },
+      interrupted: false,
+      ended: { outcome: "failed", detail: "Claude API rate limit reached." },
+    },
+    {
+      reads: "an error during execution as failed",
+      fields: { subtype: "error_during_execution", errors: ["boom"] },
+      interrupted: false,
+      ended: { outcome: "failed", detail: "boom" },
+    },
+    {
+      reads: "an error during an interrupted turn as interrupted",
+      fields: { subtype: "error_during_execution", errors: [] },
+      interrupted: true,
+      ended: { outcome: "interrupted" },
+    },
+  ])("reads $reads", ({ fields, interrupted, ended }) =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      yield* process.prompt("Work.");
+      if (interrupted) yield* process.interrupt;
+      sdk.push(result(fields));
+      expect(yield* events.next("turn-ended")).toMatchObject(ended);
     }).pipe(Effect.scoped),
   );
 
   it.effect("counts a turn Claude starts by itself", () =>
     Effect.gen(function* () {
-      const { fake, events } = yield* start();
-      fake.push({
+      const { sdk, process, events } = yield* start();
+      sdk.push({
         type: "assistant",
         parent_tool_use_id: null,
         message: {
           content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }],
         },
       });
-      fake.push({
+      sdk.push({
         type: "user",
         parent_tool_use_id: null,
         message: { content: [{ type: "tool_result", tool_use_id: "t1" }] },
       });
-      fake.push(result());
-      yield* waitFor(() => turnEvents(events).length === 2);
-      expect(events.filter((event) => event.type === "activity")).toEqual([
+      sdk.push(result());
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      const all = yield* events.all;
+      expect(turnEvents(all).map((event) => event.type)).toEqual(["turn-started", "turn-ended"]);
+      expect(all.filter((event) => event.type === "activity")).toEqual([
         {
           type: "activity",
           activity: { kind: "tool-started", tool: "Bash", summary: '{"command":"ls"}' },
@@ -377,68 +266,69 @@ describe("the Claude Driver", () => {
 
   it.effect("opens a turn Claude starts by itself at its init, for a steer and an interrupt", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { sdk, process, events } = yield* start();
       // A background command finished: Claude starts a turn for its notice (#268).
-      fake.push({ type: "system", subtype: "task_notification", task_id: "b1" });
-      fake.push({ type: "system", subtype: "init", session_id: fake.options!.sessionId });
-      yield* waitFor(() => turnEvents(events).length === 1);
-      expect(turnEvents(events)).toEqual([{ type: "turn-started" }]);
+      sdk.push({ type: "system", subtype: "task_notification", task_id: "b1" });
+      sdk.push({ type: "system", subtype: "init", session_id: process.sessionRef });
+      yield* events.next("turn-started");
       expect((yield* process.steer("Also this.")).disposition).toBe("queued");
       yield* process.interrupt;
-      expect(fake.interrupts).toBe(1);
+      expect(sdk.interrupts).toBe(1);
     }).pipe(Effect.scoped),
   );
 
   it.effect("treats the iterator's exception after interrupt() as a normal cut-off", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { claude, sdk, process, events } = yield* start();
+      sdk.interruptStyle = "throws";
       yield* process.prompt("A long task.");
-      yield* waitFor(() => fake.received.length === 1);
+      yield* claude.received(1);
       const exit = yield* process.stop;
-      expect(fake.interrupts).toBe(1);
+      expect(sdk.interrupts).toBe(1);
       expect(exit.code).toBe(0);
-      yield* waitFor(() => turnEvents(events).length === 2);
-      expect(turnEvents(events)[1]).toMatchObject({ type: "turn-ended", outcome: "interrupted" });
+      expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
       expect(processStart(process.pid)).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stops an idle process by ending its input, without an interrupt", () =>
+  it.effect("stops an idle process by ending its input, and leaves no process", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
-      const stopped = yield* Effect.forkScoped(process.stop);
-      yield* Fiber.join(stopped);
-      expect(fake.interrupts).toBe(0);
-      expect(fake.closed).toBe(false);
-      expect(turnEvents(events)).toEqual([]);
+      const { sdk, process, events } = yield* start();
+      yield* process.stop;
+      expect(sdk.closed).toBe(false);
+      expect(turnEvents(yield* events.all)).toEqual([]);
+      expect(processStart(process.pid)).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
   it.effect("reports pending background tasks and scheduled wakeups", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
+      const { sdk, process, events } = yield* start();
       const pendingWork = process.pendingWork!;
       let markers = 0;
+      const untilText = (text: string): Effect.Effect<void> =>
+        events
+          .next("activity")
+          .pipe(
+            Effect.flatMap((event) =>
+              event.activity.kind === "text" && event.activity.text === text
+                ? Effect.void
+                : untilText(text),
+            ),
+          );
       /** Reads pending work once the Driver has handled everything pushed before. */
       const pendingAfterPushes = Effect.gen(function* () {
         const text = `marker-${++markers}`;
-        fake.push({
+        sdk.push({
           type: "assistant",
           parent_tool_use_id: null,
           message: { content: [{ type: "text", text }] },
         });
-        yield* waitFor(() =>
-          events.some(
-            (event) =>
-              event.type === "activity" &&
-              event.activity.kind === "text" &&
-              event.activity.text === text,
-          ),
-        );
+        yield* untilText(text);
         return yield* pendingWork;
       });
       expect(yield* pendingWork).toBe(false);
-      fake.push({
+      sdk.push({
         type: "system",
         subtype: "background_tasks_changed",
         tasks: [
@@ -447,19 +337,19 @@ describe("the Claude Driver", () => {
         ],
       });
       expect(yield* pendingAfterPushes).toBe(true);
-      fake.push({
+      sdk.push({
         type: "system",
         subtype: "background_tasks_changed",
         tasks: [{ task_id: "w1", task_type: "watcher", description: "watch", ambient: true }],
       });
       expect(yield* pendingAfterPushes).toBe(false);
 
-      fake.push({
+      sdk.push({
         type: "assistant",
         parent_tool_use_id: null,
         message: { content: [{ type: "tool_use", id: "w", name: "ScheduleWakeup", input: {} }] },
       });
-      fake.push({
+      sdk.push({
         type: "user",
         parent_tool_use_id: null,
         message: { content: [{ type: "tool_result", tool_use_id: "w" }] },
@@ -475,24 +365,27 @@ const newAbort = () => new AbortController();
 
 /** Calls the Driver's `canUseTool` as the SDK does. */
 const askToUse = (
-  fake: FakeQuery,
+  sdk: FakeQuery,
   toolName: string,
   input: Record<string, unknown>,
-  extra: { readonly signal?: AbortSignal; readonly toolUseID?: string } = {},
+  extra: {
+    readonly signal?: AbortSignal;
+    readonly suggestions?: ReadonlyArray<Record<string, unknown>>;
+  } = {},
 ) =>
   Effect.promise(() =>
-    fake.options!.canUseTool!(toolName, input, {
+    sdk.options!.canUseTool!(toolName, input, {
       signal: extra.signal ?? new AbortController().signal,
-      toolUseID: extra.toolUseID ?? "toolu_1",
+      toolUseID: "toolu_1",
       requestId: "req-1",
-      suggestions: [
+      suggestions: (extra.suggestions ?? [
         {
           type: "addRules",
           rules: [{ toolName }],
           behavior: "allow",
           destination: "localSettings",
         },
-      ],
+      ]) as never,
       title: `Claude wants to use ${toolName}`,
       decisionReason: "outside the mode",
     }),
@@ -501,10 +394,9 @@ const askToUse = (
 describe("the Claude Driver's Approvals", () => {
   it.effect("holds a tool call outside the mode until Ben's answer reaches it", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
-      const asked = yield* askToUse(fake, "Write", { file_path: "a.txt" }).pipe(Effect.forkScoped);
-      yield* waitFor(() => events.some((event) => event.type === "approval-requested"));
-      expect(events).toContainEqual({
+      const { sdk, process, events } = yield* start();
+      const asked = yield* askToUse(sdk, "Write", { file_path: "a.txt" }).pipe(Effect.forkScoped);
+      expect(yield* events.next("approval-requested")).toEqual({
         type: "approval-requested",
         request: {
           requestId: "toolu_1",
@@ -535,48 +427,108 @@ describe("the Claude Driver's Approvals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports a request Claude withdraws, and answers it cancelled", () =>
+  const suggestion = {
+    type: "addRules",
+    rules: [{ toolName: "Write", ruleContent: "a.txt" }],
+    behavior: "allow",
+    destination: "localSettings",
+  };
+
+  it.effect.each([
+    {
+      answer: "an allow for the session with Claude's suggestions",
+      suggestions: [suggestion],
+      given: { decision: "allow", scope: "session" } as const,
+      result: {
+        behavior: "allow",
+        updatedInput: { file_path: "a.txt" },
+        toolUseID: "toolu_1",
+        updatedPermissions: [{ ...suggestion, destination: "session" }],
+      },
+    },
+    {
+      answer: "an allow for the session with no suggestions, as a rule for the tool",
+      suggestions: [],
+      given: { decision: "allow", scope: "session" } as const,
+      result: {
+        behavior: "allow",
+        updatedInput: { file_path: "a.txt" },
+        toolUseID: "toolu_1",
+        updatedPermissions: [
+          {
+            type: "addRules",
+            rules: [{ toolName: "Write" }],
+            behavior: "allow",
+            destination: "session",
+          },
+        ],
+      },
+    },
+    {
+      answer: "a deny with Ben's reason",
+      suggestions: [],
+      given: { decision: "deny", reason: "No." } as const,
+      result: {
+        behavior: "deny",
+        message: "The human declined this tool call and said:\nNo.",
+        toolUseID: "toolu_1",
+      },
+    },
+    {
+      answer: "a deny with no reason",
+      suggestions: [],
+      given: { decision: "deny" } as const,
+      result: {
+        behavior: "deny",
+        message: "The human declined this tool call.",
+        toolUseID: "toolu_1",
+      },
+    },
+  ])("hands Claude $answer", ({ suggestions, given, result: expected }) =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start();
-      const abort = newAbort();
-      const asked = yield* askToUse(fake, "Bash", { command: "ls" }, { signal: abort.signal }).pipe(
+      const { sdk, process, events } = yield* start();
+      const asked = yield* askToUse(sdk, "Write", { file_path: "a.txt" }, { suggestions }).pipe(
         Effect.forkScoped,
       );
-      yield* waitFor(() => events.some((event) => event.type === "approval-requested"));
+      yield* events.next("approval-requested");
+      yield* process.answerApproval!("toolu_1", given);
+      expect(yield* Fiber.join(asked)).toEqual(expected);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a request Claude withdraws, and answers it cancelled", () =>
+    Effect.gen(function* () {
+      const { sdk, process, events } = yield* start();
+      const abort = newAbort();
+      const asked = yield* askToUse(sdk, "Bash", { command: "ls" }, { signal: abort.signal }).pipe(
+        Effect.forkScoped,
+      );
+      yield* events.next("approval-requested");
       abort.abort();
       expect(yield* Fiber.join(asked)).toMatchObject({ behavior: "deny", interrupt: true });
-      yield* waitFor(() => events.some((event) => event.type === "approval-withdrawn"));
-      expect(events).toContainEqual({ type: "approval-withdrawn", requestId: "toolu_1" });
+      expect(yield* events.next("approval-withdrawn")).toEqual({
+        type: "approval-withdrawn",
+        requestId: "toolu_1",
+      });
       expect(yield* process.answerApproval!("toolu_1", { decision: "allow", scope: "once" })).toBe(
         false,
       );
     }).pipe(Effect.scoped),
   );
 
-  it.effect("redirects a Child's AskUserQuestion to regent_ask, with no Attention item", () =>
+  it.effect("reports a Child's proposed plan for Ben: a plan is not a Question", () =>
     Effect.gen(function* () {
-      const { fake, events } = yield* start({ hasParent: true });
-      const asked = yield* askToUse(fake, "AskUserQuestion", {
-        questions: [{ question: "Which database?", header: "DB", options: [], multiSelect: false }],
-      });
-      expect(asked).toMatchObject({
-        behavior: "deny",
-        message: "Use regent_ask; nobody is at this terminal.",
-      });
-      // ExitPlanMode is not a Question: it still goes to Ben.
-      const planned = yield* askToUse(fake, "ExitPlanMode", { plan: "1. Do it." });
+      const { sdk, events } = yield* start({ hasParent: true });
+      const planned = yield* askToUse(sdk, "ExitPlanMode", { plan: "1. Do it." });
       expect(planned).toMatchObject({ behavior: "deny", message: PLAN_DENIED });
-      yield* waitFor(() => events.some((event) => event.type === "dialog-cancelled"));
-      expect(
-        events.filter((event) => event.type === "dialog-cancelled").map((event) => event.method),
-      ).toEqual(["ExitPlanMode"]);
+      expect(yield* events.next("dialog-cancelled")).toMatchObject({ method: "ExitPlanMode" });
     }).pipe(Effect.scoped),
   );
 
   it.effect("answers AskUserQuestion and ExitPlanMode at once, and reports them for Ben", () =>
     Effect.gen(function* () {
-      const { fake, events } = yield* start();
-      const asked = yield* askToUse(fake, "AskUserQuestion", {
+      const { sdk, process, events } = yield* start();
+      const asked = yield* askToUse(sdk, "AskUserQuestion", {
         questions: [
           {
             question: "Which database?",
@@ -587,12 +539,11 @@ describe("the Claude Driver's Approvals", () => {
         ],
       });
       expect(asked).toMatchObject({ behavior: "deny", message: ASK_DENIED });
-      const planned = yield* askToUse(fake, "ExitPlanMode", { plan: "1. Do it." });
+      const planned = yield* askToUse(sdk, "ExitPlanMode", { plan: "1. Do it." });
       expect(planned).toMatchObject({ behavior: "deny", message: PLAN_DENIED });
-      yield* waitFor(
-        () => events.filter((event) => event.type === "dialog-cancelled").length === 2,
-      );
-      expect(events.filter((event) => event.type === "dialog-cancelled")).toEqual([
+      yield* process.stop;
+      const all = yield* events.all;
+      expect(all.filter((event) => event.type === "dialog-cancelled")).toEqual([
         {
           type: "dialog-cancelled",
           method: "AskUserQuestion",
@@ -606,22 +557,21 @@ describe("the Claude Driver's Approvals", () => {
           detail: "1. Do it.",
         },
       ]);
-      expect(events.some((event) => event.type === "approval-requested")).toBe(false);
+      expect(all.some((event) => event.type === "approval-requested")).toBe(false);
     }).pipe(Effect.scoped),
   );
 
   it.effect("cancels an MCP elicitation and reports it", () =>
     Effect.gen(function* () {
-      const { fake, events } = yield* start();
+      const { sdk, events } = yield* start();
       const answered = yield* Effect.promise(() =>
-        fake.options!.onElicitation!(
+        sdk.options!.onElicitation!(
           { serverName: "github", message: "Sign in", mode: "url", url: "https://example.com" },
           { signal: new AbortController().signal, requestId: "e1" },
         ),
       );
       expect(answered).toEqual({ action: "cancel" });
-      yield* waitFor(() => events.some((event) => event.type === "dialog-cancelled"));
-      expect(events).toContainEqual({
+      expect(yield* events.next("dialog-cancelled")).toEqual({
         type: "dialog-cancelled",
         method: "MCP elicitation",
         title: "github: Sign in",
@@ -632,165 +582,50 @@ describe("the Claude Driver's Approvals", () => {
 
   it.effect("applies a new model and Permission mode to the running query", () =>
     Effect.gen(function* () {
-      const { fake, process } = yield* start();
+      const { sdk, process } = yield* start();
       yield* process.applySettings!({ model: "claude-haiku-5-5", permissionMode: "acceptEdits" });
       yield* process.applySettings!({ permissionMode: "manual" });
-      expect(fake.settings).toEqual(["model claude-haiku-5-5", "mode acceptEdits", "mode manual"]);
+      expect(sdk.settings).toEqual(["model claude-haiku-5-5", "mode acceptEdits", "mode manual"]);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("Ben's answer as a permission result", () => {
-  const base = {
-    toolName: "Write",
-    toolInput: { file_path: "a.txt" },
-    toolUseID: "toolu_1",
-  };
-
-  it("allows for the session with Claude's suggestions, or a rule for the tool", () => {
-    const suggestion = {
-      type: "addRules" as const,
-      rules: [{ toolName: "Write", ruleContent: "a.txt" }],
-      behavior: "allow" as const,
-      destination: "localSettings" as const,
-    };
-    expect(
-      permissionResult({
-        ...base,
-        suggestions: [suggestion],
-        answer: { decision: "allow", scope: "session" },
-      }),
-    ).toEqual({
-      behavior: "allow",
-      updatedInput: { file_path: "a.txt" },
-      toolUseID: "toolu_1",
-      updatedPermissions: [{ ...suggestion, destination: "session" }],
-    });
-    expect(
-      permissionResult({
-        ...base,
-        suggestions: undefined,
-        answer: { decision: "allow", scope: "session" },
-      }),
-    ).toMatchObject({
-      updatedPermissions: [
-        {
-          type: "addRules",
-          rules: [{ toolName: "Write" }],
-          behavior: "allow",
-          destination: "session",
-        },
-      ],
-    });
-  });
-
-  it("denies with Ben's reason, when he gave one", () => {
-    expect(
-      permissionResult({ ...base, suggestions: [], answer: { decision: "deny", reason: "No." } }),
-    ).toEqual({
-      behavior: "deny",
-      message: "The human declined this tool call and said:\nNo.",
-      toolUseID: "toolu_1",
-    });
-    expect(
-      permissionResult({ ...base, suggestions: [], answer: { decision: "deny" } }),
-    ).toMatchObject({ message: "The human declined this tool call." });
-  });
-});
-
-describe("reading a Claude result", () => {
-  const read = (fields: Record<string, unknown>, interruptRequested = false) =>
-    readResult(result(fields) as never, interruptRequested);
-
-  it("classifies each result", () => {
-    expect(read({})).toMatchObject({ kind: "turn-ended", outcome: "completed", finalText: "done" });
-    expect(read({ is_error: true, result: "API Error: 500" })).toMatchObject({
-      outcome: "failed",
-      detail: "API Error: 500",
-    });
-    expect(read({ api_error_status: 429 })).toMatchObject({ outcome: "failed" });
-    expect(read({ terminal_reason: "aborted_tools" })).toEqual({ kind: "ignore" });
-    expect(read({ terminal_reason: "aborted_tools" }, true)).toMatchObject({
-      outcome: "interrupted",
-    });
-    expect(read({ subtype: "error_during_execution", errors: ["boom"] })).toMatchObject({
-      outcome: "failed",
-      detail: "boom",
-    });
-    expect(read({ subtype: "error_during_execution", errors: [] }, true)).toMatchObject({
-      outcome: "interrupted",
-    });
-  });
-});
-
-describe("a Claude turn's origin", () => {
-  it("is Ben only for an unmarked prompt in an Attached TUI", () => {
-    const origin = (prompt: string, delivered: boolean, attached: boolean) =>
-      claudeTurnOrigin({ prompt, delivered, attached });
-    expect(origin("Fix the bug.", false, true)).toBe("ben");
-    expect(origin("Fix the bug.", false, false)).toBe("harness");
-    expect(origin("<task-notification>build done</task-notification>", false, true)).toBe(
-      "harness",
-    );
-    expect(origin("Fix the bug.", true, true)).toBe("regent");
-    expect(origin(`${CONTINUATION_TEXT} …`, true, false)).toBe("continuation");
-    expect(origin('  <agent-message from="a1">done</agent-message>', false, true)).toBe("subagent");
-  });
-
-  it("is Ben for a turn with no UserPromptSubmit only when its transcript row says human (#58)", () => {
-    const origin = (transcriptOrigin: string | undefined, delivered: boolean, attached: boolean) =>
-      unstartedTurnOrigin({ transcriptOrigin, delivered, attached });
-    expect(origin("human", false, true)).toBe("ben");
-    expect(origin("scheduled", false, true)).toBe("harness");
-    expect(origin(undefined, false, true)).toBe("harness");
-    expect(origin("human", false, false)).toBe("harness");
-    expect(origin("human", true, true)).toBe("regent");
-    expect(origin(undefined, true, false)).toBe("regent");
-  });
-});
-
-const SESSION = "33333333-3333-3333-3333-333333333333";
-const CONVERSATION = '{"type":"user","message":{"role":"user","content":"hi"}}\n';
-
 describe("the Claude Driver and lost sessions (#14)", () => {
-  it.effect("refuses to start a session with turns whose transcript is missing or empty", () =>
+  it.effect("refuses a session with turns whose transcript is missing or empty", () =>
     Effect.gen(function* () {
       const missing = yield* Effect.flip(start({ sessionRef: SESSION, mustResume: true }));
-      expect(missing).toMatchObject({
-        _tag: "SessionLost",
-        sessionRef: SESSION,
-        detail: "its transcript is missing",
-      });
-      expect(missing._tag === "SessionLost" && missing.modifiedAt).toBeFalsy();
-
+      expect(missing).toMatchObject({ detail: "its transcript is missing" });
       const empty = yield* Effect.flip(
-        start({ sessionRef: SESSION, mustResume: true, transcript: '{"type":"summary"}\n' }),
+        start({ sessionRef: SESSION, mustResume: true }, '{"type":"summary"}\n'),
       );
       expect(empty).toMatchObject({
         _tag: "SessionLost",
         detail: "its transcript holds no conversation",
       });
+      // The file is there: its last change may say another writer holds it.
       expect(empty._tag === "SessionLost" && typeof empty.modifiedAt).toBe("number");
     }).pipe(Effect.scoped),
   );
 
   it.effect("starts a session with no turns by id, even with no transcript", () =>
     Effect.gen(function* () {
-      const { fake } = yield* start({ sessionRef: SESSION, mustResume: false });
-      expect(fake.options).toMatchObject({ sessionId: SESSION });
+      const { sdk } = yield* start({ sessionRef: SESSION, mustResume: false });
+      expect(sdk.options).toMatchObject({ sessionId: SESSION });
+      expect(sdk.options?.resume).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
   it.effect("reports Claude finding no conversation to resume as a failed resume", () =>
     Effect.gen(function* () {
-      const { fake, process, events } = yield* start({
-        sessionRef: SESSION,
-        mustResume: true,
-        transcript: CONVERSATION,
-      });
-      expect(fake.options).toMatchObject({ resume: SESSION });
+      const { sdk, process, events } = yield* start(
+        { sessionRef: SESSION, mustResume: true },
+        CONVERSATION,
+      );
+      expect(sdk.options).toMatchObject({ resume: SESSION });
+      // Reusing `sessionId` on a session with turns fails "already in use".
+      expect(sdk.options?.sessionId).toBeUndefined();
       yield* process.prompt("Hello.");
-      fake.push(
+      sdk.push(
         result({
           subtype: "error_during_execution",
           terminal_reason: undefined,
@@ -798,7 +633,7 @@ describe("the Claude Driver and lost sessions (#14)", () => {
         }),
       );
       // The result is read once its turn has ended.
-      yield* waitFor(() => turnEvents(events).length === 2);
+      yield* events.next("turn-ended");
       const exit = yield* process.stop;
       expect(exit.resumeFailed).toMatchObject({
         sessionRef: SESSION,
@@ -809,22 +644,21 @@ describe("the Claude Driver and lost sessions (#14)", () => {
 
   it.effect("ends a Headless resume that raises the resume_return dialog as a failed resume", () =>
     Effect.gen(function* () {
-      const { fake, process } = yield* start({
-        sessionRef: SESSION,
-        mustResume: true,
-        transcript: CONVERSATION,
-      });
+      const { sdk, process } = yield* start(
+        { sessionRef: SESSION, mustResume: true },
+        CONVERSATION,
+      );
       // Claude is not asked to raise it, so it resumes with the full history.
-      expect(fake.options?.supportedDialogKinds).toBeUndefined();
+      expect(sdk.options?.supportedDialogKinds).toBeUndefined();
       const answer = yield* Effect.promise(() =>
-        fake.options!.onUserDialog!(
+        sdk.options!.onUserDialog!(
           { dialogKind: "resume_return", payload: { sessionAgeMinutes: 900 } },
           { signal: new AbortController().signal, requestId: "r1" },
         ),
       );
       expect(answer).toEqual({ behavior: "cancelled" });
       const exit = yield* process.exited;
-      expect(fake.closed).toBe(true);
+      expect(sdk.closed).toBe(true);
       expect(exit.resumeFailed).toMatchObject({
         sessionRef: SESSION,
         detail: "Claude asked whether to compact the session before resuming it",
@@ -834,19 +668,15 @@ describe("the Claude Driver and lost sessions (#14)", () => {
 
   it.effect("cancels any other dialog and keeps the process", () =>
     Effect.gen(function* () {
-      const { fake } = yield* start({
-        sessionRef: SESSION,
-        mustResume: true,
-        transcript: CONVERSATION,
-      });
+      const { sdk } = yield* start({ sessionRef: SESSION, mustResume: true }, CONVERSATION);
       const answer = yield* Effect.promise(() =>
-        fake.options!.onUserDialog!(
+        sdk.options!.onUserDialog!(
           { dialogKind: "refusal_fallback_prompt", payload: {} },
           { signal: new AbortController().signal, requestId: "r2" },
         ),
       );
       expect(answer).toEqual({ behavior: "cancelled" });
-      expect(fake.closed).toBe(false);
+      expect(sdk.closed).toBe(false);
     }).pipe(Effect.scoped),
   );
 });

@@ -161,7 +161,7 @@ const claudeTranscriptState = (
  */
 type SdkPermissionMode = NonNullable<Options["permissionMode"]>;
 
-export type ResultReading =
+type ResultReading =
   | { readonly kind: "ignore" }
   | {
       readonly kind: "turn-ended";
@@ -173,10 +173,7 @@ export type ResultReading =
 /**
  * What a `result` means for the turn. `interruptRequested`: regent asked this turn to stop.
  */
-export const readResult = (
-  result: SDKResultMessage,
-  interruptRequested: boolean,
-): ResultReading => {
+const readResult = (result: SDKResultMessage, interruptRequested: boolean): ResultReading => {
   const aborted =
     result.terminal_reason === "aborted_streaming" || result.terminal_reason === "aborted_tools";
   if (aborted && !interruptRequested) return { kind: "ignore" };
@@ -222,7 +219,7 @@ export const readResult = (
  * (`ClaudeAdapterV2.ts:5020-5083`): an allow for the session turns Claude's suggestions, or a
  * rule for the tool, into session permissions.
  */
-export const permissionResult = (input: {
+const permissionResult = (input: {
   readonly toolName: string;
   readonly toolInput: Record<string, unknown>;
   readonly toolUseID: string;

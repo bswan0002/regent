@@ -33,12 +33,15 @@ export const findCustomSubcommand = (
 };
 
 /**
- * Runs it and exits with its code, or 128 plus the signal that killed it, as git does. The
+ * Runs it, and passes `exit` its code, or 128 plus the signal that killed it, as git does. The
  * terminal's signals (Ctrl-C, Ctrl-\, a hangup) reach it through the tty, so regent ignores them
  * and outlives it; a SIGTERM sent to regent alone is passed on. This runs outside
  * `NodeRuntime.runMain`, which would end regent on the first Ctrl-C while the command still runs.
  */
-export const runCustomSubcommand = ({ path, args }: CustomSubcommand): void => {
+export const runCustomSubcommand = (
+  { path, args }: CustomSubcommand,
+  exit: (code: number) => void,
+): void => {
   for (const signal of ["SIGINT", "SIGQUIT", "SIGHUP"] as const) process.on(signal, () => {});
   // Registered before spawning: a SIGTERM between the spawn and the handler would end regent by
   // default and orphan the command (#200). The handler runs only once this function returns.
@@ -47,9 +50,9 @@ export const runCustomSubcommand = ({ path, args }: CustomSubcommand): void => {
   child = NodeChildProcess.spawn(path, [...args], { stdio: "inherit" });
   child.once("error", (error) => {
     process.stderr.write(`regent: ${path}: ${error.message}\n`);
-    process.exitCode = 1;
+    exit(1);
   });
   child.once("exit", (code, signal) => {
-    process.exitCode = code ?? 128 + (signal === null ? 0 : NodeOS.constants.signals[signal]);
+    exit(code ?? 128 + (signal === null ? 0 : NodeOS.constants.signals[signal]));
   });
 };
