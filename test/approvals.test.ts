@@ -6,48 +6,18 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as SqlClient from "effect/sql/SqlClient";
 import type { ApprovalAnswer } from "../src/approvals/operations.ts";
 import type { ThreadSet } from "../src/threads/operations.ts";
-import { type PayloadOf, queryOperation } from "../src/engine/Operation.ts";
-import { continuationBlocked, supersedeApprovals } from "../src/approvals/approvals.ts";
-import { command, type ModuleFactory, query, stage } from "../src/engine/Module.ts";
+import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
-import { eventually, waitFor } from "./probe.ts";
+import { eventually, settle, waitFor } from "./probe.ts";
 import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
 import { makeWorld, nextCommandId } from "./world.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
-
-/**
- * Plays Attach's decider (#10), which supersedes a pending Approval in its own transaction, and
- * reads whether Continuation is blocked, as crash recovery's (#13) will.
- */
-const ContinuationBlocked = queryOperation("probe.continuation-blocked", {
-  input: Schema.Struct({ threadId: Schema.String }),
-  result: Schema.Boolean,
-});
-
-const attachProbe: ModuleFactory = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  return {
-    name: "attach-probe",
-    commands: {
-      "probe.attach": command(Schema.Struct({}), ({ threadId }) =>
-        supersedeApprovals(sql, threadId!).pipe(Effect.flatMap(stage), Effect.as({})),
-      ),
-    },
-    queries: {
-      "probe.continuation-blocked": query(ContinuationBlocked, ({ threadId }) =>
-        continuationBlocked(sql, threadId),
-      ),
-    },
-  };
-});
 
 const setup = (
   options: { readonly driver?: FakeDriverOptions; readonly harness?: "claude" | "pi" } = {},
@@ -60,7 +30,6 @@ const setup = (
       ...(stateDir === undefined ? {} : { stateDir }),
       [harness]: options.driver ?? {},
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
-      probes: [attachProbe],
     });
     const fake = world[harness];
     const { dispatch, query: query_, notifier } = world;
@@ -76,7 +45,6 @@ const setup = (
         }),
       set: (threadId: string, payload: PayloadOf<typeof ThreadSet>) =>
         dispatch("thread.set", payload, threadId),
-      continuationBlocked: (threadId: string) => query_(ContinuationBlocked, { threadId }),
     };
     /** Wakes the Thread, so it has a process. */
     const wake = (threadId: string) => world.wake(fake, threadId, "Write the file.");
@@ -319,7 +287,6 @@ describe("an interrupt to a Thread blocked on an Approval", () => {
         (detail) => detail.turnState !== "blocked-on-approval",
       );
       expect(yield* fixture.regent.attention()).toEqual([]);
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
     }).pipe(Effect.scoped),
   );
 });
@@ -340,7 +307,6 @@ describe("an Approval that can no longer be answered", () => {
       expect(openItems(items, "approval-expired")[0]).toMatchObject({
         summary: expect.stringContaining("its turn ended"),
       });
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(true);
       expect(
         yield* rejected(fixture.regent.answer(approvalId, { decision: "allow" })),
       ).toMatchObject({
@@ -350,7 +316,6 @@ describe("an Approval that can no longer be answered", () => {
       // Ben speaking to the Thread is Ben acting.
       yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Use another path." });
       expect(openItems(yield* fixture.regent.attention(), "approval-expired")).toEqual([]);
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
     }).pipe(Effect.scoped),
   );
 
@@ -365,22 +330,25 @@ describe("an Approval that can no longer be answered", () => {
         (items) => openItems(items, "approval-expired").length === 1,
       );
       expect(items[0]!.summary).toContain("Claude withdrew the request");
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(true);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("expires when its process exits", () =>
+  it.effect("expires when its process exits, and its cut turn is not continued", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
       const { process } = yield* fixture.requestApproval(thread.id);
+      yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       yield* process.exit(1);
       const items = yield* eventually(
         fixture.regent.attention(),
         (items) => openItems(items, "approval-expired").length === 1,
       );
       expect(items[0]!.summary).toContain("its Headless process exited");
-      expect((yield* fixture.regent.show(thread.id)).turnState).not.toBe("blocked-on-approval");
+      // The tool call never ran, so Continuation waits for Ben.
+      yield* settle;
+      expect(fixture.fake.processes).toHaveLength(1);
+      expect((yield* fixture.regent.show(thread.id)).turnState).toBe("cut-off");
     }).pipe(Effect.scoped),
   );
 
@@ -397,7 +365,6 @@ describe("an Approval that can no longer be answered", () => {
       // The turn was open before the Stop hook, so idle comes from its end.
       yield* eventually(fixture.regent.show(thread.id), (detail) => detail.turnState === "idle");
       expect(yield* fixture.regent.attention()).toEqual([]);
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
     }).pipe(Effect.scoped),
   );
 
@@ -433,7 +400,6 @@ describe("an Approval that can no longer be answered", () => {
       expect(detail.approvals).toEqual([]);
       expect(openItems(yield* after.regent.attention(), "approval-pending")).toEqual([]);
       expect(openItems(yield* after.regent.attention(), "approval-expired")).toHaveLength(1);
-      expect(yield* after.regent.continuationBlocked(thread.id)).toBe(true);
     }).pipe(Effect.scoped),
   );
 
@@ -452,7 +418,6 @@ describe("an Approval that can no longer be answered", () => {
       expect(openItems(items, "approval-expired")[0]).toMatchObject({
         summary: expect.stringContaining("the Daemon restarted"),
       });
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(true);
     }).pipe(Effect.scoped),
   );
 
@@ -464,26 +429,6 @@ describe("an Approval that can no longer be answered", () => {
       yield* fixture.dispatch("thread.archive", {}, thread.id);
       yield* waitFor(() => fixture.fake.latest.exited);
       expect(yield* fixture.regent.attention()).toEqual([]);
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("is superseded by Attach, and the call's withdrawal then changes nothing", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
-      const { process, approvalId } = yield* fixture.requestApproval(thread.id);
-      yield* fixture.dispatch(looseCommand("probe.attach"), {}, thread.id);
-      yield* process.withdrawApproval("toolu_1");
-      yield* process.exit(0);
-      yield* eventually(fixture.regent.show(thread.id), (detail) => detail.lease === null);
-      expect(yield* fixture.regent.attention()).toEqual([]);
-      expect(yield* fixture.regent.continuationBlocked(thread.id)).toBe(false);
-      expect(
-        yield* rejected(fixture.regent.answer(approvalId, { decision: "allow" })),
-      ).toMatchObject({
-        error: { message: expect.stringContaining("superseded") },
-      });
     }).pipe(Effect.scoped),
   );
 });
