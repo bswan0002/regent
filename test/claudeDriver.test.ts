@@ -322,6 +322,33 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("does not ask again on stop for an interrupt already asked of the turn", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      yield* process.prompt(delivering("A long task."));
+      yield* claude.received(1);
+      yield* process.interrupt;
+      yield* process.stop;
+      expect(sdk.interrupts).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("kills claude when its stop is cut short, and another stop waits for that exit", () =>
+    Effect.gen(function* () {
+      const claude = yield* scriptClaude;
+      yield* claude.fakeCli("ignores-stop");
+      const process = yield* claude.start();
+      yield* Effect.promise(() => claude.sdk.untilIgnoringStop());
+      // Each stop runs until it waits for claude to exit after its input ends.
+      const first = yield* Effect.forkChild(process.stop, { startImmediately: true });
+      const second = yield* Effect.forkChild(process.stop, { startImmediately: true });
+      yield* Fiber.interrupt(first);
+      expect(yield* Fiber.join(second)).toMatchObject({ detail: "claude exited on SIGKILL" });
+      expect(claude.sdk.closed).toBe(false);
+      expect(processStart(process.pid)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stops an idle process by ending its input, and leaves no process", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();

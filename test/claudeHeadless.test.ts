@@ -9,17 +9,22 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CONTINUATION_TEXT } from "../src/claude/turnOrigin.ts";
+import { STOP_GRACE } from "../src/daemon/stopGrace.ts";
 import { DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { makeClaudeDriver } from "../src/claude/ClaudeDriver.ts";
 import { makeFakeQuery, result } from "./fakeClaudeQuery.ts";
 import { afterCommit } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { ThreadDetail } from "../src/threads/operations.ts";
@@ -853,6 +858,52 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
       const detail = yield* world.regent.show(thread.id);
       expect(messageOf(detail, "Stop.")?.outcome).toBe("interrupted");
       expect(detail.recentTurns[0]).toMatchObject({ origin: "harness", status: "interrupted" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a planned Daemon stop with a Headless Claude Thread (#435)", () => {
+  it.effect("closes the database before the grace exit when claude ignores its stop", () =>
+    Effect.gen(function* () {
+      // Claude never answers the interrupt, and its CLI ignores its input ending and TERM.
+      const { fake, query } = makeFakeQuery({ cli: "ignores-stop" });
+      fake.interruptStyle = "unanswered";
+      const daemonScope = yield* Scope.fork(yield* Effect.scope, "sequential");
+      yield* Effect.gen(function* () {
+        const world = yield* makeWorld({
+          projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n` },
+          drivers: () => ({
+            claude: makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" }),
+          }),
+        });
+        const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
+          readonly id: string;
+        };
+        yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Mid-turn when it stops." });
+        yield* world.drain();
+        yield* Effect.promise(() => fake.untilReceived(1));
+        yield* Effect.promise(() => fake.untilIgnoringStop());
+        yield* world.drain();
+      }).pipe(Scope.provide(daemonScope));
+      const stopAt = yield* Clock.currentTimeMillis;
+      let closed = false;
+      yield* Scope.close(daemonScope, Exit.void).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            closed = true;
+          }),
+        ),
+        Effect.forkChild,
+      );
+      // The close reaches the Supervisor's shutdown, which interrupts the running turn.
+      yield* waitOutsideDaemon(
+        "the stopping Daemon interrupts claude's turn",
+        () => fake.interrupts > 0,
+      );
+      // The Supervisor's shutdown gives up on claude in time to kill it, so the close is done
+      // before the Daemon's grace exit fires at STOP_GRACE.
+      yield* TestClock.setTime(stopAt + Duration.toMillis(STOP_GRACE) - 1);
+      yield* waitOutsideDaemon("the stopping Daemon's database writer closes", () => closed);
     }).pipe(Effect.scoped),
   );
 });
