@@ -174,6 +174,19 @@ describe("a paused Account's text (#421)", () => {
       "Peeking at alpha/a: idle, no process, 0 in Inbox, which waits for Account claude:/home/b/.claude, paused at its usage limit until 2026-12-03T18:00:00.000Z. Ctrl-C stops.",
     );
   });
+
+  it.each([
+    ["fallback", "until about 2026-12-03T18:00:00.000Z"],
+    ["far", "with no automatic resume (it resets at 2026-12-03T18:00:00.000Z)"],
+  ] as const)("says how a %s pause ends (#425)", (basis, ends) => {
+    const paused = { account: "pi:/p:openai", until: "2026-12-03T18:00:00.000Z", basis };
+    expect(
+      formatPeek(
+        { type: "snapshot", thread: "alpha/a", turnState: "idle", pid: null, inbox: [], paused },
+        partyNamer(HUMAN_SHELL),
+      ),
+    ).toContain(`paused at its usage limit ${ends}. Ctrl-C stops.`);
+  });
 });
 
 describe("regent delegate's text", () => {

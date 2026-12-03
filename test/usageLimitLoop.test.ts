@@ -169,21 +169,19 @@ describe("a Thread that keeps hitting the usage limit", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not count a failure that follows one with no reset time", () =>
+  it.effect("does not count a failure that follows a fallback pause (#425)", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach();
-      const { parent, child } = yield* delegated(daemon);
-      for (let i = 0; i < 5; i++) {
-        if (i > 0) {
-          yield* daemon.verbs
-            .of(latestOf(daemon, parent.thread.id))
-            .send({ to: { ref: child.id }, body: `Go on, ${i}.` });
-          yield* daemon.drain();
-        }
+      const { child } = yield* delegated(daemon);
+      yield* failsAtLimit(daemon, child.id, false);
+      for (let i = 0; i < 4; i++) {
+        // The fallback pause lifts, and its resume fails again with no reset time.
+        yield* resumes(daemon, child.id);
         yield* failsAtLimit(daemon, child.id, false);
       }
 
       expect(yield* loopItems(daemon)).toEqual([]);
+      expect((yield* daemon.regent.show(child.id)).paused).toMatchObject({ basis: "fallback" });
     }).pipe(Effect.scoped),
   );
 });
