@@ -110,7 +110,7 @@ describe("the fake Driver's steered", () => {
           threadId: "t-1",
           cwd: "/",
           model: undefined,
-          permissionMode: "default",
+          permissionMode: "manual",
           sessionRef: undefined,
           mustResume: false,
           env: {},
