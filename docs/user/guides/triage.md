@@ -59,6 +59,7 @@ Run the command in each item's **To resolve** line. The common cases:
 | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `wake-budget-spent` | Read the held Messages with `regent show <thread>`, then release them with `regent budget <thread> --reset`         |
 | `request-stalled`   | See where the Thread stopped with `regent show <thread>`, then send it a Message with `regent send <thread> <text>` |
+| `turn-silent`       | See what the Thread last did with `regent peek <thread>`. If it's stuck, stop it with `regent stop <thread>`        |
 | `approval-expired`  | Tell the Thread what to do next with `regent send <thread> <text>`                                                  |
 | `workspace-kept`    | Merge or push the branch, then run `regent workspace rm <thread>`                                                   |
 | `attach-failed`     | Fix the Thread's Layout, then run `regent attach <thread>` again, or `regent attach <thread> --here`                |

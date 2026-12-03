@@ -1476,10 +1476,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const thread = yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return {};
           const label = describe(thread);
+          // The Request whose requester waits on this turn: the oldest, when it serves several.
+          const served = (yield* Requests.servedRequests(sql, threadId))[0];
           const opened = yield* openAttention(sql, commandId, now, {
             kind: "turn-silent",
             threadId,
             causeKey: `turn-silent:${open.turn_id}`,
+            ...(served === undefined ? {} : { requestId: served.request_id }),
             summary: `${label}'s turn ${open.turn_id} has had no event from its Harness for ${silentFor(payload.silentForMs)}${payload.tool === undefined ? "" : `, while ${payload.tool} runs`}.`,
             hint: `See what it last did with \`regent peek ${label}\`. regent stopped nothing: \`regent stop ${label}\` ends the turn. This clears at the turn's next event, or its end.`,
           });
