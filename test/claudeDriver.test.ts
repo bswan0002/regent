@@ -11,9 +11,10 @@ import * as Fiber from "effect/Fiber";
 import { ASK_DENIED, PLAN_DENIED } from "../src/claude/ClaudeDriver.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { ADAPTER_PLUGIN_DIR } from "../src/claude/launch.ts";
+import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import type { DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import { watchEvents } from "./driverContract.ts";
+import { delivering, watchEvents } from "./driverContract.ts";
 import { type FakeQuery, result } from "./fakeClaudeQuery.ts";
 import { CONVERSATION, scriptClaude } from "./scriptedClaude.ts";
 
@@ -107,12 +108,25 @@ describe("the Claude Driver", () => {
     expect(attach.args.slice(-2)).toEqual(["--effort", "high"]);
   });
 
+  it.effect("gives each prompt a UUIDv5 of its delivery id, as its message uuid", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      yield* process.prompt({ deliveryId: "delivery:a", text: "One." });
+      yield* process.prompt({ deliveryId: "delivery:b", text: "Two." });
+      yield* claude.received(2);
+      const [one, two] = sdk.received.map((message) => message.uuid);
+      expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(one).toBe(claudePromptUuid("delivery:a"));
+      expect(two).not.toBe(one);
+    }).pipe(Effect.scoped),
+  );
+
   // #65: the hook opens that turn at once, so the Driver must not wait for its first message.
   it.effect("queues a prompt behind the running turn, and starts its turn when Claude does", () =>
     Effect.gen(function* () {
       const { claude, sdk, process, events } = yield* start();
-      const first = yield* process.prompt("Say hello.");
-      const second = yield* process.prompt("Then this.");
+      const first = yield* process.prompt(delivering("Say hello."));
+      const second = yield* process.prompt(delivering("Then this."));
       expect(second.disposition).toBe("queued");
       yield* claude.received(2);
       expect(sdk.received[1]).toMatchObject({
@@ -127,15 +141,15 @@ describe("the Claude Driver", () => {
       sdk.push({ type: "command_lifecycle", command_uuid: second.ref, state: "started" });
       yield* events.next("turn-started");
       // Started, the turn is running: a steer goes into it.
-      expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+      expect((yield* process.steer(delivering("Also this."))).disposition).toBe("queued");
     }).pipe(Effect.scoped),
   );
 
   it.effect("reads a steer once Claude starts it, not when Claude queues it", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
-      const steered = yield* process.steer("Change course.");
+      yield* process.prompt(delivering("Work."));
+      const steered = yield* process.steer(delivering("Change course."));
       sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state: "queued" });
       sdk.push(result());
       yield* events.next("turn-ended");
@@ -150,8 +164,8 @@ describe("the Claude Driver", () => {
     (state) =>
       Effect.gen(function* () {
         const { claude, sdk, process, events } = yield* start();
-        yield* process.prompt("Work.");
-        const steered = yield* process.steer("Change course.");
+        yield* process.prompt(delivering("Work."));
+        const steered = yield* process.steer(delivering("Change course."));
         yield* claude.received(2);
         sdk.push({ type: "command_lifecycle", command_uuid: steered.ref, state });
         expect(yield* events.next("input-dropped")).toEqual({
@@ -164,7 +178,7 @@ describe("the Claude Driver", () => {
   it.effect("does not report the started prompt of a turn Claude cancels as dropped", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      const first = yield* process.prompt("Work.");
+      const first = yield* process.prompt(delivering("Work."));
       sdk.push({ type: "command_lifecycle", command_uuid: first.ref, state: "started" });
       sdk.push({ type: "command_lifecycle", command_uuid: first.ref, state: "cancelled" });
       sdk.push(result());
@@ -177,13 +191,13 @@ describe("the Claude Driver", () => {
   it.effect("forgets an interrupt once its turn ends normally", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      const first = yield* process.prompt("Nearly done.");
+      const first = yield* process.prompt(delivering("Nearly done."));
       yield* process.interrupt;
       // The turn finished before the interrupt reached it.
       sdk.push(result({ result: "Done.", user_message_uuids: [first.ref] }));
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
 
-      yield* process.prompt("Next.");
+      yield* process.prompt(delivering("Next."));
       // A later steer's extra mid-turn result is not an interruption.
       sdk.push(result({ terminal_reason: "aborted_streaming" }));
       sdk.push(result({ result: "Next done." }));
@@ -205,7 +219,7 @@ describe("the Claude Driver", () => {
   it.effect("ignores the extra mid-turn result a steer produces", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       sdk.push(result({ terminal_reason: "aborted_streaming" }));
       sdk.push(result({ terminal_reason: "aborted_tools" }));
       sdk.push(result({ result: "Worked." }));
@@ -244,7 +258,7 @@ describe("the Claude Driver", () => {
   ])("reads $reads", ({ fields, interrupted, ended }) =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
-      yield* process.prompt("Work.");
+      yield* process.prompt(delivering("Work."));
       if (interrupted) yield* process.interrupt;
       sdk.push(result(fields));
       expect(yield* events.next("turn-ended")).toMatchObject(ended);
@@ -288,7 +302,7 @@ describe("the Claude Driver", () => {
       sdk.push({ type: "system", subtype: "task_notification", task_id: "b1" });
       sdk.push({ type: "system", subtype: "init", session_id: process.sessionRef });
       yield* events.next("turn-started");
-      expect((yield* process.steer("Also this.")).disposition).toBe("queued");
+      expect((yield* process.steer(delivering("Also this."))).disposition).toBe("queued");
       yield* process.interrupt;
       expect(sdk.interrupts).toBe(1);
     }).pipe(Effect.scoped),
@@ -298,7 +312,7 @@ describe("the Claude Driver", () => {
     Effect.gen(function* () {
       const { claude, sdk, process, events } = yield* start();
       sdk.interruptStyle = "throws";
-      yield* process.prompt("A long task.");
+      yield* process.prompt(delivering("A long task."));
       yield* claude.received(1);
       const exit = yield* process.stop;
       expect(sdk.interrupts).toBe(1);
@@ -641,7 +655,7 @@ describe("the Claude Driver and lost sessions (#14)", () => {
       expect(sdk.options).toMatchObject({ resume: SESSION });
       // Reusing `sessionId` on a session with turns fails "already in use".
       expect(sdk.options?.sessionId).toBeUndefined();
-      yield* process.prompt("Hello.");
+      yield* process.prompt(delivering("Hello."));
       sdk.push(
         result({
           subtype: "error_during_execution",

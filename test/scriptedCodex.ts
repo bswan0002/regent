@@ -482,6 +482,7 @@ export const scriptCodex = Effect.sync(() => {
           steers: all.filter((input) => input.kind === "steer").map((input) => input.text),
         };
       }),
+    promptIds: Effect.sync(() => inputs().map((input) => input.clientId)),
     interrupts: Effect.sync(() => latest().requests("turn/interrupt").length),
     harness: {
       // The turn opens with the oldest prompt it has not read.

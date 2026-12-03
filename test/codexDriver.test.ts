@@ -16,7 +16,7 @@ import { CODEX_MCP_SERVER } from "../src/codex/CodexDriver.ts";
 import { makeCodexHarness } from "../src/codex/harness.ts";
 import { codexPolicy, parseCodexModel } from "../src/codex/policy.ts";
 import type { ApprovalAnswer, DriverEvent, StartSpec } from "../src/headless/Driver.ts";
-import { watchEvents } from "./driverContract.ts";
+import { delivering, watchEvents } from "./driverContract.ts";
 import { CODEX_ENV, scriptCodex } from "./scriptedCodex.ts";
 
 const start = (spec: Partial<StartSpec> = {}) =>
@@ -99,7 +99,7 @@ describe("the Codex Driver", () => {
   it.effect("tags each prompt as regent's, with the model and effort on its turn", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const prompted = yield* withRef(process.prompt("hello"));
+      const prompted = yield* withRef(process.prompt(delivering("hello")));
       expect(prompted).toMatchObject({
         disposition: "started",
         ref: expect.stringMatching(/^regent:/),
@@ -142,7 +142,7 @@ describe("the Codex Driver", () => {
     Effect.gen(function* () {
       const { server, process } = yield* start({ model: undefined });
       expect(server.requests("thread/start")[0]).not.toHaveProperty("model");
-      yield* withRef(process.prompt("hello"));
+      yield* withRef(process.prompt(delivering("hello")));
       expect(server.requests("turn/start")[0]).not.toHaveProperty("model");
       expect(server.requests("turn/start")[0]).not.toHaveProperty("effort");
     }).pipe(Effect.scoped),
@@ -193,17 +193,17 @@ describe("the Codex Driver", () => {
   it.effect("queues a prompt in Codex's own queue while a turn runs, and Codex starts it", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("first"));
+      const first = yield* withRef(process.prompt(delivering("first")));
       const turnId = yield* server.startTurn({ text: "first", clientId: first.ref });
       yield* events.next("turn-started");
 
-      const queued = yield* withRef(process.prompt("next one"));
+      const queued = yield* withRef(process.prompt(delivering("next one")));
       expect(queued.disposition).toBe("queued");
       expect(server.requests("thread/queue/add")[0]).toMatchObject({
         input: [{ text: "next one" }],
         clientUserMessageId: queued.ref,
       });
-      const steered = yield* withRef(process.steer("go"));
+      const steered = yield* withRef(process.steer(delivering("go")));
       expect(server.requests("turn/steer")[0]).toMatchObject({
         expectedTurnId: turnId,
         clientUserMessageId: steered.ref,
@@ -238,7 +238,7 @@ describe("the Codex Driver", () => {
   it.effect("steers into no turn by starting one", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start();
-      const steered = yield* withRef(process.steer("hello"));
+      const steered = yield* withRef(process.steer(delivering("hello")));
       expect(steered.disposition).toBe("started");
       expect(server.requests("turn/steer")).toEqual([]);
       expect(server.requests("turn/start")[0]).toMatchObject({ clientUserMessageId: steered.ref });
@@ -248,13 +248,13 @@ describe("the Codex Driver", () => {
   it.effect("sends a steer as the next prompt when the turn ended first", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("first"));
+      const first = yield* withRef(process.prompt(delivering("first")));
       yield* server.startTurn({ text: "first", clientId: first.ref });
       yield* events.next("turn-started");
       server.answer("turn/steer", () => ({
         error: { code: -32600, message: "no active turn to steer" },
       }));
-      const steered = yield* withRef(process.steer("late"));
+      const steered = yield* withRef(process.steer(delivering("late")));
       expect(steered.disposition).toBe("queued");
       expect(server.requests("thread/queue/add")[0]).toMatchObject({
         clientUserMessageId: steered.ref,
@@ -269,17 +269,17 @@ describe("the Codex Driver", () => {
     () =>
       Effect.gen(function* () {
         const { server, process, events } = yield* start();
-        const first = yield* withRef(process.prompt("work"));
+        const first = yield* withRef(process.prompt(delivering("work")));
         yield* server.startTurn({ text: "work", clientId: first.ref });
         yield* events.next("turn-started");
-        const read = yield* withRef(process.steer("read this"));
+        const read = yield* withRef(process.steer(delivering("read this")));
         yield* server.readInput("read this", read.ref);
-        const lost = yield* withRef(process.steer("lost"));
+        const lost = yield* withRef(process.steer(delivering("lost")));
         expect(lost.disposition).toBe("queued");
         yield* process.interrupt;
         yield* server.endTurn("interrupted");
         // The next turn reads nothing of the lost steer, which is dropped once only.
-        const next = yield* withRef(process.prompt("next"));
+        const next = yield* withRef(process.prompt(delivering("next")));
         yield* server.startTurn({ text: "next", clientId: next.ref });
         yield* server.endTurn("completed", { text: "done" });
         yield* process.stop;
@@ -302,14 +302,14 @@ describe("the Codex Driver", () => {
   it.effect("reports a steer accepted after its turn ended unread as dropped", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* events.next("turn-started");
       // Codex took the steer as the turn finished: its end reaches regent before the answer.
       server.answer("turn/steer", () =>
         server.endTurn("completed", { text: "done" }).pipe(Effect.as({ result: { turnId } })),
       );
-      const lost = yield* withRef(process.steer("too late"));
+      const lost = yield* withRef(process.steer(delivering("too late")));
       expect(lost.disposition).toBe("queued");
       yield* process.stop;
       expect(turnEvents(yield* events.all)).toEqual([
@@ -325,7 +325,7 @@ describe("the Codex Driver", () => {
     () =>
       Effect.gen(function* () {
         const { server, process, events } = yield* start();
-        const first = yield* withRef(process.prompt("hang"));
+        const first = yield* withRef(process.prompt(delivering("hang")));
         const turnId = yield* server.startTurn({ text: "hang", clientId: first.ref });
         server.terminals.add("cmd-1");
         yield* server.notify("item/started", {
@@ -341,7 +341,7 @@ describe("the Codex Driver", () => {
           type: "activity",
           activity: { kind: "tool-started", tool: "command", summary: "sleep 1000" },
         });
-        const queued = yield* withRef(process.prompt("never runs"));
+        const queued = yield* withRef(process.prompt(delivering("never runs")));
         expect(yield* process.pendingWork!).toBe(true);
 
         yield* process.interrupt;
@@ -383,7 +383,7 @@ describe("the Codex Driver", () => {
   it.effect("fails the interrupt when a background terminal survives the clean", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start();
-      const first = yield* withRef(process.prompt("stubborn"));
+      const first = yield* withRef(process.prompt(delivering("stubborn")));
       yield* server.startTurn({ text: "stubborn", clientId: first.ref });
       server.terminals.add("cmd-1");
       server.stubborn = true;
@@ -399,7 +399,7 @@ describe("the Codex Driver", () => {
       expect(server.requests("turn/interrupt")).toEqual([]);
       expect(server.requests("thread/backgroundTerminals/clean")).toHaveLength(1);
       // The next turn is not taken for an interrupted one.
-      const next = yield* withRef(process.prompt("after"));
+      const next = yield* withRef(process.prompt(delivering("after")));
       yield* server.startTurn({ text: "after", clientId: next.ref });
       yield* server.endTurn("completed", { text: "done" });
       expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "completed" });
@@ -409,7 +409,7 @@ describe("the Codex Driver", () => {
   it.effect("an interrupt while regent's turn is starting waits for its turn/started", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       const interrupting = yield* Effect.forkChild(process.interrupt);
       const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
       expect(yield* server.untilSent("turn/interrupt")).toEqual([
@@ -422,7 +422,7 @@ describe("the Codex Driver", () => {
   it.effect("reports a turn Ben typed in a TUI as his, and one Codex started as its own", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("hello"));
+      const first = yield* withRef(process.prompt(delivering("hello")));
       yield* server.startTurn({ text: "hello", clientId: first.ref });
       yield* server.endTurn("completed", { text: "hi" });
       // Ben's input carries his TUI's client id.
@@ -449,7 +449,7 @@ describe("the Codex Driver", () => {
   it.effect("reports a failed turn with Codex's error", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("fail"));
+      const first = yield* withRef(process.prompt(delivering("fail")));
       yield* server.startTurn({ text: "fail", clientId: first.ref });
       yield* server.endTurn("failed", { error: "model overloaded" });
       expect(yield* events.next("turn-ended")).toMatchObject({
@@ -462,7 +462,7 @@ describe("the Codex Driver", () => {
   it.effect("ends a usage-limited turn with the exhausted windows' latest reset (#422)", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.notify("account/rateLimits/updated", {
         rateLimits: {
@@ -499,7 +499,7 @@ describe("the Codex Driver", () => {
           },
         },
       }));
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.notify("account/rateLimits/updated", {
         rateLimits: { limitId: "codex", primary: { usedPercent: 90, resetsAt: LATER } },
@@ -517,7 +517,7 @@ describe("the Codex Driver", () => {
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
       // The scripted app-server answers the read with method not found.
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.endTurn("failed", {
         error: {
@@ -540,7 +540,7 @@ describe("the Codex Driver", () => {
       server.answer("account/rateLimits/read", () =>
         Deferred.await(answered).pipe(Effect.as({ result: { rateLimits: {} } })),
       );
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.endTurn("failed", { error: USAGE_LIMIT });
       yield* server.untilSent("account/rateLimits/read");
@@ -561,7 +561,7 @@ describe("the Codex Driver", () => {
   it.effect("classes a usage limit from depleted workspace credits as billing", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.notify("account/rateLimits/updated", {
         rateLimits: {
@@ -580,7 +580,7 @@ describe("the Codex Driver", () => {
   it.effect("classes a failure that is not a limit without asking for a reset", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.endTurn("failed", {
         error: { message: "401 Unauthorized", codexErrorInfo: "unauthorized" },
@@ -596,7 +596,7 @@ describe("the Codex Driver", () => {
   it.effect("ignores an error Codex will retry, and classes one it gave up on (#422)", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
       yield* server.notify("error", {
         turnId,
@@ -609,7 +609,7 @@ describe("the Codex Driver", () => {
       expect(completed.failure).toBeUndefined();
 
       // A turn whose own error names no class takes it from the error Codex gave up on.
-      const second = yield* withRef(process.prompt("more"));
+      const second = yield* withRef(process.prompt(delivering("more")));
       const secondTurn = yield* server.startTurn({ text: "more", clientId: second.ref });
       yield* server.notify("error", {
         turnId: secondTurn,
@@ -629,7 +629,7 @@ describe("the Codex Driver", () => {
   it.effect("reports compaction, and ignores what Codex says about another thread", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
       // A subagent's thread.
       yield* server.notify("item/completed", {
@@ -652,7 +652,7 @@ describe("the Codex Driver", () => {
   it.effect("holds a command Approval until Ben answers it", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
-      const first = yield* withRef(process.prompt("approve"));
+      const first = yield* withRef(process.prompt(delivering("approve")));
       yield* server.startTurn({ text: "approve", clientId: first.ref });
       const id = yield* server.ask("item/commandExecution/requestApproval", COMMAND_APPROVAL);
       const { request } = yield* events.next("approval-requested");
@@ -721,7 +721,7 @@ describe("the Codex Driver", () => {
   ])("asks Ben about $name, and answers Codex in its own terms", (row) =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
-      const first = yield* withRef(process.prompt("work"));
+      const first = yield* withRef(process.prompt(delivering("work")));
       const turnId = yield* server.startTurn({ text: "work", clientId: first.ref });
       // A file change names its paths on its item, before it asks.
       yield* server.notify("item/started", {
@@ -741,7 +741,7 @@ describe("the Codex Driver", () => {
     () =>
       Effect.gen(function* () {
         const { server, process, events } = yield* start({ permissionMode: "manual" });
-        const first = yield* withRef(process.prompt("approve"));
+        const first = yield* withRef(process.prompt(delivering("approve")));
         yield* server.startTurn({ text: "approve", clientId: first.ref });
         const id = yield* server.ask("item/commandExecution/requestApproval", COMMAND_APPROVAL);
         const { request } = yield* events.next("approval-requested");
@@ -886,7 +886,7 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
       yield* process.setTuiAttached!(true);
-      const first = yield* withRef(process.prompt("approve"));
+      const first = yield* withRef(process.prompt(delivering("approve")));
       yield* server.startTurn({ text: "approve", clientId: first.ref });
       const id = yield* server.ask("item/commandExecution/requestApproval", COMMAND_APPROVAL);
       // The TUI answered: Codex tells every client the request is settled.
@@ -935,7 +935,7 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
       Effect.gen(function* () {
         const { server, process, events } = yield* start();
         yield* process.setTuiAttached!(true);
-        const first = yield* withRef(process.prompt("work"));
+        const first = yield* withRef(process.prompt(delivering("work")));
         yield* server.startTurn({ text: "work", clientId: first.ref });
         // Ben's Esc in the TUI.
         yield* server.endTurn("interrupted");
@@ -944,7 +944,7 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
           byBen: true,
         });
 
-        const second = yield* withRef(process.prompt("more"));
+        const second = yield* withRef(process.prompt(delivering("more")));
         yield* server.startTurn({ text: "more", clientId: second.ref });
         yield* process.interrupt;
         yield* server.endTurn("interrupted");
