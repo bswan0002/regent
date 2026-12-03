@@ -327,6 +327,9 @@ const dialogText = (payload: typeof Reports.DialogCancelledPayload.Type): string
   switch (payload.method) {
     case "AskUserQuestion":
       return `asked you a question${title}${detail}\nregent told it no one could answer now.`;
+    // Codex's question (#346): it gets no answers, so regent tells it nothing.
+    case "item/tool/requestUserInput":
+      return `asked you a question${title}${detail}\nregent cancelled the request.`;
     case "ExitPlanMode":
       return `proposed a plan and waits for your go-ahead${detail}`;
     case "MCP elicitation":
