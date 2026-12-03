@@ -460,6 +460,22 @@ describe("requests for a person that are not Approvals", () => {
       expect((yield* fixture.notifier.next).summary).toContain("MCP server ask for your input");
     }).pipe(Effect.scoped),
   );
+
+  it.effect("become Attention items showing every question Codex asked", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({ harness: "codex" });
+      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const process = yield* fixture.wake(thread.id);
+      yield* process.dialog(
+        "item/tool/requestUserInput",
+        "Which branch?",
+        "Which branch?\nRun the tests?",
+      );
+      const { summary } = yield* fixture.notifier.next;
+      expect(summary).toContain("asked you a question: Which branch?");
+      expect(summary).toContain("Run the tests?");
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("the PermissionRequest hook", () => {
