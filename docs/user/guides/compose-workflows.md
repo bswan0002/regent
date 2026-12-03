@@ -9,13 +9,15 @@ Build five workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex
 - an implementor that hands work in another Project to that Project's orchestrator
 - a Hook that nudges a stalled Thread once, then tells its Parent
 
-regent supplies the pieces and you own the result, so change any of it. The example files are in your regent clone, under `docs/user/examples`. They use `jq`.
+regent supplies the pieces and you own the result, so change any of it. The example files are in regent's repository, under `docs/user/examples`. They use `jq`.
 
 ## 1. Install the examples
 
-From your regent clone, copy the Layouts and Hook scripts to regent's config directory:
+Download the examples into the current folder, then copy the Layouts and Hook scripts to regent's config directory:
 
 ```sh
+curl -fsSL https://github.com/bswan0002/regent/archive/main.tar.gz |
+  tar -xz --strip-components=1 regent-main/docs/user/examples
 mkdir -p ~/.config/regent/layouts ~/.config/regent/hooks ~/.config/regent/roles
 cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
 cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
