@@ -64,11 +64,19 @@ The **Message** the **Daemon** sends a **Thread** whose turn was cut off (by **A
 _Avoid_: Proceed, resume message, nudge
 
 **Automatic Continuation**:
-A **Continuation** regent sends on its own after a crash, a lost **Headless** process, a planned restart, or a **Detach** that left a **Request** unfinished. Those after a lost process or such a Detach count against the **crash-loop cap**; those after `regent daemon stop` or `regent daemon restart` are free. The Detach one never spends the **Wake budget**.
+A **Continuation** regent sends on its own after a crash, a lost **Headless** process, a planned restart, a **Detach** that left a **Request** unfinished, or a **paused account**'s resume. Those after a lost process or such a Detach count against the **crash-loop cap**; those after `regent daemon stop` or `regent daemon restart`, or a paused account's resume, are free. The Detach one never spends the **Wake budget**.
 
 **Context reminder**:
 What regent puts back into a **Thread**'s context after its **Harness** compacts or clears it, or when a lost session is re-seeded: the **Role**'s instructions, the Delegate guidance, the **Request** it serves, and its open outgoing Requests. Each Harness's registry entry says how it gets in.
 _Avoid_: Re-injection block, context dump
+
+**Account**:
+The credentials a **Harness** bills a **Thread**'s turns to. regent tells accounts apart by Harness and the Harness's config directory, and for pi also the model provider. Threads of different **Roles** can share one.
+_Avoid_: Subscription, provider, profile
+
+**Paused account**:
+An **Account** that hit its usage limit, until the limit resets. The **Inboxes** of its Threads wait. When it resumes, regent sends an **Automatic Continuation** to each **Headless** Thread the limit cut off. Ben's own Message still goes through, and a turn that completes on the account resumes it early.
+_Avoid_: Held account, on hold (a Thread on hold has a lost session), rate-limited
 
 **Crash-loop cap**:
 The limit of 3 **automatic Continuations** after lost processes or unfinished-**Request** **Detaches** within 5 minutes per **Thread**. Past it, the Thread stops, its Inbox waits until Ben next speaks to it, and an **Attention item** says why. Separate from the **Wake budget**.
@@ -164,7 +172,7 @@ A pending request from a **Headless** **Thread** to act outside its **Permission
 _Avoid_: Permission prompt, confirmation
 
 **Attention item**:
-Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a Thread outside any Project whose directory is missing, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
+Something only Ben can unblock or should know, surfaced rather than left silent: a pending or expired **Approval**, an unanswered **Question**, a spent **Wake budget**, a long-open **Request**, a Message to Ben, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a **paused account**, an **Account** whose credentials or billing failed, a turn the **Harness** refused, a Thread outside any Project whose directory is missing, a session whose **transcript tip** shows another writer, or a **Hook** that failed or ran past its depth limit.
 _Avoid_: Notification, alert
 
 **Hook**:
