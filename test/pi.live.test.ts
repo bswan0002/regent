@@ -1,6 +1,7 @@
 /**
  * The Real-Harness contract suite for pi (#16; Attach #9): the real CLI, Daemon, Rex, pi, and
  * regent's pi extension, on Ben's default pi model, in a trusted temp Project under `~/Dev`.
+ * pi loads none of Ben's own extensions, whose handlers can hold a turn open (#396; `liveFixture.ts`).
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * One Thread, born Headless, makes the round trip: Headless turns,
@@ -147,7 +148,6 @@ describe.skipIf(!LIVE)("pi, live", () => {
       });
       const lead = await live.show("noticeto/lead");
       const input = piTurnInput(lead.session.current, typed);
-      // Ben's other pi extensions may add messages of their own.
       expect(input[0], JSON.stringify(input)).toBe(`user: ${typed}`);
       expect(input, JSON.stringify(input)).toContainEqual(
         expect.stringMatching(/^custom:regent: .*created your Child/s),
