@@ -26,7 +26,8 @@
  * - regent's prompts go as `turn/start` when idle and `thread/queue/add` while a turn runs, so
  *   Codex's persistent queue implements the `queue` Delivery mode. t3code queues in its own
  *   orchestrator. Every regent prompt is tagged `turnTrigger: "regent"` and
- *   `clientUserMessageId: "regent:<id>"`. A turn that starts while regent has nothing waiting
+ *   `clientUserMessageId: "regent:<delivery id>"` (`codexPromptId`), which a restarted Daemon
+ *   can rebuild to find the prompt in the thread's turns or queue (ADR-0017). A turn that starts while regent has nothing waiting
  *   is reported once its first item shows whose it is: Ben's (`byBen`) when it opens with
  *   input from another client (an attached TUI), Codex's own otherwise.
  * - An interrupt also removes regent's queued prompts first (reported `input-dropped`) and then
@@ -49,7 +50,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins the Adapter's path once, at module load.
 import * as NodePath from "node:path";
 import type * as Cause from "effect/Cause";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -92,6 +92,9 @@ const CODEX_ADAPTER_SERVER = NodePath.join(REGENT_ROOT, CODEX_ADAPTER);
 
 /** The `clientUserMessageId` prefix that marks regent's own prompts. */
 const REGENT_INPUT_PREFIX = "regent:";
+
+/** The `clientUserMessageId` regent gives the prompt or steer that carries this delivery. */
+export const codexPromptId = (deliveryId: string): string => `${REGENT_INPUT_PREFIX}${deliveryId}`;
 /** How long an interrupt waits for a turn regent just started to report `turn/started`. */
 const TURN_START_WAIT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
@@ -655,8 +658,6 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       });
     }
 
-    const ref = () => `${REGENT_INPUT_PREFIX}${SecureRandom.uuidV4Unsafe()}`;
-
     /** `turn/start` when idle, `thread/queue/add` while a turn runs or starts. */
     const deliverInput = Effect.fn("CodexDriver.deliverInput")(function* (
       text: string,
@@ -728,10 +729,12 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       processStart: started,
       sessionRef: codexThread,
       attachEndpoint: `unix://${server.socketPath}`,
-      prompt: (text) =>
-        deliverInput(text, ref()).pipe(Effect.mapError(toDriverError("deliver a prompt"))),
-      steer: (text) => {
-        const steerRef = ref();
+      prompt: ({ deliveryId, text }) =>
+        deliverInput(text, codexPromptId(deliveryId)).pipe(
+          Effect.mapError(toDriverError("deliver a prompt")),
+        ),
+      steer: ({ deliveryId, text }) => {
+        const steerRef = codexPromptId(deliveryId);
         if (activeTurnId === undefined) {
           return deliverInput(text, steerRef).pipe(Effect.mapError(toDriverError("steer")));
         }
