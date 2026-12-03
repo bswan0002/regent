@@ -139,6 +139,11 @@ export const AttentionOpened = eventDefinition("attention.opened", {
     causeKey: Schema.String,
     summary: Schema.String,
     hint: Schema.String,
+    /**
+     * The Request the item is about, which `post-attention` gives its Hooks (#404). Absent for an
+     * item about none, and in an event an earlier build stored.
+     */
+    requestId: Schema.optionalKey(Schema.String),
   }),
 });
 export const AttentionResolved = eventDefinition("attention.resolved", {
@@ -212,6 +217,7 @@ export interface OpenAttention {
   readonly causeKey: string;
   readonly summary: string;
   readonly hint: string;
+  readonly requestId?: string;
 }
 
 export interface AttentionContribution {
@@ -254,6 +260,7 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
         causeKey: spec.causeKey,
         summary: spec.summary,
         hint: spec.hint,
+        ...(spec.requestId === undefined ? {} : { requestId: spec.requestId }),
       }),
     ],
   } satisfies AttentionContribution;
