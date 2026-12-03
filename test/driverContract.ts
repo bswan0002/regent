@@ -62,6 +62,11 @@ export interface ScriptedDriver {
   readonly seedSession: (sessionRef: string) => Effect.Effect<void>;
   /** The session's transcript or file is gone. */
   readonly loseSession: (sessionRef: string) => Effect.Effect<void>;
+  /**
+   * The Harness runs this model when its launch names none, and reports it as it starts. Set
+   * before `start`: pi and Codex report their model only as the session opens.
+   */
+  readonly defaultModel: (model: string) => Effect.Effect<void>;
   /** How the newest process was launched. */
   readonly launched: Effect.Effect<Launched>;
   /** Waits until the Harness has received this many prompts and steers, and returns them all. */
@@ -77,7 +82,6 @@ export interface ScriptedDriver {
     readonly endTurn: (finalText: string, promptRefs: ReadonlyArray<string>) => Effect.Effect<void>;
     /** The Harness stops its turn for the interrupt it got. */
     readonly endInterruptedTurn: Effect.Effect<void>;
-    readonly reportModel: (model: string) => Effect.Effect<void>;
     /** The Harness reads a steer into its running turn. */
     readonly readSteer: (ref: string) => Effect.Effect<void>;
     readonly dropInput: (ref: string) => Effect.Effect<void>;
@@ -136,21 +140,34 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
     const fakes = makeFakeDriver(traits);
     const latest = (play: (process: typeof fakes.latest) => Effect.Effect<void>) =>
       Effect.suspend(() => play(fakes.latest));
+    let defaultModel: string | undefined;
     return {
       start: (spec = {}) =>
-        fakes.driver.start({
-          threadId: "thread-1",
-          cwd: "/fake/cwd",
-          model: "model-1",
-          permissionMode: "manual",
-          sessionRef: undefined,
-          mustResume: false,
-          launchArgs: [],
-          env: {},
-          ...spec,
-        }),
+        fakes.driver
+          .start({
+            threadId: "thread-1",
+            cwd: "/fake/cwd",
+            model: "model-1",
+            permissionMode: "manual",
+            sessionRef: undefined,
+            mustResume: false,
+            launchArgs: [],
+            env: {},
+            ...spec,
+          })
+          .pipe(
+            Effect.tap(() =>
+              defaultModel === undefined || fakes.latest.spec.model !== undefined
+                ? Effect.void
+                : fakes.latest.reportModel(defaultModel),
+            ),
+          ),
       seedSession: () => Effect.void,
       loseSession: (sessionRef) => Effect.sync(() => fakes.loseSession(sessionRef)),
+      defaultModel: (model) =>
+        Effect.sync(() => {
+          defaultModel = model;
+        }),
       launched: Effect.sync(() => ({
         model: fakes.latest.spec.model,
         resumed: fakes.latest.spec.sessionRef,
@@ -172,7 +189,6 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
         endTurn: (finalText, promptRefs) =>
           latest((process) => process.result({ outcome: "completed", finalText, promptRefs })),
         endInterruptedTurn: latest((process) => process.endTurn("interrupted")),
-        reportModel: (model) => latest((process) => process.reportModel(model)),
         readSteer: (ref) => latest((process) => process.readSteer(ref)),
         dropInput: (ref) => latest((process) => process.dropInput(ref)),
         ask: (question) => Effect.suspend(() => fakes.latest.ask(question)),
