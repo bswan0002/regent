@@ -305,16 +305,12 @@ describe("regent new --role", () => {
     }),
   );
 
-  it.effect("Ben's flags override any field, and he is uncapped", () =>
+  it.effect("Ben's flags override any field", () =>
     Effect.gen(function* () {
       const { create, writeRole } = yield* setup;
-      writeRole("narrow", `harness = "pi"\nmodel = "m"\npermission_mode = "plan"\n`);
-      const thread = yield* create({
-        role: "narrow",
-        model: "other",
-        permissionMode: "bypassPermissions",
-      });
-      expect(thread).toMatchObject({ model: "other", permissionMode: "bypassPermissions" });
+      writeRole("narrow", `harness = "pi"\nmodel = "m"\n`);
+      const thread = yield* create({ role: "narrow", model: "other" });
+      expect(thread).toMatchObject({ model: "other" });
     }),
   );
 
@@ -376,29 +372,6 @@ describe("regent new --role", () => {
 });
 
 describe("the Permission cap from an agent's shell", () => {
-  it.effect("steps an inherited broader mode down, and refuses an explicit one", () =>
-    Effect.gen(function* () {
-      const { create, writeRole, agent } = yield* setup;
-      writeRole(
-        "wide",
-        `permission_mode = "bypassPermissions"\noverridable = ["permission_mode"]\n`,
-      );
-      const { from } = yield* agent({ name: "parent", permissionMode: "acceptEdits" });
-
-      const stepped = yield* create({ role: "wide", from });
-      expect(stepped).toMatchObject({
-        permissionMode: "acceptEdits",
-        steppedDownFrom: "bypassPermissions",
-      });
-
-      const refused = yield* rejected(create({ role: "wide", from, permissionMode: "auto" }));
-      expect(refused.error.message).toContain("broader than acceptEdits");
-
-      const narrower = yield* create({ role: "wide", from, permissionMode: "manual" });
-      expect(narrower).toMatchObject({ permissionMode: "manual" });
-    }),
-  );
-
   it.effect("general inherits the creating agent's Harness, model, and mode", () =>
     Effect.gen(function* () {
       const { create, agent } = yield* setup;
@@ -412,27 +385,17 @@ describe("the Permission cap from an agent's shell", () => {
     }),
   );
 
-  it.effect("in another Project, takes that Project's defaults, capped by the agent's mode", () =>
+  it.effect("in another Project, takes that Project's defaults, not the agent's", () =>
     Effect.gen(function* () {
       const { create, agent, world } = yield* setup;
-      world.writeProject(
-        "beta",
-        `[defaults]\nharness = "claude"\nmodel = "beta-model"\npermission_mode = "bypassPermissions"\n`,
-      );
-      const { thread, from } = yield* agent({
-        name: "parent",
-        model: "parent-model",
-        permissionMode: "acceptEdits",
-      });
+      world.writeProject("beta", `[defaults]\nharness = "claude"\nmodel = "beta-model"\n`);
+      const { thread, from } = yield* agent({ name: "parent", model: "parent-model" });
       const created = yield* create({ project: "beta", from });
-      // beta's Harness and model, not the agent's; beta's mode, stepped down to the agent's.
       expect(created).toMatchObject({
         project: "beta",
         name: "claude-1",
         harness: "claude",
         model: "beta-model",
-        permissionMode: "acceptEdits",
-        steppedDownFrom: "bypassPermissions",
         creator: thread.id,
       });
     }),

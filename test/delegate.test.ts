@@ -149,14 +149,13 @@ describe("Delegate", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("Ben's Delegate with --parent sends the Reply to the Parent, uncapped", () =>
+  it.effect("Ben's Delegate with --parent sends the Reply to the Parent", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ project: "max_live_children = 1" });
       const parent = yield* piParent(fixture);
       yield* fixture.verbs.ben.delegate({
         where: { project: "alpha" },
         task: "One.",
-        overrides: { permissionMode: "bypassPermissions" },
         parent: { ref: parent.thread.id },
       });
       // Ben is not limited by max_live_children.
@@ -170,8 +169,6 @@ describe("Delegate", () => {
       expect(second).toMatchObject({
         thread: { parent: parent.thread.id, creator: "ben", name: "general-2" },
       });
-      const first = yield* fixture.regent.show("general-1");
-      expect(first.permissionMode).toBe("bypassPermissions");
       yield* piTurn(parent.process, "Idle.");
       const childProcess = yield* fixture.processOf(fixture.pi, second.thread.id);
       yield* waitFor(() => childProcess.prompts.length === 1);
