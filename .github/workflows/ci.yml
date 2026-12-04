@@ -1,9 +1,11 @@
 # Based on t3code's .github/workflows/ci.yml and .github/actions/setup-ci-deps
 # (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
 # Deviations from t3code, each with its reason:
-# - Four jobs and t3code's required aggregate `Check`, without its change detection
-#   or per-platform jobs: regent is one package, so every change runs everything.
+# - t3code's required aggregate `Check`, without its change detection or
+#   per-platform jobs: regent is one package, so every change runs everything.
 #   Branch protection requires `Check`, which passes only when every job passed.
+# - A Plugin job, which t3code has no counterpart for: the Claude Code plugin's
+#   tests run only under Claude Code's own test runner.
 # - The tests split into shards by vitest's default `--shard`, which places files
 #   by path hash, not by t3code's duration-weighted sequencer. That stays close
 #   enough while no file is much longer than the rest: test/cliDaemon.test.ts and
@@ -145,11 +147,9 @@ jobs:
       - name: Install, run, and upgrade it
         run: vp run smoke:package "$RUNNER_TEMP"/regent-0.0.0-local*.tgz dist/regent-0.0.1.tgz
 
-  # The Claude band's tests (plugins/regent/tests, #520). They import their kit from
-  # `claude-code/testing`, a module only Claude Code provides, so vitest cannot run them:
-  # `claude plugin test` runs them, as it does locally. It needs no login or secret. The
-  # pinned Claude Code is its npm package, whose linux-x64 binary is a ~190 MB download.
-  # Raise the pin when the band uses a mod API an older Claude Code lacks.
+  # The plugin's tests import `claude-code/testing`, which only Claude Code provides, so vitest
+  # cannot run them (#520). `claude plugin test` needs no login or secret. The npm package pulls
+  # a ~190 MB binary. Raise the pin when the band uses a mod API an older Claude Code lacks.
   plugin:
     name: Plugin
     runs-on: ubuntu-24.04
