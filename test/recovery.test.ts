@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import { channelPrompt, claudeSession, startChannel } from "./claudeSession.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
+import { failingSends } from "./failingSends.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
@@ -591,7 +592,7 @@ describe("an attached Claude TUI across a daemon crash", () => {
    * a TUI that is running; otherwise one whose pid was reused, as a TUI that closed while the
    * daemon was down leaves it.
    */
-  const attachedClaude = (tuiAlive: boolean) =>
+  const attachedClaude = (tuiAlive: boolean, options: Omit<AttachSetupOptions, "dirs"> = {}) =>
     Effect.gen(function* () {
       const transcripts = yield* tempStateDir;
       const session = (env: Readonly<Record<string, string>>, sessionId: string) =>
@@ -599,6 +600,7 @@ describe("an attached Claude TUI across a daemon crash", () => {
       const daemons = yield* restartable({
         harness: "claude",
         transcriptOf: (sessionRef) => session({}, sessionRef).transcriptPath(),
+        ...options,
       });
       const { first } = daemons;
       // A first headless turn, reported by the session's hooks.
@@ -724,6 +726,99 @@ describe("an attached Claude TUI across a daemon crash", () => {
         );
         expect(channel.pushes[1]!.content).toContain("Then the docs.");
       }).pipe(Effect.scoped),
+  );
+
+  // #560: the hook script gives up when the socket is gone, so the turn stayed open, and every
+  // Message waited for the user's next prompt to cut it.
+  it.effect(
+    "ends a turn whose Stop no daemon heard, as its transcript shows, and sends what waited",
+    () =>
+      Effect.gen(function* () {
+        const { daemons, thread, tui, env } = yield* attachedClaude(true);
+        const channel = yield* startChannel(env);
+        yield* readOutsideDaemon(
+          "the channel server registers as the Thread's adapter",
+          daemons.first.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        const queued = yield* daemons.first.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Then the docs.",
+        });
+        expect(queued.sent).toMatchObject({ outcome: "queued" });
+        // The turn ends, and its Stop hook reaches no daemon, as while one restarts.
+        yield* tui.stopUnheard("Refactored.");
+
+        const next = yield* daemons.stop();
+        yield* readOutsideDaemon(
+          "the channel server reconnects, after its real-time backoff",
+          next.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* next.drain();
+
+        yield* waitOutsideDaemon(
+          "the channel server pushes the waiting Message to Claude Code",
+          () => channel.pushes.length === 1,
+        );
+        expect(channel.pushes[0]!.content).toContain("Then the docs.");
+        expect((yield* next.regent.show(thread.id)).recentTurns[0]).toMatchObject({
+          origin: "human",
+          status: "completed",
+          finalText: "Refactored.",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  // #560: the send was recorded, and the daemon died before the push, so the delivery stayed sent
+  // and held every later Message until a detach settled it.
+  it.effect("sends again a delivery recorded sent whose push the crash cut", () =>
+    Effect.gen(function* () {
+      const sends = failingSends();
+      const { daemons, thread, tui, env } = yield* attachedClaude(true, {
+        instrument: sends.instrument,
+        // The verdict comes from the transcript the test writes.
+        settle: () => undefined,
+      });
+      const channel = yield* startChannel(env);
+      yield* readOutsideDaemon(
+        "the channel server registers as the Thread's adapter",
+        daemons.first.regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
+      yield* tui.stop("p2", "Refactored.");
+      yield* daemons.first.drain();
+      sends.failNext();
+      yield* daemons.first.verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* daemons.first.drain();
+      const message = (daemon: Running) =>
+        daemon.regent
+          .show(thread.id)
+          .pipe(
+            Effect.map((detail) =>
+              detail.recentMessages.find((candidate) => candidate.body === "Check the build."),
+            ),
+          );
+      expect(yield* message(daemons.first)).toMatchObject({ status: "delivering" });
+      expect(channel.pushes).toEqual([]);
+
+      const next = yield* daemons.crash();
+      yield* readOutsideDaemon(
+        "the channel server reconnects, after its real-time backoff",
+        next.regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
+      yield* next.drain();
+
+      yield* waitOutsideDaemon(
+        "the channel server pushes the Message again to Claude Code",
+        () => channel.pushes.length === 1,
+      );
+      expect(channel.pushes[0]!.content).toContain("Check the build.");
+      yield* tui.prompt("p3", channelPrompt(channel.pushes[0]!), "peer");
+      yield* next.drain();
+      expect(yield* message(next)).toMatchObject({ status: "delivered" });
+    }).pipe(Effect.scoped),
   );
 
   it.effect("resumes headless with a continuation when the TUI closed mid-turn meanwhile", () =>

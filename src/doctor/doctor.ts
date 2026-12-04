@@ -1,7 +1,8 @@
 /**
  * `regent doctor`: finds setup problems before they bite, and prints the fix for each (#15).
  * It only reads: it never runs sudo, edits Claude's config or trust records, or starts the
- * daemon.
+ * daemon. One problem lives in the daemon's state, not the machine's: an attached Thread whose
+ * queue a stuck delivery holds (#560). `--fix` asks the running daemon to settle it.
  *
  * Follows t3code's provider health probes (`apps/server/src/provider/ClaudeProvider.ts:708-790`,
  * `packages/provider-core/src/server/snapshotProbe.ts:155-203`, commit 73c1866): run
@@ -9,8 +10,8 @@
  * for each check rather than failing on the first. Each harness's checks come from its entry in
  * the harness registry (ADR-0010); shared helpers are in `./probe.ts`. Deviations:
  * - t3code's `doctor` command (`apps/server/src/cli/doctor.ts`) inspects and repairs its
- *   database. regent's has nothing to repair yet, so it diagnoses only, and its checks are the
- *   ones #1 (story 95, 96) names.
+ *   database. regent's checks are the ones #1 (story 95, 96) names, and it repairs one thing,
+ *   with `--fix`, through the daemon that owns the database rather than writing it itself.
  * - t3code's probe statuses are ready / warning / error per provider; regent's are ok / warn /
  *   fail per check, and only `fail` makes the command exit nonzero. Each check carries the
  *   exact command that fixes it.
@@ -42,6 +43,11 @@ import * as HostProcess from "../HostProcess.ts";
 import { statePaths } from "../paths.ts";
 import { LAYOUT, REGENT_ROOT } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
+import {
+  DeliveriesSettleStuck,
+  DeliveriesStuck,
+  type StuckThread,
+} from "../headless/operations.ts";
 import { compareVersions, parseVersion } from "../version.ts";
 import { describeWtGitProblem, usesWtPreset, WT_GIT_FIX } from "../workspaces/wtGit.ts";
 import {
@@ -265,7 +271,72 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
     check: describeDaemon(host, socket, read),
     path: reported?.path,
     root: reported?.root,
+    running: reported !== undefined,
   };
+});
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+const describeStuck = (thread: StuckThread) =>
+  `${thread.thread} (${thread.deliveryIds.length === 1 ? "1 delivery" : `${thread.deliveryIds.length} deliveries`}, ${plural(thread.messages, "Message")}, sent ${thread.sentAt})`;
+
+/**
+ * Attached Threads whose queue a stuck delivery holds (#560): their TUI was handed it, and no
+ * turn took it. With `fix`, the daemon settles each from the TUI's transcript, as a detach would,
+ * and leaves the TUI open. Nothing when no daemon runs, or one too old to say.
+ */
+export const deliveriesCheck = Effect.fn("doctor.deliveriesCheck")(function* (
+  socket: string,
+  fix: boolean,
+) {
+  const read = yield* Connection.connect(socket, { client: "cli" }).pipe(
+    Effect.flatMap((connection) => {
+      const client = DaemonClient.make(connection);
+      return client
+        .query(DeliveriesStuck, {})
+        .pipe(
+          Effect.tap((stuck) =>
+            fix
+              ? Effect.forEach(stuck, (thread) =>
+                  client.dispatch(DeliveriesSettleStuck, {}, { threadId: thread.threadId }),
+                )
+              : Effect.void,
+          ),
+        );
+    }),
+    Effect.scoped,
+    Effect.timeoutOption(DAEMON_TIMEOUT),
+    Effect.option,
+  );
+  if (Option.isNone(read) || Option.isNone(read.value)) return [];
+  const stuck = read.value.value;
+  if (stuck.length === 0) {
+    return [
+      {
+        id: "deliveries",
+        status: "ok",
+        summary: "No attached Thread has a delivery stuck.",
+      } satisfies Check,
+    ];
+  }
+  const threads = stuck.map(describeStuck).join(", ");
+  if (fix) {
+    return [
+      {
+        id: "deliveries",
+        status: "ok",
+        summary: `Settling the stuck deliveries of ${threads} from their TUIs' transcripts. What waits behind them goes out next. Run \`regent doctor\` again to confirm.`,
+      } satisfies Check,
+    ];
+  }
+  return [
+    {
+      id: "deliveries",
+      status: "fail",
+      summary: `Each of ${threads} holds a delivery its TUI was handed and no turn took, so every later Message to it waits.`,
+      fix: "regent doctor --fix, which settles each from its TUI's transcript, as a detach would, and leaves the TUI open.",
+    } satisfies Check,
+  ];
 });
 
 /**
@@ -424,10 +495,17 @@ const harnessChecks = Effect.fn("doctor.harnessChecks")(function* (
   return { machine: [missing], perProject: [] };
 });
 
+/** What doctor does beyond reading. */
+export interface DoctorOptions {
+  /** Settle stuck deliveries (`deliveriesCheck`). */
+  readonly fix?: boolean;
+}
+
 /** Runs every check. Never fails: each problem is a check in the report. */
 export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   host: DoctorHost,
   harnesses: ReadonlyArray<HarnessDefinition> = BUILT_IN_HARNESSES,
+  options: DoctorOptions = {},
 ) {
   const projects = Config.load(host.configDir).projects;
   const wtProjects = projects.filter(usesWtPreset).map((project) => project.name);
@@ -441,16 +519,23 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   const live = readLiveInstall(installPaths(installDir));
   const checked: DoctorHost = { ...host, adapterRoot: adaptersAt(host, daemon.root, live) };
   const where = toolPath(host, daemon.path);
-  const [perHarness, [rex, git]] = yield* Effect.all(
+  const [perHarness, [rex, git, deliveries]] = yield* Effect.all(
     [
       Effect.forEach(
         harnesses,
         (harness) => harnessChecks(checked, harness, projects, defaults.has(harness.name)),
         { concurrency: "unbounded" },
       ),
-      Effect.all([rexCheck(host, where), gitCheck(host, wtProjects, where)], {
-        concurrency: "unbounded",
-      }),
+      Effect.all(
+        [
+          rexCheck(host, where),
+          gitCheck(host, wtProjects, where),
+          daemon.running
+            ? deliveriesCheck(statePaths(host.stateDir).socket, options.fix === true)
+            : Effect.succeed([]),
+        ],
+        { concurrency: "unbounded" },
+      ),
     ],
     { concurrency: "unbounded" },
   );
@@ -462,6 +547,7 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
     git,
     ...wtCheck(wtProjects, where),
     daemon.check,
+    ...deliveries,
     ...perHarness.flatMap((result) => result.perProject),
   ];
   return { ok: checks.every((check) => check.status !== "fail"), checks } satisfies Report;

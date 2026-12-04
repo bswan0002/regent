@@ -1,0 +1,288 @@
+/**
+ * An attached TUI whose reports regent missed (#560): its queue would stay held until a detach or
+ * the user's next prompt. Two windows, both around a daemon restart:
+ * - A turn ended while no daemon ran: its Stop hook found no socket, so the turn stays open and
+ *   every Message waits behind it. The transcript shows the end (`TranscriptReaders.endedTurn`),
+ *   which ends the turn as its Stop would have.
+ * - A delivery recorded sent whose push a crash cut, or one a turn read that no report named: it
+ *   stays sent, and every later Message waits behind it. With no turn open, it is settled from the
+ *   transcript, as a detach settles what its TUI was handed (#414, ADR-0017), but the TUI stays.
+ *
+ * Recovery checks each attached Thread whose TUI ran on across the restart; `regent doctor`
+ * finds a stuck delivery any other way left behind (`deliveries.stuck`), and `--fix` checks its
+ * Thread the same way (`deliveries.settle-stuck`). The check reads the transcript in an effect, so
+ * deciders stay pure, and reports what it read as `headless.attached-checked`.
+ *
+ * t3code has no counterpart: it has no attached TUI, and its provider sessions report every turn's
+ * end on the SDK stream (prior-art comment on #1, section 11).
+ */
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+import {
+  command,
+  CommandRejected,
+  type CommandHandler,
+  effect,
+  type EffectHandler,
+  type NewEffect,
+  query,
+  type QueryHandler,
+} from "../engine/Module.ts";
+import { commandOperation, NoResult } from "../engine/Operation.ts";
+import type { TranscriptSpec } from "../harness/HarnessDefinition.ts";
+import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import * as Decisions from "./decisions.ts";
+import { settleEffect, type ThreadRow } from "./decisions.ts";
+import {
+  DELIVERIES_SETTLE_STUCK,
+  DELIVERIES_STUCK,
+  DeliveriesSettleStuck,
+  DeliveriesStuck,
+  STUCK_AFTER_MS,
+  type StuckThread,
+} from "./operations.ts";
+import type { DeliveryRow } from "./readModel.ts";
+import type { TurnLedger, TurnSource } from "./TurnLedger.ts";
+
+/** Reads an attached Thread's transcript, and reports what it shows (`headless.attached-checked`). */
+const ATTACHED_CHECK_EFFECT = "headless.attached-check";
+const ATTACHED_CHECKED = "headless.attached-checked";
+
+const CheckPayload = Schema.Struct({
+  /** The TUI's lease generation: a check of an attach since ended does nothing. */
+  generation: Schema.String,
+  /** Only deliveries sent at or before this, in epoch milliseconds, are settled. */
+  sentBefore: Schema.Number,
+});
+
+const AttachedChecked = commandOperation(ATTACHED_CHECKED, {
+  payload: Schema.Struct({
+    ...CheckPayload.fields,
+    /** The open turn, which the transcript shows ended. */
+    ended: Schema.optionalKey(
+      Schema.Struct({
+        turnId: Schema.String,
+        promptId: Schema.String,
+        finalText: Schema.optionalKey(Schema.String),
+        read: Schema.Array(Schema.String),
+        typedByHuman: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  }),
+  result: NoResult,
+});
+
+/**
+ * A turn's end read from an attached TUI's transcript: its Stop hook's, as `../claude/turns.ts`
+ * records an attached Claude's. It lists what the turn read, and its prompt row says who typed it.
+ */
+const TRANSCRIPT_TURN_END: TurnSource = {
+  idleHoldsNothing: false,
+  settlesApprovals: false,
+  confirmsHumanAtEnd: true,
+  endCheckedLater: false,
+};
+
+export interface AttachedRecoveryOptions {
+  readonly sql: SqlClient.SqlClient;
+  readonly decisions: Decisions.Decisions;
+  readonly ledger: TurnLedger;
+  readonly harnesses: HarnessRegistry;
+  /** Where the Thread's harness keeps its transcript, with the env its launches get. */
+  readonly transcriptSpec: (thread: ThreadRow) => Effect.Effect<TranscriptSpec | undefined>;
+}
+
+export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
+  const { sql, decisions, ledger, harnesses } = options;
+  const { readModel, threadById } = decisions;
+
+  /** The check of the Thread's TUI, as an effect of `commandId`. */
+  const checkEffect = (
+    commandId: string,
+    threadId: string,
+    generation: string,
+    sentBefore: number,
+  ): NewEffect => ({
+    id: `effect:attached-check:${commandId}`,
+    type: ATTACHED_CHECK_EFFECT,
+    threadId,
+    payload: { generation, sentBefore } satisfies typeof CheckPayload.Type,
+  });
+
+  /**
+   * Deliveries the TUI of lease `generation` was handed by `sentBefore` that are still sent. One
+   * sent before regent recorded generations may have been handed to it too (`handedTo`).
+   */
+  const handedSent = (threadId: string, generation: string, sentBefore: number) =>
+    readModel
+      .unfinishedDeliveries(threadId)
+      .pipe(
+        Effect.map((deliveries) =>
+          deliveries.filter(
+            (delivery: DeliveryRow) =>
+              delivery.status === "sent" &&
+              Decisions.handedTo(generation, delivery) &&
+              (delivery.sent_at ?? 0) <= sentBefore,
+          ),
+        ),
+      );
+
+  /**
+   * The check recovery runs for an attached Thread whose TUI ran on across the restart, if it has
+   * a turn open or a delivery sent; `now` bounds what it settles to what the last daemon sent.
+   */
+  const afterRestart = Effect.fn("attachedRecovery.afterRestart")(function* (
+    commandId: string,
+    row: Decisions.AttachmentRow,
+    now: number,
+  ) {
+    if (row.status !== "running") return [];
+    const open = yield* readModel.openTurn(row.thread_id);
+    const sent = yield* handedSent(row.thread_id, row.attach_id, now);
+    return open === undefined && sent.length === 0
+      ? []
+      : [checkEffect(commandId, row.thread_id, row.attach_id, now)];
+  });
+
+  /** Attached Threads whose deliveries are stuck now (`DeliveriesStuck`). */
+  const stuck = Effect.fn("attachedRecovery.stuck")(function* (now: number) {
+    const before = now - STUCK_AFTER_MS;
+    const rows = yield* sql<{
+      readonly thread_id: string;
+      readonly project: string;
+      readonly name: string;
+      readonly delivery_id: string;
+      readonly sent_at: number;
+      readonly messages: number;
+    }>`
+      SELECT d.thread_id, t.project, t.name, d.delivery_id, d.sent_at,
+        (SELECT COUNT(*) FROM messages m WHERE m.delivery_id = d.delivery_id) AS messages
+      FROM deliveries d
+      JOIN threads t ON t.thread_id = d.thread_id AND t.archived_at IS NULL
+      JOIN attachments a ON a.thread_id = d.thread_id AND a.status = 'running'
+        AND a.shared = 0 AND a.awaiting_session = 0
+      WHERE d.status = 'sent' AND d.sent_at IS NOT NULL AND d.sent_at <= ${before}
+        AND (d.sent_generation IS NULL OR d.sent_generation = a.attach_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM turns u WHERE u.thread_id = d.thread_id
+            AND (u.status = 'open' OR u.ended_at > ${before})
+        )
+      ORDER BY d.thread_id, d.rowid
+    `;
+    const byThread = new Map<string, StuckThread>();
+    for (const row of rows) {
+      const found = byThread.get(row.thread_id);
+      byThread.set(
+        row.thread_id,
+        found === undefined
+          ? {
+              threadId: row.thread_id,
+              thread: `${row.project}/${row.name}`,
+              deliveryIds: [row.delivery_id],
+              messages: row.messages,
+              sentAt: DateTime.formatIso(DateTime.makeUnsafe(row.sent_at)),
+            }
+          : {
+              ...found,
+              deliveryIds: [...found.deliveryIds, row.delivery_id],
+              messages: found.messages + row.messages,
+            },
+      );
+    }
+    return [...byThread.values()];
+  });
+
+  const commands: Record<string, CommandHandler> = {
+    // `regent doctor --fix`: checks the Thread as recovery does, settling only what is stuck.
+    [DELIVERIES_SETTLE_STUCK]: command(DeliveriesSettleStuck, ({ commandId, threadId }, { now }) =>
+      Effect.gen(function* () {
+        if (threadId === undefined) {
+          return yield* new CommandRejected({ reason: "Name the Thread to settle." });
+        }
+        const found = (yield* stuck(now)).find((thread) => thread.threadId === threadId);
+        const row = yield* decisions.attachment(threadId);
+        if (found === undefined || row === undefined) return { result: { settling: [] } };
+        return {
+          effects: [checkEffect(commandId, threadId, row.attach_id, now - STUCK_AFTER_MS)],
+          result: { settling: found.deliveryIds },
+        };
+      }),
+    ),
+    // What the check read: the open turn's end, then a settle of what the TUI holds sent with no
+    // turn to take it.
+    [ATTACHED_CHECKED]: command(AttachedChecked, ({ commandId, threadId, payload }, { now }) =>
+      Effect.gen(function* () {
+        if (threadId === undefined) return {};
+        const row = yield* decisions.attachment(threadId);
+        if (row?.attach_id !== payload.generation || row.status !== "running") return {};
+        const effects: Array<NewEffect> = [];
+        const open = yield* readModel.openTurn(threadId);
+        const { ended } = payload;
+        if (ended !== undefined && open?.turn_id === ended.turnId) {
+          const recorded = yield* ledger.record(commandId, threadId, now, TRANSCRIPT_TURN_END, {
+            type: "turn-ended",
+            turnId: ended.turnId,
+            outcome: "completed",
+            ...(ended.finalText === undefined ? {} : { finalText: ended.finalText }),
+            humanStopped: false,
+            dropped: [],
+            read: ended.read,
+            ...(ended.typedByHuman === undefined
+              ? {}
+              : { typedBy: { [ended.promptId]: ended.typedByHuman ? "human" : "other" } }),
+          });
+          effects.push(...(recorded.effects ?? []));
+        }
+        // A turn still running may yet take what it was handed.
+        if ((yield* readModel.openTurn(threadId)) !== undefined) return { effects };
+        const sent = yield* handedSent(threadId, payload.generation, payload.sentBefore);
+        if (sent.length > 0) {
+          effects.push(
+            settleEffect(commandId, {
+              after: "attached",
+              generation: payload.generation,
+              deliveryIds: sent.map((delivery) => delivery.delivery_id),
+              detail: "no turn of the attached TUI took it",
+            }),
+          );
+        }
+        return { effects };
+      }),
+    ),
+  };
+
+  const effects: Record<string, EffectHandler> = {
+    // Only reads, so a crash mid-check runs it again.
+    [ATTACHED_CHECK_EFFECT]: effect(CheckPayload, {
+      processBound: false,
+      execute: Effect.fn("attachedRecovery.check")(function* ({ threadId, payload }) {
+        if (threadId === undefined) return;
+        const thread = yield* threadById(threadId);
+        if (thread === undefined || thread.archived_at !== null) return;
+        const checked = { type: ATTACHED_CHECKED, threadId, payload };
+        const open = yield* readModel.openTurn(threadId);
+        const reader = harnesses.get(thread.harness)?.transcript?.endedTurn;
+        const promptId = open?.prompt_id ?? undefined;
+        if (open === undefined || promptId === undefined || reader === undefined) return checked;
+        const spec = yield* options.transcriptSpec(thread);
+        const ended = spec === undefined ? undefined : yield* reader(spec, promptId);
+        if (ended === undefined) return checked;
+        return {
+          ...checked,
+          payload: { ...payload, ended: { ...ended, turnId: open.turn_id, promptId } },
+        };
+      }),
+    }),
+  };
+
+  const queries: Record<string, QueryHandler> = {
+    [DELIVERIES_STUCK]: query(DeliveriesStuck, () =>
+      Clock.currentTimeMillis.pipe(Effect.flatMap(stuck)),
+    ),
+  };
+
+  return { afterRestart, commands, effects, queries };
+};

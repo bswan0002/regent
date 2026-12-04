@@ -9,7 +9,7 @@ import { claudeChecks, claudeTrustChecks } from "./doctor.ts";
 import { claudeEvidence } from "./evidence.ts";
 import { attachArgv } from "./launch.ts";
 import { CLAUDE_ROLE_LAUNCH } from "./launchArgs.ts";
-import { claudeTranscriptPath, isClaudePrompt, transcriptFacts } from "./transcript.ts";
+import { claudeTranscriptPath, endedTurn, isClaudePrompt, transcriptFacts } from "./transcript.ts";
 
 /** Where Claude Code keeps its files. Defaults to how the user's install lays them out. */
 export interface ClaudeHarnessOptions {
@@ -42,6 +42,14 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
           () =>
             transcriptFacts(transcriptPath(spec.env, spec.cwd, spec.sessionRef)).userInterrupted,
         ),
+      endedTurn: (spec, promptId) =>
+        Effect.sync(() => {
+          const turn = endedTurn(transcriptPath(spec.env, spec.cwd, spec.sessionRef), promptId);
+          if (turn === undefined) return undefined;
+          // Only `human` is the user typing (amendment 7 of #1).
+          const { origin, ...rest } = turn;
+          return origin === undefined ? rest : { ...rest, typedByHuman: origin === "human" };
+        }),
     },
     // Headless prompts carry the uuid regent derives from the delivery (#415). Attached Claude's
     // are channel pushes, which carry none, so their stored text is the match (#414).

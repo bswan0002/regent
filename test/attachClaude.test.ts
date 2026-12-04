@@ -13,8 +13,10 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import { type ChannelPush, channelPrompt, claudeSession, startChannel } from "./claudeSession.ts";
+import { failingSends } from "./failingSends.ts";
 import { rejected, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
+import { deliveriesCheck } from "../src/doctor/doctor.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
 const setupClaude = (
@@ -1000,6 +1002,72 @@ describe("a delivery an attached Claude TUI takes into a running turn", () => {
         origin: "regent",
         status: "open",
       });
+    }).pipe(Effect.scoped),
+  );
+});
+
+// #560: a delivery stuck as sent held every later Message until a detach, which closed the TUI.
+describe("regent doctor, for a delivery an attached Claude TUI was handed and no turn took", () => {
+  it.effect("finds it, and --fix settles it from the transcript and sends it again", () =>
+    Effect.gen(function* () {
+      const sends = failingSends();
+      const { regent, verbs, drain, idleThread, attachRunning, socketPath } = yield* setupClaude({
+        readsTranscripts: true,
+        settle: () => undefined,
+        instrument: sends.instrument,
+      });
+      const { thread } = yield* idleThread;
+      const { channel, session } = yield* attachRunning(thread.id);
+      const status = (body: string) =>
+        regent
+          .show(thread.id)
+          .pipe(
+            Effect.map(
+              (detail) =>
+                detail.recentMessages.find((candidate) => candidate.body === body)?.status,
+            ),
+          );
+
+      // The send is recorded, and its push never happens.
+      sends.failNext();
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* drain();
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Then the docs." });
+      yield* drain();
+      expect(channel.pushes).toEqual([]);
+      expect(yield* status("Then the docs.")).toBe("pending");
+      // A TUI starts a turn for a push within seconds, so doctor waits a minute to call it stuck.
+      expect(yield* deliveriesCheck(socketPath, false)).toEqual([
+        { id: "deliveries", status: "ok", summary: "No attached Thread has a delivery stuck." },
+      ]);
+      yield* TestClock.adjust("2 minutes");
+
+      const [found] = yield* deliveriesCheck(socketPath, false);
+      expect(found).toMatchObject({
+        id: "deliveries",
+        status: "fail",
+        summary: expect.stringMatching(
+          /^Each of alpha\/.+ \(1 delivery, 1 Message, sent .+\) holds/,
+        ),
+        fix: expect.stringMatching(/^regent doctor --fix/),
+      });
+
+      const [fixed] = yield* deliveriesCheck(socketPath, true);
+      expect(fixed).toMatchObject({ status: "ok", summary: expect.stringMatching(/^Settling/) });
+      yield* drain();
+      yield* waitOutsideDaemon(
+        "the channel server pushes the settled Message to Claude Code",
+        () => channel.pushes.length === 1,
+      );
+      // The transcript showed no turn took it, so it goes again, with what waited behind it.
+      expect(channel.pushes[0]!.content).toContain("Check the build.");
+      expect(channel.pushes[0]!.content).toContain("Then the docs.");
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* drain();
+      expect(yield* status("Check the build.")).toBe("delivered");
+      expect(yield* status("Then the docs.")).toBe("delivered");
+      expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      expect((yield* deliveriesCheck(socketPath, false))[0]).toMatchObject({ status: "ok" });
     }).pipe(Effect.scoped),
   );
 });

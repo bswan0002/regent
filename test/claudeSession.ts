@@ -139,6 +139,19 @@ export const claudeSession = (options: {
         ),
       ),
     /**
+     * The turn ends while no daemon listens: Claude Code writes its last text and its turn-end
+     * rows, and the Stop hook finds no socket (#560).
+     */
+    stopUnheard: (text: string) =>
+      Effect.sync(() => {
+        write({
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text }] },
+        });
+        write({ type: "system", subtype: "stop_hook_summary", hookCount: 1 });
+        write({ type: "system", subtype: "turn_duration", durationMs: 1_000 });
+      }),
+    /**
      * The user interrupted the turn on Claude Code 2.1.335 or later: Esc (`stop`) writes Claude's
      * marker, and any interrupt fires `Interrupt` with the turn's prompt id (#494).
      */

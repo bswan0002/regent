@@ -165,6 +165,7 @@ import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { AttachSignal } from "./Interrupter.ts";
+import { makeAttachedRecovery } from "./attachedRecovery.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
@@ -787,6 +788,23 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
 
   const approvals = makeApprovalCommands({ sql, supervisor });
   const ledger = TurnLedger.make(sql, inbox, accounts, continuations);
+  const attachedRecovery = makeAttachedRecovery({
+    sql,
+    decisions,
+    ledger,
+    harnesses: options.harnesses,
+    transcriptSpec: (thread) =>
+      thread.session_ref === null
+        ? Effect.undefined
+        : launchSettingsOf(thread.thread_id).pipe(
+            Effect.map((settings) => ({
+              cwd: thread.cwd,
+              sessionRef: thread.session_ref!,
+              env: threadEnv(settings.env),
+            })),
+            Effect.orElseSucceed(() => undefined),
+          ),
+  });
   const translated: Record<string, CommandHandler> = {};
   for (const translate of options.turnTranslators) {
     const commands = translate({
@@ -1160,6 +1178,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       );
       return { effects: resumed.effects ?? [] };
     }
+    // The TUI stays: what waits goes out through its adapter, unless a turn has started since.
+    if (plan.after === "attached") {
+      const row = yield* decisions.attachment(threadId);
+      if (row?.attach_id !== plan.generation) return {};
+      if ((yield* readModel.openTurn(threadId)) !== undefined) return {};
+      const next = yield* inbox.deliver(commandId, threadId);
+      yield* stage(next.events);
+      return { effects: next.effects };
+    }
     const turnId = settled.cutTurnId ?? plan.turnId;
     if (plan.after === "recovery") {
       const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
@@ -1199,6 +1226,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     return { effects: next.effects };
   });
 
+  /** The Thread's launch settings: where its harness keeps its record can come from `[launch] env`. */
+  const launchSettingsOf = Effect.fn("HeadlessModule.launchSettingsOf")(function* (
+    threadId: string,
+  ) {
+    const row = (yield* sql<{
+      readonly launch: string | null;
+      readonly project: string;
+      readonly role: string | null;
+    }>`
+      SELECT launch, project, role FROM threads WHERE thread_id = ${threadId}
+    `)[0];
+    return row === undefined ? roleLaunchSettings(null) : threadLaunchSettings(options, row);
+  });
+
   /**
    * Asks the harness's record for a verdict on each delivery a gone process was sent (#413). A
    * delivery sent before regent stored its text, a harness with no reader, and a record that
@@ -1222,16 +1263,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           ],
     );
     const reader = options.harnesses.get(thread.harness)?.evidence;
-    // Where the harness keeps its record can come from the role's `[launch] env`.
-    const row = (yield* sql<{
-      readonly launch: string | null;
-      readonly project: string;
-      readonly role: string | null;
-    }>`
-      SELECT launch, project, role FROM threads WHERE thread_id = ${thread.thread_id}
-    `)[0];
-    const settings =
-      row === undefined ? roleLaunchSettings(null) : threadLaunchSettings(options, row);
+    const settings = yield* launchSettingsOf(thread.thread_id);
     const read =
       reader === undefined || asked.length === 0 || thread.session_ref === null
         ? {}
@@ -1395,6 +1427,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     name: "headless",
     commands: {
       ...approvals.commands,
+      ...attachedRecovery.commands,
       [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
@@ -2000,7 +2033,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               events.push(newEvent(AttachAdapter, { connection: null }));
             }
             yield* stage(events);
-            return {};
+            // Its TUI may have ended a turn, or been handed a delivery, while no daemon heard
+            // (#560): the transcript says.
+            return { effects: yield* attachedRecovery.afterRestart(commandId, attached, now) };
           }
           // The process that asked is gone, so its approvals expire and hold continuation
           // until the user speaks to the Thread (amendment 9 of #1).
@@ -2463,6 +2498,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     ],
     effects: {
       ...approvals.effects,
+      ...attachedRecovery.effects,
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
       [HEADLESS_RELEASE_EFFECT]: effect(ReleasePayload, {
         processBound: false,
@@ -2485,18 +2521,41 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const thread = yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return;
           const { plan } = payload;
-          const unsettled = (yield* readModel.unsettledDeliveries(threadId)).filter(
-            (delivery) => plan.after !== "detach" || Decisions.handedTo(plan.generation, delivery),
-          );
+          // A TUI still attached holds its lease, so what it was handed is named in the plan.
+          const unsettled =
+            plan.after === "attached"
+              ? (yield* readModel.unfinishedDeliveries(threadId)).filter(
+                  (delivery) =>
+                    delivery.status === "sent" && plan.deliveryIds.includes(delivery.delivery_id),
+                )
+              : (yield* readModel.unsettledDeliveries(threadId)).filter(
+                  (delivery) =>
+                    plan.after !== "detach" || Decisions.handedTo(plan.generation, delivery),
+                );
           // A detach's verdict resumes the Thread even when a late report left nothing to settle.
           if (unsettled.length === 0 && plan.after !== "detach") return;
           const verdicts = yield* settleVerdicts(
             thread,
             unsettled,
-            plan.after === "detach" ? "attached" : "headless",
+            plan.after === "detach" || plan.after === "attached" ? "attached" : "headless",
             attempt >= MAX_EFFECT_ATTEMPTS,
           );
-          return { type: DELIVERY_SETTLE, threadId, payload: { verdicts, plan: payload.plan } };
+          return {
+            type: DELIVERY_SETTLE,
+            threadId,
+            payload: {
+              // A running TUI has its session: no transcript yet means it read nothing.
+              verdicts:
+                plan.after === "attached"
+                  ? verdicts.map((settled) =>
+                      settled.verdict === "lost"
+                        ? { ...settled, verdict: "unread" as const }
+                        : settled,
+                    )
+                  : verdicts,
+              plan: payload.plan,
+            },
+          };
         }),
       }),
       // Stops the running turn for an interrupt-mode Message, then reports how it went. A
@@ -2638,7 +2697,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           threadId === undefined ? Effect.void : supervisor.stop(threadId),
       }),
     },
-    queries: approvals.queries,
+    queries: { ...approvals.queries, ...attachedRecovery.queries },
     streams: {
       [THREAD_PEEK]: stream(ThreadPeek, ({ threadId }) =>
         Effect.gen(function* () {

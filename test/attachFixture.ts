@@ -197,6 +197,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly codexHome?: CodexHome;
   /** Changes the registry entries (`WorldOptions`), before `tui` applies. */
   readonly definitions?: WorldOptions["definitions"];
+  /** Changes composed modules in place (`WorldOptions`). */
+  readonly instrument?: WorldOptions["instrument"];
 }
 
 /**
@@ -230,6 +232,7 @@ export const setupAttach = ({
       ...(options.settle === undefined ? {} : { settle: options.settle }),
       ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
+      ...(options.instrument === undefined ? {} : { instrument: options.instrument }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
       definitions: (builtIn) =>
         (options.definitions?.(builtIn) ?? builtIn).map((definition) =>

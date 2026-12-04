@@ -1,6 +1,6 @@
 /** `regent doctor`: prints each setup check and its fix, and exits nonzero when one fails. */
 import * as NodeOS from "node:os";
-import { Command } from "effect/cli";
+import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { defaultConfigDir } from "../config/Config.ts";
@@ -60,13 +60,20 @@ export const printReport = Effect.fn("cli/doctor.printReport")(function* (
   if (!report.ok) return yield* new ExitCode({ code: 1 });
 });
 
-export const doctorCommand = Command.make("doctor", { json: jsonFlag }).pipe(
-  Command.withDescription(
-    "Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project. Prints the fix for each problem; changes nothing.",
+const fixFlag = Flag.Boolean("fix").pipe(
+  Flag.withDescription(
+    "Settle each delivery stuck in an attached Thread's queue from its TUI's transcript, as a detach would, and leave the TUI open. Off by default.",
   ),
-  Command.withHandler(({ json }) =>
+  Flag.withDefault(false),
+);
+
+export const doctorCommand = Command.make("doctor", { json: jsonFlag, fix: fixFlag }).pipe(
+  Command.withDescription(
+    "Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project, and that no attached Thread's queue is stuck. Prints the fix for each problem; changes nothing, except that --fix settles stuck deliveries.",
+  ),
+  Command.withHandler(({ json, fix }) =>
     Effect.gen(function* () {
-      yield* printReport(yield* runDoctor(yield* cliDoctorHost), json);
+      yield* printReport(yield* runDoctor(yield* cliDoctorHost, undefined, { fix }), json);
     }),
   ),
 );

@@ -1,6 +1,6 @@
 # Check your setup
 
-`regent doctor` checks everything Regent needs and tells you how to fix what's wrong. It changes nothing. It only reads and reports. [`regent init`](/get-started/first-thread#_1-set-up-a-project) runs it last, so you've seen this report if you started there.
+`regent doctor` checks everything Regent needs and tells you how to fix what's wrong. It changes nothing unless you add `--fix`. [`regent init`](/get-started/first-thread#_1-set-up-a-project) runs it last, so you've seen this report if you started there.
 
 ```sh
 regent doctor
@@ -14,6 +14,7 @@ regent doctor
 - **Rex:** it's on the [daemon](../reference/glossary.md#daemon)'s PATH, which the default layout runs `rex` from, and its server is reachable. When `rex` isn't on PATH, the daemon looks for it in the Rex app.
 - **git:** it's on the daemon's PATH, which your Threads' tools come from, so a Thread can get its own workspace. A project that uses the `wt` preset also needs `wt` there, and a recent git.
 - **The daemon:** it's reachable and matches the CLI you're running. If no daemon runs yet, that's fine, because the next Regent command starts one.
+- **Stuck deliveries:** no [attached](../reference/glossary.md#attached) Thread holds a Message that its TUI was handed but never took in, which would hold every later Message to it. `regent doctor --fix` checks the TUI's transcript and settles the Message. If the TUI read it, it's done. If not, it goes out again. The TUI stays open.
 - **Claude trust, for each project:** Claude Code trusts the project's folder.
 
 ## Reading the report
