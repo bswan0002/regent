@@ -126,6 +126,8 @@ const fakePiProject = () => {
   return {
     REGENT_CONFIG_DIR: config,
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
+    // A login shell that prints no PATH, so a real `pi` on Ben's never comes before the fake.
+    SHELL: "/usr/bin/true",
     FAKE_PI_LOG: NodePath.join(bin, "pi.log"),
   };
 };
