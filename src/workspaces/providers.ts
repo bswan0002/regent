@@ -409,10 +409,9 @@ export interface Inspection {
 }
 
 /**
- * Inspects a workspace's checkouts. A branch counts as merged when it is integrated into one of
- * `mergeTargets` in that repo (refs or paths of checkouts whose HEAD counts): merging it would
- * change nothing, by Worktrunk's check (`integration.ts`), so a squash-merged branch counts. It
- * counts as pushed when some remote-tracking branch contains its tip.
+ * Inspects a workspace's checkouts. A branch counts as merged when it is integrated
+ * (`integration.ts`) into one of `mergeTargets` in that repo (refs or paths of checkouts whose
+ * HEAD counts), and as pushed when some remote-tracking branch contains its tip.
  */
 export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function* (input: {
   readonly checkouts: ReadonlyArray<Checkout>;

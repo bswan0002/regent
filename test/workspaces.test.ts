@@ -76,14 +76,12 @@ const delegateIsolated = (fixture: DelegateFixture, payload: Record<string, unkn
 
 const branches = (repo: string) => gitIn(repo, "branch", "--format=%(refname:short)").split("\n");
 
-/** Writes `name` in the checkout at `dir` and commits it. */
-const commitFile = (dir: string, name: string, content: string) => {
+const commitFile = (dir: string, name: string, content: string | Uint8Array) => {
   NodeFS.writeFileSync(NodePath.join(dir, name), content);
   gitIn(dir, "add", name);
   gitIn(dir, "commit", "-q", "-m", `edit ${name}`);
 };
 
-/** Squash-merges `branch` into the checkout at `repo` as one new commit, as a forge does. */
 const squashMerge = (repo: string, branch: string) => {
   gitIn(repo, "merge", "-q", "--squash", branch);
   gitIn(repo, "commit", "-q", "-m", `squash ${branch}`);
@@ -337,6 +335,7 @@ describe("cleanup on archive", () => {
         expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
         expect(NodeFS.existsSync(settled.path)).toBe(false);
         expect(branches(fixture.alpha)).toEqual(["main"]);
+        yield* fixture.drain();
         const kept = (yield* fixture.regent.attention()).filter(
           (item) => item.kind === "workspace-kept",
         );
@@ -393,6 +392,22 @@ describe("cleanup on archive", () => {
         expect(kept).toMatchObject({ state: "kept" });
         expect(kept.reason).toContain("its branch regent/impl is neither merged nor pushed");
         expect(NodeFS.existsSync(settled.path)).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps a branch whose non-UTF-8 change differs from the base's change to the same line",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        // Decoded as UTF-8, both bytes become U+FFFD and the patch-ids would match.
+        commitFile(settled.path, "README.md", Buffer.from([0xfe, 0x0a]));
+        commitFile(fixture.alpha, "README.md", Buffer.from([0xff, 0x0a]));
+
+        yield* fixture.regent.archive(settled.threadId);
+        expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "kept" });
+        expect(branches(fixture.alpha)).toEqual(["main", "regent/impl"]);
       }).pipe(Effect.scoped),
   );
 
