@@ -376,6 +376,10 @@ describe("regent tui", () => {
         () => tui.row("impl")?.includes("archived · workspace kept") === true,
       );
       expect(tui.row("impl")).toMatch(/\s!1$/);
+      // A narrow pane, which has no MODE column, says it too.
+      yield* tui.resize(40);
+      yield* tui.renders("the narrow layout", () => !tui.frame().includes("HARNESS"));
+      expect(tui.row("impl")).toMatch(/impl ○ !1 archived · workspace kept$/);
 
       yield* regent.removeWorkspace(started.thread.id, true);
       yield* tui.renders("impl gone from the tree", () => tui.row("impl") === undefined);

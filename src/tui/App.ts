@@ -174,6 +174,10 @@ const COLUMNS = [
   "attention",
 ] as const;
 
+/** An archived Thread the fleet keeps because it waits on the user stands out; the rest are history. */
+const modeStyle = (mode: string) =>
+  mode === "archived" ? { dimColor: true } : mode.startsWith("archived") ? { color: "yellow" } : {};
+
 /** An isolated workspace's branch, and its state unless it is ready; blank for a shared one. */
 const workspaceOf = (thread: FleetThread) => {
   const { workspace } = thread;
@@ -400,6 +404,9 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
           " ",
           h(Text, colorOf(thread.turnState), glyph),
           h(Text, { color: "yellow", bold: true }, attention),
+          ...(thread.archivedAt === null
+            ? []
+            : [" ", h(Text, modeStyle(modeLabel(thread)), modeLabel(thread))]),
         );
       }),
       [attentionLine, statusLine],
@@ -453,16 +460,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
         "  ",
         cell.harness.padEnd(widths.harness),
         "  ",
-        h(
-          Text,
-          row.thread.archivedAt === null
-            ? {}
-            : // An archived Thread still in sight waits on the user; a bare archived one is history.
-              row.thread.attentionCount === 0
-              ? { dimColor: true }
-              : { color: "yellow" },
-          cell.mode.padEnd(widths.mode),
-        ),
+        h(Text, modeStyle(cell.mode), cell.mode.padEnd(widths.mode)),
         "  ",
         h(Text, colorOf(cell.state), cell.state.padEnd(widths.state)),
         "  ",

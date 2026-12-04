@@ -53,7 +53,7 @@ The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` bl
 | →, or l     | Expand the selected Thread                                                           |
 | Space       | Collapse or expand the selected Thread                                               |
 | p           | Switch between this project and every project                                        |
-| a           | Show or hide archived Threads                                                        |
+| a           | Show or hide the archived Threads that need nothing from you                         |
 | Enter       | Open the selected Thread                                                             |
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                         |
 | q, or Esc   | Quit                                                                                 |

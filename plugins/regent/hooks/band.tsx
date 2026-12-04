@@ -139,9 +139,7 @@ const parseLine = (line: string): ReadonlyArray<Listed> | undefined => {
   try {
     const parsed: unknown = JSON.parse(line);
     if (typeof parsed !== "object" || parsed === null || !("threads" in parsed)) return undefined;
-    if (!Array.isArray(parsed.threads)) return undefined;
-    // An archived Thread is listed only while it holds an attention item; the band never draws it.
-    return (parsed.threads as ReadonlyArray<Listed>).filter((thread) => thread.archivedAt === null);
+    return Array.isArray(parsed.threads) ? (parsed.threads as ReadonlyArray<Listed>) : undefined;
   } catch {
     return undefined;
   }
@@ -183,7 +181,7 @@ export const register: Register = (on) => {
               const threads = parseLine(line);
               if (threads === undefined) continue;
               printed = true;
-              show(threads);
+              show(threads.filter((thread) => thread.archivedAt === null));
             }
           }
         } catch (error) {

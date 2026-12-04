@@ -11,6 +11,7 @@
  * has no Thread names, so the name rules and suggestions follow #1's "Thread record".
  */
 import * as Schema from "effect/Schema";
+import type { ThreadView } from "./operations.ts";
 
 /**
  * Claude Code's permission modes, as `claude --help` lists them (2.1.333). pi records the
@@ -27,20 +28,18 @@ export const PermissionMode = Schema.Literals([
 export type PermissionMode = typeof PermissionMode.Type;
 
 /**
- * A Thread's mode as `regent list` and `regent tui` show it. An archived Thread stays in the fleet
- * while it holds an attention item (#53), so its mode says why, lest it read as an archive that
- * failed (#512): `archived · workspace kept` while archiving kept its workspace, `archived · needs
- * you` for any other item, and a bare `archived` only where archived Threads were asked for.
+ * A Thread's mode as `regent list` and `regent tui` show it. The fleet keeps an archived Thread
+ * while it holds an attention item (#53), and a bare `archived` there reads as an archive that
+ * failed (#512), so the mode says what waits on the user.
  */
-export const modeLabel = (thread: {
-  readonly mode: string;
-  readonly archivedAt: string | null;
-  readonly attentionCount: number;
-  readonly workspace: { readonly state: string };
-}): string => {
+export const modeLabel = (
+  thread: Pick<ThreadView, "mode" | "archivedAt" | "attentionCount" | "attentionKinds">,
+): string => {
   if (thread.archivedAt === null) return thread.mode;
   if (thread.attentionCount === 0) return "archived";
-  return thread.workspace.state === "kept" ? "archived · workspace kept" : "archived · needs you";
+  return thread.attentionKinds?.includes("workspace-kept") === true
+    ? "archived · workspace kept"
+    : "archived · needs you";
 };
 
 /** A Thread's model as the user reads it: none yet means its harness's own default (#245). */
