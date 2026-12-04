@@ -222,7 +222,15 @@ export interface LiveFixture {
    * headless process it launches inherits.
    */
   readonly restartDaemonWith: (env: Readonly<Record<string, string>>) => Promise<void>;
-  /** Adds TOML to a project's file. */
+  /**
+   * A role's `[launch.env]` table, as TOML, whose PATH finds the `pi` that loads only regent's
+   * extension (`piWithRegentOnly`). `project` writes it for `general`; a test that adds a pi role
+   * adds it too.
+   */
+  readonly regentOnlyPi: (role: string) => string;
+  /** The pid of each pi the shim started. */
+  readonly piShimPids: () => ReadonlyArray<number>;
+  /** Adds TOML to a project's file, after its `[defaults]` table. */
   readonly appendProject: (name: string, toml: string) => void;
   /** The config directory, for files `config.toml` names. */
   readonly configDir: string;
@@ -271,17 +279,30 @@ export interface LiveFixture {
  * `afplay` with no timeout, in RPC mode too. It put a 2 s gap between `turn_end` and `agent_end`
  * in every turn, the window where #396 saw gaps of 6 s to 175 s.
  *
- * The shim is first on the daemon's PATH, where both a headless launch and attach find `pi`
- * (`resolveLaunchCommand`). `--no-extensions` stops discovery only, so the `-e` regent adds still
- * loads. A role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
+ * The user's extensions also start turns of their own: codex-conversion's yielding `exec` leaves
+ * an interrupted `sleep` running, and when it ends with pi idle, the extension sends its result
+ * with `triggerTurn` (`shell-lifecycle.js`), a turn no delivery started (`origin: harness`).
+ *
+ * The daemon puts its login shell's PATH first (#480), so a `pi` there would win over the shim on
+ * the daemon's PATH. The shim's folder is therefore also each fixture project's `general` role's
+ * `[launch.env]` PATH, which goes before the daemon's (`threadEnv`), where both a headless launch
+ * and attach find `pi` (`resolveLaunchCommand`) (#565). `--no-extensions` stops discovery only, so
+ * the `-e` regent adds still loads. A role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
  */
+/** The shim's log: the pid of each run, which `exec` keeps as pi's. pi sets its process title, so its argv is no evidence. */
+const shimRuns = (dir: string) => NodePath.join(dir, "runs");
+
 const piWithRegentOnly = (dir: string): string => {
   const pi = resolveLaunchCommand("pi", {});
   if (NodePath.isAbsolute(pi)) {
     const shim = NodePath.join(dir, "pi");
-    NodeFS.writeFileSync(shim, `#!/bin/sh\nexec '${pi}' --no-extensions "$@"\n`, { mode: 0o755 });
+    NodeFS.writeFileSync(
+      shim,
+      `#!/bin/sh\necho $$ >> '${shimRuns(dir)}'\nexec '${pi}' --no-extensions "$@"\n`,
+      { mode: 0o755 },
+    );
   }
-  return [dir, process.env["PATH"] ?? ""].join(NodePath.delimiter);
+  return dir;
 };
 
 /** What a temp folder leaves behind: itself and the harnesses' transcripts of it. */
@@ -332,13 +353,16 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const configDir = mkdir(NodeOS.tmpdir(), "rglc-");
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
   const worktrunk = scratchWorktrunk(mkdir(NodeOS.tmpdir(), "rglw-"));
+  const piShim = piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-"));
+  const regentOnlyPi = (role: string) =>
+    `[roles.${role}.launch.env]\nPATH = ${JSON.stringify(piShim)}\n`;
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
   const env: Record<string, string> = {
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
-    PATH: piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-")),
+    PATH: [piShim, process.env["PATH"] ?? ""].join(NodePath.delimiter),
     ...worktrunk.env,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
@@ -425,7 +449,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const root = mkdir(parent, `regent-live-${label}-`);
       NodeFS.writeFileSync(
         NodePath.join(configDir, "projects", `${name}.toml`),
-        `root = "${root}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
+        `root = "${root}"\nrex_session = "${rexSession}"\n${regentOnlyPi("general")}[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
       );
       startRex(root);
       return root;
@@ -435,6 +459,11 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       await runCli(["daemon", "stop"], env);
       Object.assign(env, added);
     },
+    regentOnlyPi,
+    piShimPids: () =>
+      NodeFS.existsSync(shimRuns(piShim))
+        ? NodeFS.readFileSync(shimRuns(piShim), "utf8").split("\n").filter(Boolean).map(Number)
+        : [],
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     configDir,

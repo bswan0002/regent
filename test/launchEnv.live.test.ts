@@ -13,6 +13,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { resolveLaunchCommand } from "../src/harness/executable.ts";
 import {
   CLEANUP_TIMEOUT,
   LIVE,
@@ -73,7 +74,10 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
 
       const layout = NodePath.join(live.configDir, "pane-path-layout.sh");
       NodeFS.writeFileSync(layout, LAYOUT, { mode: 0o755 });
-      live.appendProject("env", `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n`);
+      live.appendProject(
+        "env",
+        `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n${live.regentOnlyPi("pane")}`,
+      );
 
       await live.regent("new", "--project", "env", "--role", "pane", "--name", "pane", "--attach");
       const ref = "env/pane";
@@ -94,6 +98,38 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       await expect
         .poll(() => (NodeFS.existsSync(runs) ? NodeFS.readFileSync(runs, "utf8") : ""), POLL)
         .toContain(`${git} attached\n`);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "a pi Thread runs the fixture's --no-extensions pi though the login shell's PATH finds pi first (#565)",
+    async () => {
+      live.project("shim", { harness: "pi", model: piDefaultModel() });
+      // A login shell whose PATH has the real pi's folder first, as a user's profile does.
+      const pi = resolveLaunchCommand("pi", {});
+      const shell = NodePath.join(live.scratch(), "sh");
+      NodeFS.writeFileSync(
+        shell,
+        `#!/bin/sh\nPATH='${NodePath.dirname(pi)}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`,
+        { mode: 0o755 },
+      );
+      await live.restartDaemonWith({ SHELL: shell });
+
+      const created = await live.regent(
+        "new",
+        "--project",
+        "shim",
+        "--name",
+        "shim",
+        "Reply with just: ok",
+      );
+      const ref = `shim/${created.name}`;
+      expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
+      // The lease's pid is pi's own: the launch's shell exec'd it (`PiDriver`), as the shim does.
+      const thread = await live.show(ref);
+      expect(thread.lease, JSON.stringify(thread)).toMatchObject({ holder: "headless" });
+      expect(live.piShimPids()).toContain(thread.lease.pid);
     },
     SCENARIO_TIMEOUT,
   );
