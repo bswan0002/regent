@@ -92,7 +92,9 @@ const formatResult = (result: UpgradeResult): string => {
         ]),
     ...(result.pruned.length > 0 ? [`Removed old builds: ${result.pruned.join(", ")}.`] : []),
     ...(result.keptRunning.length > 0
-      ? [`Kept old builds a running process runs from: ${result.keptRunning.join(", ")}.`]
+      ? [
+          `Kept old builds a running process or attached TUI runs from: ${result.keptRunning.join(", ")}.`,
+        ]
       : []),
     ...(result.pruneSkipped === undefined ? [] : [`Removed no old build: ${result.pruneSkipped}.`]),
     ...(result.restart === undefined
@@ -114,7 +116,7 @@ export const upgradeCommand = Command.make("upgrade", {
   ),
   keep: Flag.Int("keep").pipe(
     Flag.withDescription(
-      `How many builds to keep installed, the live one among them. A build a running daemon or attached TUI still runs from is never removed, and counts toward it. Defaults to ${DEFAULT_KEEP}.`,
+      `How many builds to keep installed, the live one among them. A build a running daemon or attached TUI still runs from is never removed, and counts toward it; when the daemon cannot say which builds its attached TUIs run from, none is removed. Defaults to ${DEFAULT_KEEP}.`,
     ),
     Flag.withDefault(DEFAULT_KEEP),
   ),

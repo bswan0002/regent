@@ -199,6 +199,8 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly definitions?: WorldOptions["definitions"];
   /** Changes composed modules in place (`WorldOptions`). */
   readonly instrument?: WorldOptions["instrument"];
+  /** Plays a daemon run from this root (`WorldOptions`). */
+  readonly daemonRoot?: string;
 }
 
 /**
@@ -233,6 +235,7 @@ export const setupAttach = ({
       ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
       ...(options.instrument === undefined ? {} : { instrument: options.instrument }),
+      ...(options.daemonRoot === undefined ? {} : { daemonRoot: options.daemonRoot }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
       definitions: (builtIn) =>
         (options.definitions?.(builtIn) ?? builtIn).map((definition) =>

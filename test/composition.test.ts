@@ -9,7 +9,12 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { composeDaemon, moduleList, productionPorts } from "../src/daemon/composition.ts";
 import * as Database from "../src/daemon/Database.ts";
-import { DaemonEngine, DaemonSocketPath, type ModuleFactory } from "../src/engine/Module.ts";
+import {
+  DaemonEngine,
+  DaemonRoot,
+  DaemonSocketPath,
+  type ModuleFactory,
+} from "../src/engine/Module.ts";
 import { HookRuns, makeHookRuns } from "../src/hooks/HookRuns.ts";
 import { catalogue } from "./catalogue.ts";
 import { tempStateDir } from "./harness.ts";
@@ -30,6 +35,7 @@ const build = (factories: ReadonlyArray<ModuleFactory>) =>
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.provideService(DaemonEngine, engine),
         Effect.provideService(DaemonSocketPath, NodePath.join(dir, "daemon.sock")),
+        Effect.provideService(DaemonRoot, dir),
         Effect.provideService(HookRuns, makeHookRuns()),
       ),
     );

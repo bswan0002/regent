@@ -121,9 +121,9 @@ export const installedBuilds = (paths: InstallPaths): ReadonlyArray<string> => {
 
 /**
  * Which of the builds `ids` a running process runs from (#583), given every process's command
- * line. A daemon launches each adapter from its build's real directory (`REGENT_ROOT`), so an
- * attached TUI's channel server names the build whose daemon launched it. A process named only
- * through `current` is not seen.
+ * line and the roots the daemon launched its attached TUIs from (#590). A daemon launches each
+ * adapter from its build's real directory (`REGENT_ROOT`), so an attached TUI's channel server
+ * names the build whose daemon launched it. A process named only through `current` is not seen.
  */
 export const buildsInUse = (
   paths: InstallPaths,

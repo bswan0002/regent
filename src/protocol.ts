@@ -232,6 +232,11 @@ export const StatusResult = Schema.Struct({
    * the adapters there. An older daemon does not report it.
    */
   root: Schema.optionalKey(Schema.String),
+  /**
+   * The root each attached TUI was launched from (#590), which `regent upgrade` keeps: null for
+   * one a daemon from before #590 launched. An older daemon does not report it.
+   */
+  attachRoots: Schema.optionalKey(Schema.Array(Schema.NullOr(Schema.String))),
 });
 export type StatusResult = typeof StatusResult.Type;
 

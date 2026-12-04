@@ -32,6 +32,9 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { orderBuilds } from "../buildIdentity.ts";
+import { recordsAttaches } from "../attach/attachRoots.ts";
+import * as DaemonClient from "../client/DaemonClient.ts";
+import { defaultStateDir, statePaths } from "../paths.ts";
 import {
   buildsInUse,
   cliEntry,
@@ -100,9 +103,9 @@ export interface UpgradeResult {
   readonly built: boolean;
   /** The builds this upgrade removed. */
   readonly pruned: ReadonlyArray<string>;
-  /** Builds besides the live one and the one it replaced, kept since a process runs them (#583). */
+  /** Builds besides the live one and the one it replaced, kept since a process or attached TUI runs them (#583, #590). */
   readonly keptRunning: ReadonlyArray<string>;
-  /** Why no build was removed, when the running processes could not be listed. */
+  /** Why no build was removed: the running processes or the attached TUIs' builds are unknown. */
   readonly pruneSkipped: string | undefined;
   /** Undefined when the request asked for no restart. */
   readonly restart: RestartReport | undefined;
@@ -295,28 +298,65 @@ const processCommands = () =>
   });
 
 /**
+ * The roots the daemon launched its attached TUIs from (#590), or why it cannot say: it is too
+ * old to report them, or launched an attach before it recorded where from. A stopped daemon
+ * whose database records no attach has none.
+ */
+const attachedTuiRoots = (env: UpgradeRequest["env"]) => {
+  const paths = statePaths(defaultStateDir(env));
+  const unsaid = (why: string) =>
+    `the daemon could not say which builds its attached TUIs run from: ${why}`;
+  return DaemonClient.connect(paths.socket, { client: "cli" }).pipe(
+    Effect.flatMap((client) => client.status),
+    Effect.scoped,
+    Effect.map((status) => status.attachRoots),
+    Effect.catch((error) =>
+      error._tag === "DaemonUnreachable" && error.reason !== "other"
+        ? Effect.try({ try: () => recordsAttaches(paths.database), catch: String }).pipe(
+            Effect.mapError(unsaid),
+            Effect.flatMap((recorded) =>
+              recorded
+                ? Effect.fail(unsaid(error.message))
+                : Effect.succeed<ReadonlyArray<string | null>>([]),
+            ),
+          )
+        : Effect.fail(unsaid(error.message)),
+    ),
+    Effect.flatMap((roots) => {
+      if (roots === undefined) return Effect.fail(unsaid("it runs a build too old to report them"));
+      const known = roots.filter((root): root is string => root !== null);
+      const unknown = roots.length - known.length;
+      return unknown === 0
+        ? Effect.succeed(known)
+        : Effect.fail(
+            `${unknown} attached TUI${unknown === 1 ? " was" : "s were"} launched by a daemon too old to record its build; detach ${unknown === 1 ? "it" : "them"} first`,
+          );
+    }),
+  );
+};
+
+/**
  * Removes builds beyond the `keep` most recently live. It never removes the live build, the one
- * it replaced, which the rollback names, or one a running process runs from (#583), and those
- * count toward `keep`. It removes nothing when it cannot list the running processes.
+ * it replaced, which the rollback names, or one a running process or attached TUI runs from
+ * (#583, #590), and those count toward `keep`. It removes nothing when it cannot list the running
+ * processes or the attached TUIs' builds.
  */
 const prune = Effect.fn("upgrade.prune")(function* (
   request: UpgradeRequest,
   kept: ReadonlyArray<string>,
 ) {
   const { paths, keep } = request;
+  const skip = (why: string) => ({ pruned: [], keptRunning: [], pruneSkipped: why });
   const commands = yield* Effect.result(processCommands());
   if (commands._tag === "Failure") {
-    return {
-      pruned: [],
-      keptRunning: [],
-      pruneSkipped: `the running processes could not be listed: ${commands.failure}`,
-    };
+    return skip(`the running processes could not be listed: ${commands.failure}`);
   }
+  const roots = yield* Effect.result(attachedTuiRoots(request.env));
+  if (roots._tag === "Failure") return skip(roots.failure);
   return yield* sync("removing old builds", () => {
     const installed = installedBuilds(paths);
-    const keptRunning = buildsInUse(paths, installed, commands.success).filter(
-      (id) => !kept.includes(id),
-    );
+    const inUse = [...commands.success, ...roots.success];
+    const keptRunning = buildsInUse(paths, installed, inUse).filter((id) => !kept.includes(id));
     const keeps = [...kept, ...keptRunning];
     const pruned = installed
       .filter((id) => !keeps.includes(id))

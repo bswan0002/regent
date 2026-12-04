@@ -17,6 +17,7 @@ import {
   versionDir,
 } from "../src/install/installHome.ts";
 import { ENTRIES } from "../src/regentFiles.ts";
+import { setupAttach } from "./attachFixture.ts";
 import {
   type Build,
   processRun,
@@ -237,6 +238,46 @@ describe("regent upgrade", () => {
         });
         yield* upgrade(request(second, { restart: false }));
         yield* upgrade(request(third, { restart: false }));
+
+        const last = yield* upgrade(request(fourth, { restart: false }));
+
+        expect(last.pruned).toEqual([second]);
+        expect(last.keptRunning).toEqual([first]);
+        expect(NodeFS.readdirSync(paths.versions).toSorted()).toEqual(
+          [first, third, fourth].toSorted(),
+        );
+      }),
+  );
+
+  it.live(
+    "keeps the build a pi TUI attached with --here was launched from, after the daemon moved on",
+    () =>
+      Effect.gen(function* () {
+        const { root, source, paths, request } = yield* setup;
+        const [first, second, third, fourth] = ["0.0.1", "0.0.2", "0.0.3", "0.0.4"].map((version) =>
+          source.commit(version).slice(0, 12),
+        ) as [string, string, string, string];
+        yield* upgrade(request(first, { restart: false }));
+        const builtRoot = (id: string) => packageRoot(NodeFS.realpathSync(versionDir(paths, id)));
+        // The upgrade's state directory, so its prune asks these daemons.
+        const dirs = { root: NodePath.join(root, "world"), stateDir: NodePath.join(root, "state") };
+        NodeFS.mkdirSync(dirs.root);
+        // A daemon on the first build launches a pi TUI for `regent attach --here`. pi's
+        // process title hides the extension it loads from `ps`, so only the daemon knows.
+        yield* Effect.gen(function* () {
+          const { idleThread, here } = yield* setupAttach({ dirs, daemonRoot: builtRoot(first) });
+          const { thread } = yield* idleThread;
+          const wrapper = here(thread.id);
+          yield* wrapper.ready();
+          yield* wrapper.started;
+        }).pipe(Effect.scoped);
+        // With no daemon to say which builds its attached TUIs run from, nothing is removed.
+        const unasked = yield* upgrade(request(second, { restart: false, keep: 1 }));
+        expect(unasked.pruned).toEqual([]);
+        expect(unasked.pruneSkipped).toMatch(/^the daemon could not say which builds/);
+        yield* upgrade(request(third, { restart: false }));
+        // The daemon restarts onto the third build, and the TUI stays attached.
+        yield* setupAttach({ dirs, daemonRoot: builtRoot(third) });
 
         const last = yield* upgrade(request(fourth, { restart: false }));
 
