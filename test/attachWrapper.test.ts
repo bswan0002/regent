@@ -11,6 +11,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { mergePathEntries } from "../src/env.ts";
 import { entryFile } from "../src/regentFiles.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
@@ -150,7 +151,7 @@ describe("the attached-run wrapper", () => {
         const [command, sessionRef, path] = yield* attach(1);
         expect(command).toBe(NodePath.join(bin, "regent-fake-tui"));
         expect(sessionRef).toBe(headless.sessionRef);
-        expect(path).toBe(`/role/bin:${daemonPath}`);
+        expect(path).toBe(mergePathEntries("/role/bin", daemonPath));
 
         // An edit to the role reaches the Thread at its next launch, not its creation-time copy.
         const projectFile = NodePath.join(configDir, "projects", "alpha.toml");
@@ -158,7 +159,7 @@ describe("the attached-run wrapper", () => {
           projectFile,
           NodeFS.readFileSync(projectFile, "utf8").replace(role("/role/bin"), role("/edited/bin")),
         );
-        expect((yield* attach(2))[2]).toBe(`/edited/bin:${daemonPath}`);
+        expect((yield* attach(2))[2]).toBe(mergePathEntries("/edited/bin", daemonPath));
       }).pipe(Effect.scoped),
   );
 
