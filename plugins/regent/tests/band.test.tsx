@@ -4,7 +4,7 @@
  * and the `regent attach` a click runs.
  */
 import type { On } from "claude-code";
-import { expect, mock, test } from "claude-code/testing";
+import { expect, mock, test, type TestBody } from "claude-code/testing";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const LEAD = "00000000-0000-4000-8000-000000000001";
@@ -185,21 +185,31 @@ test("says why when the attach fails", async ($, on) => {
   await ui.unmount();
 });
 
-test("draws nothing and starts nothing in a session Regent did not launch", async ($, on) => {
-  mock.clock(on, { now: NOW });
-  mock.env(on, {});
-  const spawned: Array<readonly string[]> = [];
-  on("session.start", (_, e) => ({ cwd: e.cwd }));
-  on("process.spawn", async function* (_, e) {
-    spawned.push(e.argv);
-    // A hook on a stream is a generator; this one prints nothing.
-    yield* [];
-    return { value: { code: 0, signal: null } };
-  });
-  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+/** In a session with `env`, the band draws nothing and starts no watch. */
+const quiet =
+  (env: Readonly<Record<string, string>>): TestBody =>
+  async ($, on) => {
+    mock.clock(on, { now: NOW });
+    mock.env(on, env);
+    const spawned: Array<readonly string[]> = [];
+    on("session.start", (_, e) => ({ cwd: e.cwd }));
+    on("process.spawn", async function* (_, e) {
+      spawned.push(e.argv);
+      // A hook on a stream is a generator; this one prints nothing.
+      yield* [];
+      return { value: { code: 0, signal: null } };
+    });
+    await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
 
-  const ui = await $.ui.mount(BAND);
-  expect(await ui.find({ type: "Button" })).toBeUndefined();
-  expect(spawned).toEqual([]);
-  await ui.unmount();
-});
+    const ui = await $.ui.mount(BAND);
+    expect(await ui.find({ type: "Button" })).toBeUndefined();
+    expect(spawned).toEqual([]);
+    await ui.unmount();
+  };
+
+test("draws nothing and starts nothing in a session Regent did not launch", quiet({}));
+
+test(
+  "draws nothing and starts nothing in a headless session",
+  quiet({ ...ENV, REGENT_HEADLESS: "1" }),
+);

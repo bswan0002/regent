@@ -1,0 +1,68 @@
+/**
+ * The Claude band (#491), live: the real CLI, daemon, Rex, Claude Code, and the installed regent
+ * plugin, whose mod lists an attached Thread's children above its prompt. Opt-in: `vp run
+ * test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass, and a Claude Code that loads
+ * plugin mods.
+ *
+ * An attached parent's band lists a child delegated to it, then a second one as it arrives. The
+ * band's first row, pressed from the keyboard (Ctrl+X Tab focuses the band, Enter presses), attaches
+ * that child as the parent: Rex's CLI sends keys, not clicks, and a click is the same press.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import {
+  CLEANUP_TIMEOUT,
+  CLAUDE_MODEL,
+  LIVE,
+  type LiveFixture,
+  makeLiveFixture,
+  POLL,
+  rex,
+  SCENARIO_TIMEOUT,
+} from "./liveFixture.ts";
+
+const CLAUDE = { harness: "claude", model: CLAUDE_MODEL } as const;
+
+/** A Rex block's screen, as the user sees it. */
+const screen = (block: string) => rex("capture", "-s", block, "-b", block, "--trim");
+
+describe.skipIf(!LIVE)("The Claude band, live", () => {
+  let live: LiveFixture;
+  beforeAll(() => {
+    live = makeLiveFixture("band");
+  });
+  afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
+
+  it(
+    "lists an attached Thread's children as they arrive, and a press on a row attaches that child",
+    async () => {
+      live.project("band", CLAUDE);
+      await live.regent("new", "--project", "band", "--name", "lead", "--attach");
+      const block: string = (await live.attached("band/lead")).attach.block;
+      const delegate = (name: string) =>
+        live.regent(
+          "delegate",
+          "--project",
+          "band",
+          "--parent",
+          "band/lead",
+          "--name",
+          name,
+          "Reply with just: ok",
+        );
+
+      await delegate("scout");
+      await expect.poll(() => screen(block), POLL).toMatch(/^ *scout claude /m);
+      await delegate("second");
+      await expect.poll(() => screen(block), POLL).toMatch(/^ *second claude /m);
+      expect(screen(block)).toMatch(/^ *scout claude [\s\S]*^ *second claude /m);
+
+      rex("send-key", "-s", block, "-b", block, "ctrl+x", "tab");
+      rex("send-key", "-s", block, "-b", block, "enter");
+      const scout = await live.attached("band/scout");
+      expect(scout.attach.block).not.toBe(block);
+      // The parent keeps its band.
+      expect(screen(block)).toMatch(/^ *scout claude /m);
+    },
+    SCENARIO_TIMEOUT,
+  );
+});

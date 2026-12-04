@@ -6,7 +6,8 @@
  * support skips: it reads `hooks.json`'s `hooks` and ignores `modules`. The plugin's command hooks
  * and channel server do the adapter's work; this is Claude-only UI on Regent's primitives.
  *
- * - Which Thread: the session's `REGENT_THREAD`. A session Regent did not launch draws nothing.
+ * - Which Thread: the session's `REGENT_THREAD`. A session Regent did not launch draws nothing,
+ *   and a headless one (`REGENT_HEADLESS`) starts nothing.
  * - Live data: one child process for the session, `regent list --watch --json --descendants-of`,
  *   which prints the list when it starts and again each time it changes. It runs this Regent's
  *   CLI (`REGENT_CLI`) on the Daemon's Node (`REGENT_NODE`), as the channel launcher runs the
@@ -119,8 +120,8 @@ export const register: Register = (on) => {
     const thread = await $.env.get("REGENT_THREAD");
     const node = await $.env.get("REGENT_NODE");
     const cli = await $.env.get("REGENT_CLI");
-    // A Daemon from before #491 names no CLI: the band stays empty.
-    if (!thread || !node || !cli) return started;
+    // A headless process has no band to draw. A Daemon from before #491 names no CLI.
+    if (!thread || !node || !cli || (await $.env.get("REGENT_HEADLESS"))) return started;
     regent = [node, cli];
     const argv = [node, cli, "list", "--watch", "--json", "--descendants-of", thread];
     const show = (threads: ReadonlyArray<Listed>) => {
