@@ -16,10 +16,9 @@
  *
  * The app holds the state and lays out the sections, each in its own module: the header
  * (`header.ts`), the body (`body.ts`), the strip (`strip.ts`), the status line (`statusLine.ts`),
- * and the footer (`footer.ts`). The selected row explains itself (`detail.ts`): from 120 columns
- * in a pane beside the list, which runs from the header's rule to the footer's, so the list's
- * column holds the lost-Daemon line and the status line; from 72 in the strip under the list.
- * Moving the selection only changes what the detail shows. Keys dispatch through the one binding table (`bindings.ts`), which
+ * and the footer (`footer.ts`), with the selected row's detail (`detail.ts`) in the strip or in a pane
+ * beside the list. The pane runs from the header's rule to the footer's, so in its layout the
+ * lost-Daemon line and the status line keep to the list's column. Keys dispatch through the one binding table (`bindings.ts`), which
  * the footer and help read too; lines are measured in cells (`line.ts`), and colours come from
  * theme roles (`theme.ts`).
  *
@@ -50,7 +49,7 @@ import {
   type Selected,
 } from "./bindings.ts";
 import { Body, Pane } from "./body.ts";
-import { detailLayout, paneLines, STRIP_FROM, PANE_FROM, stripLines } from "./detail.ts";
+import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer, withAttention } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
@@ -59,7 +58,7 @@ import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
 import { DaemonLost, lostLines, noticeLines } from "./states.ts";
-import { afterKey, busy, err, ok, type Status, StatusLine, statusRows } from "./statusLine.ts";
+import { afterKey, busy, err, ok, type Status, StatusLine, statusLines } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 
 /** The `fleet` stream, as the app follows it. */
@@ -354,20 +353,16 @@ export const App = ({
     dispatch(view, keyOf(input, key), actions, current);
   });
 
-  // The detail follows the selection, and shows only while the list keeps its rows.
+  // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
   const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
-  const strip =
-    help || current === undefined || columns < STRIP_FROM || columns >= PANE_FROM
-      ? []
-      : stripLines(current, detailContext, columns);
-  // The rows between the header and the footer, and of those the list's with no detail.
+  const strip = current === undefined ? [] : stripLines(current, detailContext, columns);
   const middleRows = screenRows - HEADER_LINES - FOOTER_LINES;
   const layout =
     help || current === undefined
       ? ({ kind: "none" } as const)
       : detailLayout({
           columns,
-          rows: middleRows - lostLines(ended) - statusRows(status, columns),
+          rowsAt: (width) => middleRows - lostLines(ended) - statusLines(status, width).length,
           stripLines: strip.length + 1,
         });
   const pane = layout.kind === "pane" ? layout : null;
@@ -433,8 +428,7 @@ export const App = ({
     ),
     pane === null || current === undefined
       ? body
-      : // The pane runs from the header's rule to the footer's; the list's column holds the rest.
-        h(
+      : h(
           Box,
           { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" },
           h(
@@ -445,7 +439,7 @@ export const App = ({
             h(StatusLine, { status, columns: listWidth }),
           ),
           h(Pane, {
-            lines: paneLines(current, detailContext, pane.paneWidth).slice(0, middleRows),
+            lines: paneLines(current, detailContext, pane.paneWidth, middleRows),
             width: pane.paneWidth,
           }),
         ),

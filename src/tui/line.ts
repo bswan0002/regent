@@ -139,13 +139,8 @@ export const wrapLine = (
       continue;
     }
     if (lines.length + 1 >= maxLines) {
-      // Words are left over: the last line ends in `…`, its last word cut if `…` needs the room.
-      const last = current.at(-1)!;
-      lines.push(
-        cells(current) < width
-          ? [...current, { ...last, text: "…" }]
-          : clipLine([...current, { ...last, text: "  " }], width, { ellipsis: true }),
-      );
+      // Words are left over, so the last line ends in `…`, in its last word's style.
+      lines.push([...clipLine(current, width - 1), { ...current.at(-1)!, text: "…" }]);
       return lines;
     }
     lines.push(clipLine(current, width, { ellipsis: true }));

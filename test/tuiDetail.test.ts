@@ -30,7 +30,11 @@ const plain = (frame: string) =>
     .map((line) => line.trimEnd());
 
 /** `regent tui` over a feed the test drives, at `columns` by `rows`. */
-const renderTui = (columns: number, rows: number, options: { readonly all?: boolean } = {}) =>
+const renderTui = (
+  columns: number,
+  rows: number,
+  options: { readonly all?: boolean; readonly failure?: string } = {},
+) =>
   Effect.gen(function* () {
     let emit: (event: FleetEvent<FleetThread>) => void = () => {};
     const feed: FleetFeed = {
@@ -47,7 +51,7 @@ const renderTui = (columns: number, rows: number, options: { readonly all?: bool
             feed,
             attach: (thread) => {
               attached.push(thread.name);
-              return Promise.resolve(err("unused"));
+              return Promise.resolve(err(options.failure ?? "unused"));
             },
             peek: () => Promise.resolve("Opened peek."),
             settle: () => Promise.resolve({ message: "", done: true }),
@@ -301,6 +305,24 @@ describe("regent tui's detail", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("counts a failure's rows at the list's width, where the pane would wrap it", () =>
+    Effect.gen(function* () {
+      // 13 rows leave 9 between the rules: 8 for the list and 1 for a status line at 140
+      // columns, but this one wraps onto 2 in the list's 91, so the pane gives way.
+      const tui = yield* renderTui(140, 13, { failure: "x".repeat(60) + " " + "y".repeat(60) });
+      yield* tui.emit(SAMPLE);
+      yield* tui.renders("the pane", () => tui.lines()[1]?.includes("┬") === true);
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders(
+        "the failure, and no pane",
+        () =>
+          tui.lines().some((line) => line.startsWith(" ✗ xxx")) &&
+          tui.lines()[1]?.includes("┬") === false,
+      );
+      expect(tui.lines()).toHaveLength(13);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps every line inside the terminal at every width and height tried", () =>
     Effect.gen(function* () {
       const tui = yield* renderTui(140, 24, { all: true });
@@ -365,7 +387,7 @@ describe("the detail's lines", () => {
       " REQUEST  from you · 2m",
       " Look around.",
       "",
-      " UNDELIVERED  no Messages to it · wake 5/5",
+      " UNDELIVERED  0 Messages to it · wake 5/5",
     ]);
     expect(text(stripLines(threadRow(asked), context(), 80))[1]).toBe(" you · 2m  Look around.");
   });
@@ -401,11 +423,41 @@ describe("the detail's lines", () => {
       "   hint hint hint hint hint…",
       "",
       " UNDELIVERED  3 Messages to",
-      " it (2 held) · wake 0/5",
+      " it · wake 0/5",
     ]);
     for (const line of paneLines(threadRow(long), context(state), 30)) {
       expect(cells(line)).toBeLessThanOrEqual(29);
     }
+  });
+
+  it("keeps daemon text that holds newlines to its lines", () => {
+    const blocked = thread("blocked", { state: "blocked-on-approval", attention: 1 });
+    const state: FleetState = {
+      loaded: true,
+      threads: [blocked],
+      attention: [item(blocked, "Bash wants approval:\nrm -rf build\n&& vp build", "Approve\nit.")],
+    };
+    expect(text(stripLines(threadRow(blocked), context(state), 80))).toEqual([
+      " blocked  ■ needs approval  worker · claude",
+      " ! Bash wants approval: rm -rf build && vp build",
+      "   Approve it.",
+    ]);
+  });
+
+  it("takes one line a part when the spec's wrapping is too tall, so what needs you shows", () => {
+    const fix = SAMPLE.threads.find((each) => each.name === "fix-peek-scroll")!;
+    expect(text(paneLines(threadRow(fix), context(), 48, 8))).toEqual([
+      " fix-peek-scroll  ■ needs approval",
+      " worker · claude · claude-opus-5-5",
+      " headless  ⎇ regent/fix-peek-scroll",
+      " REQUEST  from lead · 31m",
+      " Fix #540: peek loses its scroll position on…",
+      " NEEDS YOU",
+      " ! Bash wants approval: vp test run…",
+      "   Approve with regent approve, or deny with…",
+    ]);
+    // Tall enough, it wraps as the spec does.
+    expect(paneLines(threadRow(fix), context(), 48, 15)).toHaveLength(15);
   });
 
   it("says how many settled Threads a fold holds and how to show or hide them", () => {
@@ -437,32 +489,40 @@ describe("the detail's lines", () => {
   });
 });
 
+/** The layout with `rows` for the list at any width, and a strip of 3 rows. */
+const layoutAt = (columns: number, rows: number) =>
+  detailLayout({ columns, rowsAt: () => rows, stripLines: 3 });
+
 describe("detailLayout", () => {
   it("puts the pane at 120 columns and wider, 34% of the width within 40 to 52", () => {
-    expect(detailLayout({ columns: 140, rows: 10 })).toEqual({
+    expect(layoutAt(140, 10)).toEqual({
       kind: "pane",
       listWidth: 91,
       paneWidth: 48,
     });
-    expect(detailLayout({ columns: 120, rows: 10 })).toEqual({
+    expect(layoutAt(120, 10)).toEqual({
       kind: "pane",
       listWidth: 78,
       paneWidth: 41,
     });
-    expect(detailLayout({ columns: 200, rows: 10 })).toEqual({
+    expect(layoutAt(200, 10)).toEqual({
       kind: "pane",
       listWidth: 147,
       paneWidth: 52,
     });
-    expect(detailLayout({ columns: 119, rows: 10 })).toEqual({ kind: "strip" });
-    expect(detailLayout({ columns: 72, rows: 10 })).toEqual({ kind: "strip" });
-    expect(detailLayout({ columns: 71, rows: 10 })).toEqual({ kind: "none" });
+    expect(layoutAt(119, 11)).toEqual({ kind: "strip" });
+    expect(layoutAt(72, 11)).toEqual({ kind: "strip" });
+    expect(layoutAt(71, 11)).toEqual({ kind: "none" });
   });
 
   it("gives the list its 8 rows first", () => {
-    expect(detailLayout({ columns: 140, rows: 8 }).kind).toBe("pane");
-    expect(detailLayout({ columns: 140, rows: 7 }).kind).toBe("none");
-    expect(detailLayout({ columns: 100, rows: 11, stripLines: 3 }).kind).toBe("strip");
-    expect(detailLayout({ columns: 100, rows: 10, stripLines: 3 }).kind).toBe("none");
+    expect(layoutAt(140, 8).kind).toBe("pane");
+    expect(layoutAt(140, 7).kind).toBe("none");
+    expect(layoutAt(100, 11).kind).toBe("strip");
+    expect(layoutAt(100, 10).kind).toBe("none");
+    // The rows are counted at the list's width, where a status line may wrap onto more.
+    const widths: Array<number> = [];
+    detailLayout({ columns: 140, stripLines: 3, rowsAt: (width) => (widths.push(width), 8) });
+    expect(widths).toEqual([91]);
   });
 });

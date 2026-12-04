@@ -141,6 +141,17 @@ export const fleetIn = (state: FleetState, project: string | null): FleetState =
         ),
       };
 
+/**
+ * Its attach's status, or null while headless. An older Daemon that leaves `attach` out (#210)
+ * shows only the mode, read as running.
+ */
+export const attachStatusOf = (thread: FleetThread) =>
+  thread.attach === undefined
+    ? thread.mode === "attached"
+      ? ("running" as const)
+      : null
+    : (thread.attach?.status ?? null);
+
 /** The ids of a Thread's open `attach-failed` items: its layout's failures. */
 export const attachFailures = (state: FleetState, threadId: string): ReadonlyArray<string> =>
   state.attention

@@ -3,8 +3,8 @@
  * action's outcome, one line above the footer, shown only while there is one. `◌` muted while the
  * action runs, `✓` when it succeeded, `✗` when it failed.
  */
-import { createElement as h, type ReactElement } from "react";
-import { type Line, seg, TextLine, wrapLine } from "./line.ts";
+import { createElement as h, Fragment, type ReactElement } from "react";
+import { clipLine, type Line, seg, TextLine, wrapLine } from "./line.ts";
 
 export type StatusKind = "busy" | "ok" | "err";
 
@@ -36,26 +36,30 @@ const statusLine = ({ kind, text }: Status): Line => {
   }
 };
 
-/** The screen rows the status line takes at `columns`: a failure's as wrapped, else one or none. */
-export const statusRows = (status: Status | null, columns: number): number => {
-  if (status === null) return 0;
-  return status.kind === "err" ? wrapLine(statusLine(status), columns).length : 1;
+/**
+ * The status line's rows at `columns`. A failure wraps rather than truncates: it may be the only
+ * place its reason shows. The app budgets the list's rows from these same rows.
+ */
+export const statusLines = (status: Status | null, columns: number): ReadonlyArray<Line> => {
+  if (status === null) return [];
+  if (status.kind !== "err") return [clipLine(statusLine(status), columns, { ellipsis: true })];
+  return wrapLine(
+    statusLine({ ...status, text: status.text.replace(/\s+/g, " ").trim() }),
+    columns,
+  );
 };
 
-/**
- * Draws the status line. A failure wraps rather than truncates: it may be the only place its reason
- * shows. Any other status keeps to one line.
- */
 export const StatusLine = ({
   status,
   columns,
 }: {
   readonly status: Status | null;
   readonly columns: number;
-}): ReactElement | null =>
-  status === null
-    ? null
-    : h(TextLine, {
-        line: statusLine(status),
-        ...(status.kind === "err" ? {} : { width: columns, ellipsis: true }),
-      });
+}): ReactElement =>
+  h(
+    Fragment,
+    {},
+    ...statusLines(status, columns).map((line, at) =>
+      h(TextLine, { key: at, line, width: columns }),
+    ),
+  );
