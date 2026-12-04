@@ -1,9 +1,9 @@
 ---
 name: retro
-description: Retrospective on a session or Thread, suggesting fixes to the agent's environment. Use after a build or a mistake.
+description: Retrospective on a session or Thread: what in the agent's environment would have prevented its mistakes.
 ---
 
-This is a **retrospective**. You are suggesting improvements to the coding agent's **environment** to improve future runs.
+In a **retrospective**, you suggest improvements to the coding agent's **environment** to improve future runs.
 
 ## Steps
 

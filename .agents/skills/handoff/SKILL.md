@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Write a handoff doc for a fresh session or Thread to continue this work. Use when moving work to a new session or person.
+description: Write a handoff doc so a fresh session, Thread, or person can continue this work.
 argument-hint: "What will the next session be used for?"
 ---
 
@@ -13,5 +13,3 @@ Do not duplicate content already captured in other artifacts (specs, plans, ADRs
 Redact any sensitive information, such as API keys, passwords, or personally identifiable information.
 
 If you were told what the next session is for (as arguments, or in your Request), tailor the doc to it.
-
-Report the file's absolute path. To hand the work to a new Regent Thread, `regent_delegate` it with a task that points at that path.

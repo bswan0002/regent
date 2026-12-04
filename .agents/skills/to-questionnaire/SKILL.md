@@ -1,13 +1,13 @@
 ---
 name: to-questionnaire
-description: Write a questionnaire for someone who holds knowledge you lack. Use when a decision waits on another person's answers.
+description: Write a questionnaire for someone who holds the answers a decision waits on.
 ---
 
 Turn something the user can't answer alone into a **questionnaire**: a Markdown document they hand to one person to fill in async, or fill out together over a meeting. The recipient holds knowledge the user lacks; the questionnaire pulls it out of them.
 
 **Grill the send, not the subject.** Interview the user only about the _send_, which they can always answer: who it goes to, and what they need back. The questions in the document then target the **gap** between what the recipient knows and what the user needs.
 
-**Headless** (a Regent Thread with nobody at its terminal), ask steps 1 and 2 together in one `regent_ask` and end your turn; the answer wakes you. Skip whichever of them your Request already answers.
+**Headless** (a Regent Thread with nobody at its terminal), ask steps 1 and 2 together as `docs/agents/headless.md` says. The answers are the human's.
 
 1. **Who is it going to?** Ask, in one exchange, the recipient's role, expertise, and relationship to the user. This fixes the questionnaire's tone and how much context it must carry. Done when you know who the recipient is and what they know that the user doesn't.
 

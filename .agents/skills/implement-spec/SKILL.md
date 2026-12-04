@@ -1,19 +1,19 @@
 ---
 name: implement-spec
-description: Build a whole ticketed spec on one integration branch through worker Threads. Use when asked to implement a spec that /to-tickets split.
+description: Build a whole ticketed spec in one run, on one integration branch.
 ---
 
 You have a spec, and the tickets `/to-tickets` split it into. The issue tracker is described in `docs/agents/issue-tracker.md`.
 
 The goal is the whole spec built on one **integration branch**, reviewed, and up as one pull request to `main` that closes the spec and every ticket.
 
-The tickets are not a list of steps. They are a **task graph** with blocking edges, so there is always a **frontier**: the open tickets whose blockers are all done.
+The tickets are not a list of steps. They are a **task graph** with blocking edges, so there is always a **frontier**. Every ticket stays open on GitHub until the final PR, so track each ticket's state yourself: _ready_, _delegated_, or _merged_ (its PR merged into the integration branch). A merged ticket counts as done for the tickets it blocks. The frontier is the ready tickets whose blockers are all merged.
 
 Each ticket goes to a **worker** Thread, which implements it in its own worktree and opens a PR. Keep each worker's task sparse: give it **context pointers** to the spec, its ticket, research notes, and commits, not copies of them.
 
 ## Steps
 
-1. Read the spec and tickets, and map the task graph.
+1. Read the spec and tickets, map the task graph, and mark every ticket ready.
 
 2. (optional) If the tickets need exploration (codebase files, external documentation), delegate it first to an `explorer` Thread that saves its notes outside the repo, where every worker can read them. Workers then spend their context on implementation.
 
@@ -25,11 +25,11 @@ Each ticket goes to a **worker** Thread, which implements it in its own worktree
    - open its PR against the integration branch (`gh pr create --base <spec-slug>`) with `Part of #<ticket>` rather than `Closes`, since only the final PR to `main` closes issues;
    - merge `origin/<spec-slug>` into its branch, and get CI green, before it replies.
 
-   Then end your turn: each worker's Reply wakes you.
+   Mark those tickets delegated, then end your turn: each worker's Reply wakes you.
 
-5. When a worker replies, merge its PR into the integration branch (`gh pr merge <n> --squash`) and archive the worker (`regent archive <name>`). A conflict or red CI goes back to that worker with `regent_send`.
+5. When a worker replies, merge its PR into the integration branch (`gh pr merge <n> --squash`), mark its ticket merged, and archive the worker (`regent archive <name>`). If the merge conflicts or its CI is red, delegate the PR to a fresh worker (rebase onto `origin/<spec-slug>`, get CI green, reply), so its Reply wakes you; the ticket stays delegated until that PR merges.
 
-6. If the merge moved the frontier, delegate the newly ready tickets as in step 4. End your turn until every ticket is merged.
+6. If the merge moved the frontier, delegate it as in step 4. End your turn until every ticket is merged.
 
 7. Delegate the finish to one more worker: reset onto `origin/<spec-slug>`, run the `code-review` skill against `main`, fix everything it raises, and open the PR to `main` that closes the spec and every ticket.
 

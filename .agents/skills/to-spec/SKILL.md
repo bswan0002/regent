@@ -1,6 +1,6 @@
 ---
 name: to-spec
-description: Synthesize a settled plan into a spec and file it as a GitHub issue. Use when a plan needs writing up as a spec.
+description: Write a settled plan up as a spec in a GitHub issue.
 ---
 
 Synthesize a spec from what is already settled, plus your understanding of the codebase. The source is the current conversation, or the text of a Request, or a doc or issue you were pointed at (read it in full, comments too). Write from that source; leave interviewing to `/grill-with-docs`.
@@ -13,7 +13,7 @@ The issue tracker is described in `docs/agents/issue-tracker.md`, and the triage
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
-Check with the user that these seams match their expectations. **Headless** (a Regent Thread with nobody at its terminal), ask with `regent_ask` and end your turn; the answer wakes you. Skip the check when the source already names the seams.
+Check with the user that these seams match their expectations. **Headless** (a Regent Thread with nobody at its terminal), check as `docs/agents/headless.md` says.
 
 3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
 

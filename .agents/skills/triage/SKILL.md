@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Triage raw issues: categorise, verify, label, and write agent briefs. Use to find what needs triage, or to triage or relabel an issue.
+description: Triage raw issues: find what needs it, categorise, verify, label, and write agent briefs.
 ---
 
 # Triage
@@ -52,7 +52,7 @@ The maintainer, or a Request on their behalf, describes what they want in natura
 - "Move #42 to ready-for-agent"
 - "What's ready for agents to pick up?"
 
-**Headless** (a Regent Thread with nobody at its terminal), each step below that waits for the maintainer asks with `regent_ask` and ends your turn; the answer wakes you. A Request that already gives the direction ("move #42 to ready-for-agent") is the maintainer's answer: act on it.
+**Headless** (a Regent Thread with nobody at its terminal), each step below that waits for the maintainer asks as `docs/agents/headless.md` says. The maintainer is the human.
 
 ## Show what needs attention
 

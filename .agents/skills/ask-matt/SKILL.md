@@ -1,6 +1,6 @@
 ---
 name: ask-matt
-description: Router over this repo's workflow skills. Use when unsure which skill or flow fits a piece of work.
+description: Pick the workflow skill or flow that fits a piece of work.
 ---
 
 # Ask Matt
@@ -93,7 +93,7 @@ Off the main flow entirely.
 
 ## Who runs them
 
-Every skill here except `/wait-what` and `/teach` is model-invoked: you can type it, and the lead or any Thread in the fleet can run it too, so the lead can carry an idea through `/grill-with-docs`, `/to-spec`, and `/to-tickets`, then delegate the tickets. **Headless** (a Regent Thread with nobody at its terminal), a step that needs the human asks through `regent_ask`, and a skill that reads "the current conversation" takes a Request's text or a named doc instead. `/wait-what` is your reaction to a message that didn't land, and `/teach` makes a learning workspace of the directory it runs in, so both start only when you type them.
+Every skill here except `/wait-what` and `/teach` is model-invoked: you can type it, and the lead or any Thread in the fleet can run it too. So the lead can carry an idea through `/grill-with-docs`, `/to-spec`, and `/to-tickets`, then delegate the tickets. `.agents/skills/README.md` says why those two stay yours, and `docs/agents/headless.md` how a headless Thread asks you.
 
 ## Precondition
 

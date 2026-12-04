@@ -1,6 +1,6 @@
 ---
 name: to-tickets
-description: Split a spec or plan into tracer-bullet GitHub issues with native blocking links. Use when breaking work into tickets.
+description: Split a spec or plan into tracer-bullet GitHub issues with native blocking links.
 ---
 
 # To Tickets
@@ -52,7 +52,7 @@ Ask the user:
 - Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
 - Should any tickets be merged or split further?
 
-Iterate until the user approves the breakdown. **Headless** (a Regent Thread with nobody at its terminal), send the breakdown and these questions as one `regent_ask` and end your turn; the answer wakes you for the next pass.
+Iterate until the user approves the breakdown. **Headless** (a Regent Thread with nobody at its terminal), send the breakdown and these questions as `docs/agents/headless.md` says. The approval is the human's.
 
 ### 5. Publish the tickets as GitHub issues
 
