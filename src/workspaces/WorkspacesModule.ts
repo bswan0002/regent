@@ -227,8 +227,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       checkouts,
       branch,
       timeoutMs,
-      // "Merged into the base" (#44): an ancestor of the configured base, of the repo's own
-      // checkout's HEAD, or of its creator's checkout's HEAD. The start commit alone would count
+      // "Merged into the base" (#44, #509): integrated into the configured base, the repo's own
+      // checkout's HEAD, or its creator's checkout's HEAD. The start commit alone would count
       // every branch without commits as merged and every branch with them as not.
       mergeTargets: (repo) => [
         ...base,

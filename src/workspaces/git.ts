@@ -66,6 +66,28 @@ export const gitRead = (cwd: string, args: ReadonlyArray<string>): string | unde
   }
 };
 
+/**
+ * git's exit status and raw stdout, given `input` on stdin, or undefined when git could not run
+ * to an exit (not found, killed, timed out). Bytes, not text: a diff need not be UTF-8.
+ */
+export const gitProbe = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  input?: Uint8Array,
+): { readonly status: number; readonly stdout: Buffer } | undefined => {
+  const result = NodeChildProcess.spawnSync("git", ["-C", cwd, ...args], {
+    env: cleanEnv(),
+    ...(input === undefined ? {} : { input }),
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
+    timeout: 30_000,
+    // A diff fed to `git patch-id` can be far past the 1 MiB default.
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  return result.error !== undefined || result.status === null
+    ? undefined
+    : { status: result.status, stdout: result.stdout };
+};
+
 /** The commit `ref` names in `repo`, or undefined. */
 export const commitOf = (repo: string, ref: string) =>
   gitRead(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
