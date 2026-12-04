@@ -30,9 +30,11 @@
  *   and takes only `environment`, `allowOnly`, and `retry` from t3code. Dropped: `hookTimeout`
  *   (60 s; the default suits regent's hooks), t3code's `env`, `exclude`, `setupFiles`, `fakeTimers`,
  *   and `projects`. regent's own `env` names the test runner, so the Daemons a test starts stop
- *   with the run (#371, `src/daemon/runnerWatch.ts`). t3code's root test config exists to
- *   split per-package projects, and its setup files and fake-timer list serve its web and git
- *   tests; regent's tests drive time through Effect's TestClock.
+ *   with the run (#371, `src/daemon/runnerWatch.ts`). Its own `setupFiles`, `test/setup.ts`, is
+ *   the counterpart of t3code's `providerEnv.ts`: it removes the `REGENT_*` variables a live
+ *   Thread's shell holds (#595). t3code's root test config exists to split per-package projects,
+ *   and its other setup files and fake-timer list serve its web and git tests; regent's tests
+ *   drive time through Effect's TestClock.
  * - `fmt.ignorePatterns` and `lint.ignorePatterns` list only paths regent has (`.repos/` among
  *   them), plus the agent skills (`.agents/`, `.claude/`), forked from mattpocock/skills and kept
  *   in their upstream formatting.
@@ -68,6 +70,8 @@ export default defineConfig({
     testTimeout: 30_000,
     // This config loads in the runner's main process, which outlives every test worker.
     env: { REGENT_TEST_RUNNER_PID: String(process.pid) },
+    // Removes the REGENT_* variables of a live Thread the run was started from (#595).
+    setupFiles: ["test/setup.ts"],
     allowOnly: !process.env.CI,
     // Flaky tests are fixed, not retried.
     retry: 0,
