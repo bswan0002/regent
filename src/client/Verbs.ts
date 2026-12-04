@@ -415,7 +415,7 @@ export interface Verbs<E, R> {
       readonly thread: ThreadView;
       readonly unarchived: UnarchiveResult;
       /** Its workspace was gone and is made again. */
-      readonly restored: boolean;
+      readonly workspaceRestored: boolean;
     },
     UnarchiveError | E,
     R
@@ -735,7 +735,8 @@ export const make = <E = never, R = never>(
       { threadId: thread.id },
     );
     const view = unarchived.thread;
-    if (view.workspace.state !== "creating") return { thread, unarchived, restored: false };
+    if (view.workspace.state !== "creating")
+      return { thread, unarchived, workspaceRestored: false };
     const status = yield* settledWorkspace(client.subscribe, thread.id);
     if (status.state !== "ready") {
       return yield* new WorkspaceFailed({
@@ -746,7 +747,7 @@ export const make = <E = never, R = never>(
     }
     return {
       thread,
-      restored: true,
+      workspaceRestored: true,
       unarchived: {
         ...unarchived,
         thread: {

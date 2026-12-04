@@ -36,6 +36,14 @@
  * caller's only; regent gives the child a parent that gets its Reply, takes the parent project's
  * defaults, and lets its role's default cap too, so a caller cannot widen another project's role.
  *
+ * `regent unarchive` (#566) follows t3code's `thread.unarchive` (`Orchestrator.ts:4723`,
+ * `:5205-5206`, commit 73c1866), which clears `archivedAt` alone; the next Message resumes the
+ * harness session. Deviations: an isolated workspace whose checkouts are gone is made again on
+ * unarchive (`workspaces.ts`), where t3code waits for the thread's next turn
+ * (`restoreMissingWorktree.ts`), so the unarchive reports a failure; it unarchives one Thread,
+ * where t3code also restores the side chats its archive took; and it refuses under an archived
+ * parent, which would leave a live child under an archived one.
+ *
  * `regent settle` (#511, `docs/research/settled-vs-archive.md`) marks a live Thread done for now,
  * beside archive: the default views leave it out, and nothing else changes. It follows t3code's
  * manual `thread.settle` (`Orchestrator.ts:4803-4887`, commit 73c1866), which refuses a thread
@@ -113,7 +121,7 @@ import {
 } from "../roles/Roles.ts";
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
-import { Checkout, decodeCheckouts, planWorkspace } from "../workspaces/providers.ts";
+import { Checkout, decodeCheckouts, isCheckoutOf, planWorkspace } from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
 import {
   archiveCleanup,
@@ -121,6 +129,7 @@ import {
   startEffect,
   unarchiveWorkspace,
   WORKSPACE_CREATE_EFFECT,
+  WORKSPACE_RESTORE_EFFECT,
   WORKSPACE_START_EFFECT,
   type WorkspaceState,
 } from "../workspaces/workspaces.ts";
@@ -1148,7 +1157,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         if (typed.length > 0) {
           add(
             "in-use",
-            `is attached, and the human typed in its TUI in the last ${RECENT_HUMAN_PROMPT_MS / 60_000} minutes`,
+            `is attached, and a turn the human typed in its TUI ran in the last ${RECENT_HUMAN_PROMPT_MS / 60_000} minutes`,
           );
         }
       }
@@ -1746,6 +1755,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   Requests.REQUEST_SEND_EFFECT,
                   WORKSPACE_START_EFFECT,
                   WORKSPACE_CREATE_EFFECT,
+                  WORKSPACE_RESTORE_EFFECT,
                   HOOK_RUN_EFFECT,
                 ],
               },
@@ -1826,13 +1836,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
-      // Unarchive (#566) undoes only the archive's mark: what the archive ended (its Requests,
-      // inbox, approvals, and process) stays ended, and the next Message resumes its session.
-      // Prior art: t3code's `thread.unarchive` (`Orchestrator.ts:4723`, `:5205-5206`, commit
-      // 73c1866) clears `archivedAt` alone and makes a missing worktree again on the thread's next
-      // turn (`restoreMissingWorktree.ts`). Deviations: regent makes it again here, so the
-      // unarchive reports a workspace it could not make; it unarchives one Thread, where t3code
-      // also restores the side chats its archive took; and it refuses under an archived parent.
+      // What the archive ended (Requests, inbox, approvals, process) stays ended.
       [THREAD_UNARCHIVE]: command(ThreadUnarchive, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
@@ -1893,12 +1897,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `${named}'s workspace was never made, so it has no session to go back to.`,
             );
           } else {
-            workspace = unarchiveWorkspace(
-              commandId,
-              row,
-              decodeCheckouts(row.workspace_checkouts),
-              (path) => Config.realDirectory(path) !== undefined,
+            const checkouts = decodeCheckouts(row.workspace_checkouts);
+            const onDisk = (path: string) => Config.realDirectory(path) !== undefined;
+            const foreign = checkouts.find(
+              (checkout) => onDisk(checkout.path) && !isCheckoutOf(checkout.repo, checkout.path),
             );
+            if (foreign !== undefined) {
+              return yield* reject(
+                `${foreign.path} is no longer a checkout of ${foreign.repo}, so ${named}'s workspace cannot come back there. Move it away, then unarchive it.`,
+              );
+            }
+            workspace = unarchiveWorkspace(commandId, row, checkouts, onDisk);
           }
           const resolved = yield* resolveAttention(
             sql,

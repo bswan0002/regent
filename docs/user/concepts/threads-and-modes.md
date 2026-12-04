@@ -42,7 +42,7 @@ If a Thread can't continue on its own, such as when its harness session is gone,
 | Hand it back                                     | Close the TUI, or `regent detach <thread>` |
 | Stop it and every Thread below it                | `regent stop <thread>`                     |
 | Set it aside until you need it again             | `regent settle <thread>`                   |
-| Put it away for good                             | `regent archive <thread>`                  |
+| Put it away                                      | `regent archive <thread>`                  |
 
 To say something to a Thread you peek at, use `regent send`. See [Messages, Requests, and delegation](./messages-and-delegation.md).
 
@@ -50,6 +50,6 @@ A stopped Thread is idle, not gone. Its [inbox](../reference/glossary.md#inbox) 
 
 A [settled](../reference/glossary.md#settled) Thread is done for now. `regent list` leaves it out until you add `--settled`, but it keeps its name, workspace, and any open TUI. A Message that wakes it, your attach, or `regent unsettle` brings it back. Settle a Thread you may follow up with, such as a worker whose branch isn't merged yet.
 
-An archived Thread is never deleted. `regent show` still reads it, and its name is free for a new Thread. Archive it once you're finished with it. If that was too soon, `regent unarchive <id>` brings it back on its harness session, in its workspace.
+An archived Thread is never deleted. `regent show` still reads it, and its name is free for a new Thread. Archive it once you're finished with it. If that was too soon, `regent unarchive <id>` brings it back.
 
 To see every Thread at once, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).

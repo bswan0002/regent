@@ -895,7 +895,7 @@ const archiveCommand = Command.make("archive", {
   thread: threadArgument,
   ifIdle: Flag.Boolean("if-idle").pipe(
     Flag.withDescription(
-      `Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, without --force, none is attached with the human having typed in its TUI in the last ${RECENT_HUMAN_PROMPT_MS / 60_000} minutes, nor, from a hook or an agent, attached at all. Otherwise archive nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
+      `Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, without --force, none is attached with a turn the human typed in its TUI running in the last ${RECENT_HUMAN_PROMPT_MS / 60_000} minutes, nor, from a hook or an agent, attached at all. Otherwise archive nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
@@ -1020,7 +1020,7 @@ const unarchiveCommand = Command.make("unarchive", {
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
       verbs.unarchive({ thread }).pipe(
         asCommand,
-        Effect.flatMap(({ thread: target, unarchived: result, restored }) => {
+        Effect.flatMap(({ thread: target, unarchived: result, workspaceRestored }) => {
           if (flags.json) return printJson(result);
           const named = `${qualified(target)} (${target.id})`;
           if (result.outcome === "not-archived") {
@@ -1029,7 +1029,9 @@ const unarchiveCommand = Command.make("unarchive", {
           return Console.log(
             [
               `Unarchived ${named}.`,
-              ...(restored ? [`Made its workspace again at ${result.thread.workspace.path}.`] : []),
+              ...(workspaceRestored
+                ? [`Made its workspace again at ${result.thread.workspace.path}.`]
+                : []),
             ].join(" "),
           );
         }),

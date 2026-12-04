@@ -125,7 +125,7 @@ describe("the user's regent archive of an attached Thread", () => {
         expect(cli.stdout).toBe(
           [
             `Left alpha/${thread.name} (${thread.id}) live: it has work outstanding.`,
-            `  alpha/${thread.name} is attached, and the human typed in its TUI in the last 30 minutes.`,
+            `  alpha/${thread.name} is attached, and a turn the human typed in its TUI ran in the last 30 minutes.`,
             "Archive it with --force to close that TUI anyway.",
             "",
           ].join("\n"),

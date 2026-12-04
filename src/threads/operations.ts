@@ -530,15 +530,15 @@ const FailedMessage = Schema.Struct({
 });
 
 /**
- * Work that keeps `archive --if-idle` from archiving a Thread (#174), or `settle` from settling
- * one (#511), which never counts `attached`.
- */
-/**
- * How long after the human last typed in an attached Thread's TUI an `archive --if-idle` without
- * `--force` leaves it live (#566): long enough to read an answer and write back.
+ * How long after a turn the human typed in an attached Thread's TUI an `archive --if-idle`
+ * without `--force` leaves it live (#566): long enough to read an answer and write back.
  */
 export const RECENT_HUMAN_PROMPT_MS = 30 * 60_000;
 
+/**
+ * Work that keeps `archive --if-idle` from archiving a Thread (#174), or `settle` from settling
+ * one (#511), which never counts `attached`.
+ */
 const ArchiveBusy = Schema.Struct({
   id: Schema.String,
   /** `project/name`. */
@@ -550,10 +550,7 @@ const ArchiveBusy = Schema.Struct({
     "incoming-requests",
     "outgoing-requests",
     "attached",
-    /**
-     * `--if-idle` without `--force` (#566): attached, and the human typed in its TUI within
-     * `RECENT_HUMAN_PROMPT_MS`, so they may still be talking to it.
-     */
+    /** `--if-idle` without `--force` (#566): the human may still be talking to it. */
     "in-use",
   ]),
   /** One sentence naming the Thread and the work. */
