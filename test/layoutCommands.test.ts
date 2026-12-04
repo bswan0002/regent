@@ -361,6 +361,50 @@ describe("an agent's attach (#160)", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("opens a Thread the attached agent creates with --attach, and again later (#593)", () =>
+    Effect.gen(function* () {
+      const { layout, regent, lead, attachRunning, client } = yield* family;
+      const { wrapper, tui } = yield* attachRunning(lead.id);
+      const asLead = asAttached(client, {
+        threadId: lead.id,
+        token: wrapper.env.REGENT_TOKEN,
+        session: tui.args[1]!,
+      });
+      const created = yield* asLead.create({
+        where: { project: "alpha" },
+        name: "advise",
+        attach: {},
+      });
+      expect(created.attached?.outcome).toBe("attaching");
+      yield* layout.opened(2);
+      expect(layout.opens[1]!.request).toMatchObject({
+        thread: { id: created.thread.id },
+        origin: { block: "block:test" },
+        requestedBy: "agent",
+      });
+      // The rule is that the agent created it, not that it just did: `regent attach` passes too.
+      const again = yield* asLead.attach({ thread: { ref: created.thread.id } });
+      expect(again.attached.thread).toBe(`alpha/advise`);
+      expect((yield* regent.show(created.thread.id)).parent).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a headless agent's create with --attach before creating anything (#593)", () =>
+    Effect.gen(function* () {
+      const { layout, regent, verbs, leadProcess } = yield* family;
+      const list = regent.query("thread.list", { project: "alpha" });
+      const before = (yield* list).threads.length;
+      const refusal = yield* rejected(
+        verbs.of(leadProcess).create({ where: { project: "alpha" }, attach: {} }),
+      );
+      expect(refusal.error.message).toMatch(
+        /is headless, so it cannot attach .*Nothing was created/,
+      );
+      expect((yield* list).threads).toHaveLength(before);
+      expect(layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves the user's attach of any Thread unrestricted", () =>
     Effect.gen(function* () {
       const { layout, kid, verbs } = yield* family;

@@ -257,6 +257,11 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
      * role's `overridable` list limits the fields above. Absent: the user, uncapped.
      */
     from: Schema.optionalKey(AgentCredentials),
+    /**
+     * The creator attaches the Thread next (`regent new --attach`). An agent that may not attach
+     * is refused here, before anything is created (#593).
+     */
+    attach: Schema.optionalKey(Schema.Boolean),
   }),
   result: CreateResult,
 });

@@ -1,0 +1,27 @@
+/**
+ * The agent attach rule's second half (#160): an agent attaches only while it is attached itself,
+ * so a pane opens only where the human is already looking. Shared by the attach, and by
+ * `thread.create` (#593), which checks it before creating a Thread its creator would attach.
+ */
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { CommandRejected } from "../engine/Module.ts";
+import * as Decisions from "../headless/decisions.ts";
+
+/**
+ * The Rex block `agent`'s own TUI runs in, or a refusal of its attach of `what` (a Thread's
+ * `project/name`, or a description), ending with `consequence` when there is one.
+ */
+export const attachedAgentBlock = Effect.fn("agentAttach.attachedAgentBlock")(function* (
+  sql: SqlClient.SqlClient,
+  agent: { readonly thread_id: string; readonly project: string; readonly name: string },
+  what: string,
+  consequence?: string,
+) {
+  const own = yield* Decisions.make(sql).anyAttachment(agent.thread_id);
+  if (own?.status === "running") return own.block;
+  const state = own === undefined ? "is headless" : "is not attached yet";
+  return yield* new CommandRejected({
+    reason: `${agent.project}/${agent.name} ${state}, so it cannot attach ${what}: an agent may attach a Thread only while it is attached itself, so a pane opens only where the human is already looking.${consequence === undefined ? "" : ` ${consequence}`}`,
+  });
+});

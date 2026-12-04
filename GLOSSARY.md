@@ -52,7 +52,7 @@ The **mode** in which the harness's native TUI runs in a Rex tab with an **adapt
 _Avoid_: Interactive, foreground
 
 **attach**:
-Moving a **Thread** from **headless** to **attached**, at the request of the user, an agent attaching its own descendant, or a **hook**. Who asked is recorded: only the user's attach makes the TUI theirs.
+Moving a **Thread** from **headless** to **attached**, at the request of the user, an agent attaching its own descendant or a Thread it created, or a **hook**. Who asked is recorded: only the user's attach makes the TUI theirs.
 _Avoid_: Open, take over
 
 **peek**:
@@ -125,7 +125,7 @@ A **Thread** with a **parent**. Usually created by its parent through **delegate
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A Thread caps the new Thread's **permission mode**, at the narrower of its own and the **role**'s default when it creates the Thread under another **parent** or in another **project**. A hook passes on the cap of the event that ran it. Otherwise the creator is only a record.
+Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A Thread caps the new Thread's **permission mode**, at the narrower of its own and the **role**'s default when it creates the Thread under another **parent** or in another **project**. A hook passes on the cap of the event that ran it. A Thread that created another may also **attach** it. Otherwise the creator is only a record.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.

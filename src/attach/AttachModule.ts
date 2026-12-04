@@ -144,6 +144,7 @@ import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { unsettle } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
+import { attachedAgentBlock } from "./agentAttach.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
   AttachAdapter,
@@ -551,21 +552,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return { agent, requestedBy, focus: payload.focus ?? requestedBy === "human" };
   });
 
-  /** The agent attach rule (#160). The agent's own block is the origin, whatever its shell named. */
+  /**
+   * The agent attach rule (#160): its descendants, and the Threads it created (#593), while it is
+   * attached itself. The agent's own block is the origin, whatever its shell named.
+   */
   const authorizeAgentAttach = Effect.fn("AttachModule.authorizeAgentAttach")(function* (
     agent: AgentThread,
     target: Decisions.ThreadRow,
   ) {
-    yield* refuseUnlessDescendant(sql, agent, target, "attach");
-    const asker = `${agent.project}/${agent.name}`;
-    const own = yield* anyAttachment(agent.thread_id);
-    if (own?.status !== "running") {
-      const state = own === undefined ? "is headless" : "is not attached yet";
-      return yield* reject(
-        `${asker} ${state}, so it cannot attach ${describe(target)}: an agent may attach its descendants only while it is attached itself, so a pane opens only where the human is already looking.`,
-      );
-    }
-    return own.block;
+    yield* refuseUnlessDescendant(sql, agent, target, "attach", true);
+    return yield* attachedAgentBlock(sql, agent, describe(target));
   });
 
   /** Who asks for an attach of `target`, from which origin, and whether it takes focus. */
