@@ -2,15 +2,20 @@
  * A process's identity is its pid plus its start time, so a pid the OS reused never passes for
  * the process that held a lease (amendment 5 of #1). t3code compares `ps -o lstart` with a
  * recorded start in the same way (`apps/server/src/legacyServerOwner.ts:4-34`, commit 73c1866).
+ *
+ * `ps` prints `lstart` in its own zone and locale, and the start is read by one process and
+ * checked by another: the attach wrapper, in the user's terminal, reads its TUI's start, and the
+ * Daemon, started from whatever shell, checks it. So `ps` runs in UTC and the C locale, and the
+ * two read the same text (#485).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- processStart is a synchronous `ps` check, called from plain predicates.
 import * as NodeChildProcess from "node:child_process";
 
-/** The process's start time as `ps` prints it, or undefined when no such process exists. */
-export const processStart = (pid: number): string | undefined => {
+const lstart = (pid: number, env: NodeJS.ProcessEnv): string | undefined => {
   try {
     const start = NodeChildProcess.execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
+      env,
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
     return start.length > 0 ? start : undefined;
@@ -19,5 +24,19 @@ export const processStart = (pid: number): string | undefined => {
   }
 };
 
+/**
+ * The process's start time as `ps` prints it in UTC and the C locale, or undefined when no such
+ * process exists.
+ */
+export const processStart = (pid: number): string | undefined =>
+  lstart(pid, { ...process.env, TZ: "UTC", LC_ALL: "C" });
+
 /** Whether the process that started at `start` with this pid is still running. */
-export const isSameProcess = (pid: number, start: string): boolean => processStart(pid) === start;
+export const isSameProcess = (pid: number, start: string): boolean => {
+  const now = processStart(pid);
+  if (now === undefined) return false;
+  if (now === start) return true;
+  // A start recorded before #485 is in the zone and locale of the process that read it, which,
+  // for the leases a restarted Daemon still holds, is most often its own.
+  return lstart(pid, process.env) === start;
+};
