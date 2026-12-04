@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { TurnView } from "../src/threads/operations.ts";
 import { turnAfter } from "./liveTurns.ts";
 
-const turn = (id: string, origin: string, status = "completed") => ({ id, origin, status });
+const turn = (
+  id: string,
+  origin: TurnView["origin"],
+  status: TurnView["status"] = "completed",
+) => ({ id, origin, status });
 
 describe("turnAfter", () => {
   it("finds the interrupted turn and the one after it by id, though a harness turn landed between (#585)", () => {

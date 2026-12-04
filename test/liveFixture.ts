@@ -41,6 +41,7 @@ import { mergePathEntries } from "../src/env.ts";
 import * as HostProcess from "../src/HostProcess.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
+import type { MessageView, TurnView } from "../src/threads/operations.ts";
 import { BIN, type CliRun, runCli } from "./cliProcess.ts";
 import { turnAfter } from "./liveTurns.ts";
 import { removeOnExit } from "./onExit.ts";
@@ -537,23 +538,24 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   };
 
   /**
-   * Waits until the first turn after `after` that a delivery or the user started (`turnAfter`) is
-   * listed, is open, or has ended; returns it. A turn the harness started by itself never counts.
+   * Waits until the first turn after `after` that the harness did not start by itself
+   * (`turnAfter`) is open, or has ended; returns it.
    */
-  const deliveredTurn = async (
+  const nonHarnessTurn = async (
     ref: string,
     after: string | undefined,
-    until: "listed" | "open" | "ended",
+    until: "open" | "ended",
   ) => {
-    let found: any;
+    let found: TurnView | undefined;
     const reached = async () => {
-      found = turnAfter((await show(ref)).recentTurns, after);
-      if (found === undefined) return false;
-      return until === "listed" || (until === "open") === (found.status === "open");
+      found = turnAfter<TurnView>((await show(ref)).recentTurns, after);
+      return found !== undefined && (until === "open") === (found.status === "open");
     };
     await expect.poll(reached, POLL).toBe(true);
-    return found;
+    return found!;
   };
+  const messageById = async (ref: string, id: string): Promise<MessageView | undefined> =>
+    (await show(ref)).recentMessages.find((candidate: MessageView) => candidate.id === id);
 
   return {
     rexSession,
@@ -622,10 +624,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       await expect.poll(opened, { ...POLL, interval: 20 }).toBe(true);
       const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
       expect(steer).toMatchObject({ outcome: "steer-requested" });
-      const message = async () =>
-        (await show(ref)).recentMessages.find(
-          (candidate: { id: string }) => candidate.id === steer.messageId,
-        );
+      const message = () => messageById(ref, steer.messageId);
       const ended = await turnEnded(ref, before);
       expect(ended, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
       await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
@@ -646,36 +645,35 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const tool1 = headless ? peekTool(ref) : undefined;
       await tool1?.ready;
       await regent("send", ref, longTurn(15));
-      await (tool1?.started ?? deliveredTurn(ref, steered, "open"));
+      await (tool1?.started ?? nonHarnessTurn(ref, steered, "open"));
       // A steer counts once the harness echoes it (amendment 3 of #1), which may land just
       // after its turn ends.
       const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
       expect(steer).toMatchObject({ outcome: "steer-requested" });
-      const message = async (id: string) =>
-        (await show(ref)).recentMessages.find((candidate: { id: string }) => candidate.id === id);
       await expect
-        .poll(() => message(steer.messageId), POLL)
+        .poll(() => messageById(ref, steer.messageId), POLL)
         .toMatchObject({ outcome: "steered", status: "delivered" });
-      const steeredTurn = await deliveredTurn(ref, steered, "ended");
+      const steeredTurn = await nonHarnessTurn(ref, steered, "ended");
       expect(steeredTurn, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
 
       // Claude Code refuses a standalone `sleep` much past 20 s.
       const tool2 = headless ? peekTool(ref) : undefined;
       await tool2?.ready;
       await regent("send", ref, longTurn(20));
-      await (tool2?.started ?? deliveredTurn(ref, steeredTurn.id, "open"));
-      const interrupted = (await deliveredTurn(ref, steeredTurn.id, "listed")).id;
+      // A harness turn's tool may end peek's wait too, so the interrupt also waits for this turn.
+      await tool2?.started;
+      const interrupted = (await nonHarnessTurn(ref, steeredTurn.id, "open")).id;
       const interrupt = await regent("send", ref, "--mode", "interrupt", "Reply with just: after");
       expect(interrupt).toMatchObject({ outcome: "interrupt-requested" });
-      const next = await deliveredTurn(ref, interrupted, "ended");
+      const next = await nonHarnessTurn(ref, interrupted, "ended");
       const thread = await show(ref);
       const why = JSON.stringify(thread);
       expect(next, why).toMatchObject({ status: "completed" });
       expect(
-        thread.recentTurns.find((turn: { id: string }) => turn.id === interrupted),
+        thread.recentTurns.find((turn: TurnView) => turn.id === interrupted),
         why,
       ).toMatchObject({ status: "interrupted" });
-      expect(await message(interrupt.messageId), why).toMatchObject({
+      expect(await messageById(ref, interrupt.messageId), why).toMatchObject({
         outcome: "interrupted",
         status: "delivered",
       });

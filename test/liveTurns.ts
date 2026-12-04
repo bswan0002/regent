@@ -3,11 +3,9 @@
  * start a turn of its own (`origin: harness`) at any point, such as pi's background shell
  * completion when an interrupted `sleep` ends (#572, #585).
  */
+import type { TurnView } from "../src/threads/operations.ts";
 
-interface Turn {
-  readonly id: string;
-  readonly origin: string;
-}
+type Turn = Pick<TurnView, "id" | "origin">;
 
 /**
  * The first turn started after the turn `mark` names (from the first turn, when `mark` is
