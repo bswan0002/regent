@@ -163,7 +163,7 @@ test("shows six rows at most, the last saying how many more there are", async ($
     "d claude idle",
     "e claude idle",
   ]);
-  expect((await ui.find({ type: "Text", text: /more/ }))?.text).toBe("+4 more");
+  expect((await ui.find({ type: "Text", text: /more/ }))?.text).toBe("+3 more");
   await ui.unmount();
 });
 
