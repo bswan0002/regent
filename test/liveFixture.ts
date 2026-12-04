@@ -227,7 +227,7 @@ export interface LiveFixture {
    * extension (`piWithRegentOnly`). `project` writes it for `general`; a test that adds a pi role
    * adds it too.
    */
-  readonly regentOnlyPi: (role: string) => string;
+  readonly piShimLaunchEnv: (role: string) => string;
   /** The pid of each pi the shim started. */
   readonly piShimPids: () => ReadonlyArray<number>;
   /** Adds TOML to a project's file, after its `[defaults]` table. */
@@ -272,26 +272,21 @@ export interface LiveFixture {
   readonly cleanup: () => Promise<void>;
 }
 
-/**
- * A PATH whose `pi` loads regent's adapter and none of the user's pi extensions (#396). pi awaits each
- * extension's `agent_end` handler before it reports `agent_end` (`AgentSession._handleAgentEvent`,
- * pi 1.8.0), so an extension's slow handler holds every turn open: the user's `sounds` extension runs
- * `afplay` with no timeout, in RPC mode too. It put a 2 s gap between `turn_end` and `agent_end`
- * in every turn, the window where #396 saw gaps of 6 s to 175 s.
- *
- * The user's extensions also start turns of their own: codex-conversion's yielding `exec` leaves
- * an interrupted `sleep` running, and when it ends with pi idle, the extension sends its result
- * with `triggerTurn` (`shell-lifecycle.js`), a turn no delivery started (`origin: harness`).
- *
- * The daemon puts its login shell's PATH first (#480), so a `pi` there would win over the shim on
- * the daemon's PATH. The shim's folder is therefore also each fixture project's `general` role's
- * `[launch.env]` PATH, which goes before the daemon's (`threadEnv`), where both a headless launch
- * and attach find `pi` (`resolveLaunchCommand`) (#565). `--no-extensions` stops discovery only, so
- * the `-e` regent adds still loads. A role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
- */
 /** The shim's log: the pid of each run, which `exec` keeps as pi's. pi sets its process title, so its argv is no evidence. */
 const shimRuns = (dir: string) => NodePath.join(dir, "runs");
 
+/**
+ * Writes into `dir` a `pi` that loads regent's adapter and none of the user's pi extensions, and
+ * returns `dir`. pi awaits each extension's `agent_end` handler before it reports `agent_end`
+ * (pi 1.8.0), so the user's `sounds` extension held every turn open on `afplay` (#396). Their
+ * codex-conversion extension also starts turns no delivery started (`origin: harness`): when an
+ * interrupted `sleep` ends with pi idle, it sends the result with `triggerTurn` (#565).
+ *
+ * `dir` goes first on the daemon's PATH and on each fixture project's `general` role's
+ * `[launch.env]` PATH (`piShimLaunchEnv`). The role's goes before the daemon's login-shell PATH
+ * (#480, `threadEnv`), so a `pi` there cannot win. `--no-extensions` stops discovery only, so the
+ * `-e` regent adds still loads; a role cannot pass it, as `PI_ROLE_LAUNCH` reserves it.
+ */
 const piWithRegentOnly = (dir: string): string => {
   const pi = resolveLaunchCommand("pi", {});
   if (NodePath.isAbsolute(pi)) {
@@ -354,7 +349,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
   const worktrunk = scratchWorktrunk(mkdir(NodeOS.tmpdir(), "rglw-"));
   const piShim = piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-"));
-  const regentOnlyPi = (role: string) =>
+  const piShimLaunchEnv = (role: string) =>
     `[roles.${role}.launch.env]\nPATH = ${JSON.stringify(piShim)}\n`;
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
@@ -449,7 +444,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const root = mkdir(parent, `regent-live-${label}-`);
       NodeFS.writeFileSync(
         NodePath.join(configDir, "projects", `${name}.toml`),
-        `root = "${root}"\nrex_session = "${rexSession}"\n${regentOnlyPi("general")}[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
+        `root = "${root}"\nrex_session = "${rexSession}"\n${piShimLaunchEnv("general")}[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
       );
       startRex(root);
       return root;
@@ -459,7 +454,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       await runCli(["daemon", "stop"], env);
       Object.assign(env, added);
     },
-    regentOnlyPi,
+    piShimLaunchEnv,
     piShimPids: () =>
       NodeFS.existsSync(shimRuns(piShim))
         ? NodeFS.readFileSync(shimRuns(piShim), "utf8").split("\n").filter(Boolean).map(Number)

@@ -48,6 +48,20 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
   });
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
+  /**
+   * Restarts the daemon with a scripted login shell named `sh`, so it captures PATH the POSIX way:
+   * `dir`, then the PATH the daemon started with.
+   */
+  const loginShellPathFirst = async (dir: string) => {
+    const shell = NodePath.join(live.scratch(), "sh");
+    NodeFS.writeFileSync(
+      shell,
+      `#!/bin/sh\nPATH='${dir}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`,
+      { mode: 0o755 },
+    );
+    await live.restartDaemonWith({ SHELL: shell });
+  };
+
   it(
     "an attached TUI in a pane with /usr/bin first runs the git first on the daemon's PATH",
     async () => {
@@ -62,21 +76,13 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
         `#!/bin/sh\nprintf '%s %s\\n' "$0" "\${REGENT_HEADLESS:-attached}" >> '${runs}'\necho 'git version 2.99.0'\n`,
         { mode: 0o755 },
       );
-      // A login shell named `sh`, so the daemon captures its PATH the POSIX way, with the stand-in
-      // first, then the PATH the daemon started with.
-      const shell = NodePath.join(live.scratch(), "sh");
-      NodeFS.writeFileSync(
-        shell,
-        `#!/bin/sh\nPATH='${bin}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`,
-        { mode: 0o755 },
-      );
-      await live.restartDaemonWith({ SHELL: shell });
+      await loginShellPathFirst(bin);
 
       const layout = NodePath.join(live.configDir, "pane-path-layout.sh");
       NodeFS.writeFileSync(layout, LAYOUT, { mode: 0o755 });
       live.appendProject(
         "env",
-        `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n${live.regentOnlyPi("pane")}`,
+        `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n${live.piShimLaunchEnv("pane")}`,
       );
 
       await live.regent("new", "--project", "env", "--role", "pane", "--name", "pane", "--attach");
@@ -106,15 +112,8 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
     "a pi Thread runs the fixture's --no-extensions pi though the login shell's PATH finds pi first (#565)",
     async () => {
       live.project("shim", { harness: "pi", model: piDefaultModel() });
-      // A login shell whose PATH has the real pi's folder first, as a user's profile does.
-      const pi = resolveLaunchCommand("pi", {});
-      const shell = NodePath.join(live.scratch(), "sh");
-      NodeFS.writeFileSync(
-        shell,
-        `#!/bin/sh\nPATH='${NodePath.dirname(pi)}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`,
-        { mode: 0o755 },
-      );
-      await live.restartDaemonWith({ SHELL: shell });
+      // The real pi's folder first, as a user's profile puts it.
+      await loginShellPathFirst(NodePath.dirname(resolveLaunchCommand("pi", {})));
 
       const created = await live.regent(
         "new",
