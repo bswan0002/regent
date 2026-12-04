@@ -43,11 +43,11 @@ import * as Config from "../config/Config.ts";
 import type { CommandOperation, PayloadOf } from "../engine/Operation.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import { again, type Again, type EngineHandle } from "../engine/Module.ts";
-import { launchEnv } from "./launchEnv.ts";
-import { roleLaunchSettings } from "../harness/roleLaunch.ts";
+import { launchEnv, threadEnv } from "./launchEnv.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import { threadLaunchSettings } from "../roles/Roles.ts";
 import {
   type ApprovalAnswer,
   DriverError,
@@ -196,8 +196,9 @@ interface ThreadRow {
   readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
-  /** The role's `[launch]` table, as JSON. */
+  /** The role's `[launch]` table, as JSON, as the Thread was created with it. */
   readonly launch: string | null;
+  readonly role: string | null;
   readonly parent: string | null;
   readonly project: string;
   readonly name: string;
@@ -244,7 +245,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const live = new Map<string, Live>();
   const threadRow = (threadId: string) =>
     sql<ThreadRow>`
-      SELECT harness, model, permission_mode, cwd, session_ref, archived_at, launch, parent,
+      SELECT harness, model, permission_mode, cwd, session_ref, archived_at, launch, role, parent,
         project, name
       FROM threads WHERE thread_id = ${threadId}
     `.pipe(
@@ -625,12 +626,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // The launch's credential: its hooks and adapter prove with it that they belong to this
     // lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
-    const role = roleLaunchSettings(thread.launch);
+    const role = threadLaunchSettings(options, thread);
     const env = launchEnv({
       threadId,
       socketPath: options.socketPath,
       token,
       headless: true,
+      thread: threadEnv(role.env),
       roleEnv: role.env,
     });
     // Read before the process writes, for the divergence check (amendment 5 of #1).

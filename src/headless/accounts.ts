@@ -31,9 +31,9 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
-import { scrubbedEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { roleLaunchSettings } from "../harness/roleLaunch.ts";
+import { threadLaunchSettings } from "../roles/Roles.ts";
+import { threadEnv } from "./launchEnv.ts";
 import { AccountTurnCompleted, AccountLifted, AccountPaused } from "./decisions.ts";
 import type { AccountPause } from "./operations.ts";
 import { isKnownReset, type TurnFailure } from "./turnFailure.ts";
@@ -62,6 +62,7 @@ interface LaunchRow {
   readonly harness: string;
   readonly model: string | null;
   readonly launch: string | null;
+  readonly role: string | null;
 }
 
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
@@ -109,24 +110,24 @@ export const resumesAfterUsageLimit = (configDir: string): boolean => {
 };
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
-  /** The account a Thread's launches bill to, from its role's `[launch]` over the daemon's env. */
+  /** The account a Thread's launches bill to, from its launch environment (#497). */
   const keyOf = (row: LaunchRow): string | undefined => {
-    const role = roleLaunchSettings(row.launch);
+    const role = threadLaunchSettings({ configDir, harnesses }, row);
     return harnesses.get(row.harness)?.account({
-      env: scrubbedEnv(process.env, role.env),
+      env: threadEnv(role.env),
       launchArgs: role.args,
       model: row.model,
     });
   };
 
   const liveThreads = sql<LaunchRow>`
-    SELECT thread_id, project, name, harness, model, launch FROM threads
+    SELECT thread_id, project, name, harness, model, launch, role FROM threads
     WHERE archived_at IS NULL ORDER BY created_at, rowid
   `;
 
   const launchOf = (threadId: string) =>
     sql<LaunchRow>`
-      SELECT thread_id, project, name, harness, model, launch FROM threads
+      SELECT thread_id, project, name, harness, model, launch, role FROM threads
       WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]));
 

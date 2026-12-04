@@ -29,6 +29,11 @@ import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
+  launchTableEnv,
+  type RoleLaunchSettings,
+  roleLaunchSettings,
+} from "../harness/roleLaunch.ts";
+import {
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
   NAME_PATTERN,
@@ -541,6 +546,44 @@ export const resolveRole = (
       launch: value<Record<string, unknown>>("launch") ?? {},
     },
   };
+};
+
+/**
+ * The `[launch] env` role `name` sets now, in `context.project` (#497): empty when no layer
+ * defines the role or it sets none, undefined when the role is disabled.
+ */
+const currentRoleEnv = (
+  context: RoleContext,
+  name: string,
+): Readonly<Record<string, string>> | undefined => {
+  const loaded = loadRole(context, name);
+  if (loaded === undefined) return {};
+  if ("problem" in loaded) return undefined;
+  return loaded.launch === undefined ? {} : launchTableEnv(loaded.launch.value);
+};
+
+/**
+ * The `[launch]` settings a Thread's next launch applies (#497). Its env is its role's as the
+ * config sets it now, so editing a role reaches its existing Threads at their next launch. Its
+ * args, like its harness, model, and permission mode, are the ones it was created with
+ * (`threads.launch`): they were checked against its harness then. While the role or its project
+ * is disabled, the env it was created with stands in, so a typo mid-edit does not strip it.
+ */
+export const threadLaunchSettings = (
+  context: { readonly configDir: string; readonly harnesses: HarnessRegistry },
+  thread: {
+    readonly project: string;
+    readonly role: string | null;
+    readonly launch: string | null;
+  },
+): RoleLaunchSettings => {
+  const stored = roleLaunchSettings(thread.launch);
+  if (thread.role === null) return stored;
+  const config = Config.load(context.configDir);
+  if (config.projectProblems.some((problem) => problem.project === thread.project)) return stored;
+  const project = config.projects.find((each) => each.name === thread.project);
+  const env = currentRoleEnv({ ...context, project }, thread.role);
+  return env === undefined ? stored : { args: stored.args, env };
 };
 
 /**

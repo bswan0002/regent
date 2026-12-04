@@ -139,6 +139,13 @@ const StoredLaunch = Schema.Struct({
   env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 const decodeStoredLaunch = Schema.decodeUnknownOption(Schema.fromJsonString(StoredLaunch));
+const decodeLaunchTable = Schema.decodeUnknownOption(StoredLaunch);
+
+/** A role's `[launch]` table's env, or undefined when it is not a table of strings. */
+export const launchTableEnv = (launch: unknown): Readonly<Record<string, string>> | undefined => {
+  const decoded = decodeLaunchTable(launch);
+  return decoded._tag === "None" ? undefined : (decoded.value.env ?? {});
+};
 
 /**
  * A Thread's stored `[launch]` table (the `threads.launch` JSON) as its launches apply it. It

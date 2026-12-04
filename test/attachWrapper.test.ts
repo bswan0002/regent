@@ -112,37 +112,54 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("finds the harness on the daemon's PATH when the pane's PATH lacks it (#214)", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      const bin = NodePath.join(dir, "bin");
-      const recordFile = NodePath.join(dir, "tui.txt");
-      NodeFS.mkdirSync(bin);
-      NodeFS.writeFileSync(
-        NodePath.join(bin, "regent-fake-tui"),
-        `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$1" > ${JSON.stringify(recordFile)}\nexit 3\n`,
-        { mode: 0o755 },
-      );
-      // The in-process daemon's PATH has the harness, as the user's daemon has theirs.
-      yield* Effect.acquireRelease(
-        Effect.sync(() => setPath((before) => `${bin}${NodePath.delimiter}${before ?? ""}`)),
-        (before) => Effect.sync(() => setPath(() => before)),
-      );
-      const { layout, verbs, idleThread } = yield* setupAttach({
-        tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
-      });
-      const { thread, process: headless } = yield* idleThread;
-      yield* verbs.human.attach({ thread: { ref: thread.id } });
-      yield* layout.opened(1);
-      const { request } = layout.opens[0]!;
+  it.effect(
+    "runs the TUI on the Thread's PATH, the role's then the daemon's, never the pane's (#214, #497)",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const bin = NodePath.join(dir, "bin");
+        const recordFile = NodePath.join(dir, "tui.txt");
+        NodeFS.mkdirSync(bin);
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "regent-fake-tui"),
+          `#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' "$0" "$1" "$PATH" > ${JSON.stringify(recordFile)}\nexit 3\n`,
+          { mode: 0o755 },
+        );
+        // The in-process daemon's PATH has the harness, as the user's daemon has theirs.
+        const daemonPath = `${bin}${NodePath.delimiter}${yield* Effect.acquireRelease(
+          Effect.sync(() => setPath((path) => `${bin}${NodePath.delimiter}${path ?? ""}`)),
+          (before) => Effect.sync(() => setPath(() => before)),
+        )}`;
+        const role = (path: string) => `[roles.general.launch]\nenv = { PATH = "${path}" }\n`;
+        const { layout, verbs, idleThread, configDir, drain } = yield* setupAttach({
+          tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
+          projectToml: role("/role/bin"),
+        });
+        const { thread, process: headless } = yield* idleThread;
+        // Rex's PATH, as a pane `session.new_layer` opens has: /usr/bin before the daemon's tools.
+        const pane = { ...process.env, PATH: "/usr/bin:/bin", REGENT_THREAD: "", REGENT_TOKEN: "" };
+        const attach = Effect.fn("attach")(function* (opens: number) {
+          yield* verbs.human.attach({ thread: { ref: thread.id } });
+          yield* layout.opened(opens);
+          const { request } = layout.opens[opens - 1]!;
+          expect(yield* run(request.command, request.cwd, pane)).toBe(3);
+          yield* drain();
+          return NodeFS.readFileSync(recordFile, "utf8").split("\n");
+        });
 
-      // Rex's bare PATH, as a pane `session.new_layer` opens has.
-      const pane = { ...process.env, PATH: "/usr/bin:/bin", REGENT_THREAD: "", REGENT_TOKEN: "" };
-      expect(yield* run(request.command, request.cwd, pane)).toBe(3);
-      expect(NodeFS.readFileSync(recordFile, "utf8")).toBe(
-        `${NodePath.join(bin, "regent-fake-tui")}\n${headless.sessionRef}\n`,
-      );
-    }).pipe(Effect.scoped),
+        const [command, sessionRef, path] = yield* attach(1);
+        expect(command).toBe(NodePath.join(bin, "regent-fake-tui"));
+        expect(sessionRef).toBe(headless.sessionRef);
+        expect(path).toBe(`/role/bin:${daemonPath}`);
+
+        // An edit to the role reaches the Thread at its next launch, not its creation-time copy.
+        const projectFile = NodePath.join(configDir, "projects", "alpha.toml");
+        NodeFS.writeFileSync(
+          projectFile,
+          NodeFS.readFileSync(projectFile, "utf8").replace(role("/role/bin"), role("/edited/bin")),
+        );
+        expect((yield* attach(2))[2]).toBe(`/edited/bin:${daemonPath}`);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("sends this terminal's Rex block as the origin, and --rex-block overrides it", () =>

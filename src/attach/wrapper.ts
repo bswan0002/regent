@@ -34,7 +34,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
-import { ownPaneEnv } from "../env.ts";
+import { paneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { newToken } from "../headless/launchToken.ts";
 import { processStart } from "../headless/processIdentity.ts";
@@ -43,6 +43,7 @@ import {
   AttachClaimable,
   AttachExited,
   AttachInstructions,
+  AttachLaunchEnv,
   type AttachResult,
   AttachStarted,
   AttachWrapperReady,
@@ -79,6 +80,8 @@ export interface Claimed {
   readonly attachId: string;
   readonly token: string;
   readonly launch: WrapperLaunch;
+  /** The Thread's launch environment, from the daemon (`AttachLaunchEnv`). */
+  readonly env: Readonly<Record<string, string>>;
   readonly attach: AttachResult;
 }
 
@@ -144,7 +147,15 @@ export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
         (error) => new WrapperFailed({ detail: `Regent refused the attach: ${error.message}` }),
       ),
     );
-  return { _tag: "Claimed", threadId, attachId, token, launch, attach } satisfies Claimed;
+  const { env } = yield* daemon.query(AttachLaunchEnv, { threadId, attachId, token }).pipe(
+    Effect.mapError(
+      (error) =>
+        new WrapperFailed({
+          detail: `Regent did not send the Thread's environment: ${error.message}`,
+        }),
+    ),
+  );
+  return { _tag: "Claimed", threadId, attachId, token, launch, env, attach } satisfies Claimed;
 });
 
 /**
@@ -291,10 +302,11 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
     socketPath: paths.socket,
     token: claimed.token,
     headless: false,
+    thread: claimed.env,
     roleEnv: claimed.launch.env,
-    // This process's env is the pane the TUI runs in, so its pane variables are the TUI's own.
-    ownPane: ownPaneEnv(process.env),
-    headlessPath: claimed.launch.path,
+    // This process's env is the pane the TUI runs in, so its terminal and pane variables are the
+    // TUI's own. Nothing else of it is: not its PATH, which in a layout's pane is Rex's (#497).
+    pane: paneEnv(process.env),
   });
   const child = yield* runChild(claimed.launch, env);
   yield* report(AttachStarted.name, (daemon, proof, options) =>

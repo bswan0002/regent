@@ -154,14 +154,14 @@ import {
   expireApprovals,
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
-import { scrubbedEnv } from "../env.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
-import { roleBlock } from "../roles/Roles.ts";
+import { roleBlock, threadLaunchSettings } from "../roles/Roles.ts";
+import { threadEnv } from "./launchEnv.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Accounts from "./accounts.ts";
@@ -1191,17 +1191,22 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     );
     const reader = options.harnesses.get(thread.harness)?.evidence;
     // Where the harness keeps its record can come from the role's `[launch] env`.
-    const launch = (yield* sql<{ readonly launch: string | null }>`
-      SELECT launch FROM threads WHERE thread_id = ${thread.thread_id}
-    `)[0]?.launch;
-    const settings = roleLaunchSettings(launch ?? null);
+    const row = (yield* sql<{
+      readonly launch: string | null;
+      readonly project: string;
+      readonly role: string | null;
+    }>`
+      SELECT launch, project, role FROM threads WHERE thread_id = ${thread.thread_id}
+    `)[0];
+    const settings =
+      row === undefined ? roleLaunchSettings(null) : threadLaunchSettings(options, row);
     const read =
       reader === undefined || asked.length === 0 || thread.session_ref === null
         ? {}
         : yield* reader({
             cwd: thread.cwd,
             sessionRef: thread.session_ref,
-            env: scrubbedEnv(process.env, settings.env),
+            env: threadEnv(settings.env),
             launchArgs: settings.args,
             mode,
             deliveries: asked,
@@ -2690,7 +2695,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         const transcript = options.harnesses.get(row.harness)?.transcript;
         if (attachedAlive.has(row.thread_id) || row.session_ref === null) continue;
         if (transcript === undefined) continue;
-        const env = scrubbedEnv(process.env, {});
+        const env = threadEnv({});
         if (yield* transcript.endedByHuman({ cwd: row.cwd, sessionRef: row.session_ref, env })) {
           humanStopped.add(row.thread_id);
         }

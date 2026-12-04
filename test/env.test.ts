@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { daemonEnv, hookEnv, ownPaneEnv, scrubbedEnv } from "../src/env.ts";
+import { daemonEnv, hookEnv, paneEnv, scrubbedEnv } from "../src/env.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 
 describe("scrubbedEnv", () => {
@@ -120,16 +120,27 @@ describe("daemonEnv", () => {
   });
 });
 
-describe("ownPaneEnv", () => {
-  it("picks the pane variables and the Rex server, and nothing else", () => {
+describe("paneEnv", () => {
+  it("picks the terminal's kind, the pane variables, and every REX_*, never PATH (#497)", () => {
     expect(
-      ownPaneEnv({
+      paneEnv({
+        TERM: "xterm-256color",
+        COLORTERM: "truecolor",
         REX_BLOCK: "block:own",
         REX_SERVER: "unix:///own",
+        REX_BIN_DIR: "/rex/bin",
         TMUX_PANE: "%2",
-        PATH: "/bin",
+        PATH: "/usr/bin:/bin",
+        HOME: "/home/u",
       }),
-    ).toEqual({ REX_BLOCK: "block:own", REX_SERVER: "unix:///own", TMUX_PANE: "%2" });
+    ).toEqual({
+      TERM: "xterm-256color",
+      COLORTERM: "truecolor",
+      REX_BLOCK: "block:own",
+      REX_SERVER: "unix:///own",
+      REX_BIN_DIR: "/rex/bin",
+      TMUX_PANE: "%2",
+    });
   });
 });
 

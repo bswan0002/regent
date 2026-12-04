@@ -10,6 +10,8 @@ import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 
+const daemonPath = () => process.env["PATH"];
+
 describe("Daemon", () => {
   it.effect("reports pid, version, and Thread count over the socket", () =>
     Effect.gen(function* () {
@@ -23,6 +25,8 @@ describe("Daemon", () => {
         protocol: PROTOCOL_VERSION,
         build: BUILD_VERSION,
         threads: 0,
+        // Its own PATH, which doctor checks git and wt on (#497).
+        path: daemonPath(),
       });
     }).pipe(Effect.scoped),
   );
