@@ -13,13 +13,9 @@
  * no origin Rex can place, at the end of the session `regent` (#241). The new tab takes focus only
  * when the request says to.
  *
- * Focus in Rex has two parts (#535). The server keeps each session's active window, which `rex
- * window new --focus` and `rex focus` set; a Rex app keeps the tab it shows, and sets the server's
- * active window back to it. So a focused tab, and a focused block, are also shown in the person's
- * Rex apps, with each app's own `session.select` action: the apps attached to the origin's session,
- * or with no origin Rex can place, every app (Rex reports which sessions an app is attached to,
- * not which tab it shows). Only the Daemon's executor does this (`apps`); a test Daemon's, and
- * every other, leaves the apps alone.
+ * A Rex app keeps the tab it shows and ignores the server's active window (#535), so a focused
+ * tab or block is also shown with each app's own `session.select`. Rex reports only which sessions
+ * an app is attached to, not what it shows.
  *
  * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
  * origin is the `panelRef` a subagent opens beside. Deviation from #1: the request carries no
@@ -270,15 +266,11 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
           ),
       ),
     );
-  /**
-   * Has each Rex app show `window` of `session`: the apps attached to `viewing`, the session the
-   * person asked from, or every app when there is none. A tab or block that is open but not shown
-   * beats a failed attach, so this only warns.
-   */
+  /** Has the apps attached to the origin's session, or with none every app, show the window. */
   const show = Effect.fn("RexLayout.show")(function* (
     session: string,
     window: string,
-    viewing: string | undefined,
+    originSession: string | undefined,
   ) {
     if (!apps) return;
     const listed = yield* run(rex, ["client", "ls", "--json"]).pipe(
@@ -293,14 +285,14 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       ),
     );
     if (listed === undefined) return;
-    const shown = listed.clients.filter(
+    const targetApps = listed.clients.filter(
       (client) =>
         client.info?.kind === "app" &&
         client.connection_state !== "lost" &&
-        (viewing === undefined || (client.session_ids ?? []).includes(viewing)),
+        (originSession === undefined || (client.session_ids ?? []).includes(originSession)),
     );
     yield* Effect.forEach(
-      shown,
+      targetApps,
       (client) =>
         run(rex, [
           "-C",
@@ -364,11 +356,13 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     request: LayoutRequest,
     sessionId: string,
     after: string | undefined,
-    viewing: string | undefined,
+    originSession: string | undefined,
   ) =>
     newTab(request, sessionId, after).pipe(
       Effect.flatMap((window) =>
-        request.focus && window !== undefined ? show(sessionId, window, viewing) : Effect.void,
+        request.focus && window !== undefined
+          ? show(sessionId, window, originSession)
+          : Effect.void,
       ),
     );
   return {
@@ -429,8 +423,12 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         ),
       );
       if (place === undefined) return;
-      const viewing = origin === undefined ? undefined : (yield* originPlace(origin))?.session_id;
-      yield* show(place.session_id, place.block.window_id, viewing);
+      // The block is focused: an origin Rex cannot place only widens which apps show it.
+      const originSession =
+        origin === undefined
+          ? undefined
+          : (yield* placeOf(origin).pipe(Effect.orElseSucceed(() => undefined)))?.session_id;
+      yield* show(place.session_id, place.block.window_id, originSession);
     }),
     // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
     blockOpen: (block) =>

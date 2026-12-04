@@ -1565,7 +1565,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       }),
       // A block the human closed cannot be focused, and needs no attention item: the attach's
       // watch closes its TUI, and the CLI told whoever asked (#493).
-      // The origin, where the attach was asked from, says which Rex apps show the block (#535).
       [ATTACH_FOCUS_EFFECT]: effect(
         Schema.Struct({ block: Schema.String, origin: Schema.optionalKey(Schema.String) }),
         {
