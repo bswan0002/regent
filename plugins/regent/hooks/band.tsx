@@ -91,10 +91,8 @@ const ageOf = (iso: string, nowMs: number): string => {
 const cut = (text: string, room: number) =>
   text.length <= room ? text : room <= 1 ? "" : `${text.slice(0, room - 1).trimEnd()}…`;
 
-/** Marks an attached child whose TUI runs. */
 const ATTACHED_DOT = "● ";
 
-/** What a row says of its attach, after the turn state: nothing while headless. */
 const ATTACH_WORDS: Readonly<Record<AttachStatus, string>> = {
   handoff: "opening…",
   opening: "opening…",
@@ -102,10 +100,7 @@ const ATTACH_WORDS: Readonly<Record<AttachStatus, string>> = {
   closing: "closing…",
 };
 
-/**
- * One row's parts, so the line fits in `columns`: the Request is cut first, then an attached
- * child's word, which its dot already says.
- */
+/** One row's parts, so the line fits in `columns`: the Request is cut first, then the attach's word. */
 const rowParts = (row: Row, nowMs: number, columns: number) => {
   const { thread } = row;
   const status = thread.attach?.status;
@@ -117,7 +112,7 @@ const rowParts = (row: Row, nowMs: number, columns: number) => {
   const age = served === null ? "" : ` ${ageOf(served.openedAt, nowMs)}`;
   const word = status === undefined ? "" : ` ${ATTACH_WORDS[status]}`;
   const bare = `${head} ${thread.harness} ${thread.turnState}${age}${attention}`.length;
-  const attach = status === "running" && bare + word.length > columns ? "" : word;
+  const attach = bare + word.length > columns ? "" : word;
   // The Request takes the room left, after the space before it.
   const room = columns - bare - attach.length - 1;
   const request = served === null ? "" : cut(served.firstLine, room);

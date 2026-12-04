@@ -84,6 +84,7 @@ import {
   settingsContribution,
 } from "../headless/HeadlessModule.ts";
 import * as Accounts from "../headless/accounts.ts";
+import type * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
 import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
@@ -362,7 +363,7 @@ const iso = (millis: number | null) =>
 
 interface Runtime {
   readonly mode: "headless" | "attached";
-  readonly attach: ThreadView["attach"];
+  readonly attach: NonNullable<ThreadView["attach"]> | null;
   readonly turnState: ReadModel.TurnState;
   readonly blockedOnApproval: boolean;
   readonly inboxCount: number;
@@ -495,11 +496,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const inbox = yield* readModel.inbox(threadId);
-    const attached = (yield* sql<{
-      readonly status: "handoff" | "opening" | "running";
-      readonly block: string | null;
-      readonly closing_by: string | null;
-    }>`SELECT status, block, closing_by FROM attachments WHERE thread_id = ${threadId}`)[0];
+    const attached = (yield* sql<
+      Pick<Decisions.AttachmentRow, "status" | "block" | "closing_by">
+    >`SELECT status, block, closing_by FROM attachments WHERE thread_id = ${threadId}`)[0];
     const attention = yield* sql<{ readonly count: number }>`
       SELECT count(*) AS count FROM attention_items
       WHERE thread_id = ${threadId} AND resolved_at IS NULL

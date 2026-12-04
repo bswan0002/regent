@@ -208,7 +208,6 @@ test("marks each child by its attach: a dot when attached, and the attach under 
     "closing-one claude idle closing…",
     "headless-one claude idle",
   ]);
-  // The dot stands out; an attach under way is dimmed, and a running one is not.
   expect((await ui.find({ type: "Text", text: "● " }))?.props).toMatchObject({ color: "green" });
   expect((await ui.find({ type: "Text", text: " opening…" }))?.props).toMatchObject({
     dimColor: true,
@@ -219,7 +218,7 @@ test("marks each child by its attach: a dot when attached, and the attach under 
   await ui.unmount();
 });
 
-test("keeps an attached row inside the band: the Request is cut first, then the word", async ($, on) => {
+test("keeps each row inside the band: the Request is cut first, then the attach's word", async ($, on) => {
   const child = thread("c1", "reviewer", {
     turnState: "working",
     attentionCount: 2,
@@ -229,19 +228,32 @@ test("keeps an attached row inside the band: the Request is cut first, then the 
     },
     attach: { status: "running", block: "block:c1" },
   });
-  const { clock } = regentSession(on, [[[child]]]);
+  const opening = thread("c2", "integration-tester", {
+    harness: "codex",
+    attach: { status: "opening", block: null },
+  });
+  const { clock } = regentSession(on, [[[child, opening]]]);
   await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
   await clock.settle();
 
-  const rowAt = async (bodyColumns: number) => {
+  const rowsAt = async (bodyColumns: number) => {
     const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns } });
-    const text = (await ui.find({ type: "Button" }))?.text;
+    const texts = (await ui.findAll({ type: "Button" })).map((row) => row.text);
     await ui.unmount();
-    return text;
+    return texts;
   };
-  expect(await rowAt(60)).toBe("● reviewer claude working attached Review the parser… 5m !2");
-  expect(await rowAt(40)).toBe("● reviewer claude working attached 5m !2");
-  expect(await rowAt(36)).toBe("● reviewer claude working Rev… 5m !2");
+  expect(await rowsAt(60)).toEqual([
+    "● reviewer claude working attached Review the parser… 5m !2",
+    "integration-tester codex idle opening…",
+  ]);
+  expect(await rowsAt(40)).toEqual([
+    "● reviewer claude working attached 5m !2",
+    "integration-tester codex idle opening…",
+  ]);
+  expect(await rowsAt(36)).toEqual([
+    "● reviewer claude working Rev… 5m !2",
+    "integration-tester codex idle",
+  ]);
 });
 
 test("a click on a child whose attach is under way says it is opening, and runs nothing", async ($, on) => {
