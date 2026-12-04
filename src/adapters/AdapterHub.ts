@@ -17,12 +17,14 @@ import * as Stream from "effect/Stream";
 export const AdapterFrame = Schema.Union([
   /**
    * A delivery's prompt. `followUp` waits for the running run, or starts one when idle; `steer`
-   * goes into the running one (pi `sendMessage` `deliverAs`).
+   * goes into the running one (pi `sendMessage` `deliverAs`). `headline`, one line for a person
+   * (#504), is the Claude channel's to put first; pi shows the whole prompt, so it ignores it.
    */
   Schema.Struct({
     type: Schema.Literal("deliver"),
     deliveryId: Schema.String,
     prompt: Schema.String,
+    headline: Schema.optional(Schema.String),
     deliverAs: Schema.Literals(["followUp", "steer"]),
   }),
   /** Stop the running turn, for an interrupt-mode Message. */

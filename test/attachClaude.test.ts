@@ -679,6 +679,21 @@ describe("an interrupted turn in an attached Claude TUI", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #504: Claude Code shows a channel Message as `← regent: <its first line>`.
+  it.effect("pushes the Reply under a headline, with its note after it", () =>
+    Effect.gen(function* () {
+      const { pushed, session, channel } = yield* replyWaiting;
+      yield* session.interrupt("p2");
+      yield* pushed(channel);
+      const [headline, blank, note] = channel.pushes[0]!.content.split("\n");
+      expect(headline).toBe("kid replied: Found it.");
+      expect(blank).toBe("");
+      expect(note).toMatch(
+        /^\[regent: Thread "kid" replied to your Request \S+ \("Look it up\."\)/,
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("ends at a declined permission prompt as at Esc", () =>
     Effect.gen(function* () {
       const { regent, pushed, thread, session, channel } = yield* replyWaiting;

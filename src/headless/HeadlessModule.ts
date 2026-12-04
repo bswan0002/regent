@@ -1257,7 +1257,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const seed = thread?.session_seed ?? null;
           // A stopped Thread hears why with whatever next wakes it (#50).
           const note = thread?.pending_note ?? null;
-          const messagesPrompt = yield* inbox.promptFor(threadId, messages);
+          const { prompt: messagesPrompt, headline } = yield* inbox.promptFor(threadId, messages);
           const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
           const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
           // The Thread's first Message opens with its role's instructions (#44, story 87).
@@ -1284,6 +1284,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   type: "deliver",
                   deliveryId: payload.deliveryId,
                   prompt,
+                  ...(headline === undefined ? {} : { headline }),
                   deliverAs: kind === "steer" ? "steer" : "followUp",
                 },
                 Supervisor.recordSend(engine, {

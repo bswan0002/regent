@@ -133,14 +133,19 @@ export const makeChannelServer = (
     };
   });
 
-  /** Pushes a delivery to Claude Code. Interrupts never come: an attached TUI cannot be stopped. */
+  /**
+   * Pushes a delivery to Claude Code. Interrupts never come: an attached TUI cannot be stopped.
+   * The headline goes first, since the transcript shows only the first line (#504).
+   */
   const onFrame = (frame: AdapterFrame) => {
     if (frame.type !== "deliver") return;
+    const content =
+      frame.headline === undefined ? frame.prompt : `${frame.headline}\n\n${frame.prompt}`;
     server
       .notification({
         method: CHANNEL_NOTIFICATION,
         // Meta keys may hold letters, digits, and underscores only.
-        params: { content: frame.prompt, meta: { delivery_id: frame.deliveryId } },
+        params: { content, meta: { delivery_id: frame.deliveryId } },
       })
       .catch((error: unknown) => log(`a delivery was not pushed: ${String(error)}`));
   };
