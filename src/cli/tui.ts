@@ -10,14 +10,15 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
-import { ApprovalGet } from "../approvals/operations.ts";
+import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
 import { ThreadAttach } from "../attach/operations.ts";
 import { HumanInbox, HumanInboxRead } from "../attention/operations.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
-import { RequestGet } from "../requests/operations.ts";
+import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
+import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
 import { Fleet, ThreadList, ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed, daemonLink } from "../tui/feed.ts";
@@ -91,11 +92,11 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. n selects the next Thread that needs you, and N the previous. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There x marks a Message read, o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Opening, settling, unsettling, and marking a Message read are the only changes it makes.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. n selects the next Thread that needs you, and N the previous. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There y allows an approval, Y allows it for the session, and d denies it with an optional reason; r answers a question, replies to a Message, or messages the item's Thread, from a line you type in; x marks a Message read; b resets a spent Wake budget; o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Besides opening, settling, and unsettling a Thread, it changes only what you answer in the Inbox; it never stops or archives a Thread, or sends a Message you didn't type.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
-      // Enter attaches, and s settles, as the user, so only the user's shell may run it.
+      // Enter attaches, s settles, and the Inbox answers, as the user, so only the user's shell may run it.
       const { env, cwd, paths } = yield* CliHost;
       const refused = json ? undefined : humanOnly(env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
@@ -135,6 +136,12 @@ export const tuiCommand = Command.make("tui", {
         approval: (approvalId) => link.current().query(ApprovalGet, { approvalId }),
         request: (requestId) => link.current().query(RequestGet, { requestId }),
         markRead: (messageIds) => link.current().dispatch(HumanInboxRead, { messageIds }),
+        answerApproval: (threadId, payload) =>
+          link.current().dispatch(ApprovalAnswer, payload, { threadId }),
+        answerQuestion: (threadId, payload) =>
+          link.current().dispatch(QuestionAnswer, payload, { threadId }),
+        send: (threadId, body) => link.current().dispatch(MessageSend, { body }, { threadId }),
+        resetBudget: (threadId) => link.current().dispatch(WakeBudgetReset, {}, { threadId }),
       });
       const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(

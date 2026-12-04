@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   BINDINGS,
   bindingFor,
+  type Binding,
   type BindingContext,
   dispatch,
   type FleetActions,
@@ -15,6 +16,7 @@ import {
   keyOf,
   type KeyName,
   type Selected,
+  type View,
 } from "../src/tui/bindings.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
 import { type InboxRow, inboxRows, noDetails } from "../src/tui/inbox.ts";
@@ -57,7 +59,7 @@ const LOST: BindingContext = { ...CALM, lost: true };
 const press = (
   key: KeyName | undefined,
   selected: Selected | undefined,
-  view: "fleet" | "inbox" | "help" = "fleet",
+  view: View = "fleet",
   context: BindingContext = CALM,
 ) => {
   const calls: Array<string> = [];
@@ -71,7 +73,9 @@ const press = (
             typeof arg === "object" && arg !== null
               ? "kind" in arg
                 ? rowName(arg as Selected)
-                : (arg as FleetThread).name
+                : "decision" in arg
+                  ? Object.values(arg).join(":")
+                  : (arg as FleetThread).name
               : String(arg),
           ),
         ].join(" "),
@@ -97,6 +101,11 @@ const press = (
     showFleet: record("showFleet"),
     markRead: record("markRead"),
     toggleRead: record("toggleRead"),
+    answerApproval: record("answerApproval"),
+    compose: record("compose"),
+    resetBudget: record("resetBudget"),
+    send: record("send"),
+    cancelCompose: record("cancelCompose"),
   };
   dispatch(view, key, actions, selected, context);
   return calls;
@@ -285,7 +294,12 @@ describe("the binding table", () => {
       "fleet,inbox g: undefined",
       "fleet p: 5",
       "fleet a: 6",
+      "inbox y: 1",
+      "inbox Y: 1",
+      "inbox d: 1",
+      "inbox r: 1",
       "inbox x: 1",
+      "inbox b: 1",
       "inbox v: 1",
       "inbox o: 2",
       "inbox i: 0",
@@ -293,6 +307,9 @@ describe("the binding table", () => {
       "fleet,inbox r: 0",
       "fleet,inbox ?: undefined",
       "fleet,inbox q: 3",
+      "compose ⏎: 0",
+      "compose Esc: 0",
+      "compose q: undefined",
       "help Esc: 0",
       "help ↑↓: undefined",
       "help q: undefined",
@@ -359,16 +376,19 @@ describe("the footer's hints", () => {
 });
 
 describe("the help's entries", () => {
-  it("list every Fleet and Inbox binding, or one on the same key", () => {
+  // The composer's own keys are in its footer, which shows only them; the spec's help has none.
+  it("list every Fleet and Inbox binding, or one on the same key, or that names its key", () => {
     const entries = helpEntries();
-    for (const binding of BINDINGS.filter((each) => each.view !== "help")) {
+    const hasHelpEntries = (view: Binding["view"]) => view !== "help" && view !== "compose";
+    for (const binding of BINDINGS.filter((each) => hasHelpEntries(each.view))) {
       const listed =
         binding.help ??
         BINDINGS.find(
           (other) =>
-            other.view !== "help" &&
+            hasHelpEntries(other.view) &&
             other.help !== undefined &&
-            other.keys.some((key) => binding.keys.includes(key)),
+            (other.keys.some((key) => binding.keys.includes(key)) ||
+              other.help.keys.split(/\s+/).includes(binding.hint)),
         )?.help;
       expect(listed, binding.hint).toBeDefined();
       expect(entries).toContain(listed);
@@ -389,7 +409,7 @@ describe("the help's entries", () => {
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
       "Act on the selected Thread: ⏎: v: s: u",
       "View: p: a: r: ?: q Esc",
-      "Inbox: i Tab: x: o: a",
+      "Inbox: i Tab: y  Y: d: r: x: b: o: a",
     ]);
   });
 });
@@ -405,8 +425,8 @@ const items = inboxRows({
 const itemOf = (what: InboxRow["what"]) => items.find((row) => row.what === what)!;
 const IN_INBOX: BindingContext = { ...CALM, inbox: items.length };
 
-const inboxHints = (selected: InboxRow, context = IN_INBOX) =>
-  hintsFor("inbox", selected, context)
+const inboxHints = (selected: InboxRow, context = IN_INBOX, view: "inbox" | "compose" = "inbox") =>
+  hintsFor(view, selected, context)
     .map((hint) => `${hint.key} ${hint.label}${hint.short === undefined ? "" : ` (${hint.short})`}`)
     .join("  ");
 
@@ -446,15 +466,85 @@ describe("the Inbox's bindings", () => {
     }
   });
 
+  it("answer an approval on y, Y, and d, never n", () => {
+    const approval = itemOf("approval");
+    expect(press("y", approval, "inbox", IN_INBOX)).toEqual([
+      "answerApproval approval:fix-peek-scroll allow:once",
+    ]);
+    expect(press("Y", approval, "inbox", IN_INBOX)).toEqual([
+      "answerApproval approval:fix-peek-scroll allow:session",
+    ]);
+    expect(press("d", approval, "inbox", IN_INBOX)).toEqual([
+      "compose approval:fix-peek-scroll deny",
+    ]);
+    expect(press("n", approval, "inbox", IN_INBOX)).toEqual([]);
+    // An approval is answered, not replied to; only an approval is allowed or denied.
+    expect(press("r", approval, "inbox", IN_INBOX)).toEqual([]);
+    for (const key of ["y", "Y", "d", "b"]) {
+      expect(press(key, itemOf("message"), "inbox", IN_INBOX), key).toEqual([]);
+    }
+    // An approval whose id the Daemon didn't name can't be answered.
+    expect(press("y", { ...approval, approvalId: null }, "inbox", IN_INBOX)).toEqual([]);
+  });
+
+  it("open the composer on r: an answer, a reply, or a Message to the item's Thread", () => {
+    expect(press("r", itemOf("question"), "inbox", IN_INBOX)).toEqual([
+      "compose question:style-pass answer",
+    ]);
+    expect(press("r", itemOf("message"), "inbox", IN_INBOX)).toEqual([
+      "compose message:lead reply",
+    ]);
+    expect(press("r", itemOf("budget"), "inbox", IN_INBOX)).toEqual([
+      "compose budget:style-pass message",
+    ]);
+    expect(press("r", itemOf("failure"), "inbox", IN_INBOX)).toEqual([
+      "compose failure:band-dots message",
+    ]);
+    // An item about no Thread has nobody to message.
+    expect(press("r", { ...itemOf("failure"), threadId: null }, "inbox", IN_INBOX)).toEqual([]);
+    // While the Daemon is lost, r reconnects.
+    expect(press("r", itemOf("message"), "inbox", { ...IN_INBOX, lost: true })).toEqual([
+      "reconnect",
+    ]);
+  });
+
+  it("reset a spent Wake budget on b", () => {
+    expect(press("b", itemOf("budget"), "inbox", IN_INBOX)).toEqual([
+      "resetBudget budget:style-pass",
+    ]);
+    expect(press("b", itemOf("failure"), "inbox", IN_INBOX)).toEqual([]);
+  });
+
+  it("send on ⏎ and cancel on Esc in the composer, whose footer shows only those", () => {
+    const message = itemOf("message");
+    expect(press("return", message, "compose", IN_INBOX)).toEqual(["send"]);
+    expect(press("escape", message, "compose", IN_INBOX)).toEqual(["cancelCompose"]);
+    expect(press("ctrl+c", message, "compose", IN_INBOX)).toEqual(["quit"]);
+    // Every other key is text: the composer view binds none of them.
+    for (const key of ["q", "y", "r", "i", "x", "?", "down"]) {
+      expect(press(key, message, "compose", IN_INBOX), key).toEqual([]);
+    }
+    expect(inboxHints(message, IN_INBOX, "compose")).toBe("⏎ send  Esc cancel");
+    // Esc still cancels while the Daemon is lost; ⏎ waits for it.
+    expect(inboxHints(message, { ...IN_INBOX, lost: true }, "compose")).toBe("Esc cancel");
+    expect(press("return", message, "compose", { ...IN_INBOX, lost: true })).toEqual([]);
+  });
+
   it("hint the keys for the selected item's kind", () => {
     expect(inboxHints(itemOf("approval"))).toBe(
-      "o open Thread (open)  i fleet  a read Messages (read)  q quit",
+      "y allow  Y allow for session (session)  d deny  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+    );
+    expect(inboxHints(itemOf("question"))).toBe(
+      "r answer (answer)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
     );
     expect(inboxHints(itemOf("message"))).toBe(
-      "x mark read (read)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+      "r reply (reply)  x mark read (read)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+    );
+    expect(inboxHints(itemOf("budget"))).toBe(
+      "r message Thread (message)  b reset budget (reset)  v peek  o open Thread (open)  i fleet  a read Messages (read)  q quit",
     );
     expect(inboxHints(itemOf("failure"))).toBe(
-      "v peek  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+      "r message Thread (message)  v peek  o open Thread (open)  i fleet  a read Messages (read)  q quit",
     );
     expect(inboxHints(itemOf("failure"), { ...IN_INBOX, showRead: true })).toContain(
       "a hide read (hide read)",
@@ -463,6 +553,12 @@ describe("the Inbox's bindings", () => {
       hintsFor("inbox", itemOf("message"), IN_INBOX)
         .filter((hint) => hint.forItem === true)
         .map((hint) => hint.key),
-    ).toEqual(["x"]);
+    ).toEqual(["r", "x"]);
+    // The pane lists an approval's keys with their own labels.
+    expect(
+      hintsFor("inbox", itemOf("approval"), IN_INBOX)
+        .filter((hint) => hint.forItem === true)
+        .map((hint) => `${hint.key} ${hint.itemLabel ?? hint.label}`),
+    ).toEqual(["y allow", "Y for session", "d deny"]);
   });
 });

@@ -4,8 +4,10 @@
  */
 import type { Key } from "ink";
 import { hiddenAsSettled } from "../threads/operations.ts";
+import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
 import { type InboxRow, unreadMessage } from "./inbox.ts";
+import type { ApprovalChoice } from "./inboxSource.ts";
 import type { Role } from "./theme.ts";
 
 /**
@@ -41,8 +43,11 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
   return [...input].length === 1 ? input : undefined;
 };
 
-/** The view a binding belongs to: the fleet, the Inbox (#547), or the help overlay over either. */
-export type View = "fleet" | "inbox" | "help";
+/**
+ * The view a binding belongs to: the fleet, the Inbox (#547), the help overlay over either, or the
+ * Inbox's composer (#548), which takes every other key as text.
+ */
+export type View = "fleet" | "inbox" | "help" | "compose";
 
 /** The row the selection is on in the Fleet view: a Thread, or a settled fold line. */
 export type FleetSelected = ThreadRow | SettledRow;
@@ -83,6 +88,16 @@ export interface FleetActions {
   readonly markRead: (row: InboxRow) => void;
   /** Shows the Messages you have read in the Inbox, or hides them (`a`). */
   readonly toggleRead: () => void;
+  /** Allows the row's approval, once or for the session (`y`, `Y`). */
+  readonly answerApproval: (row: InboxRow, choice: ApprovalChoice) => void;
+  /** Opens the composer on the row: a reply, an answer, a Message, or a denial's reason. */
+  readonly compose: (row: InboxRow, purpose: ComposePurpose) => void;
+  /** Resets the row's Thread's spent Wake budget (`b`). */
+  readonly resetBudget: (row: InboxRow) => void;
+  /** Sends what the composer holds (`⏎`). */
+  readonly send: () => void;
+  /** Closes the composer, sending nothing (`Esc`). */
+  readonly cancelCompose: () => void;
 }
 
 /** What a binding may depend on beside the selected row. */
@@ -122,6 +137,8 @@ export interface Binding {
   readonly hint: string;
   readonly label: Label;
   readonly short?: Label;
+  /** The label the Inbox's pane lists it with, after the item, when it differs. */
+  readonly itemLabel?: Label;
   /** The spec's priority: 0 is highest, and the footer drops the lowest first. None: not hinted. */
   readonly priority?: number;
   /** Whether the footer hints it for the selected row. Without it, whenever it runs. */
@@ -155,6 +172,26 @@ const isSettled = (selected: Selected | undefined): selected is SettledRow =>
   selected?.kind === "settled";
 
 const isItem = (selected: Selected | undefined): selected is InboxRow => selected?.kind === "item";
+
+/** An Inbox item of a kind, as `y`, `d`, and `b` act on. */
+const isItemOf =
+  (what: InboxRow["what"]) =>
+  (selected: Selected | undefined): selected is InboxRow =>
+    isItem(selected) && selected.what === what && selected.item !== null;
+
+/** An approval the Daemon named, which `y`, `Y`, and `d` answer. */
+const isApproval = (selected: Selected | undefined): selected is InboxRow =>
+  isItemOf("approval")(selected) && selected.approvalId !== null;
+
+/**
+ * An item `r` acts on: a question it answers, a Message it replies to, or any other item about a
+ * Thread, which it messages. An approval is answered with `y`, `Y`, or `d` instead.
+ */
+const repliable = (selected: Selected | undefined): selected is InboxRow =>
+  isItem(selected) &&
+  selected.threadId !== null &&
+  selected.what !== "approval" &&
+  (selected.what !== "question" || selected.questionId !== null);
 
 /** An Inbox item about a Thread the fleet shows, so `o` and `v` can reach it. */
 const onItsThread = (
@@ -349,6 +386,67 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions) => actions.toggleArchived(),
   },
   {
+    keys: ["y"],
+    hint: "y",
+    label: "allow",
+    priority: 1,
+    help: { group: "Inbox", keys: "y  Y", text: "allow / for the session" },
+    view: "inbox",
+    forItem: true,
+    when: isApproval,
+    run: (actions, selected) => {
+      if (isApproval(selected))
+        actions.answerApproval(selected, { decision: "allow", scope: "once" });
+    },
+  },
+  {
+    keys: ["Y"],
+    hint: "Y",
+    label: "allow for session",
+    short: "session",
+    itemLabel: "for session",
+    priority: 1,
+    view: "inbox",
+    forItem: true,
+    when: isApproval,
+    run: (actions, selected) => {
+      if (isApproval(selected)) {
+        actions.answerApproval(selected, { decision: "allow", scope: "session" });
+      }
+    },
+  },
+  {
+    // Never `n`, so "next" muscle memory can't deny a tool call.
+    keys: ["d"],
+    hint: "d",
+    label: "deny",
+    priority: 1,
+    help: { group: "Inbox", keys: "d", text: "deny, with a reason" },
+    view: "inbox",
+    forItem: true,
+    when: isApproval,
+    run: (actions, selected) => {
+      if (isApproval(selected)) actions.compose(selected, "deny");
+    },
+  },
+  {
+    keys: ["r"],
+    hint: "r",
+    label: (selected) => {
+      const purpose = isItem(selected) ? replyPurpose(selected) : "message";
+      return purpose === "message" ? "message Thread" : purpose;
+    },
+    short: (selected) => (isItem(selected) ? replyPurpose(selected) : "message"),
+    priority: 1,
+    help: { group: "Inbox", keys: "r", text: "reply, or answer" },
+    view: "inbox",
+    forItem: true,
+    when: repliable,
+    run: (actions, selected) => {
+      if (repliable(selected)) actions.compose(selected, replyPurpose(selected));
+    },
+  },
+  {
     keys: ["x"],
     hint: "x",
     label: "mark read",
@@ -360,6 +458,20 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     when: (selected) => isItem(selected) && unreadMessage(selected),
     run: (actions, selected) => {
       if (isItem(selected)) actions.markRead(selected);
+    },
+  },
+  {
+    keys: ["b"],
+    hint: "b",
+    label: "reset budget",
+    short: "reset",
+    priority: 1,
+    help: { group: "Inbox", keys: "b", text: "reset the Wake budget" },
+    view: "inbox",
+    forItem: true,
+    when: (selected) => isItemOf("budget")(selected) && selected.threadId !== null,
+    run: (actions, selected) => {
+      if (isItem(selected)) actions.resetBudget(selected);
     },
   },
   {
@@ -443,6 +555,34 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions) => actions.quit(),
   },
   {
+    keys: ["return"],
+    hint: "⏎",
+    label: "send",
+    priority: 0,
+    view: "compose",
+    when: always,
+    run: (actions) => actions.send(),
+  },
+  {
+    keys: ["escape"],
+    hint: "Esc",
+    label: "cancel",
+    priority: 0,
+    view: "compose",
+    whileLost: "hint",
+    when: always,
+    run: (actions) => actions.cancelCompose(),
+  },
+  {
+    keys: ["ctrl+c"],
+    hint: "q",
+    label: "quit",
+    view: "compose",
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.quit(),
+  },
+  {
     keys: ["escape", "?"],
     hint: "Esc",
     label: "close help",
@@ -520,6 +660,8 @@ export interface Hint {
   readonly keyRole?: Role;
   /** It acts on the selected Inbox item's kind, so the pane lists it with the item. */
   readonly forItem?: boolean;
+  /** The label the pane lists it with, when it differs from `label`. */
+  readonly itemLabel?: string;
 }
 
 const labelOf = (label: Label, selected: Selected | undefined, context: BindingContext) =>
@@ -543,6 +685,9 @@ export const hintsFor = (
     ...(binding.short === undefined ? {} : { short: labelOf(binding.short, selected, context) }),
     priority: binding.priority!,
     ...(binding.forItem === true ? { forItem: true } : {}),
+    ...(binding.itemLabel === undefined
+      ? {}
+      : { itemLabel: labelOf(binding.itemLabel, selected, context) }),
   }));
 
 /** The help overlay's lines: every binding's, the Fleet's and the Inbox's, in table order. */

@@ -17,7 +17,18 @@ const COLOUR =
 describe("the TUI's theme", () => {
   it("names the spec's roles", () => {
     expect(Object.keys(theme).sort()).toEqual(
-      ["accent", "err", "faint", "info", "muted", "ok", "selection", "text", "warn"].sort(),
+      [
+        "accent",
+        "cursor",
+        "err",
+        "faint",
+        "info",
+        "muted",
+        "ok",
+        "selection",
+        "text",
+        "warn",
+      ].sort(),
     );
   });
 
@@ -32,6 +43,7 @@ describe("the TUI's theme", () => {
       warn: { color: "yellowBright" },
       err: { color: "redBright" },
       selection: { backgroundColor: "#2c313a" },
+      cursor: { inverse: true },
     });
   });
 

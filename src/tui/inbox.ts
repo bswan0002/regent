@@ -38,6 +38,8 @@ export interface InboxRow {
   readonly item: AttentionItemView | null;
   /** The Thread it is about, while the fleet shows it. */
   readonly thread: FleetThread | null;
+  /** The id of the Thread it is about, which its answer or reply is addressed to, if any. */
+  readonly threadId: string | null;
   /** The Thread's name, or `regent` for an item about none. */
   readonly name: string;
   /** The Thread as `project/name`, when there is one. */
@@ -135,6 +137,7 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
       what,
       item,
       thread: threadOf(item.threadId),
+      threadId: item.threadId,
       name: nameOf(item.thread),
       path: item.thread,
       createdAt: item.createdAt,
@@ -164,6 +167,7 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
           what: "message",
           item: null,
           thread: threadOf(message.fromThreadId),
+          threadId: message.fromThreadId,
           name: nameOf(message.from),
           path: message.from,
           createdAt: message.createdAt,
