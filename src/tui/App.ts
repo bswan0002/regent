@@ -18,7 +18,7 @@ import { Box, type DOMElement, measureElement, Text, useApp, useInput, useWindow
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
-import { projectHeading, scopeHeading } from "../threads/vocabulary.ts";
+import { modeLabel, projectHeading, scopeHeading } from "../threads/vocabulary.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import type { AttachStatus } from "./attach.ts";
 import {
@@ -135,7 +135,7 @@ const cellsOf = (row: ThreadRow, now: number): Cells => {
     name: `${branchOf(row)}${thread.name}${row.collapsed ? ` (+${row.children})` : ""}`,
     role: thread.role ?? "",
     harness: thread.harness,
-    mode: thread.archivedAt === null ? thread.mode : "archived",
+    mode: modeLabel(thread),
     state: thread.turnState,
     inbox:
       thread.heldCount === 0
@@ -173,6 +173,10 @@ const COLUMNS = [
   "workspace",
   "attention",
 ] as const;
+
+/** An archived Thread the fleet keeps because it waits on the user stands out; the rest are history. */
+const modeStyle = (mode: string) =>
+  mode === "archived" ? { dimColor: true } : mode.startsWith("archived") ? { color: "yellow" } : {};
 
 /** An isolated workspace's branch, and its state unless it is ready; blank for a shared one. */
 const workspaceOf = (thread: FleetThread) => {
@@ -400,6 +404,9 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
           " ",
           h(Text, colorOf(thread.turnState), glyph),
           h(Text, { color: "yellow", bold: true }, attention),
+          ...(thread.archivedAt === null
+            ? []
+            : [" ", h(Text, modeStyle(modeLabel(thread)), modeLabel(thread))]),
         );
       }),
       [attentionLine, statusLine],
@@ -453,7 +460,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
         "  ",
         cell.harness.padEnd(widths.harness),
         "  ",
-        h(Text, { dimColor: cell.mode === "archived" }, cell.mode.padEnd(widths.mode)),
+        h(Text, modeStyle(cell.mode), cell.mode.padEnd(widths.mode)),
         "  ",
         h(Text, colorOf(cell.state), cell.state.padEnd(widths.state)),
         "  ",
