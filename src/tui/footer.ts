@@ -10,6 +10,9 @@ import { createElement as h, type ReactElement } from "react";
 import type { Hint } from "./bindings.ts";
 import { cells, clipLine, type Line, seg, TextLine } from "./line.ts";
 
+/** The footer's rule, then its line of hints. */
+export const FOOTER_LINES = 2;
+
 /** Hints are this far apart, and keys alone one space apart. */
 const GAP = "  ";
 

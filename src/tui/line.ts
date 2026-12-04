@@ -97,6 +97,65 @@ export const fitLine = (line: Line, width: number, options: ClipOptions = {}): L
   return room === 0 ? clipped : [...clipped, seg(" ".repeat(room))];
 };
 
+export interface WrapOptions {
+  /** The most lines to take. The last one ends in `…` when words are left over. */
+  readonly maxLines?: number;
+  /** What each line after the first starts with, such as spaces that hang it under the first. */
+  readonly indent?: Line;
+}
+
+/**
+ * The line wrapped at spaces into lines of at most `width` cells, each segment keeping its style.
+ * A word too long for a line is cut. Spaces at a break are dropped.
+ */
+export const wrapLine = (
+  line: Line,
+  width: number,
+  options: WrapOptions = {},
+): ReadonlyArray<Line> => {
+  const maxLines = options.maxLines ?? Number.POSITIVE_INFINITY;
+  const indent = options.indent ?? [];
+  const tokens = line.flatMap((part) =>
+    part.text
+      .split(/( +)/)
+      .filter((text) => text !== "")
+      .map((text) => ({ ...part, text })),
+  );
+  const lines: Array<Line> = [];
+  let current: Array<Seg> = [];
+  // The current line has no word yet, so the next goes on it however long.
+  let empty = true;
+  // Spaces wait for the word after them, so a line never ends in them.
+  let spaces: Array<Seg> = [];
+  for (const token of tokens) {
+    if (token.text.startsWith(" ")) {
+      spaces.push(token);
+      continue;
+    }
+    if (empty || cells(current) + cells(spaces) + cells(token.text) <= width) {
+      current.push(...spaces, token);
+      empty = false;
+      spaces = [];
+      continue;
+    }
+    if (lines.length + 1 >= maxLines) {
+      // Words are left over: the last line ends in `…`, its last word cut if `…` needs the room.
+      const last = current.at(-1)!;
+      lines.push(
+        cells(current) < width
+          ? [...current, { ...last, text: "…" }]
+          : clipLine([...current, { ...last, text: "  " }], width, { ellipsis: true }),
+      );
+      return lines;
+    }
+    lines.push(clipLine(current, width, { ellipsis: true }));
+    current = [...indent, token];
+    spaces = [];
+  }
+  lines.push(clipLine(current, width, { ellipsis: true }));
+  return lines;
+};
+
 /** `text` padded with spaces to at least `width` cells, as `padEnd` pads characters. */
 export const padCells = (text: string, width: number): string =>
   text + " ".repeat(Math.max(0, width - cells(text)));
@@ -137,6 +196,25 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
     ),
   );
 
-/** A full-width rule. */
-export const Rule = ({ width }: { readonly width: number }): ReactElement =>
-  h(TextLine, { line: [seg("─".repeat(Math.max(0, width)), "faint")], width });
+/** Where a rule meets the `│` that splits the body, and the junction drawn there. */
+export interface Split {
+  /** The cells before the junction. */
+  readonly at: number;
+  readonly junction: "┬" | "┴";
+}
+
+/** A full-width rule, with a junction where the body's split meets it. */
+export const Rule = ({
+  width,
+  split,
+}: {
+  readonly width: number;
+  readonly split?: Split | null;
+}): ReactElement => {
+  const all = Math.max(0, width);
+  const text =
+    split == null || split.at >= all
+      ? "─".repeat(all)
+      : `${"─".repeat(split.at)}${split.junction}${"─".repeat(all - split.at - 1)}`;
+  return h(TextLine, { line: [seg(text, "faint")], width });
+};

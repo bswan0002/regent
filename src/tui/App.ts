@@ -16,7 +16,10 @@
  *
  * The app holds the state and lays out the sections, each in its own module: the header
  * (`header.ts`), the body (`body.ts`), the strip (`strip.ts`), the status line (`statusLine.ts`),
- * and the footer (`footer.ts`). Keys dispatch through the one binding table (`bindings.ts`), which
+ * and the footer (`footer.ts`). The selected row explains itself (`detail.ts`): from 120 columns
+ * in a pane beside the list, which runs from the header's rule to the footer's, so the list's
+ * column holds the lost-Daemon line and the status line; from 72 in the strip under the list.
+ * Moving the selection only changes what the detail shows. Keys dispatch through the one binding table (`bindings.ts`), which
  * the footer and help read too; lines are measured in cells (`line.ts`), and colours come from
  * theme roles (`theme.ts`).
  *
@@ -46,8 +49,9 @@ import {
   keyOf,
   type Selected,
 } from "./bindings.ts";
-import { Body } from "./body.ts";
-import { Footer, withAttention } from "./footer.ts";
+import { Body, Pane } from "./body.ts";
+import { detailLayout, paneLines, STRIP_FROM, PANE_FROM, stripLines } from "./detail.ts";
+import { FOOTER_LINES, Footer, withAttention } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import { Rule } from "./line.ts";
@@ -55,7 +59,7 @@ import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
 import { DaemonLost, lostLines, noticeLines } from "./states.ts";
-import { afterKey, busy, err, ok, type Status, StatusLine } from "./statusLine.ts";
+import { afterKey, busy, err, ok, type Status, StatusLine, statusRows } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 
 /** The `fleet` stream, as the app follows it. */
@@ -350,9 +354,28 @@ export const App = ({
     dispatch(view, keyOf(input, key), actions, current);
   });
 
+  // The detail follows the selection, and shows only while the list keeps its rows.
+  const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
+  const strip =
+    help || current === undefined || columns < STRIP_FROM || columns >= PANE_FROM
+      ? []
+      : stripLines(current, detailContext, columns);
+  // The rows between the header and the footer, and of those the list's with no detail.
+  const middleRows = screenRows - HEADER_LINES - FOOTER_LINES;
+  const layout =
+    help || current === undefined
+      ? ({ kind: "none" } as const)
+      : detailLayout({
+          columns,
+          rows: middleRows - lostLines(ended) - statusRows(status, columns),
+          stripLines: strip.length + 1,
+        });
+  const pane = layout.kind === "pane" ? layout : null;
+  const listWidth = pane?.listWidth ?? columns;
+
   // After `useInput`, so Ink's stdin listener is in place before this one.
-  useClicks(({ row: screenRow }) => {
-    if (help) return;
+  useClicks(({ row: screenRow, column }) => {
+    if (help || column > listWidth) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
     const row = rows[firstShown + line];
@@ -370,6 +393,27 @@ export const App = ({
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
   const hints = hintsFor(view, current, { everyProject });
 
+  const body = help
+    ? h(Help, {
+        entries: helpEntries("fleet"),
+        columns,
+        offset: helpOffset,
+        height: listHeight,
+        boxRef: list,
+      })
+    : h(Body, {
+        rows,
+        threads: fleet.threads,
+        firstShown,
+        listHeight,
+        selected: current === undefined ? null : rowKey(current),
+        columns: listWidth,
+        now: clock,
+        notice: noticeLines({ loaded: fleet.loaded, lost: ended, rows: rows.length, project }),
+        dimmed: ended !== null,
+        listRef: list,
+      });
+
   return h(
     Box,
     { flexDirection: "column", width: columns, height: screenRows },
@@ -383,35 +427,34 @@ export const App = ({
         inbox: attentionCount,
         tallies: talliesOf(shown.threads),
         columns,
+        split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),
-      h(DaemonLost, { reason: ended, columns }),
+      pane === null ? h(DaemonLost, { reason: ended, columns }) : null,
     ),
-    help
-      ? h(Help, {
-          entries: helpEntries("fleet"),
-          columns,
-          offset: helpOffset,
-          height: listHeight,
-          boxRef: list,
-        })
-      : h(Body, {
-          rows,
-          threads: fleet.threads,
-          firstShown,
-          listHeight,
-          selected: current === undefined ? null : rowKey(current),
-          columns,
-          now: clock,
-          notice: noticeLines({ loaded: fleet.loaded, lost: ended, rows: rows.length, project }),
-          dimmed: ended !== null,
-          listRef: list,
-        }),
-    h(Strip),
+    pane === null || current === undefined
+      ? body
+      : // The pane runs from the header's rule to the footer's; the list's column holds the rest.
+        h(
+          Box,
+          { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" },
+          h(
+            Box,
+            { flexDirection: "column", width: listWidth, flexShrink: 0 },
+            h(DaemonLost, { reason: ended, columns: listWidth }),
+            body,
+            h(StatusLine, { status, columns: listWidth }),
+          ),
+          h(Pane, {
+            lines: paneLines(current, detailContext, pane.paneWidth).slice(0, middleRows),
+            width: pane.paneWidth,
+          }),
+        ),
+    layout.kind === "strip" ? h(Strip, { lines: strip, columns }) : null,
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
-      h(StatusLine, { status, columns }),
-      h(Rule, { width: columns }),
+      pane === null ? h(StatusLine, { status, columns }) : null,
+      h(Rule, { width: columns, split: pane === null ? null : { at: listWidth, junction: "┴" } }),
       h(Footer, { hints: help ? hints : withAttention(hints, attentionCount), columns }),
     ),
   );

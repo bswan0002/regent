@@ -4,7 +4,7 @@
  * action runs, `✓` when it succeeded, `✗` when it failed.
  */
 import { createElement as h, type ReactElement } from "react";
-import { type Line, seg, TextLine } from "./line.ts";
+import { type Line, seg, TextLine, wrapLine } from "./line.ts";
 
 export type StatusKind = "busy" | "ok" | "err";
 
@@ -34,6 +34,12 @@ const statusLine = ({ kind, text }: Status): Line => {
     case "err":
       return [seg(" "), seg("✗", "err"), seg(` ${text}`)];
   }
+};
+
+/** The screen rows the status line takes at `columns`: a failure's as wrapped, else one or none. */
+export const statusRows = (status: Status | null, columns: number): number => {
+  if (status === null) return 0;
+  return status.kind === "err" ? wrapLine(statusLine(status), columns).length : 1;
 };
 
 /**
