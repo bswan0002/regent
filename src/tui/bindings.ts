@@ -81,6 +81,7 @@ type Label = string | ((selected: Selected | undefined, context: HintContext) =>
 /** The help overlay's groups, in its order. */
 export const HELP_GROUPS = ["Move", "Act on the selected Thread", "View", "Inbox"] as const;
 
+/** A group of the help overlay. */
 export type HelpGroup = (typeof HELP_GROUPS)[number];
 
 /** A binding's line in the help overlay. */
@@ -109,6 +110,10 @@ export interface Binding {
 }
 
 const always = () => true;
+
+/** ↑ and k go back a row or line, ↓ and j forward. */
+const UP_DOWN: ReadonlyArray<KeyName> = ["up", "k", "down", "j"];
+const direction = (key: KeyName) => (key === "up" || key === "k" ? -1 : 1);
 
 const isThread = (selected: Selected | undefined): selected is ThreadRow =>
   selected?.kind === "thread";
@@ -222,13 +227,13 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions, row) => actions.unsettle(row.thread),
   }),
   {
-    keys: ["up", "k", "down", "j"],
+    keys: UP_DOWN,
     hint: "↑↓",
     label: "move",
     help: { group: "Move", keys: "↑↓ jk", text: "previous / next row" },
     view: "fleet",
     when: always,
-    run: (actions, _selected, key) => actions.move(key === "up" || key === "k" ? -1 : 1),
+    run: (actions, _selected, key) => actions.move(direction(key)),
   },
   {
     keys: ["left", "h", "right", "l", "space"],
@@ -292,12 +297,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions) => actions.toggleHelp(),
   },
   {
-    keys: ["up", "k", "down", "j"],
+    keys: UP_DOWN,
     hint: "↑↓",
     label: "scroll",
     view: "help",
     when: always,
-    run: (actions, _selected, key) => actions.scrollHelp(key === "up" || key === "k" ? -1 : 1),
+    run: (actions, _selected, key) => actions.scrollHelp(direction(key)),
   },
   {
     keys: ["q", "ctrl+c"],

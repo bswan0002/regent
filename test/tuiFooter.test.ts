@@ -83,6 +83,30 @@ describe("the footer", () => {
     }
   });
 
+  it.each([
+    [140, " ⏎ open  !3 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
+    [100, " ⏎ open  !3 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
+    [80, " ⏎ open  !3 open  v peek  s settle  ←→ fold  p scope  q quit"],
+    [64, " ⏎ open  !3 open  v peek  s settle  ←→ fold  q quit"],
+    [52, " ⏎ open  !3 open  v peek  s settle  q quit"],
+    [40, " ⏎ open  !3 open  v peek"],
+    [30, " ⏎ !3 v"],
+  ])("keeps the spec's ladder for the table's own hints at %i columns", (width, kept) => {
+    const footer = text(fitHints(tableHints, width));
+    expect(footer.slice(0, kept.length)).toBe(kept);
+    expect(footer.slice(kept.length).trim()).toBe("? help");
+  });
+
+  it("never cuts a hint or fails, down to no width at all", () => {
+    for (const hints of [[], SPEC_HINTS, tableHints]) {
+      for (let width = 0; width < 30; width++) {
+        const line = text(fitHints(hints, width));
+        expect(cells(line), `${width}: ${line}`).toBeLessThanOrEqual(width);
+        expect(line).not.toContain("…");
+      }
+    }
+  });
+
   it("draws keys in bold accent and labels muted", () => {
     const line = fitHints(SPEC_HINTS.slice(0, 1), 40);
     expect(line.find((part) => part.text === "⏎")).toMatchObject({ role: "accent", bold: true });

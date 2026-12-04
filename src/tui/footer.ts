@@ -26,9 +26,11 @@ const hintSegs = (hints: ReadonlyArray<Hint>, form: Form): Line =>
       : [seg(` ${form === "short" ? (hint.short ?? hint.label) : hint.label}`, "muted")]),
   ]);
 
-/** The hint dropped next: the lowest priority, the rightmost of equals. */
-const lowest = (hints: ReadonlyArray<Hint>) =>
-  hints.reduce((low, hint) => (hint.priority >= low.priority ? hint : low));
+/** The hints without the one dropped next: the lowest priority, the rightmost of equals. */
+const withoutLowest = (hints: ReadonlyArray<Hint>) => {
+  const drop = hints.reduce((low, hint) => (hint.priority >= low.priority ? hint : low));
+  return hints.filter((hint) => hint !== drop);
+};
 
 /** One space, the hints, then `? help` and one space flush right: exactly `width` cells. */
 const justify = (hints: Line, width: number): Line => {
@@ -39,22 +41,18 @@ const justify = (hints: Line, width: number): Line => {
 /** The footer line for `hints` at `width` cells. */
 export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
   // One space at the left edge, and at least a gap before `? help`.
-  const room = width - 1 - cells(HELP) - GAP.length;
+  const room = width - 1 - cells(HELP) - cells(GAP);
   const full = hintSegs(hints, "full");
   if (cells(full) <= room) return justify(full, width);
   let kept = [...hints];
-  for (;;) {
+  while (kept.length > 0) {
     const short = hintSegs(kept, "short");
     if (cells(short) <= room) return justify(short, width);
-    const drop = lowest(kept);
-    if (drop.priority <= 1) break;
-    kept = kept.filter((hint) => hint !== drop);
+    if (kept.every((hint) => hint.priority <= 1)) break;
+    kept = withoutLowest(kept);
   }
   // Past the spec's ladder: drop keys too rather than cut one, lowest priority first.
-  while (kept.length > 0 && cells(hintSegs(kept, "keys")) > room) {
-    const drop = lowest(kept);
-    kept = kept.filter((hint) => hint !== drop);
-  }
+  while (kept.length > 0 && cells(hintSegs(kept, "keys")) > room) kept = withoutLowest(kept);
   return justify(hintSegs(kept, "keys"), width);
 };
 
@@ -69,6 +67,7 @@ export const withAttention = (hints: ReadonlyArray<Hint>, count: number): Readon
   return [...hints.slice(0, at), attention, ...hints.slice(at)];
 };
 
+/** The footer line: `hints` fitted to `columns`. */
 export const Footer = ({
   hints,
   columns,

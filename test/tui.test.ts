@@ -1191,6 +1191,18 @@ describe("regent tui", () => {
         yield* tui.renders("help scrolled a line", () => /^ │ Move /.test(tui.lines()[1] ?? ""));
         for (let line = 0; line < 60; line++) yield* tui.press("j");
         yield* tui.renders("help's last line", () => tui.frame().includes("? or Esc closes"));
+        // Widened, it reflows to two columns, shorter, and still ends at its last line.
+        yield* tui.resize(80);
+        // The box's bottom edge, which is wider in two columns.
+        const bottom = () =>
+          tui
+            .lines()
+            .find((line) => line.includes("╰"))
+            ?.trim().length ?? 0;
+        yield* tui.renders("help in two columns, at its end", () => bottom() > 48);
+        expect(tui.frame()).toContain("? or Esc closes");
+        yield* tui.resize(48);
+        yield* tui.renders("help in one column, at its end", () => bottom() === 46);
         yield* tui.press("k");
         yield* tui.renders(
           "help scrolled back a line",
@@ -1204,9 +1216,10 @@ describe("regent tui", () => {
           "help closed on ?",
           () => !shown() && tui.row(thread.name) !== undefined,
         );
+        yield* fixture.drain();
         expect(tui.attaches).toEqual([]);
         expect(fixture.layout.peeks).toEqual([]);
-        expect(tui.text()).not.toContain("Settling");
+        expect((yield* fixture.regent.show(thread.id)).settledAt).toBeNull();
 
         // Esc closes help rather than quit; with nothing open, it quits.
         yield* tui.press("?");

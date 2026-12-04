@@ -152,7 +152,7 @@ export const helpLines = (
 ): ReadonlyArray<Line> => {
   const { groups, legend } = sectionsOf(entries);
   // Inside the box: two cells of border and two of padding, and a cell of margin each side.
-  const most = Math.max(1, width - 6);
+  const maxInner = Math.max(1, width - 6);
   let inner: number;
   let body: ReadonlyArray<Line>;
   if (width >= TWO_COLUMNS_FROM) {
@@ -164,7 +164,7 @@ export const helpLines = (
     ]);
     const leftNatural = widest(left) + COLUMN_GAP;
     const rightNatural = widest(right);
-    inner = Math.min(leftNatural + rightNatural, most);
+    inner = Math.min(leftNatural + rightNatural, maxInner);
     // Short of room, each column gives up its share.
     const leftWidth =
       inner === leftNatural + rightNatural
@@ -177,7 +177,7 @@ export const helpLines = (
       ...(rightLines[at] ?? []),
     ]);
   } else {
-    inner = most;
+    inner = maxInner;
     body = stack([...groups.map((each) => each.rows), legend]).flatMap((row) =>
       linesOf(row, inner),
     );
@@ -198,6 +198,7 @@ export const helpLines = (
   ];
 };
 
+/** What the overlay shows, and where it is scrolled to. */
 export interface HelpProps {
   readonly entries: ReadonlyArray<HelpEntry>;
   readonly columns: number;
@@ -209,9 +210,19 @@ export interface HelpProps {
   readonly boxRef: Ref<DOMElement>;
 }
 
-/** The overlay, from `offset`, in place of the body. */
-export const Help = ({ entries, columns, offset, height, boxRef }: HelpProps): ReactElement =>
-  h(
+/** The furthest the overlay scrolls: its last line at the bottom. */
+export const helpScrollMax = (
+  entries: ReadonlyArray<HelpEntry>,
+  columns: number,
+  height: number,
+): number => Math.max(0, helpLines(entries, columns).length - height);
+
+/** The overlay, from `offset` but never past its end, in place of the body. */
+export const Help = ({ entries, columns, offset, height, boxRef }: HelpProps): ReactElement => {
+  const lines = helpLines(entries, columns);
+  // A resize reflows the overlay, so an offset from before it may be past the end.
+  const first = Math.min(offset, Math.max(0, lines.length - height));
+  return h(
     Box,
     {
       ref: boxRef,
@@ -221,11 +232,8 @@ export const Help = ({ entries, columns, offset, height, boxRef }: HelpProps): R
       flexBasis: 0,
       overflow: "hidden",
     },
-    ...helpLines(entries, columns)
-      .slice(offset, offset + height)
+    ...lines
+      .slice(first, first + height)
       .map((line, at) => h(TextLine, { key: String(at), line, width: columns })),
   );
-
-/** The furthest the overlay scrolls: its last line at the bottom. */
-export const helpScrollMax = (entries: ReadonlyArray<HelpEntry>, columns: number, height: number) =>
-  Math.max(0, helpLines(entries, columns).length - height);
+};
