@@ -2,7 +2,7 @@
 
 A Harness is the agent program a Thread runs in: Claude Code, pi, or Codex. You pick one per Thread with `--harness`, or let the Thread's Role or Project pick it. A Thread keeps its Harness for life.
 
-Each Harness runs as itself, with its own tools and settings. regent adds messaging, delegation, and the handoff between Headless and Attached. Some of what you see depends on the Harness.
+Each Harness runs as itself, with its own tools and settings. Regent adds messaging, delegation, and the handoff between Headless and Attached. Some of what you see depends on the Harness.
 
 ## What each Harness can do
 
@@ -16,9 +16,9 @@ All three run Headless and Attach to their native TUI. They differ in the rest:
 | `regent set --model` while Headless                      | Applies at once          | When it is next idle          | When it is next idle                   |
 | `regent set --permission-mode` while Headless            | Applies at once          | Recorded only                 | When it is next idle                   |
 | `steer` and `interrupt` while Attached                   | Queued for the next turn | Yes                           | Yes                                    |
-| Warns when something outside regent wrote to the session | Yes                      | Yes                           | No                                     |
+| Warns when something outside Regent wrote to the session | Yes                      | Yes                           | No                                     |
 
-"When it is next idle" means regent restarts the Thread's process with the new setting once the Thread is idle. You don't need to do anything.
+"When it is next idle" means Regent restarts the Thread's process with the new setting once the Thread is idle. You don't need to do anything.
 
 ## A new session starts Headless
 
@@ -34,6 +34,6 @@ pi never asks before it acts, so a pi Thread's Permission mode has no effect. `r
 
 ## Why each Harness works this way
 
-regent runs each Harness as itself and talks to an Attached TUI through its Adapter, a part of regent loaded inside the Harness, never through typed keystrokes. Claude models run only in Claude Code, because Anthropic's terms allow a Claude subscription only there. Codex lets its TUI join a running process, so regent uses that instead of a handoff.
+Regent runs each Harness as itself and talks to an Attached TUI through its Adapter, a part of Regent loaded inside the Harness, never through typed keystrokes. Claude models run only in Claude Code, because Anthropic's terms allow a Claude subscription only there. Codex lets its TUI join a running process, so Regent uses that instead of a handoff.
 
 Choose a Harness for a new Thread with `regent new --harness <claude|pi|codex>`. `regent doctor` checks that each one is installed and that its Adapter works.

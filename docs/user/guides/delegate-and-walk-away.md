@@ -78,4 +78,4 @@ It prints each Reply, or why a Request failed, as it ends. It exits 0 once every
 
 - To ask for more, run `regent send general-1 "<text>"`. The Child keeps everything from its earlier turns.
 - To review its work in person, run `regent attach general-1`.
-- When you've merged its branch, run `regent archive general-1`. regent removes the isolated Workspace if no work would be lost.
+- When you've merged its branch, run `regent archive general-1`. Regent removes the isolated Workspace if no work would be lost.

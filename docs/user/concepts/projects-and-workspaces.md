@@ -4,23 +4,23 @@ A Project is the code a group of Threads works on: one git repository, or severa
 
 ## A Project is a file you write
 
-Each Project is one file, `projects/<name>.toml`, in regent's config directory (`~/.config/regent` by default). It names the root directory, any other Repos, and the Project's defaults, such as Harness, model, and Rex session. See [Config files](../reference/config.md) for every key.
+Each Project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent` by default). It names the root directory, any other Repos, and the Project's defaults, such as Harness, model, and Rex session. See [Config files](../reference/config.md) for every key.
 
 A Project whose file has a mistake is disabled, and a command run against it names the file, key, and problem.
 
-## regent finds the Project from where you are
+## Regent finds the Project from where you are
 
-Commands that act on a Thread take `--project`. Without it, regent uses the Project whose root or Repo holds your current directory. A git worktree of a Repo, such as an isolated Workspace, counts as that Repo's. When Projects nest, the deepest one wins. Agents never need it.
+Commands that act on a Thread take `--project`. Without it, Regent uses the Project whose root or Repo holds your current directory. A git worktree of a Repo, such as an isolated Workspace, counts as that Repo's. When Projects nest, the deepest one wins. Agents never need it.
 
 ## Threads outside any Project
 
-Run `regent new` or `regent delegate` outside every Project, and regent says the Thread belongs to no Project. It runs in that directory for life, and archiving never touches it. Inside a Project, you can't opt out.
+Run `regent new` or `regent delegate` outside every Project, and Regent says the Thread belongs to no Project. It runs in that directory for life, and archiving never touches it. Inside a Project, you can't opt out.
 
 Only global Roles, limits, and Hooks apply. A Child shares its Parent's directory, and a TUI you Attach opens beside your tab.
 
 Address one as `~/name`. Outside every Project, a bare name looks among these first, then in every Project if exactly one has it. `regent list` shows `~` as their Project, and `regent tui` groups them under No Project.
 
-regent never recreates a missing directory: the Thread waits for it, with an Attention item.
+Regent never recreates a missing directory: the Thread waits for it, with an Attention item.
 
 ## When a Thread gets its own Workspace
 
@@ -43,7 +43,7 @@ The Project's Workspace provider decides how an isolated Workspace is made. Set 
 
 An isolated Delegate returns once its Workspace exists. If it can't be made, the Delegate fails. In a Batch, only that task fails.
 
-Archiving a Thread removes its isolated Workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise regent keeps it and raises an [Attention item](./attention-and-inbox.md).
+Archiving a Thread removes its isolated Workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [Attention item](./attention-and-inbox.md).
 
 ## What you can do
 

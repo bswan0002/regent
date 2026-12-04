@@ -4,7 +4,7 @@ This walkthrough starts a Claude Code Thread, Peeks at its work, takes it over i
 
 ## 1. Declare a Project
 
-A Thread belongs to a Project, which is a directory that regent knows about. Create a file for it, `~/.config/regent/projects/demo.toml`:
+A Thread belongs to a Project, which is a directory that Regent knows about. Create a file for it, `~/.config/regent/projects/demo.toml`:
 
 ```toml
 root = "~/code/demo"
@@ -17,7 +17,7 @@ The file name is the Project's name. `root` is the directory, which must already
 
 ## 2. Start a Thread
 
-From inside the Project's directory, give regent a task:
+From inside the Project's directory, give Regent a task:
 
 ```sh
 cd ~/code/demo

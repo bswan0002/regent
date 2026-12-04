@@ -1,6 +1,6 @@
 # Glossary
 
-The terms regent prints, one line each. Each links to the page that explains it.
+The terms Regent prints, one line each. Each links to the page that explains it.
 
 | Term                                                                                              | Meaning                                                                                                                                 |
 | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -11,7 +11,7 @@ The terms regent prints, one line each. Each links to the page that explains it.
 | [Batch](../concepts/messages-and-delegation.md#several-tasks-make-a-batch)                        | The Requests one Delegate sends at once. Its Wake policy, `all` or `each`, says whether their Replies come back together or one by one. |
 | [Born](../concepts/harnesses.md#a-new-session-starts-headless)                                    | How a Thread's Harness session starts: Headless, or in its TUI when you open it before its first turn.                                  |
 | [Child](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread)                   | A Thread with a Parent, usually created by Delegate.                                                                                    |
-| [Daemon](../concepts/threads-and-modes.md)                                                        | The background regent process that owns every Thread.                                                                                   |
+| [Daemon](../concepts/threads-and-modes.md)                                                        | The background Regent process that owns every Thread.                                                                                   |
 | [Delegate](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread)                | Create a Child with only its task, and send it that task as a Request.                                                                  |
 | [Delivery mode](../concepts/messages-and-delegation.md#a-message-wakes-an-idle-thread)            | How a Message reaches a busy Thread: `queue`, `steer`, or `interrupt`.                                                                  |
 | [Detach](../concepts/threads-and-modes.md#a-thread-is-either-headless-or-attached)                | Close the TUI. The Thread goes back to Headless.                                                                                        |
@@ -20,7 +20,7 @@ The terms regent prints, one line each. Each links to the page that explains it.
 | [Headless](../concepts/threads-and-modes.md#a-thread-is-either-headless-or-attached)              | The Mode in which the Daemon drives a Thread with no TUI.                                                                               |
 | [human](../concepts/attention-and-inbox.md#your-inbox-holds-messages-sent-to-you)                 | The address agents send you Messages at. `--json` output names you `ben`.                                                               |
 | [Inbox](../concepts/attention-and-inbox.md#your-inbox-holds-messages-sent-to-you)                 | The Messages sent to a Thread, or to you, that haven't been received yet.                                                               |
-| [Hook](../concepts/hooks.md)                                                                      | A command from your config that regent runs when something happens to a Thread.                                                         |
+| [Hook](../concepts/hooks.md)                                                                      | A command from your config that Regent runs when something happens to a Thread.                                                         |
 | [Layout](../reference/config.md#layouts)                                                          | The command that places an Attached Thread's TUI in Rex.                                                                                |
 | [Lease](../concepts/threads-and-modes.md#a-thread-outlives-any-one-process)                       | Which process holds a Thread's Harness session right now, so that no two processes write to it at once. `regent show` names the holder. |
 | [Message](../concepts/messages-and-delegation.md#a-message-wakes-an-idle-thread)                  | Anything one Thread sends another, or that you send a Thread.                                                                           |

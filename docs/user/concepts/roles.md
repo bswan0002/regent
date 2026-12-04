@@ -19,22 +19,22 @@ Each field is optional:
 | `[launch]`        | Extra arguments and environment for the Harness itself                     |
 | `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this Role       |
 
-When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another Project or under another Parent. Then the Project's defaults apply. Last come regent's own Harness and Permission mode, and the Harness's own default model, which the Thread then keeps.
+When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another Project or under another Parent. Then the Project's defaults apply. Last come Regent's own Harness and Permission mode, and the Harness's own default model, which the Thread then keeps.
 
 Flags on `regent new` and `regent delegate` override the Role's fields. An agent that Delegates may change only the fields the Role lists as `overridable`. You may change any of them.
 
 ## The built-in Role is `general`
 
-regent ships one Role, `general`. It sets no Harness, model, or Permission mode, so a Thread made from it gets them as above, in a shared Workspace. `general` is the default when you name no Role. A Project can choose a different default for Delegates with `default_role`.
+Regent ships one Role, `general`. It sets no Harness, model, or Permission mode, so a Thread made from it gets them as above, in a shared Workspace. `general` is the default when you name no Role. A Project can choose a different default for Delegates with `default_role`.
 
 ## Role files come from two places
 
-- **Global**. One file per Role, at `roles/<name>.toml` in regent's config directory (`~/.config/regent` by default). Every Project sees it.
+- **Global**. One file per Role, at `roles/<name>.toml` in Regent's config directory (`~/.config/regent` by default). Every Project sees it.
 - **Project**. A `[roles.<name>]` table in the Project's file. It overrides the global Role of the same name key by key, or defines a Role only that Project has.
 
 When both set a field, the Project's value wins. A Project's `[launch]` replaces the global table whole, and its entry for a Hook event replaces the global Role's entry for that event. A global `general.toml` replaces the built-in `general`.
 
-regent reads Role files on every use, so an edit takes effect on the next command. A Role with a mistake is disabled on its own, and other Roles keep working.
+Regent reads Role files on every use, so an edit takes effect on the next command. A Role with a mistake is disabled on its own, and other Roles keep working.
 
 ## A Role's Hooks shape how its Threads behave
 

@@ -41,7 +41,7 @@ A Thread that asked a Question waits for the answer:
 regent answer question-… "No. Only rows that are live today."
 ```
 
-The answer Wakes the Thread. If the Thread's Parent answered first, regent refuses yours.
+The answer Wakes the Thread. If the Thread's Parent answered first, Regent refuses yours.
 
 ## 4. Read your Inbox
 

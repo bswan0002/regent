@@ -1,6 +1,6 @@
 # Config files
 
-regent reads TOML files from its config directory, `~/.config/regent`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error.
+Regent reads TOML files from its config directory, `~/.config/regent`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error.
 
 | File                                          | What it holds                     | What a mistake in it stops              |
 | --------------------------------------------- | --------------------------------- | --------------------------------------- |
@@ -23,7 +23,7 @@ A [Thread outside any Project](../concepts/projects-and-workspaces.md#threads-ou
 | `max_live_children`                | `8`     | How many Children that aren't archived one Thread can have                                                     |
 | `question_attention_after_seconds` | `600`   | How long a Question waits for an answer before it becomes an Attention item                                    |
 | `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an Attention item, if the Thread serving it is idle            |
-| `turn_silent_after_seconds`        | `300`   | How long a turn regent runs can go without a sign of its Harness working before it becomes an Attention item   |
+| `turn_silent_after_seconds`        | `300`   | How long a turn Regent runs can go without a sign of its Harness working before it becomes an Attention item   |
 | `turn_silent_tool_after_seconds`   | `1800`  | The same, while a tool runs                                                                                    |
 | `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its Account's usage limit continues by itself once the limit resets                |
 | `usage_limit_fallback_seconds`     | `1800`  | How long an Account waits at its usage limit when its Harness gives no reset time. It grows if the limit holds |
@@ -37,7 +37,7 @@ wake_budget = 10
 
 ### `[hooks]`
 
-A [Hook](../concepts/hooks.md) is a command regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
+A [Hook](../concepts/hooks.md) is a command Regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a Project file and a Role can have one too (see [Where Hooks come from](#where-hooks-come-from)). Each key is an event:
 
 | Event                | Runs                                                    | Extra field in the input |
 | -------------------- | ------------------------------------------------------- | ------------------------ |
@@ -67,7 +67,7 @@ A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `
 
 What to expect, beyond what [Hooks](../concepts/hooks.md) explains:
 
-- A `post-` Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. regent stops a `post-` Hook that runs longer than 60 seconds.
+- A `post-` Hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. Regent stops a `post-` Hook that runs longer than 60 seconds.
 - `pre-start` runs once for each new Thread, in its Workspace once it is made. The Thread's first turn, and any Attach of it, waits for it, for up to 30 seconds. If it fails or times out, the Thread starts anyway.
 - A Hook that fails, times out, or names a script that doesn't exist raises one Attention item for that Hook and Thread. It clears when the Hook next succeeds there, or when the Daemon restarts. `post-attention` runs for that item too.
 - Besides Approvals, Questions, and Wake budgets, a Hook can't change a Thread's settings or remove a Workspace. `regent inbox` run by a Hook leaves your Messages unread.
@@ -156,7 +156,7 @@ The `[launch]` table passes extra settings to the Harness:
 
 | Key    | Default | What it sets                                                                                                                    |
 | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `args` | none    | Extra command-line flags. regent refuses a flag it sets itself, and a positional argument                                       |
+| `args` | none    | Extra command-line flags. Regent refuses a flag it sets itself, and a positional argument                                       |
 | `env`  | none    | Extra environment variables. Names that start with `REGENT_` are refused. An Attached TUI puts its pane's `PATH` after this one |
 
 A `[hooks]` table adds [Hooks](#hooks) for Threads started from this Role.
@@ -167,24 +167,24 @@ The built-in `general` Role sets `isolation = "shared"` and lets an agent overri
 
 A Layout is a command that places an Attached TUI in Rex. Write it as a script path (`layout = "layouts/float.sh"`) or an argv (`layout = ["rex-float", "--minimized"]`). A path is absolute, `~/`, or relative to the Project's root; a bare command is found on `PATH`.
 
-Without a Layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the Project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and regent creates the session if it is missing. A Thread outside any Project has no session of its own, so its tab goes right after yours in whichever session you asked from, or with no tab to follow, in a session named `regent`. The new tab takes focus only when the Attach asks for focus, as yours do and an agent's doesn't.
+Without a Layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the Project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and Regent creates the session if it is missing. A Thread outside any Project has no session of its own, so its tab goes right after yours in whichever session you asked from, or with no tab to follow, in a session named `regent`. The new tab takes focus only when the Attach asks for focus, as yours do and an agent's doesn't.
 
-regent runs the Layout with the Layout request, one line of JSON, on stdin:
+Regent runs the Layout with the Layout request, one line of JSON, on stdin:
 
-| Field         | What it holds                                                                                  |
-| ------------- | ---------------------------------------------------------------------------------------------- |
-| `version`     | `1`                                                                                            |
-| `thread`      | The Thread's `id` and `name`                                                                   |
-| `project`     | The Project's `name`, `root`, and `rexSession`, or `null` for a Thread outside any Project     |
-| `harness`     | `claude`, `pi`, or `codex`                                                                     |
-| `cwd`         | The directory to start `command` in                                                            |
-| `origin`      | The Rex `block` the Attach was asked from, or `null`                                           |
-| `parent`      | The Parent's `id`, `name`, and `block` (`null` unless it's Attached), or `null` for no Parent  |
-| `requestedBy` | Who asked: `ben`, `agent`, or `hook:<name>`                                                    |
-| `focus`       | Whether to take focus                                                                          |
-| `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to regent |
+| Field         | What it holds                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| `version`     | `1`                                                                                              |
+| `thread`      | The Thread's `id` and `name`                                                                     |
+| `project`     | The Project's `name`, `root`, and `rexSession`, or `null` for a Thread outside any Project       |
+| `harness`     | `claude`, `pi`, or `codex`                                                                       |
+| `cwd`         | The directory to start `command` in                                                              |
+| `origin`      | The Rex `block` the Attach was asked from, or `null`                                             |
+| `parent`      | The Parent's `id`, `name`, and `block` (`null` unless it's Attached), or `null` for no Parent    |
+| `requestedBy` | Who asked: `ben`, `agent`, or `hook:<name>`                                                      |
+| `focus`       | Whether to take focus                                                                            |
+| `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to `regent` |
 
-Start `command` in the block you choose, passing each element as its own argument, not as one shell line. The block needs no PATH. regent finds your Harness, and the agent finds your tools, on the PATH the Thread has Headless: the PATH of the shell you first ran regent in, or the one a Role's `[launch] env` sets. A Role's PATH comes first, then the block's. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. The block needs no PATH. Regent finds your Harness, and the agent finds your tools, on the PATH the Thread has Headless: the PATH of the shell you first ran Regent in, or the one a Role's `[launch] env` sets. A Role's PATH comes first, then the block's. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 
@@ -192,20 +192,20 @@ To see the request without Attaching, run `regent attach <thread> --dry-run`. It
 
 `v` in `regent tui` opens `regent peek <thread>` in a large floating layer over the TUI's own tab. Press Ctrl-C to close it.
 
-To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session (`null` outside any Project), the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
+To place Peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. Regent runs it with a JSON request on stdin that names the Thread, its Project and Rex session (`null` outside any Project), the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
 
 ## `.regent.toml`
 
-A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create`, `remove`, or `[hooks]`, so a repository can't make regent run its code.
+A repository can carry its own Workspace defaults in a `.regent.toml` at the Project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a Project file. It can't set `create`, `remove`, or `[hooks]`, so a repository can't make Regent run its code.
 
 ## Which value wins
 
 When two places set the same thing, the first one in each list wins.
 
-- **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it (unless in another Project or under another Parent), the Project's `[defaults]`, then regent's default Harness and Permission mode, or the Harness's own default model, which the Thread keeps.
+- **A new Thread's Harness, model, and Permission mode**: a flag on `regent new` or `regent delegate`, the Role, the Thread that creates it (unless in another Project or under another Parent), the Project's `[defaults]`, then Regent's default Harness and Permission mode, or the Harness's own default model, which the Thread keeps.
 - **A Role's fields**: the Project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
-- **Delegation limits**: the Project file, `config.toml`, regent's default.
-- **Workspace settings**: the Project file, the repository's `.regent.toml`, regent's default.
+- **Delegation limits**: the Project file, `config.toml`, Regent's default.
+- **Workspace settings**: the Project file, the repository's `.regent.toml`, Regent's default.
 - **Hooks**: none wins; they all run (see [Where Hooks come from](#where-hooks-come-from)). Only a Role's entry for one event is replaced, by the Project's `[roles.<name>.hooks]`.
 
 An agent's Child never gets a broader Permission mode than the agent has, whatever the Role says. See [Messages, Requests, and delegation](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread).

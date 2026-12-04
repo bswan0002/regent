@@ -1,6 +1,6 @@
 # Hooks
 
-A Hook is a command from your own config that regent runs when something happens to a Thread. Rules such as "open the reviewer beside its implementor" or "archive the Advisor when I close it" aren't regent features: they're Hooks that run regent's commands. [Compose workflows](../guides/compose-workflows.md) builds both.
+A Hook is a command from your own config that Regent runs when something happens to a Thread. Rules such as "open the reviewer beside its implementor" or "archive the Advisor when I close it" aren't Regent features: they're Hooks that run Regent's commands. [Compose workflows](../guides/compose-workflows.md) builds both.
 
 ## Events
 
@@ -15,7 +15,7 @@ Each Hook names the event it runs on:
 
 A Hook reads JSON about the event on stdin: the Thread and its Parent as `regent show --json` gives them, and the event's details. It runs in the Thread's Workspace. [Config files](../reference/config.md#hooks) gives each event's JSON.
 
-Hooks come from `config.toml` for every Thread, a Project file for that Project's Threads, and a Role for the Threads started from it. All of them run. A repository's `.regent.toml` can't define a Hook, so cloning a repository never makes regent run its code.
+Hooks come from `config.toml` for every Thread, a Project file for that Project's Threads, and a Role for the Threads started from it. All of them run. A repository's `.regent.toml` can't define a Hook, so cloning a repository never makes Regent run its code.
 
 ## A Hook acts as itself
 
@@ -39,7 +39,7 @@ regent archive --if-idle "$id" || [ $? -eq 2 ]
 
 ## Depth stops loops
 
-The JSON's `depth` counts the Hooks that led to an event. When Hooks keep causing each other, regent stops after a few levels and raises an Attention item that names the chain.
+The JSON's `depth` counts the Hooks that led to an event. When Hooks keep causing each other, Regent stops after a few levels and raises an Attention item that names the chain.
 
 ## When a Hook fails
 

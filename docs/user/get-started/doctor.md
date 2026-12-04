@@ -1,6 +1,6 @@
 # Check your setup
 
-`regent doctor` checks everything regent needs and tells you how to fix what's wrong. It changes nothing. It only reads and reports.
+`regent doctor` checks everything Regent needs and tells you how to fix what's wrong. It changes nothing. It only reads and reports.
 
 ```sh
 regent doctor
@@ -10,10 +10,10 @@ regent doctor
 
 - **Node:** a recent enough version.
 - **Harnesses:** Claude Code, pi, and Codex are installed, and pi and Codex are new enough. A missing Harness fails only when one of your Projects defaults to it.
-- **Adapters:** the regent plugin for Claude Code, the pi extension, and the Codex Adapter are in place, so regent can talk to each running agent.
+- **Adapters:** the Regent plugin for Claude Code, the pi extension, and the Codex Adapter are in place, so Regent can talk to each running agent.
 - **Rex:** it's installed and its server is reachable.
 - **git:** it's on your PATH, so a Thread can get its own Workspace.
-- **The Daemon:** it's reachable and matches the CLI you're running. If no Daemon runs yet, that's fine, because the next regent command starts one.
+- **The Daemon:** it's reachable and matches the CLI you're running. If no Daemon runs yet, that's fine, because the next Regent command starts one.
 - **Claude trust, for each Project:** Claude Code trusts the Project's folder.
 
 ## Reading the report
@@ -35,7 +35,7 @@ FAIL  rex: Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.
 ```
 
 - A `FAIL` means something won't work until you fix it. `regent doctor` exits nonzero.
-- A `warn` means regent still runs, but works around the problem. The line says how.
+- A `warn` means Regent still runs, but works around the problem. The line says how.
 
 Run `regent doctor` again after each fix. When it prints `All checks passed.`, with or without warnings, [start your first Thread](/get-started/first-thread).
 

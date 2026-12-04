@@ -1,6 +1,6 @@
 # Threads and Modes
 
-A Thread is one agent that keeps working after you close its window. regent's Daemon, a background process, owns every Thread and drives it until you want to see it. Then it hands the Thread to its Harness's own TUI, and takes it back when you leave.
+A Thread is one agent that keeps working after you close its window. Regent's Daemon, a background process, owns every Thread and drives it until you want to see it. Then it hands the Thread to its Harness's own TUI, and takes it back when you leave.
 
 ## A Thread outlives any one process
 
@@ -13,7 +13,7 @@ A Thread's name is unique within its [Project](./projects-and-workspaces.md), or
 A Thread is in one Mode at a time:
 
 - **Headless**. The Daemon drives the Harness with no TUI. This is where a Thread spends most of its life.
-- **Attached**. The Harness's native TUI runs in a Rex tab, and you work in it as you normally would. regent still delivers Messages to the Thread while you're there.
+- **Attached**. The Harness's native TUI runs in a Rex tab, and you work in it as you normally would. Regent still delivers Messages to the Thread while you're there.
 
 Moving between them has three verbs:
 
@@ -23,9 +23,9 @@ Moving between them has three verbs:
 
 ## When a turn is cut off
 
-Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. regent tells the Thread where it stopped. A Codex TUI joins the running turn instead, so nothing is cut off.
+Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. Regent tells the Thread where it stopped. A Codex TUI joins the running turn instead, so nothing is cut off.
 
-Sometimes a Thread can't continue on its own. If its Harness session is gone, or something outside regent wrote to a Claude Code or pi session, regent raises an [Attention item](./attention-and-inbox.md) that says what happened and what to do.
+Sometimes a Thread can't continue on its own. If its Harness session is gone, or something outside Regent wrote to a Claude Code or pi session, Regent raises an [Attention item](./attention-and-inbox.md) that says what happened and what to do.
 
 ## What you can do
 

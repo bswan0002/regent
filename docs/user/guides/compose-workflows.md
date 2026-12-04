@@ -9,11 +9,11 @@ Build six workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
 - an implementor that hands work in another Project to that Project's orchestrator
 - a Hook that nudges a stalled Thread once, then tells its Parent
 
-regent supplies the pieces and you own the result, so change any of it. The example files are in [regent's repository](https://github.com/bswan0002/regent/tree/main/docs/user/examples), under `docs/user/examples`. They use `jq`.
+Regent supplies the pieces and you own the result, so change any of it. The example files are in [Regent's repository](https://github.com/bswan0002/regent/tree/main/docs/user/examples), under `docs/user/examples`. They use `jq`.
 
 ## 1. Install the examples
 
-Download the examples into the current directory, then copy the Layouts and Hook scripts to regent's config directory:
+Download the examples into the current directory, then copy the Layouts and Hook scripts to Regent's config directory:
 
 ```sh
 curl -fsSL https://github.com/bswan0002/regent/archive/main.tar.gz |
@@ -23,7 +23,7 @@ cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
 cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
 ```
 
-The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run regent from. Each Role or skill below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
+The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run Regent from. Each Role or skill below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
 
 ## 2. A reviewer that follows its implementor
 
@@ -44,7 +44,7 @@ Its four Hooks run one script, which makes the reviewer follow its Parent:
 - **`post-parent-detach`** closes it when you close the Parent. It keeps working Headless.
 - **`post-request-end`** closes it once it has Replied.
 
-The script passes the Parent's block as the Origin, so the Layout places the reviewer in the Parent's tab. It accepts exit code 2 from `regent detach`, which means you opened or typed in that pane, so regent left it open.
+The script passes the Parent's block as the Origin, so the Layout places the reviewer in the Parent's tab. It accepts exit code 2 from `regent detach`, which means you opened or typed in that pane, so Regent left it open.
 
 To see what a Hook would get without waiting for its event, run `regent hooks test pre-start <thread>`.
 
@@ -88,7 +88,7 @@ Its `post-detach` Hook archives it when you close it, unless it still has work:
 
 <<< @/examples/hooks/archive-when-closed.sh{sh}
 
-`regent advisor` starts one. regent runs any `regent-<name>` on your PATH as `regent <name>`, so copy `docs/user/examples/bin/regent-advisor` to a directory on your PATH:
+`regent advisor` starts one. Regent runs any `regent-<name>` on your PATH as `regent <name>`, so copy `docs/user/examples/bin/regent-advisor` to a directory on your PATH:
 
 <<< @/examples/bin/regent-advisor{sh}
 
@@ -106,7 +106,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/roles/implementor.toml
 
-`regent delegate-to` finds the Project's orchestrator, creates it if there is none, and Delegates with it as the [Parent](../concepts/messages-and-delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH of the shell you first run regent from, so your agents find it too:
+`regent delegate-to` finds the Project's orchestrator, creates it if there is none, and Delegates with it as the [Parent](../concepts/messages-and-delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH of the shell you first run Regent from, so your agents find it too:
 
 <<< @/examples/bin/regent-delegate-to{sh}
 
@@ -116,7 +116,7 @@ The Child's Reply Wakes the orchestrator, which also gets a notice of who create
 
 ## 7. Nudge a stalled Request
 
-When a Thread stops working on a Request without Replying, or its turn serving the Request goes quiet, regent raises a `request-stalled` or `turn-silent` Attention item. This Hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's Parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
+When a Thread stops working on a Request without Replying, or its turn serving the Request goes quiet, Regent raises a `request-stalled` or `turn-silent` Attention item. This Hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's Parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
 
 ```toml
 [hooks.post-attention]

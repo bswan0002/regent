@@ -4,7 +4,7 @@ Capture how a kind of agent should work, so that you and your agents can start o
 
 ## 1. Create the Role file
 
-A global Role is one file in the `roles` directory of regent's config directory. Every Project sees it. Create `~/.config/regent/roles/reviewer.toml`:
+A global Role is one file in the `roles` directory of Regent's config directory. Every Project sees it. Create `~/.config/regent/roles/reviewer.toml`:
 
 ```toml
 description = "Reviews a change and reports problems. Edits nothing."
@@ -31,7 +31,7 @@ The file name is the Role's name. The fields in this example do the following:
 
 ## 2. Pass your Harness's own settings
 
-regent passes `model` to the Harness unchanged. Write it as your Harness takes it, with any provider prefix or reasoning suffix your setup uses. Put every other Harness setting in a `[launch]` table, shaped like this:
+Regent passes `model` to the Harness unchanged. Write it as your Harness takes it, with any provider prefix or reasoning suffix your setup uses. Put every other Harness setting in a `[launch]` table, shaped like this:
 
 ```toml
 [launch]
@@ -39,10 +39,10 @@ args = ["--some-flag", "some-value"]
 env = { SOME_VARIABLE = "1" }
 ```
 
-- `args` adds flags to the Harness's command line. regent refuses a flag it sets itself, such as the model or the session, and a value with no flag before it.
-- `env` adds environment variables. regent refuses names that start with `REGENT_`.
+- `args` adds flags to the Harness's command line. Regent refuses a flag it sets itself, such as the model or the session, and a value with no flag before it.
+- `env` adds environment variables. Regent refuses names that start with `REGENT_`.
 
-So a provider, a reasoning level, or an extension's switch reaches the Harness without regent knowing about it. Your Harness's own docs list its flags and variables.
+So a provider, a reasoning level, or an extension's switch reaches the Harness without Regent knowing about it. Your Harness's own docs list its flags and variables.
 
 ## 3. React to events with Hooks
 
@@ -53,7 +53,7 @@ A `[hooks]` table runs [Hooks](../concepts/hooks.md) for this Role's Threads onl
 archive = "hooks/archive-when-closed.sh"
 ```
 
-A script path is relative to regent's config directory. Compose workflows also builds a reviewer whose Hooks open it beside its Parent.
+A script path is relative to Regent's config directory. Compose workflows also builds a reviewer whose Hooks open it beside its Parent.
 
 ## 4. Check it
 
@@ -88,7 +88,7 @@ Disabled:
   reviewer: /Users/you/.config/regent/roles/reviewer.toml: permission_mode: Expected "manual" | "acceptEdits" | "auto" | "plan" | "dontAsk" | "bypassPermissions"
 ```
 
-Fix the file and run `regent roles` again. regent reads Role files on every use, so you never restart anything.
+Fix the file and run `regent roles` again. Regent reads Role files on every use, so you never restart anything.
 
 ## 5. Change it for one Project
 

@@ -1,23 +1,23 @@
 # Install
 
-Before you install regent, you need these:
+Before you install Regent, you need these:
 
 - Node 24.15 or later, with npm.
-- Perl, which regent's Claude Code plugin runs. macOS ships it.
+- Perl, which Regent's Claude Code plugin runs. macOS ships it.
 - [Rex](https://superlogical.com/rex), the terminal multiplexer that your agents' TUIs open in.
 - At least one Harness: Claude Code, pi, or Codex.
 
-Install regent from its latest release:
+Install Regent from its latest release:
 
 ```sh
 npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 ```
 
-Then [check your setup](/get-started/doctor). If you use Claude Code, `regent doctor` gives the command that installs regent's plugin for it.
+Then [check your setup](/get-started/doctor). If you use Claude Code, `regent doctor` gives the command that installs Regent's plugin for it.
 
 ## Upgrade
 
-Run the install command again. The next `regent` command restarts the Daemon on the new build. If a Thread is busy, regent leaves the Daemon running and tells you what to run when you're ready.
+Run the install command again. The next `regent` command restarts the Daemon on the new build. If a Thread is busy, Regent leaves the Daemon running and tells you what to run when you're ready.
 
 To install a specific version, put it in the URL twice. For version 0.1.0:
 
@@ -32,7 +32,7 @@ regent daemon stop
 npm uninstall -g regent
 ```
 
-If you use Claude Code, also remove regent's plugin:
+If you use Claude Code, also remove Regent's plugin:
 
 ```sh
 claude plugin uninstall regent@regent
@@ -41,6 +41,6 @@ claude plugin marketplace remove regent
 
 Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.local/state/regent` and `~/.config/regent`, or the directories you set in `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR`.
 
-## Work on regent itself
+## Work on Regent itself
 
-To run regent from a clone, follow the [development setup in the README](https://github.com/bswan0002/regent#development).
+To run Regent from a clone, follow the [development setup in the README](https://github.com/bswan0002/regent#development).
