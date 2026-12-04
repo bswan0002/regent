@@ -109,7 +109,8 @@ const fakeGit = (bin: string, version: string) =>
 
 /**
  * A fake wt on `bin`: logs its argv, and makes or removes the worktree at its own path template. As
- * wt does, it removes a worktree named by path, and refuses a branch with no local worktree.
+ * wt does, it removes a worktree named by path, refuses a branch with no local worktree, and
+ * deletes an unmerged branch only with `--force-delete`.
  */
 const fakeWt = (bin: string) =>
   script(
@@ -132,7 +133,8 @@ const fakeWt = (bin: string) =>
       '       if [ -z "$path" ]; then echo "✗ No branch named $branch" >&2; exit 1; fi;;',
       "  esac",
       '  case "$*" in',
-      '    *--force*) git worktree remove --force "$path" || exit 1; [ -z "$branch" ] || git branch -D "$branch";;',
+      '    *--force-delete*) git worktree remove --force "$path" || exit 1; [ -z "$branch" ] || git branch -D "$branch";;',
+      '    *--force*) git worktree remove --force "$path" || exit 1;;',
       '    *) git worktree remove "$path" || exit 1;;',
       "  esac",
       "fi",
@@ -830,7 +832,7 @@ describe("a session lost while it may be live (#326)", () => {
 
 describe("the wt preset", () => {
   it.effect(
-    "creates with wt switch, reads wt's JSON path, and removes with wt remove (--force -D only when forced)",
+    "creates with wt switch, reads wt's JSON path, and removes with wt remove by path (--force only when forced)",
     () =>
       Effect.gen(function* () {
         const bin = yield* tempStateDir;
@@ -857,7 +859,7 @@ describe("the wt preset", () => {
         expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
         expect(NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n")).toEqual([
           `switch --create regent/impl --base ${head} --no-cd --yes --format json`,
-          `remove ${path} --foreground --yes --force --force-delete`,
+          `remove ${path} --foreground --yes --force`,
           "",
         ]);
         expect(NodeFS.existsSync(path)).toBe(false);
@@ -934,6 +936,7 @@ describe("a workspace whose branch or checkout is gone (#510)", () => {
       deleteBranch(fixture, path);
       yield* fixture.regent.archive(threadId);
       expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+      yield* fixture.drain();
       expect(wtLog()).toEqual([`remove ${path} --foreground --yes`]);
       expect(NodeFS.existsSync(path)).toBe(false);
       expect(yield* keptItems).toEqual([]);
@@ -946,8 +949,9 @@ describe("a workspace whose branch or checkout is gone (#510)", () => {
       NodeFS.rmSync(path, { recursive: true, force: true });
       yield* fixture.regent.archive(threadId);
       expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+      yield* fixture.drain();
       expect(wtLog()).toEqual([]);
-      // Its stale worktree record is pruned, and its merged branch deleted.
+      // Its stale worktree record is gone, and its merged branch deleted.
       expect(gitIn(fixture.alpha, "worktree", "list").split("\n")).toHaveLength(1);
       expect(branches(fixture.alpha)).toEqual(["main"]);
       expect(yield* keptItems).toEqual([]);
@@ -976,16 +980,40 @@ describe("a workspace whose branch or checkout is gone (#510)", () => {
         expect(refused.stderr).toContain("Pass --force to discard it.");
         expect(NodeFS.existsSync(NodePath.join(path, "scratch.txt"))).toBe(true);
 
-        // skills-fork on 2026-12-04: the checkout went too, and the item stayed open.
+        // skills-fork on 2026-12-04: the checkout went too.
         NodeFS.rmSync(path, { recursive: true, force: true });
         const forced = yield* run(["workspace", "rm", threadId, "--force"]);
         expect(forced).toMatchObject({ code: 0, stderr: "" });
         expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+        yield* fixture.drain();
         expect(wtLog()).toEqual([]);
         const [item] = yield* keptItems;
         expect(item!.resolvedAt).not.toBeNull();
         expect((yield* fixture.regent.list()).map((thread) => thread.name)).not.toContain("impl");
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("workspace rm removes a gone checkout whose provider is no longer configured", () =>
+    Effect.gen(function* () {
+      const { fixture, path, threadId, wtLog, keptItems } = yield* wtWorkspace;
+      NodeFS.writeFileSync(NodePath.join(path, "scratch.txt"), "unsaved\n");
+      yield* fixture.regent.archive(threadId);
+      expect((yield* fixture.regent.settled(threadId)).state).toBe("kept");
+      const file = NodePath.join(fixture.configDir, "projects", "alpha.toml");
+      NodeFS.writeFileSync(
+        file,
+        NodeFS.readFileSync(file, "utf8").replace(
+          'preset = "wt"',
+          'workspace_provider = "git-worktree"',
+        ),
+      );
+      NodeFS.rmSync(path, { recursive: true, force: true });
+      yield* fixture.regent.removeWorkspace(threadId);
+      expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+      yield* fixture.drain();
+      expect(wtLog()).toEqual([]);
+      expect((yield* keptItems)[0]!.resolvedAt).not.toBeNull();
+    }).pipe(Effect.scoped),
   );
 
   it.effect("a forced remove that fails says why, and not to pass --force", () =>

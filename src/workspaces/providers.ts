@@ -489,12 +489,16 @@ export const discoverCheckouts = (
     ),
   );
 
+/** Whether any of a workspace's checkouts is still on disk. */
+export const anyOnDisk = (checkouts: ReadonlyArray<Checkout>) =>
+  checkouts.some((checkout) => NodeFS.existsSync(checkout.path));
+
 export interface RemoveInput {
   readonly settings: WorkspaceSettings;
   readonly projectRoot: string;
   readonly path: string;
   readonly branch: string;
-  /** Its recorded checkouts, including any already gone from disk: their repos are pruned. */
+  /** Its recorded checkouts, including any already gone from disk. */
   readonly checkouts: ReadonlyArray<Checkout>;
   /** Remove a dirty workspace and delete an unmerged branch: the user's `--force`. */
   readonly force: boolean;
@@ -504,7 +508,6 @@ export interface RemoveInput {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-/** Runs the `command` provider's remove, and fails if it left a checkout. */
 const removeWithCommand = Effect.fn("providers.removeWithCommand")(function* (
   settings: Extract<WorkspaceSettings, { readonly provider: "command" }>,
   input: RemoveInput,
@@ -538,9 +541,8 @@ const removeWithCommand = Effect.fn("providers.removeWithCommand")(function* (
 
 /**
  * Removes a workspace, and its branch when `deleteBranch`. Without `force`, git (or the user's command)
- * refuses a dirty checkout, and the failure says why. When no checkout is left on disk, the
- * `command` provider's remove does not run (#510): there is nothing for it to remove, and the wt
- * preset's would fail on a branch that is gone too. The worktree records are still pruned.
+ * refuses a dirty checkout, and the failure says why. With no checkout left on disk, the `command`
+ * provider's remove does not run (#510): the wt preset's fails on a branch that is gone too.
  */
 export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* (
   input: RemoveInput,
@@ -549,7 +551,7 @@ export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* 
   const { settings } = input;
   if (settings.provider === "shared") return;
   if (settings.provider === "command") {
-    if (input.checkouts.some((checkout) => NodeFS.existsSync(checkout.path))) {
+    if (anyOnDisk(input.checkouts)) {
       yield* removeWithCommand(settings, input, timeoutMs);
     }
   } else {
@@ -573,7 +575,13 @@ export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* 
     }
   }
   for (const checkout of input.checkouts) {
-    yield* git(checkout.repo, ["worktree", "prune"], timeoutMs).pipe(Effect.ignore);
+    // Unregisters just this checkout, where `git worktree prune` would also drop every other
+    // checkout of the repo whose directory is missing for now, such as on an unmounted volume.
+    if (!NodeFS.existsSync(checkout.path)) {
+      yield* git(checkout.repo, ["worktree", "remove", "--force", checkout.path], timeoutMs).pipe(
+        Effect.ignore,
+      );
+    }
     if (!input.deleteBranch) continue;
     const exists =
       gitRead(checkout.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${input.branch}`]) !==
