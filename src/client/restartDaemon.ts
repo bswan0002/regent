@@ -33,6 +33,16 @@ export class DaemonRestartRefused extends Schema.TaggedError<DaemonRestartRefuse
   }
 }
 
+/** The new daemon does not list every delivering Message, so a stuck one could go unseen. */
+class StuckCheckUnsupported extends Schema.TaggedError<StuckCheckUnsupported>()(
+  "StuckCheckUnsupported",
+  {},
+) {
+  override get message(): string {
+    return "the daemon runs a build older than this CLI, which does not list every Message still delivering";
+  }
+}
+
 /** A running daemon. */
 type DaemonIdentity = Versions & { readonly pid: number };
 
@@ -86,9 +96,8 @@ interface AttachedState {
   /** Newest first: an open turn is the newest. Not `turnState`, which an unread delivery alone makes `working`. */
   readonly recentTurns: ReadonlyArray<Pick<ThreadDetail["recentTurns"][number], "status">>;
   readonly attach: { readonly adapter: boolean } | null;
-  readonly recentMessages: ReadonlyArray<
-    Pick<ThreadDetail["recentMessages"][number], "id" | "status">
-  >;
+  /** Every Message still delivering (#586), which `recentMessages` can leave out. */
+  readonly deliveringIds: ReadonlyArray<string>;
 }
 
 /**
@@ -107,9 +116,7 @@ export const stuckDeliveries = (
           ? undefined
           : ("no-turn" as const);
     if (reason === undefined) return [];
-    return thread.recentMessages
-      .filter((message) => message.status === "delivering")
-      .map((message) => ({ thread: label(thread), message: message.id, reason }));
+    return thread.deliveringIds.map((message) => ({ thread: label(thread), message, reason }));
   });
 
 /** One line per stuck delivery, and what frees it, for a person. */
@@ -244,7 +251,13 @@ const stuckNow = Effect.fn("restartDaemon.stuckNow")(function* (daemon: DaemonCl
     list.threads.filter((thread) => thread.mode === "attached"),
     (thread) => daemon.query(ThreadShow, { ref: thread.id }),
   );
-  return stuckDeliveries(attached);
+  const read: Array<AttachedState> = [];
+  for (const detail of attached) {
+    // A daemon older than #586, as one that won the start may be, shows only recent Messages.
+    if (detail.deliveringIds === undefined) return yield* new StuckCheckUnsupported();
+    read.push({ ...detail, deliveringIds: detail.deliveringIds });
+  }
+  return stuckDeliveries(read);
 });
 
 /**

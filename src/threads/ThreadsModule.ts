@@ -612,7 +612,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `;
     const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
     const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
-    const delayed = (yield* readModel.inbox(row.thread_id))
+    const inbox = yield* readModel.inbox(row.thread_id);
+    const delayed = inbox
       .filter((message) => message.not_before !== null)
       .sort((a, b) => a.not_before! - b.not_before!);
     const hookRuns = yield* recentHookRuns(sql, row.thread_id, RECENT_HOOK_RUNS);
@@ -693,6 +694,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }),
       })),
       recentMessages: messages.map(messageView),
+      deliveringIds: inbox
+        .filter((message) => message.status === "delivering")
+        .map((message) => message.message_id),
       delayed: delayed.map(messageView),
       recentHookRuns: hookRuns,
     } satisfies ThreadDetail;

@@ -222,6 +222,12 @@ export const ThreadDetail = Schema.Struct({
   recentTurns: Schema.Array(TurnView),
   /** Newest first. */
   recentMessages: Schema.Array(MessageView),
+  /**
+   * The ids of every Message still `delivering`, however old, oldest first (#586):
+   * `recentMessages` can leave out one that holds the Messages behind it. Absent from a daemon
+   * older than #586.
+   */
+  deliveringIds: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Messages that wait in the inbox for their time (#388), soonest first. */
   delayed: Schema.Array(MessageView),
   /** Its hooks' recent runs, newest first. */

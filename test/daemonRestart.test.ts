@@ -126,7 +126,7 @@ describe("regent daemon restart", () => {
   // Live: the grace is real time, in which the TUI's adapter reconnects and is pushed the Message
   // again. This fake pi never reads it and never starts a turn, which a real one would.
   it.live(
-    "reports a delivery the reconnected TUI never reads as stuck, though the Thread shows working",
+    "reports a delivery the reconnected TUI never reads as stuck, however many Messages follow it, though the Thread shows working",
     () =>
       Effect.gen(function* () {
         const { first, restart, next } = yield* restartable({}, Duration.seconds(3));
@@ -137,12 +137,21 @@ describe("regent daemon restart", () => {
         yield* pi.received(1);
         const pushed = (yield* first.regent.show(thread.id)).recentMessages[0]!;
         expect(pushed.status).toBe("delivering");
+        // Past `regent show`'s 10 most recent Messages (#586).
+        for (let index = 0; index < 10; index++) {
+          yield* first.verbs.human.send({ to: { ref: thread.id }, body: `Later ${index}.` });
+        }
+        yield* first.drain();
+        const recent = (yield* first.regent.show(thread.id)).recentMessages;
+        expect(recent.map((message) => message.id)).not.toContain(pushed.id);
 
         const outcome = yield* restart;
 
-        expect(outcome).toMatchObject({
-          _tag: "Restarted",
-          stuck: [{ thread: label(thread), message: pushed.id, reason: "no-turn" }],
+        // pi's adapter takes every push, so the later Messages are delivering, and stuck, too.
+        expect(outcome._tag === "Restarted" && outcome.stuck).toContainEqual({
+          thread: label(thread),
+          message: pushed.id,
+          reason: "no-turn",
         });
         expect(yield* next().regent.show(thread.id)).toMatchObject({
           turnState: "working",
@@ -290,10 +299,7 @@ describe("stuckDeliveries", () => {
         mode: "attached",
         recentTurns: [{ status: "open" }],
         attach: { adapter: true },
-        recentMessages: [
-          { id: "m1", status: "delivering" },
-          { id: "m0", status: "delivered" },
-        ],
+        deliveringIds: ["m1"],
         ...overrides,
       },
     ]);
