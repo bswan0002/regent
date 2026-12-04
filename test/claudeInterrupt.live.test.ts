@@ -36,7 +36,7 @@ describe.skipIf(!LIVE)("An interrupted attached Claude turn, live", () => {
     async () => {
       live.project("irq", CLAUDE);
       // Claude asks before it runs a shell command.
-      live.appendProject("irq", `[roles.general]\npermission_mode = "default"\n`);
+      live.appendProject("irq", `[roles.general]\npermission_mode = "manual"\n`);
       await live.regent("new", "--project", "irq", "--name", "lead", "--attach");
       const ref = "irq/lead";
       const block: string = (await live.attached(ref)).attach.block;
