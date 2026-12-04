@@ -10,7 +10,7 @@ export const PI_ADAPTER_EXTENSION = entryFile("piExtension");
  * Adapted from t3code `buildPiRpcLaunch` (`packages/provider-pi/src/server/mcpInjection.ts:249-324`,
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. Kept: the order `--mode rpc --session <file>`
  * first. Deviations:
- * - regent runs Ben's own `pi` launcher with his packages (#1, story 35), so there are no
+ * - regent runs the user's own `pi` launcher with their packages (#1, story 35), so there are no
  *   generated extensions, MCP credentials, or tool restrictions to append. The one extension
  *   added is regent's own Adapter, from the repo path (`src/adapters/pi/extension.ts`, #6).
  * - A Role's `[launch] args` (#64) follow regent's own flags and precede the Adapter's `-e`.

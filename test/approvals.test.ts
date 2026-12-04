@@ -101,10 +101,10 @@ const openItems = (items: ReadonlyArray<AttentionItemView>, kind: string) =>
   items.filter((item) => item.kind === kind);
 
 describe("an Approval", () => {
-  it.effect("is raised for a held tool call, blocks the Thread, and notifies Ben", () =>
+  it.effect("is raised for a held tool call, blocks the Thread, and notifies the user", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { approvalId } = yield* fixture.requestApproval(thread.id);
       expect(approvalId).toMatch(/^[0-9a-f]{8}$/);
 
@@ -129,10 +129,10 @@ describe("an Approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("resumes the call with Ben's approval, and clears its item", () =>
+  it.effect("resumes the call with the user's approval, and clears its item", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       const answered = yield* fixture.regent.answer(approvalId.toUpperCase(), {
         decision: "allow",
@@ -157,7 +157,7 @@ describe("an Approval", () => {
   it.effect("passes on an approval for the session, and a denial with its reason", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const first = yield* fixture.requestApproval(thread.id, "toolu_1");
       yield* fixture.regent.answer(first.approvalId, { decision: "allow", scope: "session" });
       const second = yield* fixture.requestApproval(thread.id, "toolu_2");
@@ -176,7 +176,7 @@ describe("an Approval", () => {
   it.effect("refuses an answer to an Approval that is unknown or already answered", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { approvalId } = yield* fixture.requestApproval(thread.id);
       expect(
         yield* rejected(
@@ -197,7 +197,7 @@ describe("an Approval", () => {
   it.effect("is answered only from the CLI, never by an agent's Adapter or hook", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       for (const client of ["adapter", "hook"] as const) {
         const agent = yield* connect(fixture.socketPath, { client });
@@ -219,7 +219,7 @@ describe("an Approval", () => {
   it.effect("refuses a request from a process that does not hold the Lease", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* fixture.wake(thread.id);
       const reply = yield* fixture.tryDispatch(
         looseCommand("approval.request"),
@@ -239,11 +239,11 @@ describe("an Approval", () => {
 });
 
 describe("an interrupt to a Thread blocked on an Approval", () => {
-  it.effect("from an agent queues instead, so the agent cannot withdraw Ben's call", () =>
+  it.effect("from an agent queues instead, so the agent cannot withdraw the user's call", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
-      const other = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const other = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       const otherProcess = yield* fixture.wake(other.id);
@@ -269,10 +269,10 @@ describe("an interrupt to a Thread blocked on an Approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("from Ben cancels the Approval, raising nothing and blocking nothing", () =>
+  it.effect("from the user cancels the Approval, raising nothing and blocking nothing", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       const sent = yield* fixture.dispatch(
@@ -297,7 +297,7 @@ describe("an Approval that can no longer be answered", () => {
   it.effect("expires at its turn's end, raises an item, and blocks Continuation", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       yield* hook(process, "Stop", { prompt_id: "p1", last_assistant_message: "Gave up." });
@@ -314,8 +314,8 @@ describe("an Approval that can no longer be answered", () => {
         error: { message: expect.stringContaining("expired") },
       });
 
-      // Ben speaking to the Thread is Ben acting.
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Use another path." });
+      // The user speaking to the Thread is the user acting.
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Use another path." });
       expect(openItems(yield* fixture.regent.attention(), "approval-expired")).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -326,7 +326,7 @@ describe("an Approval that can no longer be answered", () => {
     (harness) =>
       Effect.gen(function* () {
         const fixture = yield* setup({ harness });
-        const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+        const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
         const { process } = yield* fixture.requestApproval(thread.id);
         yield* process.withdrawApproval("toolu_1");
         yield* process.handled;
@@ -341,7 +341,7 @@ describe("an Approval that can no longer be answered", () => {
   it.effect("expires when its process exits, and its cut turn is not continued", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       yield* process.exit(1);
@@ -350,7 +350,7 @@ describe("an Approval that can no longer be answered", () => {
       const items = yield* fixture.regent.attention();
       expect(openItems(items, "approval-expired")).toHaveLength(1);
       expect(items[0]!.summary).toContain("its Headless process exited");
-      // The tool call never ran, so Continuation waits for Ben.
+      // The tool call never ran, so Continuation waits for the user.
       expect(fixture.fake.processes).toHaveLength(1);
       expect((yield* fixture.regent.show(thread.id)).turnState).toBe("cut-off");
     }).pipe(Effect.scoped),
@@ -359,7 +359,7 @@ describe("an Approval that can no longer be answered", () => {
   it.effect("never expires once answered: the answer's delivery settles it", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       yield* hook(process, "UserPromptSubmit", { prompt_id: "p1", prompt: "Write the file." });
       // The turn ends as soon as the answer is recorded, whether or not its delivery ran yet.
@@ -373,10 +373,10 @@ describe("an Approval that can no longer be answered", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("expires when Ben's answer finds its process no longer waiting", () =>
+  it.effect("expires when the user's answer finds its process no longer waiting", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
       process.forgetApproval("toolu_1");
       yield* fixture.regent.answer(approvalId, { decision: "allow" });
@@ -393,7 +393,7 @@ describe("an Approval that can no longer be answered", () => {
       const stateDir = yield* tempStateDir;
       const before = yield* Scope.fork(yield* Effect.scope, "sequential");
       const first = yield* setup({}, stateDir).pipe(Scope.provide(before));
-      const { thread } = yield* first.verbs.ben
+      const { thread } = yield* first.verbs.human
         .create({ where: { project: "alpha" } })
         .pipe(Scope.provide(before));
       yield* first.requestApproval(thread.id).pipe(Scope.provide(before));
@@ -410,7 +410,7 @@ describe("an Approval that can no longer be answered", () => {
   it.effect("expires in recovery after a crash, before the worker runs", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* fixture.requestApproval(thread.id);
       // What recovery dispatches for a Thread whose process the crash took.
       yield* fixture.dispatch(
@@ -428,7 +428,7 @@ describe("an Approval that can no longer be answered", () => {
   it.effect("is cancelled with its Thread's archive", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* fixture.requestApproval(thread.id);
       yield* fixture.dispatch("thread.archive", {}, thread.id);
       yield* fixture.fake.latest.released;
@@ -442,20 +442,20 @@ describe("requests for a person that are not Approvals", () => {
   it.effect("become Attention items showing what Claude asked", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const process = yield* fixture.wake(thread.id);
       yield* process.dialog("AskUserQuestion", "Which database?", "Which database? (sqlite / pg)");
       expect(yield* fixture.notifier.next).toMatchObject({
         kind: "dialog-cancelled",
         summary: expect.stringContaining("asked you a question: Which database?"),
       });
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "sqlite" });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "sqlite" });
       yield* process.dialog("ExitPlanMode", "a plan to review", "1. Do it.");
       const plan = yield* fixture.notifier.next;
       expect(plan.summary).toContain("proposed a plan");
       expect(plan.summary).toContain("1. Do it.");
       expect(plan.hint).toContain("regent set");
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Go." });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Go." });
       yield* process.dialog("MCP elicitation", "github: Sign in");
       expect((yield* fixture.notifier.next).summary).toContain("MCP server ask for your input");
     }).pipe(Effect.scoped),
@@ -464,7 +464,7 @@ describe("requests for a person that are not Approvals", () => {
   it.effect("become Attention items showing every question Codex asked", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({ harness: "codex" });
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const process = yield* fixture.wake(thread.id);
       yield* process.dialog(
         "item/tool/requestUserInput",
@@ -482,7 +482,7 @@ describe("the PermissionRequest hook", () => {
   it.effect("never answers, and records nothing, while the Thread runs Headless", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process } = yield* fixture.requestApproval(thread.id);
       const ran = yield* hook(process, "PermissionRequest", {
         tool_name: "Write",
@@ -500,7 +500,7 @@ describe("regent set", () => {
   it.effect("changes the model and Permission mode, live in a running Claude process", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const process = yield* fixture.wake(thread.id);
       const set = yield* fixture.regent.set(thread.id, {
         model: "model-b",
@@ -531,7 +531,7 @@ describe("regent set", () => {
   it.effect("records a pi Thread's Permission mode without enforcing it, and restarts pi", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({ harness: "pi", driver: { noLiveSettings: true } });
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const first = yield* fixture.wake(thread.id);
       yield* first.startTurn;
       yield* first.endTurn("completed", "Done.");
@@ -544,7 +544,7 @@ describe("regent set", () => {
       // pi takes no settings live, so its idle process stops, and the next launch has them.
       yield* first.released;
       expect(first.exited).toBe(true);
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
       yield* fixture.drain();
       expect(fixture.fake.processes).toHaveLength(2);
       expect(fixture.fake.latest.spec).toMatchObject({ model: "model-b", permissionMode: "plan" });
@@ -554,7 +554,7 @@ describe("regent set", () => {
       yield* second.endTurn("completed", "Done.");
       yield* second.handled;
       yield* fixture.regent.set(thread.id, { permissionMode: "manual" });
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Once more." });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Once more." });
       yield* fixture.drain();
       expect(second.prompts).toHaveLength(2);
       expect(fixture.fake.processes).toHaveLength(2);

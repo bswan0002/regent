@@ -58,11 +58,11 @@ describe("a Hook process", () => {
         config: `[hooks.post-create]\nnudge = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
         hookRunner: processHookRunner,
       });
-      const target = (yield* fixture.verbs.ben.create({
+      const target = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "target",
       })).thread;
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       // The Hook's process runs inside the Hook run's effect, so the drain waits for it to exit.
       yield* fixture.drain();
       expect(NodeFS.existsSync(out)).toBe(true);

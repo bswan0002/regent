@@ -8,8 +8,8 @@ import { formatPrompt } from "../src/headless/envelope.ts";
 const senders = new Map([["t-a", { project: "alpha", name: "a" }]]);
 
 describe("the sender envelope", () => {
-  it("leaves one Message from Ben as he wrote it", () => {
-    expect(formatPrompt([{ sender: "ben", body: "Go." }], senders, "alpha")).toBe("Go.");
+  it("leaves one Message from the user as they wrote it", () => {
+    expect(formatPrompt([{ sender: "human", body: "Go." }], senders, "alpha")).toBe("Go.");
   });
 
   it("names an agent sender, and the Delivery mode when it is not queue", () => {
@@ -38,7 +38,7 @@ describe("the sender envelope", () => {
 describe("a Message settling could not account for (#413)", () => {
   it("says it may be a repeat, before the Message or after a leading slash command", () => {
     const repeat = (body: string) =>
-      formatPrompt([{ sender: "ben", body, possible_repeat: 1 }], senders, "alpha");
+      formatPrompt([{ sender: "human", body, possible_repeat: 1 }], senders, "alpha");
     expect(repeat("Open a PR.")).toMatch(
       /^\[regent: This Message may be a repeat\.[^\]]*\]\n\nOpen a PR\.$/,
     );
@@ -48,8 +48,8 @@ describe("a Message settling could not account for (#413)", () => {
   it("marks only the repeated one among several", () => {
     const prompt = formatPrompt(
       [
-        { sender: "ben", body: "Open a PR.", possible_repeat: 1 },
-        { sender: "ben", body: "Then rest." },
+        { sender: "human", body: "Open a PR.", possible_repeat: 1 },
+        { sender: "human", body: "Then rest." },
       ],
       senders,
       "alpha",
@@ -204,7 +204,7 @@ describe("a complete all Batch (#147)", () => {
   it("names the Batch above its endings, and how many of them follow", () => {
     expect(
       formatPrompt(
-        [ending("r-1", "One."), { sender: "ben", body: "Also." }, ending("r-2", "Two.")],
+        [ending("r-1", "One."), { sender: "human", body: "Also." }, ending("r-2", "Two.")],
         senders,
         "alpha",
         requests,

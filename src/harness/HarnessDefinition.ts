@@ -146,10 +146,10 @@ export interface TranscriptReaders {
    */
   readonly tip: (spec: TranscriptSpec) => Effect.Effect<number | undefined>;
   /**
-   * Whether the session's transcript ends in Ben's stop (Esc in the TUI), for a TUI that closed
+   * Whether the session's transcript ends in the user's stop (Esc in the TUI), for a TUI that closed
    * while the Daemon was down, whose own report was lost (#13). False when it cannot tell.
    */
-  readonly endedByBen: (spec: TranscriptSpec) => Effect.Effect<boolean>;
+  readonly endedByHuman: (spec: TranscriptSpec) => Effect.Effect<boolean>;
 }
 
 /**

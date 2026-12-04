@@ -59,7 +59,7 @@ describe("Attached pi's settle evidence", () => {
             timestamp: at(3),
             message: { role: "assistant", content: [{ type: "text", text: "OTTER-3" }] },
           },
-          // Ben typed one of his own.
+          // The user typed one of their own.
           {
             type: "message",
             id: "u4",
@@ -152,12 +152,12 @@ describe("Attached Claude's settle evidence", () => {
       const path = write(yield* tempStateDir, [
         typedRow(-10, "Earlier."),
         channelRow(2, "delivery:a", "Reply with just: pong"),
-        absorbedRow(5, "delivery:b", "[regent: from ben]\nAlso say STEERED."),
+        absorbedRow(5, "delivery:b", "[regent: from human]\nAlso say STEERED."),
       ]);
       expect(
         claudeAttachedEvidence(path, [
           delivery("delivery:a", "Reply with just: pong"),
-          delivery("delivery:b", "[regent: from ben]\nAlso say STEERED."),
+          delivery("delivery:b", "[regent: from human]\nAlso say STEERED."),
         ]),
       ).toEqual({ "delivery:a": "read", "delivery:b": "read" });
     }).pipe(Effect.scoped),
@@ -179,7 +179,7 @@ describe("Attached Claude's settle evidence", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("is unread when only Ben's rows, an earlier send, or a queue entry hold it", () =>
+  it.effect("is unread when only the user's rows, an earlier send, or a queue entry hold it", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
         // The same text sent before is an earlier delivery's.

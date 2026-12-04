@@ -17,7 +17,7 @@ const ROLES = [`[roles.anthropic]`, `model = "anthropic/claude-opus-5-5"`, ``].j
 
 const setup = (options: AttachSetupOptions = {}) => setupAttach({ projectToml: ROLES, ...options });
 
-/** Ben gives the idle Thread a job, and its turn ends as given. */
+/** The user gives the idle Thread a job, and its turn ends as given. */
 const turn = (
   daemon: Running,
   threadId: string,
@@ -26,7 +26,7 @@ const turn = (
   failure?: Failure,
 ) =>
   Effect.gen(function* () {
-    yield* daemon.verbs.ben.send({ to: { ref: threadId }, body: "A job." });
+    yield* daemon.verbs.human.send({ to: { ref: threadId }, body: "A job." });
     yield* daemon.drain();
     yield* process.startTurn;
     yield* process.endTurn(outcome, outcome === "failed" ? "It failed." : "Done.", failure);
@@ -36,7 +36,7 @@ const turn = (
 
 const open = (daemon: Running) =>
   daemon.regent.attention.pipe(
-    Effect.map((items) => items.filter((item) => item.kind !== "message-to-ben")),
+    Effect.map((items) => items.filter((item) => item.kind !== "message-to-human")),
   );
 
 describe("Attention for a failure waiting won't fix", () => {
@@ -103,11 +103,11 @@ describe("Attention for a failure waiting won't fix", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       yield* turn(daemon, a.thread.id, a.process, "failed", { class: "billing" });
-      const { thread } = yield* daemon.verbs.ben.create({
+      const { thread } = yield* daemon.verbs.human.create({
         where: { project: "alpha" },
         role: "anthropic",
       });
-      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "A job." });
+      yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "A job." });
       const other = yield* daemon.fake.started(thread.id);
       yield* other.startTurn;
       yield* other.endTurn("completed", "Done.");
@@ -152,7 +152,7 @@ describe("Attention for a failure waiting won't fix", () => {
       yield* turn(daemon, a.thread.id, a.process, "failed", { class: "thread" });
       expect((yield* open(daemon)).map((item) => item.kind)).toEqual(["turn-failed"]);
 
-      yield* daemon.verbs.ben.archive({ thread: { ref: a.thread.id } });
+      yield* daemon.verbs.human.archive({ thread: { ref: a.thread.id } });
       yield* daemon.drain();
 
       expect(yield* open(daemon)).toEqual([]);

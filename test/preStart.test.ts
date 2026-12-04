@@ -79,7 +79,8 @@ describe("the pre-start Hook", () => {
               Effect.as(OK),
             ),
       );
-      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
       const process = yield* fixture.wake(fixture.pi, lead.id);
       const link = yield* fixture.linkOf(process);
       yield* link.delegate({ task: "Say done." });
@@ -113,13 +114,13 @@ describe("the pre-start Hook", () => {
       const { verbs, hooks, drain } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "later" }))
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "later" }))
         .thread;
       expect((yield* hooks.next).payload).toMatchObject({
         event: "pre-start",
         thread: { id: thread.id },
       });
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       // The Hook still runs: everything else the Daemon would do is done.
       yield* drain({ held: 1 });
       expect(fixture.pi.processes).toEqual([]);
@@ -130,7 +131,7 @@ describe("the pre-start Hook", () => {
       expect(process.prompts).toHaveLength(1);
       expect(process.prompts[0]).toContain("First task.");
       // Once only: later Messages run no pre-start.
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Second." });
       yield* drain();
       expect(preStarts(hooks.runs)).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -147,9 +148,9 @@ describe("the pre-start Hook", () => {
         hooks.play(() =>
           Effect.succeed({ ok: false, detail: "killed after 30 s" } satisfies HookOutcome),
         );
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "starter" }))
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "starter" }))
           .thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
         yield* drain();
         const process = yield* fixture.processOf(fixture.pi, thread.id);
         expect(process.prompts).toHaveLength(1);
@@ -175,7 +176,7 @@ describe("the pre-start Hook", () => {
             .pipe(Effect.andThen(Deferred.succeed(finished, undefined))),
         ),
       );
-      const thread = (yield* fixture.verbs.ben.create({
+      const thread = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "brief",
       })).thread;
@@ -199,7 +200,7 @@ describe("the pre-start Hook", () => {
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
       const started = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Fix it.",
           isolation: "isolated",
@@ -243,8 +244,8 @@ describe("birth through the pre-start Hook", () => {
             Effect.as(OK),
           ),
         );
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
         // Its own Attach does not cut the Hook off: the TUI opens once it exits.
         yield* Deferred.await(attached);
         // The Hook still runs: everything else the Daemon would do is done.
@@ -285,8 +286,8 @@ describe("birth through the pre-start Hook", () => {
         harness: "claude",
         config: '[hooks]\npre-start = ["look"]',
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       expect(fake.latest.prompts).toHaveLength(1);
@@ -308,17 +309,17 @@ describe("birth through the pre-start Hook", () => {
         const { regent, verbs, layout, hooks, fake, socketPath, drain } = fixture;
         hooks.play(openWithParent(socketPath));
 
-        // Ben opens the Parent; its own pre-start finds no Parent and does nothing.
-        const parent = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+        // The user opens the Parent; its own pre-start finds no Parent and does nothing.
+        const parent = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
-        yield* verbs.ben.attach({ thread: { ref: parent.id } });
+        yield* verbs.human.attach({ thread: { ref: parent.id } });
         yield* layout.opened(1);
         const parentWrapper = fixture.wrapperFor(layout.opens[0]!.request);
         yield* parentWrapper.ready("block:lead");
         yield* parentWrapper.started;
 
         const child = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Review it.",
             role: "general",
@@ -350,7 +351,7 @@ describe("birth through the pre-start Hook", () => {
         yield* drain();
         expect((yield* regent.show(parent.id)).attach).toBeNull();
         const headless = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Check it.",
             role: "general",

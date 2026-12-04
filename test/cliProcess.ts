@@ -27,10 +27,10 @@ export interface CliRun {
 }
 
 /**
- * Runs as Ben, even when the tests run inside a regent Thread's or Hook's shell, or a Harness's:
+ * Runs as the user, even when the tests run inside a regent Thread's or Hook's shell, or a Harness's:
  * a test that plays one Harness's shell must not also carry the session of the one running it.
  */
-const asBen = (env: Record<string, string>) => ({
+const asHuman = (env: Record<string, string>) => ({
   ...process.env,
   REGENT_THREAD: "",
   REGENT_TOKEN: "",
@@ -46,7 +46,7 @@ const asBen = (env: Record<string, string>) => ({
 
 /**
  * Runs `bin` (`BIN` by default) with `args`, adding `env` to this process's. It runs
- * as Ben: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the Harness session
+ * as the user: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the Harness session
  * variables are cleared unless `env` sets them. `signal`, such as a test's, kills the CLI and
  * rejects, so a test that timed out starts nothing after its cleanup.
  */
@@ -60,7 +60,7 @@ export const runCli = (
     const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
       ...(cwd === undefined ? {} : { cwd }),
       ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
-      env: asBen(env),
+      env: asHuman(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -77,7 +77,7 @@ export const runCli = (
  */
 export const spawnCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
   NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
-    env: asBen(env),
+    env: asHuman(env),
     stdio: ["pipe", "pipe", "inherit"],
   });
 

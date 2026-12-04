@@ -72,11 +72,11 @@ import {
 } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
-import { CliHost, type CliHostShape, daemonClient, requireBen } from "./CliHost.ts";
+import { CliHost, type CliHostShape, daemonClient, requireHuman } from "./CliHost.ts";
 import { ExitCode, jsonFlag, printJson } from "./output.ts";
 import {
   AgentShellRefused,
-  benOnly,
+  humanOnly,
   partyNamer,
   type ShellEnv,
   shellIdentity,
@@ -181,7 +181,7 @@ const textOrStdin = Effect.fn("cli/threads.textOrStdin")(function* (text: string
   return read;
 });
 
-/** `regent attach`'s `--dry-run` and `--here`: not both, and `--here` only in Ben's shell. */
+/** `regent attach`'s `--dry-run` and `--here`: not both, and `--here` only in the user's shell. */
 const checkDryRun = (
   here: boolean,
   dryRun: boolean,
@@ -190,9 +190,9 @@ const checkDryRun = (
 
 /** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
 const refuseHereInAgentShell = (here: boolean) =>
-  here ? requireBen("run a Thread's TUI with --here") : Effect.void;
+  here ? requireHuman("run a Thread's TUI with --here") : Effect.void;
 
-/** `regent new`'s `--here`: it needs `--attach`, and Ben's shell. */
+/** `regent new`'s `--here`: it needs `--attach`, and the user's shell. */
 const checkHere = (
   here: boolean,
   attach: boolean,
@@ -323,13 +323,13 @@ const parentUnresolved = (failure: ParentUnresolved) =>
     : failure.error;
 
 /**
- * The answer verb's own refusals, worded as before it existed: a Hook's as any Ben-only
+ * The answer verb's own refusals, worded as before it existed: a Hook's as any user-only
  * command's in its shell, and a reference to something other than a Question as the Daemon
  * rejects answering it.
  */
 export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestion) =>
   error._tag === "WrongSpeaker"
-    ? new AgentShellRefused({ reason: benOnly(env, "answer a Question") ?? error.message })
+    ? new AgentShellRefused({ reason: humanOnly(env, "answer a Question") ?? error.message })
     : new CallFailed({
         error: { code: "rejected", message: `No Question ${error.reference}.` },
       });
@@ -740,7 +740,7 @@ const setCommand = Command.make("set", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireBen("change a Thread's settings"),
+      requireHuman("change a Thread's settings"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
@@ -869,7 +869,7 @@ const attachCommand = Command.make("attach", {
 );
 
 /**
- * `detach`'s exit code when the TUI was kept because it is Ben's (#177): not 1, so a Hook can
+ * `detach`'s exit code when the TUI was kept because it is the user's (#177): not 1, so a Hook can
  * tell it from a failure, as `archive --if-idle` does.
  */
 const DETACH_KEPT_EXIT_CODE = 2;
@@ -1151,7 +1151,7 @@ const budgetCommand = Command.make("budget", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      flags.reset ? requireBen("reset a Wake budget") : Effect.void,
+      flags.reset ? requireHuman("reset a Wake budget") : Effect.void,
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
@@ -1415,13 +1415,13 @@ const delegateCommand = Command.make("delegate", {
           }),
         );
       if (flags.json) return yield* printJson(delegated);
-      yield* Console.log(formatDelegate(delegated, parentId === undefined ? "ben" : "parent"));
+      yield* Console.log(formatDelegate(delegated, parentId === undefined ? "human" : "parent"));
     }),
   ),
 );
 
 /** `regent delegate`'s text. A Batch's failed target says why (#149). */
-export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): string => {
+export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent"): string => {
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
@@ -1430,7 +1430,7 @@ export const formatDelegate = (result: FinishedDelegate, to: "ben" | "parent"): 
     ];
   };
   const goes =
-    to === "ben"
+    to === "human"
       ? { one: "comes to", many: "come to", where: "your Inbox (`regent inbox`)" }
       : { one: "goes to", many: "go to", where: "its Parent" };
   const lists = "`regent requests` lists open Requests.";
@@ -1583,7 +1583,7 @@ const workspaceRmCommand = Command.make("rm", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireBen("remove a Workspace"),
+      requireHuman("remove a Workspace"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const { ref, where } = yield* threadRef(flags.thread, flags.project);

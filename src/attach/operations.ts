@@ -15,9 +15,9 @@ export const ATTACH_INSTRUCTIONS = "attach.instructions";
 export const ATTACH_DRY_RUN = "attach.dry-run";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
-/** Who asked for an Attach: Ben, an agent Attaching its own descendant, or a Hook by name. */
+/** Who asked for an Attach: the user, an agent Attaching its own descendant, or a Hook by name. */
 export const RequestedBy = Schema.Union([
-  Schema.Literals(["ben", "agent"]),
+  Schema.Literals(["human", "agent"]),
   Schema.TemplateLiteral(["hook:", Schema.String]),
 ]);
 export type RequestedBy = typeof RequestedBy.Type;
@@ -107,7 +107,7 @@ export const whereTuiOpens = (result: AttachResult) =>
 const AttachAsk = {
   /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
   origin: Schema.optionalKey(Schema.String),
-  /** Whether the Layout takes focus. Defaults to true for Ben's Attach, false otherwise. */
+  /** Whether the Layout takes focus. Defaults to true for the user's Attach, false otherwise. */
   focus: Schema.optionalKey(Schema.Boolean),
   /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
   from: Schema.optionalKey(AgentCredentials),
@@ -130,7 +130,7 @@ export const DetachRequestResult = Schema.Struct({
   /**
    * `headless`: the Thread was not Attached, so nothing changed. `closing`: its TUI was told to
    * close, and the Thread Detaches when it exits; a TUI still opening closes once it starts.
-   * `kept`: a Hook's or an agent's Detach of a TUI that is Ben's.
+   * `kept`: a Hook's or an agent's Detach of a TUI that is the user's.
    */
   outcome: Schema.Literals(["headless", "closing", "kept"]),
   thread: Schema.String,
@@ -142,7 +142,7 @@ export type DetachRequestResult = typeof DetachRequestResult.Type;
 /** `regent detach`: close the Thread's TUI, which Detaches it as closing the TUI would. */
 export const ThreadDetach = commandOperation(THREAD_DETACH, {
   payload: Schema.Struct({
-    /** A Hook's Detach of a TUI Ben opened or typed in. Refused for agents. */
+    /** A Hook's Detach of a TUI the user opened or typed in. Refused for agents. */
     force: Schema.optionalKey(Schema.Boolean),
     /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
     from: Schema.optionalKey(AgentCredentials),

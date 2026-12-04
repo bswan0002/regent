@@ -13,7 +13,7 @@
  *
  * The scrub drops the starting pane's identity, `REX_*` among it (#66, `../env.ts`). An attached
  * TUI passes the pane variables of the pane regent opened for it as `ownPane`; they go over the
- * host env and under the Role's env, so a Role that names a `REX_*` variable (Ben's explicit
+ * host env and under the Role's env, so a Role that names a `REX_*` variable (the user's explicit
  * choice) still wins.
  *
  * An attached TUI's PATH is the Role's, then the pane's, then the entries of its Headless

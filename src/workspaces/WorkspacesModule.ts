@@ -197,7 +197,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
 
   /**
    * Inspect, then remove or keep: the cleanup effect's work. On archive (`explicit` false) it
-   * removes only a clean Workspace whose branch is merged or pushed. Ben's `workspace rm` removes
+   * removes only a clean Workspace whose branch is merged or pushed. The user's `workspace rm` removes
    * a clean one whatever its branch, and a dirty one only with `force`: regent checks, rather
    * than trusting a remove command to refuse (t3code `storageCleanup`: never force a dirty
    * checkout).
@@ -218,7 +218,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     // A Workspace whose creation never finished recorded no checkouts: find them by branch.
     const checkouts = recorded ?? (yield* discoverCheckouts(repos, branch, timeoutMs));
     const creator =
-      row.creator === null || row.creator === "ben" ? undefined : yield* rowOf(row.creator);
+      row.creator === null || row.creator === "human" ? undefined : yield* rowOf(row.creator);
     const creatorCheckouts =
       creator?.workspace_checkouts == null ? [] : decodeCheckouts(creator.workspace_checkouts);
     const base =

@@ -67,7 +67,7 @@ const delegated = (daemon: Running) =>
 
 describe("a Thread that keeps hitting the usage limit", () => {
   it.effect(
-    "stops after three failures in a row right after known resets, fails its Request, and Ben's Message restarts it",
+    "stops after three failures in a row right after known resets, fails its Request, and the user's Message restarts it",
     () =>
       Effect.gen(function* () {
         const daemon = yield* setupAttach();
@@ -92,7 +92,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
         expect(daemon.notifier.items.map((item) => item.kind)).toContain("usage-limit-loop");
 
         // The reset continues nothing. The Parent, on the same Account, hears then that its
-        // Request failed, and why; and another Thread's Message waits for Ben.
+        // Request failed, and why; and another Thread's Message waits for the user.
         const prompts = promptsOf(daemon, child.id).length;
         yield* daemon.drain({ advance: true });
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
@@ -107,7 +107,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
         yield* daemon.drain();
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
 
-        yield* daemon.verbs.ben.send({ to: { ref: child.id }, body: "Try again." });
+        yield* daemon.verbs.human.send({ to: { ref: child.id }, body: "Try again." });
         yield* daemon.drain();
         expect(promptsOf(daemon, child.id).slice(prompts).join("\n")).toContain("Try again.");
         expect(yield* loopItems(daemon)).toEqual([]);
@@ -154,8 +154,8 @@ describe("a Thread that keeps hitting the usage limit", () => {
         const prompts = promptsOf(daemon, child.id).length;
         yield* daemon.drain({ advance: true });
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
-        // The reset continued nothing, so the Parent, woken by Ben, asks again.
-        yield* daemon.verbs.ben.send({ to: { ref: parent.thread.id }, body: "Nudge it." });
+        // The reset continued nothing, so the Parent, woken by the user, asks again.
+        yield* daemon.verbs.human.send({ to: { ref: parent.thread.id }, body: "Nudge it." });
         yield* daemon.drain();
         yield* daemon.verbs
           .of(latestOf(daemon, parent.thread.id))

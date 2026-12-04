@@ -1,7 +1,7 @@
 /**
  * Role resolution (#44, "Roles"): the presets a Thread starts from.
  *
- * A Role comes from up to two layers, read on every use like the rest of Ben's config:
+ * A Role comes from up to two layers, read on every use like the rest of the user's config:
  * - global: `<configDir>/roles/<name>.toml`;
  * - Project: a `[roles.<name>]` table in the Project file, which overrides the global Role key
  *   by key, or defines a Role only that Project has.
@@ -116,13 +116,13 @@ export interface ResolvedRole {
 }
 
 /**
- * Who creates the Thread: Ben, uncapped; a Thread, whose settings are the defaults and cap; a
- * Hook whose event an agent or regent caused, capped like a Thread but with Ben's defaults (#187);
+ * Who creates the Thread: the user, uncapped; a Thread, whose settings are the defaults and cap; a
+ * Hook whose event an agent or regent caused, capped like a Thread but with the user's defaults (#187);
  * or a Thread creating elsewhere, under another Parent (#226) or in another Project (#233), with
- * Ben's defaults and capped by the narrower of its mode and the Role's default.
+ * the user's defaults and capped by the narrower of its mode and the Role's default.
  */
 export type RoleCreator =
-  | "ben"
+  | "human"
   | {
       readonly harness: HarnessName;
       readonly model: string | null;
@@ -131,7 +131,7 @@ export type RoleCreator =
   | { readonly hook: string; readonly permissionMode: PermissionMode }
   | { readonly elsewhere: true; readonly permissionMode: PermissionMode };
 
-/** Per-Thread choices over the Role's fields: Ben's CLI flags, or an agent's overrides. */
+/** Per-Thread choices over the Role's fields: the user's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
   readonly harness?: HarnessName | undefined;
   readonly model?: string | undefined;
@@ -408,15 +408,15 @@ const roleRefusal = (problem: RoleProblem) =>
 /**
  * The Role `name` resolved for a new Thread created by `creator` with `overrides`, or why it
  * cannot be: an unknown or disabled Role, an override the Role does not allow an agent, or a
- * mode broader than the Creator's. Ben's overrides (`overridesBy: "ben"`) are not
- * subject to the Role's `overridable` list, and Ben is uncapped.
+ * mode broader than the Creator's. The user's overrides (`overridesBy: "human"`) are not
+ * subject to the Role's `overridable` list, and the user is uncapped.
  */
 export const resolveRole = (
   context: RoleContext & {
     readonly name: string;
     readonly creator: RoleCreator;
     readonly overrides: RoleOverrides;
-    readonly overridesBy: "ben" | "agent";
+    readonly overridesBy: "human" | "agent";
   },
 ): { readonly role: ResolvedRole } | { readonly refused: string } => {
   const { name, creator, overrides, harnesses } = context;
@@ -445,7 +445,7 @@ export const resolveRole = (
     }
   }
 
-  const fromCreator = creator === "ben" || !("harness" in creator) ? undefined : creator;
+  const fromCreator = creator === "human" || !("harness" in creator) ? undefined : creator;
   const harness =
     overrides.harness ??
     value<string>("harness") ??
@@ -482,9 +482,9 @@ export const resolveRole = (
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
   // Elsewhere the Role's default caps too: the caller may not widen it (#226, #233).
-  const cap: { readonly mode: PermissionMode | "ben"; readonly is?: string } =
-    creator === "ben"
-      ? { mode: "ben" }
+  const cap: { readonly mode: PermissionMode | "human"; readonly is?: string } =
+    creator === "human"
+      ? { mode: "human" }
       : "hook" in creator
         ? {
             mode: creator.permissionMode,

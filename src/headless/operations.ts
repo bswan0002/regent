@@ -10,7 +10,7 @@ import { commandOperation, streamOperation } from "../engine/Operation.ts";
 import { FailureView } from "./turnFailure.ts";
 
 export const MESSAGE_SEND = "message.send";
-/** `regent budget --reset`: Ben resets a Thread's Wake budget (ticket #7). */
+/** `regent budget --reset`: the user resets a Thread's Wake budget (ticket #7). */
 export const WAKE_BUDGET_RESET = "wake.budget.reset";
 export const THREAD_PEEK = "thread.peek";
 
@@ -66,7 +66,7 @@ const SendPayload = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
   deliveryMode: Schema.optionalKey(DeliveryMode),
   afterMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  /** An agent sender's credentials. Absent, the sender is `ben`. */
+  /** An agent sender's credentials. Absent, the sender is `human`. */
   from: Schema.optionalKey(AgentCredentials),
 });
 
@@ -110,7 +110,7 @@ export type BudgetResetResult = typeof BudgetResetResult.Type;
 export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
   payload: Schema.Struct({}),
   result: BudgetResetResult,
-  benOnly: true,
+  humanOnly: true,
 });
 
 /** The pause on a Thread's Account (#421), while one holds its Inbox. */

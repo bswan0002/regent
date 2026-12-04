@@ -1,7 +1,7 @@
 /**
  * Hook-started work (#187): a Hook's Delegate counts against the Parent it names, a Reply to a
- * Request it opened for Ben raises nothing, and what it creates records it as the Creator,
- * capped at the Permission mode of the Thread whose event ran it, or not at all when Ben caused
+ * Request it opened for the user raises nothing, and what it creates records it as the Creator,
+ * capped at the Permission mode of the Thread whose event ran it, or not at all when the user caused
  * the event.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -64,7 +64,7 @@ describe("a Hook's Delegate limits", () => {
           replies.push(yield* delegate("deeper", firstId));
         }),
       );
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" });
       yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([
         undefined,
@@ -85,8 +85,8 @@ describe("a Hook's Delegate limits", () => {
   );
 });
 
-describe("the ending of a Request a Hook opened for Ben", () => {
-  it.effect("a Reply raises nothing; a failure or a cancel reaches Ben", () =>
+describe("the ending of a Request a Hook opened for the user", () => {
+  it.effect("a Reply raises nothing; a failure or a cancel reaches the user", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config:
@@ -107,7 +107,7 @@ describe("the ending of a Request a Hook opened for Ben", () => {
           }
         }),
       );
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       yield* fixture.drain();
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toContain("stopped");
       const replies = yield* fixture.regent.show("replies");
@@ -121,17 +121,17 @@ describe("the ending of a Request a Hook opened for Ben", () => {
         thread: { id: replies.id },
         request: { state: "replied", outcome: "done" },
       });
-      const tellsBen = (items: ReadonlyArray<{ readonly kind: string }>) =>
-        items.filter((item) => item.kind === "message-to-ben");
-      expect(tellsBen(yield* fixture.regent.attention())).toEqual([]);
+      const tellsHuman = (items: ReadonlyArray<{ readonly kind: string }>) =>
+        items.filter((item) => item.kind === "message-to-human");
+      expect(tellsHuman(yield* fixture.regent.attention())).toEqual([]);
 
-      // A failure still reaches Ben: archiving the responder fails its Request.
+      // A failure still reaches the user: archiving the responder fails its Request.
       const fails = yield* fixture.regent.show("fails");
       yield* fixture.regent.archive(fails.id);
       yield* fixture.drain();
       const failed = yield* fixture.regent.attention();
-      expect(tellsBen(failed)).toHaveLength(1);
-      expect(tellsBen(failed)[0]).toMatchObject({
+      expect(tellsHuman(failed)).toHaveLength(1);
+      expect(tellsHuman(failed)[0]).toMatchObject({
         summary: expect.stringContaining("could not finish your Request"),
       });
 
@@ -146,11 +146,11 @@ describe("the ending of a Request a Hook opened for Ben", () => {
           : Effect.void
         ).pipe(Effect.scoped, Effect.as(OK), Effect.orDie),
       );
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "stopper" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "stopper" });
       yield* fixture.drain();
       const cancelled = yield* fixture.regent.attention();
-      expect(tellsBen(cancelled)).toHaveLength(2);
-      expect(tellsBen(cancelled)[1]).toMatchObject({
+      expect(tellsHuman(cancelled)).toHaveLength(2);
+      expect(tellsHuman(cancelled)[1]).toMatchObject({
         summary: expect.stringContaining("could not finish your Request"),
       });
       const inbox = yield* fixture.regent.inbox();
@@ -176,7 +176,7 @@ describe("a Hook's Creator and Permission cap", () => {
       }),
     );
 
-  it.effect("Ben's event leaves a Hook uncapped, and a Hook it caused stays uncapped", () =>
+  it.effect("The user's event leaves a Hook uncapped, and a Hook it caused stays uncapped", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nspawn = ["spawn"]' });
       const replies: Array<unknown> = [];
@@ -190,10 +190,10 @@ describe("a Hook's Creator and Permission cap", () => {
               : undefined,
         replies,
       );
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "start" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "start" });
       yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([undefined, undefined]);
-      // narrow's own mode is plan, but its post-create Hook follows the chain back to Ben.
+      // narrow's own mode is plan, but its post-create Hook follows the chain back to the user.
       expect(yield* fixture.regent.show("wide")).toMatchObject({
         permissionMode: "bypassPermissions",
         creator: "hook:spawn",
@@ -226,7 +226,7 @@ describe("a Hook's Creator and Permission cap", () => {
           }
         }),
       );
-      const agent = (yield* fixture.verbs.ben.create({
+      const agent = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "agent",
         permissionMode: "manual",

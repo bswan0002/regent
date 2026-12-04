@@ -66,7 +66,7 @@ describe("the Turn ledger", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records who started each turn: a delivery, the Harness, or Ben", () =>
+  it.effect("records who started each turn: a delivery, the Harness, or the user", () =>
     Effect.gen(function* () {
       const { world, thread, turns, fake } = yield* boot("pi");
       const process = yield* world.wake(fake, thread.id, "Say hello.");
@@ -74,38 +74,38 @@ describe("the Turn ledger", () => {
       yield* process.endTurn("completed", "Hello.");
       yield* process.startTurn;
       yield* process.endTurn("completed", "A background task finished.");
-      yield* process.startTurnByBen;
-      yield* process.endTurn("completed", "Hi, Ben.");
+      yield* process.startTurnByHuman;
+      yield* process.endTurn("completed", "Hi, the user.");
       yield* process.handled;
 
       expect(yield* turns()).toEqual([
         ["regent", "completed"],
         ["harness", "completed"],
-        ["ben", "completed"],
+        ["human", "completed"],
       ]);
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "holds the Inbox after Ben's stop, and delivers what waited once he speaks and the turn ends",
+    "holds the Inbox after the user's stop, and delivers what waited once they speak and the turn ends",
     () =>
       Effect.gen(function* () {
         const { world, thread, show, fake } = yield* boot("pi");
         const process = yield* world.wake(fake, thread.id, "Say hello.");
         yield* process.startTurn;
         expect(
-          (yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Next." })).sent,
+          (yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Next." })).sent,
         ).toMatchObject({ outcome: "queued" });
 
-        yield* process.endTurnByBen;
+        yield* process.endTurnByHuman;
         yield* process.handled;
         const stopped = yield* show();
         expect(stopped.recentTurns[0]).toMatchObject({ origin: "regent", status: "interrupted" });
         expect(stopped.inboxCount).toBe(1);
         expect(process.prompts).toEqual(["Say hello."]);
 
-        // Ben typing is Ben speaking: the hold lifts, and the turn's end delivers what waited.
-        yield* process.startTurnByBen;
+        // The user typing is the user speaking: the hold lifts, and the turn's end delivers what waited.
+        yield* process.startTurnByHuman;
         yield* process.endTurn("completed", "Done.");
         yield* process.handled;
         yield* world.drain();

@@ -36,11 +36,11 @@ describe("isNoBroaderThan", () => {
 });
 
 describe("capPermissionMode", () => {
-  it("leaves Ben uncapped", () => {
+  it("leaves the user uncapped", () => {
     expect(
-      capPermissionMode({ creator: "ben", inherited: "auto", explicit: "bypassPermissions" }),
+      capPermissionMode({ creator: "human", inherited: "auto", explicit: "bypassPermissions" }),
     ).toEqual({ mode: "bypassPermissions" });
-    expect(capPermissionMode({ creator: "ben", inherited: "bypassPermissions" })).toEqual({
+    expect(capPermissionMode({ creator: "human", inherited: "bypassPermissions" })).toEqual({
       mode: "bypassPermissions",
     });
   });

@@ -143,8 +143,8 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     const { pi, claude, codex, dispatch, query } = world;
 
     /**
-     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as Ben,
-     * `verbs.ben`; as a Thread, `verbs.of(process)`.
+     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
+     * `verbs.human`; as a Thread, `verbs.of(process)`.
      */
     const regent = {
       archive: world.regent.archive,
@@ -158,14 +158,14 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       /** One Batch, as `regent requests <batch>` shows it. */
       batch: (batchId: string) =>
         query("request.get", { requestId: batchId }).pipe(Effect.map(oneBatch)),
-      inbox: () => query("ben.inbox", { all: true }).pipe(Effect.map((list) => list.messages)),
+      inbox: () => query("human.inbox", { all: true }).pipe(Effect.map((list) => list.messages)),
       /** Waits until the Thread's Workspace is no longer being created or removed. */
       settled: (threadId: string) =>
         world.subscribe("workspace.settled", { threadId }).pipe(
           Stream.runHead,
           Effect.map((first) => Option.getOrThrow(first)),
         ),
-      /** Ben's `regent workspace rm`. */
+      /** The user's `regent workspace rm`. */
       removeWorkspace: (threadId: string, force = false) =>
         dispatch("workspace.remove", { force }, threadId),
       attention: () => world.regent.attention(true),

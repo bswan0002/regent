@@ -47,8 +47,8 @@ describe("the pi Adapter extension", () => {
   it.effect("registers every regent tool up front and sends as its Thread", () =>
     Effect.gen(function* () {
       const { fake, verbs, wake, socketPath, drain } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const pi = fakePi(processA.sessionRef);
       makeExtension(envOf(socketPath, processA))(pi.api);
@@ -94,7 +94,7 @@ describe("the pi Adapter extension", () => {
     () =>
       Effect.gen(function* () {
         const { notifier, verbs, wake, socketPath } = yield* setupMessaging;
-        const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+        const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
         const processA = yield* wake(a.id);
         const pi = fakePi(processA.sessionRef);
         makeExtension(envOf(socketPath, processA), { protocol: 1 })(pi.api);
@@ -103,7 +103,7 @@ describe("the pi Adapter extension", () => {
           expect.stringMatching(/^regent: inert: The Daemon speaks protocol/),
         ]);
         expect(yield* notifier.next).toMatchObject({ kind: "adapter-mismatch", thread: "alpha/a" });
-        const sent = yield* pi.call("regent_send", { to: "ben", body: "hi" });
+        const sent = yield* pi.call("regent_send", { to: "human", body: "hi" });
         expect(sent.isError).toBe(true);
       }).pipe(Effect.scoped),
   );

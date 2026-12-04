@@ -18,9 +18,9 @@
  * It drives `query()` itself, as `ClaudeDriver.ts` does, with no Daemon: the facts are Claude's,
  * not regent's, and an assertion on the Driver would hide which side a failure came from.
  *
- * Deviation from #407: it runs on Ben's Claude login, as every Claude live test does, not a
+ * Deviation from #407: it runs on the user's Claude login, as every Claude live test does, not a
  * scratch `CLAUDE_CONFIG_DIR`. Claude Code keys its keychain login to the config directory, so a
- * scratch one isn't logged in. `settingSources: []` loads none of Ben's settings, hooks or
+ * scratch one isn't logged in. `settingSources: []` loads none of the user's settings, hooks or
  * plugins, the cwd is a temp folder, and cleanup deletes the transcripts of that folder. Set
  * `CLAUDE_CONFIG_DIR` to a logged-in scratch directory to run it there instead.
  */

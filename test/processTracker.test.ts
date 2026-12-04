@@ -175,10 +175,10 @@ describe("the process tracker", () => {
       ],
     },
     {
-      ordering: "a turn Ben typed in a shared TUI says so only when no delivery started it",
+      ordering: "a turn the user typed in a shared TUI says so only when no delivery started it",
       source: Tracker.DRIVER_TURNS,
-      inputs: [{ type: "turn-started", byBen: true }],
-      outputs: [["cancel-idle", started("g:1", { byBen: true })]],
+      inputs: [{ type: "turn-started", byHuman: true }],
+      outputs: [["cancel-idle", started("g:1", { byHuman: true })]],
     },
     {
       ordering: "a turn that ends while a prompt waits stays warm for it",

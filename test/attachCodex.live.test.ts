@@ -7,18 +7,18 @@
  *   in the Project's Rex session.
  * - A Message sent with `regent send` runs Headless on the shared app-server, and its turn shows
  *   in the TUI.
- * - A prompt typed in the TUI counts as Ben's; his Esc records an interrupted turn. The Project
- *   runs in `manual`, so that turn waits on Ben's approval in the TUI until his Esc.
+ * - A prompt typed in the TUI counts as the user's; their Esc records an interrupted turn. The Project
+ *   runs in `manual`, so that turn waits on the user's approval in the TUI until their Esc.
  * - `/quit` Detaches it; the app-server keeps running, and the next Message runs Headless on it.
  * - The Daemon, its app-server, and the Rex session it used are stopped afterwards. The Rex
  *   session closes even when the run is stopped first (`rexScratch.ts`, #358).
  *
  * The Workspace is one fixed folder, `~/Dev/.regent-live-codex` (or `$REGENT_LIVE_CODEX_WORKSPACE`),
- * emptied before each run and kept after it. Codex asks to trust each new folder, and only Ben
+ * emptied before each run and kept after it. Codex asks to trust each new folder, and only the user
  * may answer that, once, so runs never add trust entries to `~/.codex/config.toml`. Plain `codex`
  * doesn't ask in a folder outside git; the TUI asks only as a client of an app-server, as Attach
  * runs it: `codex app-server --listen unix://<sock>`, then `codex --remote unix://<sock> -C <folder>`. The test is skipped while the folder does not exist, and
- * fails rather than answer a trust dialog. A launch may also ask to review Ben's changed hooks
+ * fails rather than answer a trust dialog. A launch may also ask to review the user's changed hooks
  * (Codex spike, Q2 #9); the test answers "Continue without trusting", so it writes no hook trust.
  */
 import { afterAll, describe, expect, it } from "@effect/vitest";
@@ -46,7 +46,7 @@ const mkdir = (parent: string, prefix: string) => {
   return dir;
 };
 
-/** Types a line into a Rex block, as Ben does. A block id names its session too. */
+/** Types a line into a Rex block, as the user does. A block id names its session too. */
 const type = (block: string, text: string) => {
   rex("send", "-s", block, "-b", block, text);
   // A paste and its Enter in one write read as a multi-line paste.
@@ -148,16 +148,16 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
     expect((await show(ref)).recentTurns[0]).toMatchObject({ origin: "regent" });
     await expect.poll(() => screen(block).includes("PONG-HEADLESS"), POLL).toBe(true);
 
-    // Ben types in the TUI.
+    // The user types in the TUI.
     type(block, "Reply with just: TYPED-IN-TUI");
     await expect.poll(async () => (await show(ref)).recentTurns.length, POLL).toBe(2);
     await expect.poll(async () => (await show(ref)).recentTurns[0].status, POLL).toBe("completed");
     const typed = await show(ref);
-    expect(typed.recentTurns[0]).toMatchObject({ origin: "ben" });
+    expect(typed.recentTurns[0]).toMatchObject({ origin: "human" });
     expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
 
-    // Ben's Esc stops his turn. The turn waits on his approval in the TUI, so it cannot end
-    // before his Esc lands: a turn of streamed text can, as the model may decline a long reply
+    // The user's Esc stops their turn. The turn waits on their approval in the TUI, so it cannot end
+    // before their Esc lands: a turn of streamed text can, as the model may decline a long reply
     // in a second (#106). Esc there aborts the turn before the command starts, so nothing of it
     // is left running.
     type(block, "Run the shell command `sleep 30`, then reply with just: SLEPT.");
@@ -168,7 +168,7 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
     await expect
       .poll(async () => (await show(ref)).recentTurns[0].status, POLL)
       .toBe("interrupted");
-    expect((await show(ref)).recentTurns[0]).toMatchObject({ origin: "ben" });
+    expect((await show(ref)).recentTurns[0]).toMatchObject({ origin: "human" });
 
     // /quit Detaches it; the app-server keeps running and its Lease.
     type(block, "/quit");

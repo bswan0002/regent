@@ -25,7 +25,7 @@ const fields = (text: string, key: string) =>
 /** A pi Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
@@ -159,7 +159,7 @@ describe("the all Wake policy", () => {
         yield* endingsWaiting(fixture, lead.thread.id, 1);
 
         // A Message from the human.
-        yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Status?" });
+        yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Status?" });
         expect(yield* next).toBe("Status?");
         yield* piTurn(lead.process, "Working.");
 
@@ -207,7 +207,7 @@ describe("the all Wake policy", () => {
       const { batchId, children } = yield* fanOut(fixture, lead, ["a", "b"]);
       yield* piTurn(children[0]!, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Keep going." });
       yield* fixture.drain();
       expect(lead.process.prompts.at(-1)).toBe("Keep going.");
       yield* lead.process.startTurn;
@@ -234,12 +234,12 @@ describe("the all Wake policy", () => {
       const aLink = yield* fixture.linkOf(a);
       yield* piTurn(a, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Wait for them." });
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Wait for them." });
       yield* fixture.drain();
       expect(lead.process.prompts.at(-1)).toBe("Wait for them.");
       yield* lead.process.startTurn;
       yield* lead.process.handled;
-      yield* fixture.verbs.ben.send({
+      yield* fixture.verbs.human.send({
         to: { ref: lead.thread.id },
         body: "Hold on.",
         mode: "steer",
@@ -299,14 +299,14 @@ describe("the all Wake policy", () => {
       const [a, b] = children as [FakeProcess, FakeProcess];
       yield* piTurn(a, "Result A.");
       yield* endingsWaiting(fixture, lead.thread.id, 1);
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Wait for them." });
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Wait for them." });
       yield* fixture.drain();
       expect(lead.process.prompts.at(-1)).toBe("Wait for them.");
       yield* lead.process.startTurn;
       yield* lead.process.handled;
       yield* b.startTurn;
       yield* b.handled;
-      yield* fixture.verbs.ben.send({
+      yield* fixture.verbs.human.send({
         to: { ref: (yield* fixture.regent.show("b")).id },
         body: "Wrap up.",
         mode: "steer",
@@ -389,7 +389,7 @@ describe("endings of an all Batch from elsewhere", () => {
       const before = lead.process.prompts.length;
       for (const requestId of requestIds) yield* lead.link.cancel({ request_id: requestId });
       yield* fixture.drain();
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Anything?" });
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Anything?" });
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       expect(lead.process.prompts[before]).toBe("Anything?");
@@ -445,7 +445,7 @@ describe("endings of an all Batch from elsewhere", () => {
       yield* leadProcess.handled;
       const before = leadProcess.prompts.length;
 
-      yield* fixture.verbs.ben.stop({
+      yield* fixture.verbs.human.stop({
         thread: { ref: (yield* fixture.regent.show("a")).id },
         reason: "Not needed",
       });
@@ -479,7 +479,7 @@ describe("endings of an all Batch from elsewhere", () => {
       const before = lead.process.prompts.length;
       const worker = (yield* fixture.regent.show("worker")).id;
       yield* piTurn(children[1]!, "Found the bug in parser.ts.", "interrupted");
-      yield* fixture.verbs.ben.send({ to: { ref: worker }, body: "Keep going." });
+      yield* fixture.verbs.human.send({ to: { ref: worker }, body: "Keep going." });
       yield* fixture.drain();
       expect(children[1]!.prompts).toHaveLength(2);
       yield* children[1]!.startTurn;
@@ -514,7 +514,7 @@ describe("endings of an all Batch from elsewhere", () => {
   );
 
   it.effect(
-    "a stop of the requester ends the Batch in one command; Ben's next word delivers it",
+    "a stop of the requester ends the Batch in one command; the user's next word delivers it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -524,11 +524,11 @@ describe("endings of an all Batch from elsewhere", () => {
         yield* piTurn(children[0]!, "Result A.");
         yield* endingsWaiting(fixture, lead.thread.id, 1);
 
-        yield* fixture.verbs.ben.stop({ thread: { ref: lead.thread.id } });
+        yield* fixture.verbs.human.stop({ thread: { ref: lead.thread.id } });
         yield* fixture.drain();
         expect(lead.process.prompts).toHaveLength(before);
 
-        yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Where are we?" });
+        yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Where are we?" });
         yield* fixture.drain();
         expect(lead.process.prompts).toHaveLength(before + 1);
         const prompt = lead.process.prompts[before]!;
@@ -562,11 +562,11 @@ describe("endings of an all Batch from elsewhere", () => {
 });
 
 describe("the human's all Batch", () => {
-  it.effect("gives one message-to-ben item, once the Batch completes, with every ending", () =>
+  it.effect("gives one message-to-human item, once the Batch completes, with every ending", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const result = startedBatch(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           targets: [{ task: "Task A." }, { task: "Task B." }, { task: "Task C." }],
         })).delegated,
@@ -581,7 +581,7 @@ describe("the human's all Batch", () => {
       const items = () =>
         fixture.regent
           .attention()
-          .pipe(Effect.map((list) => list.filter((item) => item.kind === "message-to-ben")));
+          .pipe(Effect.map((list) => list.filter((item) => item.kind === "message-to-human")));
       expect(yield* items()).toEqual([]);
 
       yield* piTurn(processes[2]!, "Done C.");
@@ -608,7 +608,7 @@ describe("the human's all Batch", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const result = startedBatch(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           targets: [{ task: "Task A." }, { task: "Task B." }],
         })).delegated,
@@ -616,7 +616,7 @@ describe("the human's all Batch", () => {
       const processes = yield* Effect.forEach(result.children, (child) =>
         childProcess(fixture, child.thread.name),
       );
-      yield* fixture.verbs.ben.stop({ thread: { ref: result.children[0]!.thread.id } });
+      yield* fixture.verbs.human.stop({ thread: { ref: result.children[0]!.thread.id } });
       yield* piTurn(processes[1]!, "Done B.");
       yield* fixture.drain();
       const inbox = yield* fixture.regent.inbox();
@@ -692,7 +692,7 @@ describe("an all Batch across a Daemon crash", () => {
       yield* piTurn(children[0]!, "Result A.");
       yield* endingsWaiting(first, lead.thread.id, 1);
       // A prompt on its way, whose turn has not started, keeps the completed Batch waiting.
-      yield* first.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
+      yield* first.verbs.human.send({ to: { ref: lead.thread.id }, body: "Keep going." });
       yield* first.drain();
       expect(lead.process.prompts.at(-1)).toBe("Keep going.");
       const before = lead.process.prompts.length;

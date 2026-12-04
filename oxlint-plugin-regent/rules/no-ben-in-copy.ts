@@ -1,10 +1,13 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
-/** Prose, not an id: an id like `ben`, `ben.receive`, or `message-to-ben` has no whitespace. */
+/**
+ * Prose, not an id: an id like `ben` (the address before #140) or `ben.receive` (an operation's
+ * name before #477) has no whitespace.
+ */
 const NAMES_BEN = /(?=.*\s).*\bben\b/is;
 
 const MESSAGE =
-  'Copy never names Ben (#140). Agents read "the human", and send to the address "human"; the human reads "you". The stored id "ben" is fine on its own.';
+  'Copy never names Ben (#140). Agents read "the human", and send to the address "human"; the human reads "you".';
 
 // regent-specific, not from t3code. Comments and SQL are not copy, so only plain strings and
 // untagged template literals are checked.

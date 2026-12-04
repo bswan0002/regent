@@ -10,15 +10,15 @@
  *   Adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
  *   message is the Reply when the Thread serves exactly one open Request and nothing holds it.
  * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the Delegates it was
- *   to answer, cancels the Questions it asked, and sends Ben to the Questions it was asked.
+ *   to answer, cancels the Questions it asked, and sends the user to the Questions it was asked.
  * - `questionUnanswered` opens a Question's `question-unanswered` Attention item (#51).
  * - `questionConcerns` finds the Request a Question is about, for its envelope.
  * - `failServedRequests` fails the Delegates a live Thread can no longer answer: it hit the
  *   crash-loop cap, or lost a session regent cannot re-seed by itself (on hold).
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
- * - `endRequest` records an ending and delivers it to the requester: Ben's Inbox at once, or the
- *   requester's Thread through the same effect. Ben is not told of a Reply to a Request a Hook
- *   opened for him. An ending of an `all` Batch always goes through the effect, even one nobody
+ * - `endRequest` records an ending and delivers it to the requester: the user's Inbox at once, or the
+ *   requester's Thread through the same effect. The user is not told of a Reply to a Request a Hook
+ *   opened for them. An ending of an `all` Batch always goes through the effect, even one nobody
  *   is told of, since it may complete the Batch (#147).
  * - `batchAwaits` is the rule that holds an `all` Batch's endings: until every Request in it has
  *   ended and every ending its requester is told of has reached its Inbox.
@@ -34,14 +34,14 @@
  * subagents and background tasks hold, commands and monitors do not). Deviations:
  * - t3code's child is waiting on its own delegated tasks through the subagent records of the
  *   same parent/child edge; regent reads the Thread's open outgoing Requests, Questions included.
- * - A turn Ben started never counts as the Reply (#44, story 32). t3code has no such origin.
+ * - A turn the user started never counts as the Reply (#44, story 32). t3code has no such origin.
  * - Delivery is a plain queued Message to the requester (#48). #49 refines it into t3code's
  *   `planDelegatedCompletionDelivery` (steer or queue, endings delivered together, the 16 KB cap).
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { benReceives } from "../attention/AttentionModule.ts";
+import { humanReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
@@ -96,7 +96,7 @@ export type RequestPart = "request" | "ending";
 export interface RequestRow {
   readonly request_id: string;
   readonly kind: RequestKind;
-  /** A Thread id, or `ben`. */
+  /** A Thread id, or `human`. */
   readonly requester: string;
   readonly responder: string;
   readonly task: string;
@@ -132,7 +132,7 @@ export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
 
 export interface BatchRow {
   readonly batch_id: string;
-  /** A Thread id, or `ben`. */
+  /** A Thread id, or `human`. */
   readonly requester: string;
   readonly wake_policy: WakePolicy;
   readonly created_at: number;
@@ -256,16 +256,16 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
   return planned;
 });
 
-/** Whether a Hook opened the Request for Ben: its responder is a Child the Hook created. */
+/** Whether a Hook opened the Request for the user: its responder is a Child the Hook created. */
 const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
-  request.requester !== "ben" || request.kind !== "delegate"
+  request.requester !== "human" || request.kind !== "delegate"
     ? Effect.succeed(false)
     : sql<{ readonly creator: string | null }>`
         SELECT creator FROM threads WHERE thread_id = ${request.responder}
       `.pipe(Effect.map((rows) => isHookSender(rows[0]?.creator ?? "")));
 
 /**
- * Ends an open Request, and delivers the ending to its requester: to Ben's Inbox in this same
+ * Ends an open Request, and delivers the ending to its requester: to the user's Inbox in this same
  * command, or to the requester's Thread through an effect, which never spends its Wake budget.
  */
 export const endRequest = Effect.fn("requests.endRequest")(function* (
@@ -304,8 +304,8 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
           )),
         ]
       : stalledResolved;
-  // A Hook's Delegate made with no Parent asks for Ben, but its Reply is the Hook's business: its
-  // `post-request-end` runs. A failure or cancel still reaches him (#187).
+  // A Hook's Delegate made with no Parent asks for the user, but its Reply is the Hook's business: its
+  // `post-request-end` runs. A failure or cancel still reaches them (#187).
   const quiet =
     input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)));
   const ended = newEvent(RequestEnded, {
@@ -317,10 +317,10 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     ...(quiet ? { quiet: true } : {}),
   });
   // Any ending of an `all` Batch may be its last, so the requester's side always hears of it,
-  // under its own lock, once this commits: Ben's Batch included (#147).
+  // under its own lock, once this commits: the user's Batch included (#147).
   const all = yield* inAllBatch(sql, request);
   if (quiet && !all) return { events: [ended, ...resolved], effects: [] } satisfies Planned;
-  if (request.requester !== "ben" || all) {
+  if (request.requester !== "human" || all) {
     return {
       events: [ended, ...resolved],
       effects: [sendEffect(request.request_id, "ending", request.requester)],
@@ -334,7 +334,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   if (responder === undefined) {
     return { events: [ended, ...resolved], effects: [] } satisfies Planned;
   }
-  const received = yield* benReceives(sql, commandId, now, {
+  const received = yield* humanReceives(sql, commandId, now, {
     messageId: `reply:${request.request_id}`,
     sender: responder,
     body: endingText(request, input.state, input.outcome),
@@ -349,7 +349,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   } satisfies Planned;
 });
 
-/** What Ben reads for an ending in his Inbox. A Thread's envelope adds the same header itself. */
+/** What the user reads for an ending in their Inbox. A Thread's envelope adds the same header itself. */
 export const endingText = (request: RequestRow, state: RequestState, outcome: string) =>
   state === "replied"
     ? `Reply to Request ${request.request_id} ("${firstLine(request.task)}"):\n\n${outcome}`
@@ -393,7 +393,7 @@ export interface EndingTurn {
  *   deliveries the turn read first, the one that started it and on pi any prompt it accepted that
  *   folded into it, so their Requests count;
  * - the turn completed (not interrupted, failed, or cut off) with a final message;
- * - Ben did not start it;
+ * - the user did not start it;
  * - the Thread has no open outgoing Requests (Delegates or Questions);
  * - no background subagent or background task the Thread started is pending.
  * Otherwise nothing: a later turn's end tries again.
@@ -405,7 +405,7 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
   threadId: string,
   turn: EndingTurn,
 ) {
-  if (turn.outcome !== "completed" || turn.origin === "ben" || turn.backgroundPending) {
+  if (turn.outcome !== "completed" || turn.origin === "human" || turn.backgroundPending) {
     return NOTHING();
   }
   // A turn that said nothing is no answer: a `/compact` or other local command runs as a turn
@@ -449,7 +449,7 @@ const waitingRequestMessages = (sql: SqlClient.SqlClient, requestIds: ReadonlyAr
  * Ends what an archived Thread leaves open (#44, stories 35 and 72):
  * - each Delegate Request it was to answer fails, with the reason and its last assistant message;
  * - each Question it asked is cancelled, since nobody waits for the answer any more;
- * - each Question it was asked stays open for Ben, who gets its `question-unanswered` item now.
+ * - each Question it was asked stays open for the user, who gets its `question-unanswered` item now.
  */
 export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(function* (
   sql: SqlClient.SqlClient,
@@ -523,8 +523,8 @@ const withLastMessage = Effect.fn("requests.withLastMessage")(function* (
  * Fails the open Delegate Requests a live Thread is the responder of, when it can no longer answer
  * them by itself: it hit the crash-loop cap, or lost a session regent cannot re-seed on its own
  * (on hold) (#44, story 35; #50). The failure carries the reason and its last assistant message.
- * Their Messages still waiting leave its Inbox, so Ben's next word does not hand it work that
- * already ended. Questions it was asked stay open: Ben can still answer them.
+ * Their Messages still waiting leave its Inbox, so the user's next word does not hand it work that
+ * already ended. Questions it was asked stay open: the user can still answer them.
  */
 export const failServedRequests = Effect.fn("requests.failServedRequests")(function* (
   sql: SqlClient.SqlClient,
@@ -596,7 +596,7 @@ export const questionUnanswered = Effect.fn("requests.questionUnanswered")(funct
     WHERE thread_id IN (${question.requester}, ${question.responder})
   `;
   const label = (id: string) => {
-    if (id === "ben") return "you";
+    if (id === "human") return "you";
     const row = names.find((candidate) => candidate.thread_id === id);
     return row === undefined ? id : `${row.project}/${row.name}`;
   };
@@ -746,7 +746,7 @@ export const openStalled = Effect.fn("requests.openStalled")(function* (
       return row === undefined ? id : `${row.project}/${row.name}`;
     };
     const responder = label(request.responder);
-    const requester = request.requester === "ben" ? "Your" : `${label(request.requester)}'s`;
+    const requester = request.requester === "human" ? "Your" : `${label(request.requester)}'s`;
     const minutes = Math.floor((now - request.created_at) / 60_000);
     const raised = yield* openAttention(sql, commandId, now, {
       kind: "request-stalled",

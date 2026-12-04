@@ -1,5 +1,5 @@
 /**
- * Enter in `regent tui` (#161): Ben's `thread.attach` on the selected Thread, with the TUI's own
+ * Enter in `regent tui` (#161): the user's `thread.attach` on the selected Thread, with the TUI's own
  * Rex block as the Origin and focus moving to the Thread, as `regent attach` sends it.
  */
 import * as Effect from "effect/Effect";

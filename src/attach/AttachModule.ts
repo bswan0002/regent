@@ -26,9 +26,9 @@
  * Detach (`detach.ts`), on the wrapper's exit report (or an Attach that never got its TUI
  * running), decides by the Turn ledger: a turn still open died mid-turn, so it is cut and
  * resumed Headless with a Continuation; otherwise the Thread is idle, and its waiting Messages
- * are delivered Headless, unless Ben stopped its last turn (amendment 11 of #1). pi reports Ben's stop itself. Claude
+ * are delivered Headless, unless the user stopped its last turn (amendment 11 of #1). pi reports the user's stop itself. Claude
  * fires no hook for it, so its `SessionEnd` hook reads the transcript: a turn ending in Claude's
- * user-interrupt marker is closed there as Ben's stop, and one without it stays open for Detach
+ * user-interrupt marker is closed there as the user's stop, and one without it stays open for Detach
  * (`../claude/turns.ts`). After a Daemon crash, the Headless module's recovery command
  * keeps an Attach whose TUI still runs and Detaches the rest (#13).
  *
@@ -42,7 +42,7 @@
  * which makes the session if there is none yet), and `attach.served` opens the Layout on the
  * process's endpoint. The Headless process keeps the Lease, its turns, and the Thread's
  * deliveries throughout, so the Attach's row holds the wrapper's token and the TUI's pid. While
- * attached, the Driver leaves Approvals and dialogs to Ben in the TUI. Detach is the TUI exiting: the process runs on, and what the
+ * attached, the Driver leaves Approvals and dialogs to the user in the TUI. Detach is the TUI exiting: the process runs on, and what the
  * TUI never answered goes back to regent (`headless.tui-left`).
  *
  * t3code has no TUI handoff (ADR-0003), so this module follows #1 and the shapes of t3code's
@@ -247,7 +247,7 @@ const HandedOffPayload = Schema.Struct({
 const AbortPayload = Schema.Struct({
   attachId: Schema.String,
   reason: Schema.String,
-  /** The Layout failed or never started the TUI: Ben's to fix, so an Attention item says why. */
+  /** The Layout failed or never started the TUI: the user's to fix, so an Attention item says why. */
   layoutFailed: Schema.optionalKey(Schema.Boolean),
   /**
    * The Layout exited with an error, which ends the Attach only while no wrapper has claimed
@@ -460,8 +460,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     const agent =
       payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
     const requestedBy: RequestedBy =
-      agent !== undefined ? "agent" : hook !== undefined ? hookSenderOf(hook.name) : "ben";
-    return { agent, requestedBy, focus: payload.focus ?? requestedBy === "ben" };
+      agent !== undefined ? "agent" : hook !== undefined ? hookSenderOf(hook.name) : "human";
+    return { agent, requestedBy, focus: payload.focus ?? requestedBy === "human" };
   });
 
   /** The agent Attach rule (#160). The agent's own block is the Origin, whatever its shell named. */
@@ -540,7 +540,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   /**
    * Begins an Attach's handoff: stages `begin`, then asks the Headless module to yield the
    * Thread's process. Deliveries whose effects this cancels go back to the Inbox, for the TUI's
-   * Adapter. The TUI asks Ben natively, so pending Approvals are superseded (#12). A call blocked
+   * Adapter. The TUI asks the user natively, so pending Approvals are superseded (#12). A call blocked
    * on one never reaches a tool boundary, so the yield interrupts at once instead.
    */
   const handOff = Effect.fn("AttachModule.handOff")(function* (
@@ -663,17 +663,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   });
 
   /**
-   * Why a Hook's or an agent's Detach must leave the TUI open (ADR-0015): Ben asked for it, or
-   * he has typed in it, so it is his.
+   * Why a Hook's or an agent's Detach must leave the TUI open (ADR-0015): the user asked for it, or
+   * they have typed in it, so it is theirs.
    */
-  const whyTuiIsBens = Effect.fn("AttachModule.whyTuiIsBens")(function* (
+  const whyTuiIsTheHumans = Effect.fn("AttachModule.whyTuiIsTheHumans")(function* (
     row: Decisions.AttachmentRow,
     thread: Decisions.ThreadRow,
   ) {
-    if (row.requested_by === "ben") return `you opened ${describe(thread)}'s TUI`;
+    if (row.requested_by === "human") return `you opened ${describe(thread)}'s TUI`;
     const typed = yield* sql`
       SELECT 1 FROM turns
-      WHERE thread_id = ${row.thread_id} AND origin = 'ben' AND started_at >= ${row.created_at}
+      WHERE thread_id = ${row.thread_id} AND origin = 'human' AND started_at >= ${row.created_at}
       LIMIT 1
     `;
     return typed.length > 0 ? `you have typed in ${describe(thread)}'s TUI` : undefined;
@@ -710,7 +710,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
           const asker = yield* askedBy(payload, hook);
-          if (payload.here === true && asker.requestedBy !== "ben") {
+          if (payload.here === true && asker.requestedBy !== "human") {
             return yield* reject(
               "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
             );
@@ -871,8 +871,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               "An agent cannot force a Detach: only the human or a Hook can close a TUI that is the human's.",
             );
           }
-          if (requestedBy !== "ben" && payload.force !== true) {
-            const reason = yield* whyTuiIsBens(row, thread);
+          if (requestedBy !== "human" && payload.force !== true) {
+            const reason = yield* whyTuiIsTheHumans(row, thread);
             if (reason !== undefined) {
               const refusal =
                 requestedBy === "agent"

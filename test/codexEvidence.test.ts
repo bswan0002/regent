@@ -160,7 +160,7 @@ describe("Codex's evidence reader", () => {
     }),
   );
 
-  it.effect("leaves no regent prompt in the queue, and Ben's own where they are", () =>
+  it.effect("leaves no regent prompt in the queue, and the user's own where they are", () =>
     Effect.gen(function* () {
       // d9 is no delivery the settle asks about, such as one sent before regent stored its text.
       const home = homeWith({ queued: [codexPromptId("d1"), "tui-typed", codexPromptId("d9")] });

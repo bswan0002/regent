@@ -78,7 +78,7 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
         origin,
       );
       const attached = await live.attached("guide/floater");
-      expect(attached.attach).toMatchObject({ requestedBy: "ben", origin });
+      expect(attached.attach).toMatchObject({ requestedBy: "human", origin });
       expect(floating()).toEqual([{ state: "minimized", blocks: ["floater"] }]);
 
       await live.regent("detach", "guide/floater");

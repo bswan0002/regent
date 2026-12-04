@@ -1,15 +1,15 @@
 /**
- * Attention items and Ben's Inbox (ticket #6): the read models, `ben` as a real recipient, and
+ * Attention items and the user's Inbox (ticket #6): the read models, `human` as a real recipient, and
  * the queries behind `regent attention` and `regent inbox`.
  *
- * `ben` is a real sender and recipient (#1, story 61): a Thread's Message to `ben` is stored in
- * Ben's Inbox and opens an Attention item at once, so an agent never sees Ben as offline (the
- * relay spike's defect). The item resolves when Ben reads the Message with `regent inbox`, or
- * when he sends that Thread a Message, which answers it.
+ * `human` is a real sender and recipient (#1, story 61): a Thread's Message to `human` is stored in
+ * the user's Inbox and opens an Attention item at once, so an agent never sees the user as offline (the
+ * relay spike's defect). The item resolves when the user reads the Message with `regent inbox`, or
+ * when they send that Thread a Message, which answers it.
  *
  * t3code's nearest counterpart is `send_to_user` (`apps/server/src/mcp/toolkits/message/tools.ts`,
  * commit 73c1866), which shows the user a message in the caller's own thread. regent has no chat
- * UI (ADR-0001), so a Message to Ben goes to an Inbox he reads from any terminal.
+ * UI (ADR-0001), so a Message to the user goes to an Inbox they read from any terminal.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -18,9 +18,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import {
+  type Command,
   command,
   CommandRejected,
   DaemonEngine,
+  type DecideContext,
   type ModuleFactory,
   projector,
   query,
@@ -39,29 +41,32 @@ import { commandOperation, NoResult } from "../engine/Operation.ts";
 import {
   ATTENTION_LIST,
   AttentionList,
-  BEN_INBOX,
-  BEN_INBOX_READ,
-  BEN_RECEIVE,
-  BenInbox,
-  BenInboxRead,
-  BenReceive,
+  HUMAN_INBOX,
+  HUMAN_INBOX_READ,
+  HUMAN_RECEIVE,
+  HumanInbox,
+  HumanInboxRead,
+  HumanReceive,
+  LegacyHumanInbox,
+  LegacyHumanInboxRead,
+  LegacyHumanReceive,
 } from "./operations.ts";
 
 const ATTENTION_DAEMON_STARTED = "attention.daemon-started";
 
-const BenMessageReceived = eventDefinition("ben.message-received", {
+const HumanMessageReceived = eventDefinition("human.message-received", {
   payload: Schema.Struct({
     messageId: Schema.String,
     senderThreadId: Schema.String,
     body: Schema.String,
   }),
 });
-const BenMessagesRead = eventDefinition("ben.messages-read", {
+const HumanMessagesRead = eventDefinition("human.messages-read", {
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
 });
 
-/** The cause key of a Message to `ben`'s Attention item. */
-const benMessageCause = (messageId: string) => `message-to-ben:${messageId}`;
+/** The cause key of a Message to `human`'s Attention item. */
+const humanMessageCause = (messageId: string) => `message-to-human:${messageId}`;
 
 /** At Daemon start: the previous run's Daemon-wide effect failures are behind it. */
 const AttentionDaemonStarted = commandOperation(ATTENTION_DAEMON_STARTED, {
@@ -69,7 +74,7 @@ const AttentionDaemonStarted = commandOperation(ATTENTION_DAEMON_STARTED, {
   result: NoResult,
 });
 
-interface BenMessageRow {
+interface HumanMessageRow {
   readonly message_id: string;
   readonly sender_thread_id: string;
   readonly body: string;
@@ -85,11 +90,11 @@ const iso = (millis: number | null) =>
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /**
- * A Message to Ben's Inbox from a Thread, with its Attention item: what `ben.receive` commits,
- * and what a Reply to one of Ben's own Requests commits in the deciding command (#48). The
+ * A Message to the user's Inbox from a Thread, with its Attention item: what `human.receive` commits,
+ * and what a Reply to one of the user's own Requests commits in the deciding command (#48). The
  * caller picks `messageId`, so a replay never stores two.
  */
-export const benReceives = Effect.fn("AttentionModule.benReceives")(function* (
+export const humanReceives = Effect.fn("AttentionModule.humanReceives")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
   now: number,
@@ -108,15 +113,17 @@ export const benReceives = Effect.fn("AttentionModule.benReceives")(function* (
   const { messageId, sender, body } = input;
   const preview = body.split("\n")[0]!.slice(0, 120);
   const raised = yield* openAttention(sql, commandId, now, {
-    kind: "message-to-ben",
+    kind: "message-to-human",
     threadId: sender.thread_id,
-    causeKey: benMessageCause(messageId),
+    causeKey: humanMessageCause(messageId),
     summary: `${sender.project}/${sender.name} ${input.what ?? "sent you a Message"}: ${preview}`,
     hint: `Read it with \`regent inbox\`, or answer with \`regent send ${sender.project}/${sender.name} "..."\`.`,
   });
   return combine(
     {
-      events: [newEvent(BenMessageReceived, { messageId, senderThreadId: sender.thread_id, body })],
+      events: [
+        newEvent(HumanMessageReceived, { messageId, senderThreadId: sender.thread_id, body }),
+      ],
     },
     raised,
   );
@@ -126,28 +133,68 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
 
+  // Each handler is served under its name and under its name from before #477 (`operations.ts`).
+  const receive = Effect.fn("attention.receive")(function* (
+    { commandId, threadId, payload }: Command<typeof HumanReceive.payload.Type>,
+    { now }: DecideContext,
+  ) {
+    if (threadId !== payload.from.threadId) {
+      return yield* reject("A Message to the human is addressed from its sending Thread.");
+    }
+    const sender = yield* authenticateAgent(sql, payload.from);
+    const messageId = `human:${commandId}`;
+    const received = yield* humanReceives(sql, commandId, now, {
+      messageId,
+      sender,
+      body: payload.body,
+    });
+    yield* stage(received.events);
+    return {
+      effects: received.effects,
+      result: { messageId, outcome: "delivered" as const },
+    };
+  });
+  const inboxRead = Effect.fn("attention.inboxRead")(function* ({
+    payload,
+  }: Command<typeof HumanInboxRead.payload.Type>) {
+    const unread = (yield* sql<{ readonly message_id: string }>`
+      SELECT message_id FROM human_messages WHERE read_at IS NULL
+    `)
+      .map((row) => row.message_id)
+      .filter((id) => payload.messageIds.includes(id));
+    if (unread.length === 0) return { result: { read: [] } };
+    const resolved = yield* resolveAttention(
+      sql,
+      { causeKeys: unread.map(humanMessageCause) },
+      "You read the Message.",
+    );
+    yield* stage([newEvent(HumanMessagesRead, { messageIds: unread }), ...resolved]);
+    return { result: { read: unread } };
+  });
+  const inbox = ({ all }: typeof HumanInbox.input.Type) =>
+    sql<HumanMessageRow>`
+      SELECT m.*, t.project, t.name FROM human_messages m
+      LEFT JOIN threads t ON t.thread_id = m.sender_thread_id
+      WHERE ${all === true ? 1 : 0} = 1 OR m.read_at IS NULL
+      ORDER BY m.created_at, m.rowid
+    `.pipe(
+      Effect.map((rows) => ({
+        messages: rows.map((row) => ({
+          id: row.message_id,
+          from: row.project === null ? row.sender_thread_id : `${row.project}/${row.name}`,
+          fromThreadId: row.sender_thread_id,
+          body: row.body,
+          createdAt: iso(row.created_at)!,
+          readAt: iso(row.read_at),
+        })),
+      })),
+    );
+
   return {
     name: "attention",
     commands: {
-      [BEN_RECEIVE]: command(BenReceive, ({ commandId, threadId, payload }, { now }) =>
-        Effect.gen(function* () {
-          if (threadId !== payload.from.threadId) {
-            return yield* reject("A Message to the human is addressed from its sending Thread.");
-          }
-          const sender = yield* authenticateAgent(sql, payload.from);
-          const messageId = `ben:${commandId}`;
-          const received = yield* benReceives(sql, commandId, now, {
-            messageId,
-            sender,
-            body: payload.body,
-          });
-          yield* stage(received.events);
-          return {
-            effects: received.effects,
-            result: { messageId, outcome: "delivered" as const },
-          };
-        }),
-      ),
+      [HUMAN_RECEIVE]: command(HumanReceive, receive),
+      [LegacyHumanReceive.name]: command(LegacyHumanReceive, receive),
       [ATTENTION_DAEMON_STARTED]: command(AttentionDaemonStarted, () =>
         Effect.gen(function* () {
           yield* stage([
@@ -167,23 +214,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
           return {};
         }),
       ),
-      [BEN_INBOX_READ]: command(BenInboxRead, ({ payload }) =>
-        Effect.gen(function* () {
-          const unread = (yield* sql<{ readonly message_id: string }>`
-            SELECT message_id FROM ben_messages WHERE read_at IS NULL
-          `)
-            .map((row) => row.message_id)
-            .filter((id) => payload.messageIds.includes(id));
-          if (unread.length === 0) return { result: { read: [] } };
-          const resolved = yield* resolveAttention(
-            sql,
-            { causeKeys: unread.map(benMessageCause) },
-            "You read the Message.",
-          );
-          yield* stage([newEvent(BenMessagesRead, { messageIds: unread }), ...resolved]);
-          return { result: { read: unread } };
-        }),
-      ),
+      [HUMAN_INBOX_READ]: command(HumanInboxRead, inboxRead),
+      [LegacyHumanInboxRead.name]: command(LegacyHumanInboxRead, inboxRead),
     },
     recover: Effect.suspend(() =>
       engine.dispatch({
@@ -215,16 +247,16 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
           WHERE item_id = ${p.itemId} AND resolved_at IS NULL
         `.pipe(Effect.asVoid);
       }),
-      projector(BenMessageReceived, (event) => {
+      projector(HumanMessageReceived, (event) => {
         const p = event.payload;
         return sql`
-          INSERT INTO ben_messages (message_id, sender_thread_id, body, created_at)
+          INSERT INTO human_messages (message_id, sender_thread_id, body, created_at)
           VALUES (${p.messageId}, ${p.senderThreadId}, ${p.body}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
-      projector(BenMessagesRead, (event) =>
+      projector(HumanMessagesRead, (event) =>
         sql`
-          UPDATE ben_messages SET read_at = ${event.occurredAt}
+          UPDATE human_messages SET read_at = ${event.occurredAt}
           WHERE ${sql.in("message_id", event.payload.messageIds)} AND read_at IS NULL
         `.pipe(Effect.asVoid),
       ),
@@ -233,25 +265,8 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
       [ATTENTION_LIST]: query(AttentionList, ({ all }) =>
         listItems(sql, all === true).pipe(Effect.map((items) => ({ items }))),
       ),
-      [BEN_INBOX]: query(BenInbox, ({ all }) =>
-        sql<BenMessageRow>`
-          SELECT m.*, t.project, t.name FROM ben_messages m
-          LEFT JOIN threads t ON t.thread_id = m.sender_thread_id
-          WHERE ${all === true ? 1 : 0} = 1 OR m.read_at IS NULL
-          ORDER BY m.created_at, m.rowid
-        `.pipe(
-          Effect.map((rows) => ({
-            messages: rows.map((row) => ({
-              id: row.message_id,
-              from: row.project === null ? row.sender_thread_id : `${row.project}/${row.name}`,
-              fromThreadId: row.sender_thread_id,
-              body: row.body,
-              createdAt: iso(row.created_at)!,
-              readAt: iso(row.read_at),
-            })),
-          })),
-        ),
-      ),
+      [HUMAN_INBOX]: query(HumanInbox, inbox),
+      [LegacyHumanInbox.name]: query(LegacyHumanInbox, inbox),
     },
   };
 });

@@ -66,7 +66,7 @@ const request = (rexSession: string, origin: string | null, focus: boolean): Lay
   cwd: "/tmp",
   origin: origin === null ? null : { block: origin },
   parent: null,
-  requestedBy: "ben",
+  requestedBy: "human",
   focus,
   command: ["sleep", "600"],
 });

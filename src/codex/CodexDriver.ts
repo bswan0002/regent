@@ -31,7 +31,7 @@
  *   `clientUserMessageId: "regent:<delivery id>"` (`codexPromptId`), which a restarted Daemon
  *   can rebuild to find the prompt in the thread's turns or queue (ADR-0017). A turn that
  *   starts while regent has nothing waiting is reported once its first item shows whose it is:
- *   Ben's (`byBen`) when it opens with input from another client (an attached TUI), Codex's
+ *   The user's (`byHuman`) when it opens with input from another client (an attached TUI), Codex's
  *   own otherwise.
  * - An interrupt also removes regent's queued prompts first (reported `input-dropped`) and then
  *   stops the turn's background terminals with `thread/backgroundTerminals/clean`, the method
@@ -44,8 +44,8 @@
  *   persists a new thread's rollout, so a TUI can resume it before its first turn.
  * - Attach (#60) opens `codex resume <id> --remote <socket>` on the running app-server
  *   (`attachEndpoint`), a second client of it: t3code has no TUI. A turn that ends
- *   `interrupted` without regent asking was Ben's Esc in that TUI (`turn-ended.byBen`).
- * - Headless only answers what Ben can answer later: MCP elicitations and `request_user_input`
+ *   `interrupted` without regent asking was the user's Esc in that TUI (`turn-ended.byHuman`).
+ * - Headless only answers what the user can answer later: MCP elicitations and `request_user_input`
  *   are cancelled and reported, as the pi Driver cancels extension dialogs.
  * - regent's instructions go as `developerInstructions`, which persist with the thread, in
  *   place of t3code's per-turn `additionalContext`.
@@ -164,7 +164,7 @@ const isWriterLocked = (error: CodexFailure) =>
 const isNoActiveTurn = (error: CodexFailure) =>
   isRequestError(error) && /no active turn|expected.*turn|turn.*mismatch/i.test(error.errorMessage);
 
-/** What Codex's approval requests carry, for the Approval Ben reads. */
+/** What Codex's approval requests carry, for the Approval the user reads. */
 const approvalRequest = (
   request: CodexAppServerIncomingRequest,
   fileChanges: ReadonlyMap<string, ReadonlyArray<string>>,
@@ -220,7 +220,7 @@ const approvalRequest = (
   }
 };
 
-/** Ben's answer as the reply Codex's request expects. */
+/** The user's answer as the reply Codex's request expects. */
 const approvalReply = (request: CodexAppServerIncomingRequest, answer: ApprovalAnswer): unknown => {
   if (request.method === "item/permissions/requestApproval") {
     if (answer.decision === "deny") return { permissions: {}, scope: "turn" };
@@ -312,7 +312,7 @@ const threadConfig = (
     if (value !== undefined) adapterEnv[key] = value;
   }
   // The agent's shells inherit the app-server's env, but Codex's default shell policy drops
-  // `*TOKEN*` variables, and Ben's may drop more, so `regent` there could not prove its Thread
+  // `*TOKEN*` variables, and the user's may drop more, so `regent` there could not prove its Thread
   // (#234, `../cli/shellIdentity.ts`). t3code passes its `T3CODE_THREAD_ID` to Codex shells the
   // same way (`CodexAdapterV2.ts:1792`, latest main).
   const shellEnv: Record<string, string> = {};
@@ -367,19 +367,19 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     let finalText: string | undefined;
     let interruptRequested = false;
     /**
-     * The running turn started while regent had nothing waiting: Ben's from a TUI, or Codex's
+     * The running turn started while regent had nothing waiting: the user's from a TUI, or Codex's
      * own. Its `turn-started` waits for the turn's first item, whose `clientId` tells which.
      */
     let unannounced = false;
     /** The paths each file-change item touches, for its Approval. */
     const fileChanges = new Map<string, ReadonlyArray<string>>();
     /**
-     * A TUI shares the process (#60). Its Approvals and dialogs are Ben's to answer there: every
+     * A TUI shares the process (#60). Its Approvals and dialogs are the user's to answer there: every
      * client gets the request (Codex spike, Q4 #4), so the Driver reports none and waits for
      * `serverRequest/resolved`.
      */
     let tuiAttached = false;
-    /** Approvals waiting for Ben, by request id. */
+    /** Approvals waiting for the user, by request id. */
     const approvals = new Map<string, Deferred.Deferred<ApprovalAnswer>>();
     /** The Account's rate limits, merged from Codex's sparse updates. */
     let rateLimits: RateLimitSnapshot | undefined;
@@ -415,7 +415,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         case "item/started": {
           const item = field(params, "item");
           if (unannounced) {
-            // Ben's input carries his client's id (the TUI's); Codex's own turn carries none.
+            // The user's input carries their client's id (the TUI's); Codex's own turn carries none.
             const clientId =
               stringField(item, "type") === "userMessage"
                 ? stringField(item, "clientId")
@@ -423,7 +423,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             unannounced = false;
             yield* emit(
               clientId !== undefined && !isRegentPrompt(clientId)
-                ? { type: "turn-started", byBen: true }
+                ? { type: "turn-started", byHuman: true }
                 : { type: "turn-started" },
             );
           }
@@ -490,8 +490,8 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           const detail = stringField(error, "message") ?? stringField(finalError, "message");
           const errorInfo = field(error, "codexErrorInfo") ?? field(finalError, "codexErrorInfo");
           finalError = undefined;
-          // Interrupted without regent asking, while a TUI is on the process: Ben's Esc there.
-          const byBen = status === "interrupted" && !interruptRequested && tuiAttached;
+          // Interrupted without regent asking, while a TUI is on the process: the user's Esc there.
+          const byHuman = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
           // Codex loses a steer the turn ended without reading (#338): the Inbox requeues it. A
           // steer still unanswered is settled by its answer.
@@ -508,7 +508,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             finalText,
             promptRefs: turnRefs,
             ...(outcome === "failed" && detail !== undefined ? { detail } : {}),
-            ...(byBen ? { byBen } : {}),
+            ...(byHuman ? { byHuman } : {}),
           };
           if (outcome !== "failed") return yield* emit(ended);
           return yield* emitLater(
@@ -566,7 +566,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       { announced: boolean; readonly goHeadless: Effect.Effect<void> }
     >();
 
-    /** Waits for a person's answer: Ben's through regent when Headless, or in the TUI. */
+    /** Waits for a person's answer: the user's through regent when Headless, or in the TUI. */
     const awaitPerson = Effect.fn("CodexDriver.awaitPerson")(function* <A>(
       requestId: string,
       reply: Deferred.Deferred<A>,
@@ -652,7 +652,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
               answers: Object.fromEntries(ids.map((id) => [id, { answers: [ASK_REDIRECT] }])),
             };
           }
-          // Titled by the first question, as Claude's AskUserQuestion is, so Ben's list shows it.
+          // Titled by the first question, as Claude's AskUserQuestion is, so the user's list shows it.
           const asked = Array.isArray(questions)
             ? questions.flatMap((question) => stringField(question, "question") ?? [])
             : [];
@@ -945,7 +945,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         Effect.suspend(() => {
           tuiAttached = attached;
           if (attached) return Effect.void;
-          // The TUI left: what it never answered goes to Ben through regent, as Headless.
+          // The TUI left: what it never answered goes to the user through regent, as Headless.
           const unannounced = [...waiting.values()].filter((entry) => !entry.announced);
           return Effect.forEach(unannounced, (entry) => entry.goHeadless, { discard: true });
         }),

@@ -13,7 +13,7 @@
  *
  * Archiving a Thread (and each Thread an archive cascades to) asks for `workspace.cleanup`, which
  * inspects the Workspace and removes it only when clean and merged or pushed, else keeps it and
- * raises `workspace-kept`. `regent workspace rm` asks for the same effect with Ben's `--force`.
+ * raises `workspace-kept`. `regent workspace rm` asks for the same effect with the user's `--force`.
  *
  * Deviations, from t3code at commit 73c1866 and from #44:
  * - t3code's `ThreadLaunchService` claims the thread first and prepares its folder in a forked
@@ -25,7 +25,7 @@
  *   `failed`, and its name free. Its record stays, as every archived Thread's does, so `show`
  *   still explains it.
  * - A creation re-run after a Daemon restart adopts a worktree already on the branch instead of
- *   running Ben's command again, so work his command does after making the worktree is skipped.
+ *   running the user's command again, so work their command does after making the worktree is skipped.
  *   Re-running would fail on the existing branch instead.
  */
 import * as Schema from "effect/Schema";
@@ -89,7 +89,7 @@ export const WORKSPACE_CLEANUP_EFFECT = "workspace.cleanup";
 export const WORKSPACE_CREATED = "workspace.created";
 /** The cleanup effect's report. */
 export const WORKSPACE_CLEANED = "workspace.cleaned";
-/** `regent workspace rm <thread> [--force]`. Ben only. */
+/** `regent workspace rm <thread> [--force]`. The user only. */
 export const WORKSPACE_REMOVE = "workspace.remove";
 
 /** One event when a Thread's Workspace leaves `creating` or `removing`. */

@@ -147,7 +147,7 @@ const cellsOf = (row: ThreadRow, now: number): Cells => {
       served === null
         ? ""
         : // The TUI is the human's, so their own Requests are from "you".
-          `${served.firstLine} · ${ageOf(served.openedAt, now)} from ${served.requester === "ben" ? "you" : served.requester}`,
+          `${served.firstLine} · ${ageOf(served.openedAt, now)} from ${served.requester === "human" ? "you" : served.requester}`,
   };
 };
 

@@ -124,7 +124,7 @@ export const claudeSession = (options: {
           }),
         ),
       ),
-    /** Ben pressed Esc: Claude writes its marker, and fires no hook (turn spike 3a). */
+    /** The user pressed Esc: Claude writes its marker, and fires no hook (turn spike 3a). */
     escape: (promptId: string) =>
       Effect.sync(() =>
         write({

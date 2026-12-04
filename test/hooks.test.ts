@@ -13,7 +13,7 @@ import * as Exit from "effect/Exit";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { ApprovalAnswer } from "../src/approvals/operations.ts";
-import { BenInboxRead } from "../src/attention/operations.ts";
+import { HumanInboxRead } from "../src/attention/operations.ts";
 import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
 import { QuestionAnswer } from "../src/requests/operations.ts";
 import { ThreadArchive, ThreadCreate } from "../src/threads/operations.ts";
@@ -30,7 +30,7 @@ const asHook = (fixture: DelegateFixture, run: FakeHookRun) =>
 /** A pi Parent with a live process and Adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
@@ -159,7 +159,7 @@ describe("lifecycle Hooks", () => {
   it.effect("runs no Hook for an event the config leaves out", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npost-archive = ["archived"]' });
-      const thread = (yield* fixture.verbs.ben.create({
+      const thread = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "quiet",
       })).thread;
@@ -174,7 +174,7 @@ describe("lifecycle Hooks", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nnudge = ["nudge"]' });
       const { regent, verbs, hooks } = fixture;
-      const target = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "target" }))
+      const target = (yield* verbs.human.create({ where: { project: "alpha" }, name: "target" }))
         .thread;
       yield* hooks.next;
       hooks.play((run) =>
@@ -190,7 +190,7 @@ describe("lifecycle Hooks", () => {
           }),
         ).pipe(Effect.orDie),
       );
-      yield* verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       const process = yield* fixture.processOf(fixture.pi, target.id);
       expect(process.prompts).toHaveLength(1);
       expect(process.prompts[0]).toContain(`the human's Hook "nudge"`);
@@ -214,16 +214,16 @@ describe("lifecycle Hooks", () => {
               yield* client.tryDispatch(ApprovalAnswer, { approvalId: "a", decision: "allow" }),
               yield* client.tryDispatch(QuestionAnswer, { questionId: "q", answer: "yes" }),
               yield* client.tryDispatch(WakeBudgetReset, {}, { threadId }),
-              yield* client.tryDispatch(BenInboxRead, { messageIds: [] }),
+              yield* client.tryDispatch(HumanInboxRead, { messageIds: [] }),
             );
             return OK;
           }),
         ).pipe(Effect.orDie),
       );
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "target" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "target" });
       yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual(
-        ["approval.answer", "question.answer", "wake.budget.reset", "ben.inbox.read"].map(
+        ["approval.answer", "question.answer", "wake.budget.reset", "human.inbox.read"].map(
           (type) => `Hook "meddle" cannot send ${type}: only the human can.`,
         ),
       );
@@ -235,7 +235,7 @@ describe("lifecycle Hooks", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nlook = ["look"]' });
-        const thread = (yield* fixture.verbs.ben.create({
+        const thread = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "watched",
         })).thread;
@@ -271,7 +271,7 @@ describe("lifecycle Hooks", () => {
             return OK;
           }),
         );
-        yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "second" });
+        yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "second" });
         yield* fixture.hooks.next;
         yield* fixture.drain();
         yield* Deferred.succeed(gate, undefined);
@@ -299,7 +299,7 @@ describe("lifecycle Hooks", () => {
           }),
         ).pipe(Effect.orDie),
       );
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "t0" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "t0" });
       yield* fixture.drain();
       const items = yield* fixture.regent.attention();
       expect(runsOf(fixture, "post-create").map((run) => run.payload.depth)).toEqual([
@@ -312,7 +312,7 @@ describe("lifecycle Hooks", () => {
       expect(chain.summary).toContain(
         "post-create alpha/t0 → hook:spawn; post-create alpha/t1 → hook:spawn;",
       );
-      // Ben hears of the stopped chain, at the cap, so what that Hook does runs no more Hooks.
+      // The user hears of the stopped chain, at the cap, so what that Hook does runs no more Hooks.
       const told = runsOf(fixture, "post-attention");
       expect(told).toHaveLength(1);
       expect(told[0]!.payload).toMatchObject({ depth: 8, attention: { id: chain.id } });
@@ -335,11 +335,13 @@ describe("lifecycle Hooks", () => {
           ? Deferred.await(gate).pipe(Effect.as(OK))
           : Effect.succeed(OK),
       );
-      const slow = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "slow" }))
-        .thread;
+      const slow = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "slow",
+      })).thread;
       yield* fixture.hooks.next;
       yield* fixture.regent.archive(slow.id);
-      yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "quick" });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "quick" });
       const quick = yield* fixture.hooks.next;
       expect(quick.payload).toMatchObject({ event: "post-create", thread: { name: "quick" } });
       // The slow Thread's post-create runs, held on the gate, so its post-archive waits behind it.
@@ -367,7 +369,7 @@ describe("lifecycle Hooks", () => {
             : OK,
         ),
       );
-      const a = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "a" }))
+      const a = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
         .thread;
       const created = yield* fixture.notifier.next;
       expect(created).toMatchObject({
@@ -411,7 +413,7 @@ describe("lifecycle Hooks", () => {
         Scope.provide(first),
       );
       before.hooks.play(() => Effect.never);
-      const thread = (yield* before.verbs.ben.create({ where: { project: "alpha" }, name: "a" }))
+      const thread = (yield* before.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
         .thread;
       expect((yield* before.hooks.next).payload.thread?.id).toBe(thread.id);
       yield* Scope.close(first, Exit.void);
@@ -437,7 +439,7 @@ describe("post-attention and the Request an item is about", () => {
         config: 'request_attention_after_seconds = 600\n[hooks]\npost-attention = ["told"]',
       });
       const stalled = single(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Stall here.",
           name: "kid",
@@ -483,7 +485,7 @@ describe("post-attention and the Request an item is about", () => {
         const fixture = yield* setupDelegate({
           config: 'wake_budget = 1\n[hooks]\npost-attention = ["told"]',
         });
-        const lead = (yield* fixture.verbs.ben.create({
+        const lead = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "lead",
         })).thread;
@@ -509,7 +511,7 @@ describe("post-attention and the Request an item is about", () => {
         yield* ask("First?");
         expect(leadProcess.prompts).toHaveLength(2);
         yield* piTurn(leadProcess, "Not now.");
-        yield* fixture.verbs.ben.send({ to: { ref: worker.id }, body: "Ask again." });
+        yield* fixture.verbs.human.send({ to: { ref: worker.id }, body: "Ask again." });
         yield* fixture.drain();
         expect(workerProcess.prompts).toHaveLength(2);
         const second = yield* ask("Second?");

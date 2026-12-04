@@ -591,7 +591,7 @@ describe("the Claude Driver's failures (#424)", () => {
 });
 
 describe("the Claude Driver's Approvals", () => {
-  it.effect("holds a tool call outside the mode until Ben's answer reaches it", () =>
+  it.effect("holds a tool call outside the mode until the user's answer reaches it", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
       const asked = yield* askToUse(sdk, "Write", { file_path: "a.txt" }).pipe(Effect.forkScoped);
@@ -664,7 +664,7 @@ describe("the Claude Driver's Approvals", () => {
       },
     },
     {
-      answer: "a deny with Ben's reason",
+      answer: "a deny with the user's reason",
       suggestions: [],
       given: { decision: "deny", reason: "No." } as const,
       result: {
@@ -715,7 +715,7 @@ describe("the Claude Driver's Approvals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports a Child's proposed plan for Ben: a plan is not a Question", () =>
+  it.effect("reports a Child's proposed plan for the user: a plan is not a Question", () =>
     Effect.gen(function* () {
       const { sdk, events } = yield* start({ hasParent: true });
       const planned = yield* askToUse(sdk, "ExitPlanMode", { plan: "1. Do it." });
@@ -724,7 +724,7 @@ describe("the Claude Driver's Approvals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("answers AskUserQuestion and ExitPlanMode at once, and reports them for Ben", () =>
+  it.effect("answers AskUserQuestion and ExitPlanMode at once, and reports them for the user", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
       const asked = yield* askToUse(sdk, "AskUserQuestion", {

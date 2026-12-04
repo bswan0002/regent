@@ -65,12 +65,12 @@ export interface TurnSource {
    */
   readonly settlesApprovals: boolean;
   /**
-   * A prompt Ben typed reads the same as one the Harness started itself (an Attached Claude
-   * TUI's scheduled wakeup or Monitor event, amendment 7 of #1), so a turn read as Ben's counts
-   * as Ben speaking only when it ends, and the source's `typedBy` confirms it (#10). Otherwise
-   * Ben speaks when his turn starts.
+   * A prompt the user typed reads the same as one the Harness started itself (an Attached Claude
+   * TUI's scheduled wakeup or Monitor event, amendment 7 of #1), so a turn read as the user's counts
+   * as the user speaking only when it ends, and the source's `typedBy` confirms it (#10). Otherwise
+   * the user speaks when their turn starts.
    */
-  readonly confirmsBenAtEnd: boolean;
+  readonly confirmsHumanAtEnd: boolean;
   /**
    * A second report of each turn's end follows (`turn-checked`) and may yet fail it, so the
    * Reply waits for it (Headless Claude's SDK result after its hooks, amendment 7 of #1).
@@ -83,9 +83,9 @@ export type TurnOrigin = TurnRow["origin"];
 
 /**
  * Who typed each prompt, by the Harness's own record, keyed by the source's prompt id: for a
- * source that `confirmsBenAtEnd`. A prompt it has no record of keeps the origin it read as.
+ * source that `confirmsHumanAtEnd`. A prompt it has no record of keeps the origin it read as.
  */
-export type TypedBy = Readonly<Record<string, "ben" | "other">>;
+export type TypedBy = Readonly<Record<string, "human" | "other">>;
 
 export type TurnInput =
   | {
@@ -93,11 +93,11 @@ export type TurnInput =
       readonly turnId: string;
       /** The delivery whose prompt started it, by the source's account. */
       readonly deliveryId?: string;
-      /** Ben typed it, in a TUI. */
-      readonly byBen: boolean;
+      /** The user typed it, in a TUI. */
+      readonly byHuman: boolean;
       /**
        * Who started it, when the source reads that from the prompt itself (Claude's text).
-       * Otherwise the ledger derives it from the delivery and `byBen`.
+       * Otherwise the ledger derives it from the delivery and `byHuman`.
        */
       readonly origin?: TurnOrigin;
       /** The Harness's id for the prompt, kept on the turn. */
@@ -111,8 +111,8 @@ export type TurnInput =
       readonly finalText?: string;
       /** Why it failed, as the source classed its Harness's error. */
       readonly failure?: TurnFailure;
-      /** Ben stopped it, in a TUI. */
-      readonly benStopped: boolean;
+      /** The user stopped it, in a TUI. */
+      readonly humanStopped: boolean;
       /** Deliveries the Harness accepted for the turn and dropped unread. */
       readonly dropped: ReadonlyArray<string>;
       /** Deliveries the Harness says the turn read, for a source whose Harness may hold some. */
@@ -148,20 +148,20 @@ export type TurnInput =
   | {
       /** The Harness session ended: its process or TUI went away, or it was cleared. */
       readonly type: "session-ended";
-      /** Ben stopped the running turn, in his TUI, before it closed. */
-      readonly benStopped: boolean;
+      /** The user stopped the running turn, in their TUI, before it closed. */
+      readonly humanStopped: boolean;
       /**
        * The TUI died mid-turn: the turn stays open, and Detach continues it Headless (#10).
        */
       readonly keepsTurnOpen: boolean;
       readonly typedBy?: TypedBy;
     }
-  /** Ben typed into the Harness's TUI, before any turn it starts. */
-  | { readonly type: "ben-spoke" };
+  /** The user typed into the Harness's TUI, before any turn it starts. */
+  | { readonly type: "human-spoke" };
 
 /**
  * Cuts the open turn: it ends as interrupted, for a process that went away mid-turn, a turn that
- * started before it finished, or Ben's stop.
+ * started before it finished, or the user's stop.
  */
 const cutTurn = (open: Pick<TurnRow, "turn_id"> | undefined, detail: string): Array<NewEvent> =>
   open === undefined
@@ -172,15 +172,15 @@ const cutTurn = (open: Pick<TurnRow, "turn_id"> | undefined, detail: string): Ar
 export const cutOpenTurn = (readModel: ReadModel.ReadModel, threadId: string, detail: string) =>
   readModel.openTurn(threadId).pipe(Effect.map((open) => cutTurn(open, detail)));
 
-/** What turns ending in one command did about Ben (`confirmsBenAtEnd`). */
-interface BenConfirmed {
+/** What turns ending in one command did about the user (`confirmsHumanAtEnd`). */
+interface HumanConfirmed {
   readonly events: ReadonlyArray<NewEvent>;
   readonly effects: ReadonlyArray<NewEffect>;
-  /** Turns read as Ben's that were not his. */
+  /** Turns read as the user's that were not theirs. */
   readonly corrected: ReadonlySet<string>;
 }
 
-const NO_BEN: BenConfirmed = {
+const NO_HUMAN: HumanConfirmed = {
   events: [],
   effects: [],
   corrected: new Set(),
@@ -213,7 +213,7 @@ export const make = (
 
   /**
    * A Continuation's turn spends a Wake (#7), unless its delivery is free: a planned restart's
-   * Continuation, or one Ben released, or one the Wake that sent it already paid for.
+   * Continuation, or one the user released, or one the Wake that sent it already paid for.
    */
   const wakeSpendForContinuation = Effect.fn("TurnLedger.wakeSpendForContinuation")(function* (
     turnId: string,
@@ -225,27 +225,27 @@ export const make = (
   });
 
   /**
-   * Ben spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
+   * The user spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
    * is released (#7, amendment 11 of #1).
    */
-  const benSpoke = inbox.benSpoke;
+  const humanSpoke = inbox.humanSpoke;
 
   /**
-   * Turns ending that the source read as Ben's (`confirmsBenAtEnd`): one its `typedBy` says
-   * someone else typed becomes the Harness's; any other counts as Ben speaking, once.
+   * Turns ending that the source read as the user's (`confirmsHumanAtEnd`): one its `typedBy` says
+   * someone else typed becomes the Harness's; any other counts as the user speaking, once.
    */
-  const confirmBen = Effect.fn("TurnLedger.confirmBen")(function* (
+  const confirmHuman = Effect.fn("TurnLedger.confirmHuman")(function* (
     threadId: string,
     source: TurnSource,
     ending: ReadonlyArray<EndingTurn | undefined>,
     typedBy: TypedBy | undefined,
   ) {
-    if (!source.confirmsBenAtEnd) return NO_BEN;
+    if (!source.confirmsHumanAtEnd) return NO_HUMAN;
     const events: Array<NewEvent> = [];
     const corrected = new Set<string>();
     let confirmed = false;
     for (const turn of ending) {
-      if (turn?.origin !== "ben" || turn.prompt_id === null) continue;
+      if (turn?.origin !== "human" || turn.prompt_id === null) continue;
       if (typedBy?.[turn.prompt_id] === "other") {
         corrected.add(turn.turn_id);
         events.push(newEvent(TurnOriginCorrected, { turnId: turn.turn_id, origin: "harness" }));
@@ -253,13 +253,13 @@ export const make = (
         confirmed = true;
       }
     }
-    if (!confirmed) return { ...NO_BEN, events, corrected };
-    const spoke = yield* benSpoke(threadId);
+    if (!confirmed) return { ...NO_HUMAN, events, corrected };
+    const spoke = yield* humanSpoke(threadId);
     return {
       events: [...events, ...spoke.events],
       effects: spoke.effects,
       corrected,
-    } satisfies BenConfirmed;
+    } satisfies HumanConfirmed;
   });
 
   /**
@@ -299,14 +299,14 @@ export const make = (
   /** The origin a turn takes from its delivery or, without one, from who typed it. */
   const originOf = Effect.fn("TurnLedger.originOf")(function* (
     deliveryId: string | undefined,
-    byBen: boolean,
+    byHuman: boolean,
   ) {
     const fromDelivery = yield* readable(deliveryId);
     const origin: TurnOrigin =
       fromDelivery !== undefined
         ? yield* deliveryOrigin(fromDelivery.delivery_id)
-        : byBen
-          ? "ben"
+        : byHuman
+          ? "human"
           : "harness";
     return { origin, deliveryId: fromDelivery?.delivery_id };
   });
@@ -346,7 +346,7 @@ export const make = (
     // A turn the ledger has is never started again: a duplicate report.
     if ((yield* readModel.turn(input.turnId)) !== undefined) return {};
     const open = yield* readModel.openTurn(threadId);
-    const derived = yield* originOf(input.deliveryId, input.byBen);
+    const derived = yield* originOf(input.deliveryId, input.byHuman);
     const origin = input.origin ?? derived.origin;
     const deliveryId =
       input.origin === undefined ? derived.deliveryId : yield* unfinishedDelivery(input.deliveryId);
@@ -354,8 +354,8 @@ export const make = (
     // Continuation read after that would be charged a Wake.
     const wakeSpend =
       origin === "continuation" ? yield* wakeSpendForContinuation(input.turnId, deliveryId) : [];
-    // The turn this one cuts short may have been Ben's.
-    const cut = yield* confirmBen(threadId, source, [open], input.typedBy);
+    // The turn this one cuts short may have been the user's.
+    const cut = yield* confirmHuman(threadId, source, [open], input.typedBy);
     const started = combine(
       {
         events: [
@@ -370,7 +370,7 @@ export const make = (
         ],
         effects: cut.effects,
       },
-      origin === "ben" && !source.confirmsBenAtEnd ? yield* benSpoke(threadId) : {},
+      origin === "human" && !source.confirmsHumanAtEnd ? yield* humanSpoke(threadId) : {},
       { events: wakeSpend },
     );
     yield* stage(started.events);
@@ -395,7 +395,7 @@ export const make = (
   /**
    * A turn that failed at its Account's usage limit pauses the Account (#421), unless `pauses`
    * is false because a later check decides the pause (#425), and stops a Thread that keeps
-   * failing at it right after each reset (#426); one that failed in a way only Ben can fix
+   * failing at it right after each reset (#426); one that failed in a way only the user can fix
    * raises Attention (#427).
    */
   const turnFailed = Effect.fn("TurnLedger.turnFailed")(function* (
@@ -427,7 +427,7 @@ export const make = (
 
   /**
    * Stages as it goes, so each read after a stage sees what this command did: the deliveries
-   * the turn read, Ben speaking, and the dropped ones put back.
+   * the turn read, the user speaking, and the dropped ones put back.
    */
   const turnEnded = Effect.fn("TurnLedger.turnEnded")(function* (
     commandId: string,
@@ -491,16 +491,16 @@ export const make = (
         // A source that checks later may yet fail this turn, so `turnChecked` resolves then.
         effects.push(...(yield* turnCompleted(commandId, threadId)));
       }
-      const ben = yield* confirmBen(threadId, source, [ending], input.typedBy);
-      yield* stage(ben.events);
-      effects.push(...ben.effects);
+      const human = yield* confirmHuman(threadId, source, [ending], input.typedBy);
+      yield* stage(human.events);
+      effects.push(...human.effects);
       // The Reply reads the deliveries the turn read, and the one that started it, as delivered.
       yield* stage(read.events);
       if (!source.endCheckedLater) {
         const reply = yield* Requests.implicitReply(sql, commandId, now, threadId, {
           turnId: input.turnId,
           outcome: input.outcome,
-          origin: ben.corrected.has(ending.turn_id) ? "harness" : ending.origin,
+          origin: human.corrected.has(ending.turn_id) ? "harness" : ending.origin,
           finalText: input.finalText ?? null,
           backgroundPending: input.backgroundPending ?? false,
         });
@@ -520,8 +520,8 @@ export const make = (
     }
     // Dropped unread, and the Harness holds nothing: back to the Inbox.
     yield* stage((yield* inbox.requeue("input-dropped", input.dropped)).events);
-    // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1).
-    if (input.benStopped) {
+    // The user's stop holds the Inbox until they next speak (amendment 11 of #1).
+    if (input.humanStopped) {
       yield* stage(yield* inbox.hold(threadId));
       return { effects };
     }
@@ -626,24 +626,24 @@ export const make = (
       yield* stage(expired.events);
       return { effects: expired.effects };
     }
-    const benStopped = open !== undefined && input.benStopped;
-    const ben = yield* confirmBen(threadId, source, [open], input.typedBy);
+    const humanStopped = open !== undefined && input.humanStopped;
+    const human = yield* confirmHuman(threadId, source, [open], input.typedBy);
     yield* stage([
       ...cutTurn(
         open,
-        benStopped ? "the human stopped it" : "the session ended before it finished",
+        humanStopped ? "the human stopped it" : "the session ended before it finished",
       ),
-      ...ben.events,
+      ...human.events,
     ]);
-    // Ben's stop holds the Inbox until he next speaks (amendment 11 of #1).
-    if (benStopped) yield* stage(yield* inbox.hold(threadId));
+    // The user's stop holds the Inbox until they next speak (amendment 11 of #1).
+    if (humanStopped) yield* stage(yield* inbox.hold(threadId));
     yield* stage(expired.events);
-    return { effects: [...ben.effects, ...expired.effects] };
+    return { effects: [...human.effects, ...expired.effects] };
   });
 
-  /** Ben spoke to the Thread outside any turn. */
-  const benSpokeOutside = Effect.fn("TurnLedger.benSpokeOutside")(function* (threadId: string) {
-    const spoke = yield* benSpoke(threadId);
+  /** The user spoke to the Thread outside any turn. */
+  const humanSpokeOutside = Effect.fn("TurnLedger.humanSpokeOutside")(function* (threadId: string) {
+    const spoke = yield* humanSpoke(threadId);
     yield* stage(spoke.events);
     return { effects: spoke.effects };
   });
@@ -669,8 +669,8 @@ export const make = (
         return yield* sessionChanged(threadId, input.sessionRef);
       case "session-ended":
         return yield* sessionEnded(commandId, threadId, now, source, input);
-      case "ben-spoke":
-        return yield* benSpokeOutside(threadId);
+      case "human-spoke":
+        return yield* humanSpokeOutside(threadId);
     }
   });
 

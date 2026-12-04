@@ -1,7 +1,7 @@
 /**
  * A paused Account whose reset time is unknown or far away, and the ways a pause ends early
  * (#425). A limit with no reset time pauses the Account for a fallback period that doubles on
- * each fallback in a row; one past 8 days pauses it with no automatic resume. Ben's Message gets
+ * each fallback in a row; one past 8 days pauses it with no automatic resume. The user's Message gets
  * through, and any turn that completes on the Account lifts the pause. pi Threads on the fake
  * Driver play the Harness, as in `accountPause.test.ts`.
  */
@@ -48,10 +48,10 @@ const failsAtLimit = (daemon: Running, process: FakeProcess, resetsAt?: number) 
     yield* daemon.drain();
   });
 
-/** Ben gives the idle Thread a job, and its turn fails at the usage limit. */
+/** The user gives the idle Thread a job, and its turn fails at the usage limit. */
 const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess, resetsAt?: number) =>
   Effect.gen(function* () {
-    yield* daemon.verbs.ben.send({ to: { ref: threadId }, body: "Big job." });
+    yield* daemon.verbs.human.send({ to: { ref: threadId }, body: "Big job." });
     yield* daemon.drain();
     yield* failsAtLimit(daemon, process, resetsAt);
   });
@@ -125,7 +125,7 @@ describe("a usage limit with no reset time", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      yield* daemon.verbs.ben.send({ to: { ref: b.thread.id }, body: "Also big." });
+      yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Also big." });
       yield* daemon.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
@@ -174,7 +174,7 @@ describe("a usage limit that resets more than 8 days away", () => {
 
 describe("during a pause", () => {
   it.effect(
-    "delivers Ben's Message alone, and its completed turn lifts the pause for the whole Account",
+    "delivers the user's Message alone, and its completed turn lifts the pause for the whole Account",
     () =>
       Effect.gen(function* () {
         const daemon = yield* setup();
@@ -186,7 +186,7 @@ describe("during a pause", () => {
         yield* daemon.drain();
         expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
 
-        const sent = yield* daemon.verbs.ben.send({ to: { ref: b.thread.id }, body: "Try it." });
+        const sent = yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Try it." });
         expect(sent.sent.outcome).toBe("woke");
         yield* daemon.drain();
         const prompts = promptsOf(daemon, b.thread.id);
@@ -214,7 +214,7 @@ describe("during a pause", () => {
     Effect.gen(function* () {
       const daemon = yield* setup({ config: "request_attention_after_seconds = 600\n" });
       const delegated = single(
-        (yield* daemon.verbs.ben.delegate({ where: { project: "alpha" }, task: "Stall here." }))
+        (yield* daemon.verbs.human.delegate({ where: { project: "alpha" }, task: "Stall here." }))
           .delegated,
       );
       const child = yield* daemon.fake.started(delegated.thread.id);

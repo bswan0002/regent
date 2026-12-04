@@ -198,7 +198,8 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs, pi, drain } = fixture;
-      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
       const leadProcess = yield* fixture.wake(pi, lead.id);
       const link = yield* fixture.linkOf(leadProcess);
       const tui = yield* renderTui(fixture, { home: null });
@@ -245,9 +246,10 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs } = fixture;
-      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
       const started = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Look around.",
           name: "scout",
@@ -307,7 +309,7 @@ describe("regent tui", () => {
         const fixture = yield* setupDelegate({ git: true });
         const { regent, verbs } = fixture;
         const started = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Work in your own checkout.",
             isolation: "isolated",
@@ -323,12 +325,12 @@ describe("regent tui", () => {
 
         NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
         yield* regent.archive(started.thread.id);
-        // Archived Threads are hidden, but this one waits on Ben, so its row stays.
+        // Archived Threads are hidden, but this one waits on the user, so its row stays.
         yield* tui.renders(
           "impl's kept marker",
           () => tui.row("impl")?.includes("(kept)") === true,
         );
-        // Two items: the kept Workspace, and Ben's failed Request (archiving fails it).
+        // Two items: the kept Workspace, and the user's failed Request (archiving fails it).
         expect(tui.frame()).toContain("Attention: 2 open");
         expect(tui.row("impl")).toMatch(/\sarchived\s.*regent\/impl \(kept\)\s+!2$/);
       }).pipe(Effect.scoped),
@@ -341,13 +343,13 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture);
       yield* tui.renders("an empty fleet", () => tui.frame().includes("No Threads."));
       const started = single(
-        (yield* verbs.ben.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
+        (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
       yield* drain();
       const childProcess = yield* fixture.processOf(pi, started.thread.id);
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "hi");
-      // Its Reply to Ben opens a message-to-ben item.
+      // Its Reply to the user opens a message-to-human item.
       // The footer and the Thread's mark can land in separate frames, so wait for both.
       yield* tui.renders(
         "the open item in the footer and on the Thread",
@@ -369,13 +371,13 @@ describe("regent tui", () => {
         const theirs = yield* linkTo((yield* create("beta", "theirs")).id);
         const readInboxFrom = (from: string) =>
           Effect.gen(function* () {
-            const { messages } = yield* world.query("ben.inbox", {});
+            const { messages } = yield* world.query("human.inbox", {});
             const read = messages.filter((message) => message.from === from).slice(0, 1);
-            yield* world.dispatch("ben.inbox.read", { messageIds: read.map((m) => m.id) });
+            yield* world.dispatch("human.inbox.read", { messageIds: read.map((m) => m.id) });
           });
 
         // An item in another Project is outside the TUI's scope, so it reports nothing.
-        yield* theirs.send({ to: "ben", body: "Not yours." });
+        yield* theirs.send({ to: "human", body: "Not yours." });
         yield* world.drain();
         expect(yield* world.regent.attention()).toHaveLength(1);
         const tui = yield* renderTui(world, { home: "alpha" });
@@ -384,12 +386,12 @@ describe("regent tui", () => {
         );
         expect(tui.statuses()).toEqual([]);
 
-        yield* ours.send({ to: "ben", body: "A question." });
+        yield* ours.send({ to: "human", body: "A question." });
         yield* tui.reported(1);
         expect(tui.written()).toContain(
           `\u001B]7501;state=blocked:kind=question:app=regent:msg=${Buffer.from("1 needs you").toString("base64")}\u001B\\`,
         );
-        yield* ours.send({ to: "ben", body: "Another." });
+        yield* ours.send({ to: "human", body: "Another." });
         yield* tui.reported(2);
         expect(tui.statuses()).toEqual([
           "blocked question regent: 1 needs you",
@@ -426,7 +428,7 @@ describe("regent tui", () => {
         expect(tui.statuses().slice(4)).toEqual(["blocked question regent: 1 needs you", "clear"]);
 
         // Quitting clears an open status, as does an unmount, Ink's exit on a signal.
-        yield* ours.send({ to: "ben", body: "One more." });
+        yield* ours.send({ to: "human", body: "One more." });
         yield* tui.reported(7);
         yield* tui.press("q");
         yield* tui.reported(8);
@@ -487,7 +489,7 @@ describe("regent tui", () => {
           harness: "pi",
           model: "openai-codex/scratch-model",
         });
-        yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "ours" });
+        yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "ours" });
         const tui = yield* renderTui(fixture, { home: "alpha" });
         yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
         expect(tui.row("loose")).toBeUndefined();
@@ -531,15 +533,16 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { verbs, pi, drain } = fixture;
-      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
-      yield* verbs.ben.delegate({
+      const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
+      yield* verbs.human.delegate({
         where: { project: "alpha" },
         task: "Look around.",
         name: "scout",
         parent: { ref: lead.id },
       });
       const started = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Say hi.",
           name: "greeter",
@@ -595,7 +598,7 @@ describe("regent tui", () => {
         expect(request).toMatchObject({
           thread: { id: thread.id },
           origin: { block: "block:tui" },
-          requestedBy: "ben",
+          requestedBy: "human",
           focus: true,
         });
         yield* tui.renders("the Attach's status", () =>
@@ -773,7 +776,7 @@ describe("regent tui", () => {
       expect(layout.opens[0]!.request).toMatchObject({
         thread: { id: thread.id },
         origin: { block: "block:tui" },
-        requestedBy: "ben",
+        requestedBy: "human",
         focus: true,
       });
       const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
@@ -823,8 +826,9 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { verbs } = fixture;
-      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
-      yield* verbs.ben.delegate({
+      const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
+      yield* verbs.human.delegate({
         where: { project: "alpha" },
         task: "Look around.",
         name: "scout",
@@ -856,7 +860,7 @@ describe("regent tui", () => {
       // Never-run Threads, each born in its TUI when Attached.
       const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
       for (const name of names)
-        yield* verbs.ben.create({ where: { project: "alpha" }, name: name });
+        yield* verbs.human.create({ where: { project: "alpha" }, name: name });
       // Header, Project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
       const tui = yield* renderTui(fixture, { columns: 40, rows: 8 });
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);

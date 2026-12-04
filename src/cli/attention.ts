@@ -1,5 +1,5 @@
 /**
- * `regent attention` and `regent inbox`: what needs Ben, and the Messages Threads sent him.
+ * `regent attention` and `regent inbox`: what needs the user, and the Messages Threads sent them.
  *
  * Each maps to one query, and `inbox` then marks what it showed as read with one command, as
  * the other CLI commands do (#1, "Daemon socket protocol"). Reading resolves those Messages'
@@ -12,15 +12,15 @@ import { Command, Flag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import type { AttentionItemView } from "../attention/attention.ts";
-import { AttentionList, BenInbox, BenInboxRead } from "../attention/operations.ts";
+import { AttentionList, HumanInbox, HumanInboxRead } from "../attention/operations.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 
-/** An Attention item as `regent attention` prints it. `--json` keeps the kind's id. */
+/** An Attention item as `regent attention` prints it, under its kind as `--json` names it. */
 export const formatAttentionItem = (item: AttentionItemView): string =>
   [
-    `${item.createdAt}  ${item.kind === "message-to-ben" ? "message" : item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${item.resolvedAt}: ${item.resolution})`}`,
+    `${item.createdAt}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${item.resolvedAt}: ${item.resolution})`}`,
     `  ${item.summary}`,
     `  To resolve: ${item.hint}`,
   ].join("\n");
@@ -57,11 +57,11 @@ const inboxCommand = Command.make("inbox", {
     Effect.gen(function* () {
       const hook = cliConnectOptions((yield* CliHost).env).hook !== undefined;
       const daemon = yield* daemonClient;
-      const { messages } = yield* daemon.query(BenInbox, { all });
+      const { messages } = yield* daemon.query(HumanInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
-      // A Hook reads Ben's Inbox but leaves it unread for him.
+      // A Hook reads the user's Inbox but leaves it unread for them.
       if (unread.length > 0 && !hook) {
-        yield* daemon.dispatch(BenInboxRead, {
+        yield* daemon.dispatch(HumanInboxRead, {
           messageIds: unread.map((message) => message.id),
         });
       }

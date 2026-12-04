@@ -71,7 +71,7 @@ describe("the attached-run wrapper", () => {
         projectToml: `[roles.general.launch]\nenv = { ROLE_VAR = "yes" }\n`,
       });
       const { thread, process: headless } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
@@ -83,7 +83,7 @@ describe("the attached-run wrapper", () => {
         REX_SERVER: "unix:///own.sock",
         TMUX_PANE: "%9",
         CLAUDECODE: "1",
-        // The block is Ben's, not an agent's.
+        // The block is the user's, not an agent's.
         REGENT_THREAD: "",
         REGENT_TOKEN: "",
       };
@@ -122,7 +122,7 @@ describe("the attached-run wrapper", () => {
         `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$1" > ${JSON.stringify(recordFile)}\nexit 3\n`,
         { mode: 0o755 },
       );
-      // The in-process Daemon's PATH has the Harness, as Ben's Daemon has his.
+      // The in-process Daemon's PATH has the Harness, as the user's Daemon has theirs.
       yield* Effect.acquireRelease(
         Effect.sync(() => setPath((before) => `${bin}${NodePath.delimiter}${before ?? ""}`)),
         (before) => Effect.sync(() => setPath(() => before)),
@@ -131,7 +131,7 @@ describe("the attached-run wrapper", () => {
         tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
       });
       const { thread, process: headless } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
@@ -224,7 +224,7 @@ describe("the attached-run wrapper", () => {
       });
       const { layout, regent, verbs, idleThread } = fixture;
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const { request } = layout.opens[0]!;
       const wrapper = yield* run(request.command, request.cwd, {
@@ -286,7 +286,7 @@ describe("the attached-run wrapper", () => {
         });
         const { layout, regent, verbs, idleThread } = fixture;
         const { thread } = yield* idleThread;
-        yield* verbs.ben.attach({ thread: { ref: thread.id } });
+        yield* verbs.human.attach({ thread: { ref: thread.id } });
         yield* layout.opened(1);
         const { request } = layout.opens[0]!;
         const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");

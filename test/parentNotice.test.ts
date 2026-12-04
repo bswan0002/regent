@@ -78,7 +78,7 @@ describe("the quiet notice to a named Parent", () => {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Keep going." });
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Keep going." });
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* lead.process.startTurn;
@@ -89,8 +89,8 @@ describe("the quiet notice to a named Parent", () => {
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
 
-      // Ben's next Message starts a turn, and the notice comes with it.
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "What's new?" });
+      // The user's next Message starts a turn, and the notice comes with it.
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "What's new?" });
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(3);
       expect(lead.process.prompts[2]).toContain(NOTICE(requestIdOf(reply.text)));
@@ -109,14 +109,14 @@ describe("the quiet notice to a named Parent", () => {
         expect(reply.isError, reply.text).toBe(false);
 
         // A steer could arrive after the turn ended and run as a turn of its own.
-        yield* lead.process.startTurnByBen;
+        yield* lead.process.startTurnByHuman;
         yield* lead.process.endTurn("completed", "Done.");
         yield* lead.process.handled;
         yield* fixture.drain();
         expect(lead.process.steers).toHaveLength(0);
         expect(lead.process.prompts).toHaveLength(1);
 
-        yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "What's new?" });
+        yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "What's new?" });
         yield* fixture.drain();
         expect(lead.process.prompts).toHaveLength(2);
         expect(lead.process.prompts[1]).toContain(NOTICE(requestIdOf(reply.text)));
@@ -140,7 +140,7 @@ describe("the quiet notice to a named Parent", () => {
       const [first, second] = [...reply.text.matchAll(/request_id: (\S+)/g)].map((m) => m[1]!);
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(1);
-      yield* fixture.verbs.ben.send({ to: { ref: lead.thread.id }, body: "Status?" });
+      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Status?" });
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain(
@@ -203,7 +203,7 @@ describe("the quiet notice to a Claude Parent", () => {
 });
 
 describe("the quiet notice to an Attached pi Parent", () => {
-  it.effect("joins a turn Ben typed as a nextTurn message, without starting a turn", () =>
+  it.effect("joins a turn the user typed as a nextTurn message, without starting a turn", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const lead = yield* fixture.idleThread;
@@ -215,7 +215,7 @@ describe("the quiet notice to an Attached pi Parent", () => {
       yield* fixture.drain();
       expect(pi.sent).toHaveLength(0);
 
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);
       expect(pi.sent[0]).toMatchObject({ deliverAs: "nextTurn", triggerTurn: false });
       expect(pi.sent[0]!.content).toContain(
@@ -224,12 +224,12 @@ describe("the quiet notice to an Attached pi Parent", () => {
       expect(pi.sent[0]!.content).toContain("Fix the bug.");
       expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 0 });
 
-      // No turn follows Ben's, and the next turn carries nothing more.
+      // No turn follows the user's, and the next turn carries nothing more.
       yield* pi.settles();
       yield* fixture.drain();
       expect((yield* fixture.regent.show(lead.thread.id)).turnState).toBe("waiting");
       expect(pi.sent).toHaveLength(1);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);
     }).pipe(Effect.scoped),
   );

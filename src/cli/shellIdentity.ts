@@ -1,9 +1,9 @@
 /**
  * Who the CLI speaks for (ticket #7, from #6's review). A Harness's children inherit
  * `REGENT_THREAD` and `REGENT_TOKEN`, so a `regent` run from an agent's shell must never speak
- * as `ben`: Ben speaking resets the Wake budget, and an agent could reset its own.
+ * as `human`: the user speaking resets the Wake budget, and an agent could reset its own.
  *
- * - Neither variable set: Ben's own shell, so the CLI is `ben`.
+ * - Neither variable set: the user's own shell, so the CLI is `human`.
  * - Both set, and the shell names its Harness session (the registry's `shellSession`): the CLI
  *   sends as that Thread, with the credentials an Adapter would use (`agentIdentity.ts`). A
  *   Harness of the same kind started inside the agent's shell names its own session, which the
@@ -11,7 +11,7 @@
  * - Two Harnesses' sessions: one Harness started inside another's shell, such as a pi inside a
  *   Claude agent's, where pi leaves `CLAUDE_CODE_SESSION_ID` as it found it. It refuses.
  * - Otherwise (no session, or one variable alone): it cannot prove which Thread it is, so it
- *   refuses rather than fall back to `ben`.
+ *   refuses rather than fall back to `human`.
  * - A Hook's shell (ADR-0015) has the run's credential in `REGENT_HOOK_CREDENTIAL` and neither
  *   agent variable: the CLI sends the credential in its `hello`, and the Daemon takes its
  *   commands as `hook:<name>`. A shell with the credential and an agent's variables refuses, so an
@@ -21,10 +21,10 @@
  * with the thread's `shell_environment_policy.set`. Its `workspace-write` sandbox keeps the shell
  * off the Daemon's socket (Codex spike, Q1 #1j): only a `bypassPermissions` Thread, or a command
  * the agent escalates out of the sandbox, gets here. regent leaves the sandbox closed, because an
- * open socket would also let the agent unset these variables and speak as `ben`.
+ * open socket would also let the agent unset these variables and speak as `human`.
  *
- * This guards Ben's own CLI from an agent's shell. It is not authentication: the socket accepts
- * anything the user's processes send, and a process that unsets the agent variables is `ben`.
+ * This guards the user's own CLI from an agent's shell. It is not authentication: the socket accepts
+ * anything the user's processes send, and a process that unsets the agent variables is `human`.
  * The proof covers the shells a Harness's own tools run. Gaps:
  * - A nested Harness's other children, such as a pi extension's subprocesses or a Codex hook,
  *   inherit the parent's session variables unchanged.
@@ -33,7 +33,7 @@
  *   and passes for the Claude Thread. regent's pi extension does not export its session to close
  *   this for pi: a nested pi whose shell tool sets none would then pass for the Thread.
  * - A Codex stdio MCP server gets none of the agent's variables (Codex spike, Q3 #4), so a
- *   command it runs is `ben`.
+ *   command it runs is `human`.
  *
  * Prior art, t3code at commit 73c1866: t3code's CLI has no agent-shell guard. Its agents act only
  * through MCP tools that carry a per-session bearer token
@@ -66,7 +66,7 @@ export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
 export type ShellEnv = Readonly<Record<string, string | undefined>>;
 
 export type ShellIdentity =
-  | { readonly kind: "ben" }
+  | { readonly kind: "human" }
   | { readonly kind: "agent"; readonly from: AgentCredentials }
   | { readonly kind: "hook"; readonly credential: string }
   | { readonly kind: "refused"; readonly reason: string };
@@ -91,7 +91,7 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
           reason: `${IN_AGENT_SHELL} It also holds a Hook's credential, which only a Hook's own shell may present.`,
         };
   }
-  if (threadId === "" && token === "") return { kind: "ben" };
+  if (threadId === "" && token === "") return { kind: "human" };
   const present = SHELL_SESSIONS.filter(({ marks }) =>
     marks.some((name) => (env[name] ?? "") !== ""),
   );
@@ -111,14 +111,14 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   };
 };
 
-/** Why a command only Ben may run is refused here, or undefined in Ben's own shell. */
-export const benOnly = (env: ShellEnv, what: string): string | undefined => {
+/** Why a command only the user may run is refused here, or undefined in the user's own shell. */
+export const humanOnly = (env: ShellEnv, what: string): string | undefined => {
   const kind = shellIdentity(env).kind;
-  if (kind === "ben") return undefined;
+  if (kind === "human") return undefined;
   return `${kind === "hook" ? IN_HOOK_SHELL : IN_AGENT_SHELL} Only the human can ${what}, from their own shell.`;
 };
 
-/** Fails with `AgentShellRefused` for `reason`, such as `benOnly`'s, and succeeds without one. */
+/** Fails with `AgentShellRefused` for `reason`, such as `humanOnly`'s, and succeeds without one. */
 export const refuseUnless = (reason: string | undefined): Effect.Effect<void, AgentShellRefused> =>
   reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
 
@@ -131,11 +131,11 @@ export const cliConnectOptions = (env: ShellEnv): ConnectOptions => {
 };
 
 /**
- * How human-readable output names a sender, requester, or turn origin. `ben` is "you" in Ben's
+ * How human-readable output names a sender, requester, or turn origin. `human` is "you" in the user's
  * shell, and "the human" in an agent's, which must not read "you" as itself. Other ids print as
- * given; `--json` keeps `ben`.
+ * given; `--json` keeps `human`.
  */
 export const partyNamer = (env: ShellEnv): ((id: string | undefined) => string) => {
-  const human = shellIdentity(env).kind === "ben" ? "you" : "the human";
-  return (id) => (id === "ben" ? human : String(id));
+  const human = shellIdentity(env).kind === "human" ? "you" : "the human";
+  return (id) => (id === "human" ? human : String(id));
 };

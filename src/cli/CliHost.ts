@@ -6,7 +6,7 @@
 import * as Context from "effect/Context";
 import { connectOrStart, type DaemonLauncher } from "../client/ensureDaemon.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
-import { benOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./shellIdentity.ts";
+import { humanOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./shellIdentity.ts";
 
 export interface CliHostShape {
   readonly env: ShellEnv;
@@ -24,9 +24,9 @@ export const make = (host: Omit<CliHostShape, "paths">): CliHostShape => ({
   paths: statePaths(defaultStateDir(host.env)),
 });
 
-/** Fails with `AgentShellRefused` outside Ben's own shell, saying only he can do `what`. */
-export const requireBen = (what: string) =>
-  CliHost.use(({ env }) => refuseUnless(benOnly(env, what)));
+/** Fails with `AgentShellRefused` outside the user's own shell, saying only they can do `what`. */
+export const requireHuman = (what: string) =>
+  CliHost.use(({ env }) => refuseUnless(humanOnly(env, what)));
 
 /**
  * This shell's connection to the Daemon, as itself or its Hook, starting the Daemon if none runs.

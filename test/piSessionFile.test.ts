@@ -35,11 +35,11 @@ describe("a new pi session file", () => {
       newPiSessionFile({
         id: ID,
         at: AT,
-        cwd: "/Users/ben/Dev/my.app",
+        cwd: "/Users/me/Dev/my.app",
         env: { HOME: home },
         launchArgs: [],
       }),
-    ).toBe(NodePath.join(home, ".pi/agent/sessions/--Users-ben-Dev-my.app--", FILE));
+    ).toBe(NodePath.join(home, ".pi/agent/sessions/--Users-me-Dev-my.app--", FILE));
   });
 
   it("follows PI_CODING_AGENT_DIR, and --agent-dir over it", () => {

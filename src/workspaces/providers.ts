@@ -7,7 +7,7 @@
  *   Project's Workspace is a sibling of the Repo, `<repo>/../<repo>.<branch-sanitized>`, so it
  *   stays inside folders Claude already trusts. A multi-repo Project's is one sibling directory
  *   of the Project root holding a worktree of each Repo, all on the same branch.
- * - `command` runs Ben's `create` with the `REGENT_WORKSPACE_*` environment. The command chooses
+ * - `command` runs the user's `create` with the `REGENT_WORKSPACE_*` environment. The command chooses
  *   the path and prints it as its last stdout line (the `wt` preset prints wt's JSON, whose
  *   `path` is read), and regent verifies that each Repo has a git worktree on the branch there.
  *
@@ -49,7 +49,7 @@ export const WORKSPACE_TIMEOUT_MS = 600_000;
 export interface CommandOptions {
   /** Defaults to `WORKSPACE_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
-  /** Extra environment for Ben's commands, under the `REGENT_*` variables. */
+  /** Extra environment for the user's commands, under the `REGENT_*` variables. */
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -496,7 +496,7 @@ export interface RemoveInput {
   readonly path: string;
   readonly branch: string;
   readonly checkouts: ReadonlyArray<Checkout>;
-  /** Remove a dirty Workspace and delete an unmerged branch: Ben's `--force`. */
+  /** Remove a dirty Workspace and delete an unmerged branch: the user's `--force`. */
   readonly force: boolean;
   /** Delete the branch once the Workspace is gone (it was merged, or `force`). */
   readonly deleteBranch: boolean;
@@ -505,7 +505,7 @@ export interface RemoveInput {
 }
 
 /**
- * Removes a Workspace, and its branch when `deleteBranch`. Without `force`, git (or Ben's command)
+ * Removes a Workspace, and its branch when `deleteBranch`. Without `force`, git (or the user's command)
  * refuses a dirty checkout, and the failure says why.
  */
 export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* (

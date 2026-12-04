@@ -14,7 +14,8 @@ import { setupMessaging } from "./messagingFixture.ts";
 const withPastTurn = Effect.gen(function* () {
   const fixture = yield* setupMessaging;
   const { fake, regent, verbs, wake, drain } = fixture;
-  const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "worker" })).thread;
+  const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "worker" }))
+    .thread;
   const first = yield* wake(thread.id);
   yield* first.startTurn;
   yield* first.endTurn("completed", "Started the migration.");
@@ -28,55 +29,59 @@ const withPastTurn = Effect.gen(function* () {
 });
 
 describe("a lost session", () => {
-  it.effect("is replaced by a new session seeded with the Thread's record, and Ben hears", () =>
-    Effect.gen(function* () {
-      const { fake, regent, verbs, drain, thread, first } = yield* withPastTurn;
-      fake.loseSession(first.sessionRef);
+  it.effect(
+    "is replaced by a new session seeded with the Thread's record, and the user hears",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, verbs, drain, thread, first } = yield* withPastTurn;
+        fake.loseSession(first.sessionRef);
 
-      const sent = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Carry on." })).sent;
-      expect(sent).toMatchObject({ outcome: "woke" });
+        const sent = (yield* verbs.human.send({ to: { ref: thread.id }, body: "Carry on." })).sent;
+        expect(sent).toMatchObject({ outcome: "woke" });
 
-      // The resume fails, so a new session starts, and its first prompt carries the seed.
-      yield* drain();
-      expect(fake.processes).toHaveLength(2);
-      expect(fake.latest.prompts).toHaveLength(1);
-      const second = fake.latest;
-      expect(second.spec.sessionRef).toBeUndefined();
-      const [prompt] = second.prompts;
-      expect(prompt).toContain(`Your previous session (${first.sessionRef}) could not be resumed`);
-      expect(prompt).toContain("its transcript is missing");
-      expect(prompt).toContain("Message from the human:\nStart.");
-      expect(prompt).toContain("Your final reply in that turn:\nStarted the migration.");
-      // The seed's record comes before the Message it carries.
-      expect(prompt!.indexOf("</regent-record>")).toBeLessThan(prompt!.indexOf("Carry on."));
+        // The resume fails, so a new session starts, and its first prompt carries the seed.
+        yield* drain();
+        expect(fake.processes).toHaveLength(2);
+        expect(fake.latest.prompts).toHaveLength(1);
+        const second = fake.latest;
+        expect(second.spec.sessionRef).toBeUndefined();
+        const [prompt] = second.prompts;
+        expect(prompt).toContain(
+          `Your previous session (${first.sessionRef}) could not be resumed`,
+        );
+        expect(prompt).toContain("its transcript is missing");
+        expect(prompt).toContain("Message from the human:\nStart.");
+        expect(prompt).toContain("Your final reply in that turn:\nStarted the migration.");
+        // The seed's record comes before the Message it carries.
+        expect(prompt!.indexOf("</regent-record>")).toBeLessThan(prompt!.indexOf("Carry on."));
 
-      const detail = yield* regent.show(thread.id);
-      expect(detail.session.current).toBe(second.sessionRef);
-      expect(detail.session.superseded).toEqual([first.sessionRef]);
-      expect(yield* regent.attention()).toEqual([
-        expect.objectContaining({ kind: "lost-session", thread: "alpha/worker" }),
-      ]);
+        const detail = yield* regent.show(thread.id);
+        expect(detail.session.current).toBe(second.sessionRef);
+        expect(detail.session.superseded).toEqual([first.sessionRef]);
+        expect(yield* regent.attention()).toEqual([
+          expect.objectContaining({ kind: "lost-session", thread: "alpha/worker" }),
+        ]);
 
-      // The seed opens the new session's first prompt only.
-      yield* second.startTurn;
-      yield* second.endTurn("completed", "Resumed.");
-      yield* second.handled;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "And then?" });
-      yield* drain();
-      expect(second.prompts).toHaveLength(2);
-      expect(second.prompts[1]).not.toContain("could not be resumed");
+        // The seed opens the new session's first prompt only.
+        yield* second.startTurn;
+        yield* second.endTurn("completed", "Resumed.");
+        yield* second.handled;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "And then?" });
+        yield* drain();
+        expect(second.prompts).toHaveLength(2);
+        expect(second.prompts[1]).not.toContain("could not be resumed");
 
-      // Ben messaging the Thread shows he has seen it.
-      expect(yield* regent.attention()).toEqual([]);
-    }).pipe(Effect.scoped),
+        // The user messaging the Thread shows they have seen it.
+        expect(yield* regent.attention()).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 
-  it.effect("holds the Thread when its session file changed recently, until Ben says go", () =>
+  it.effect("holds the Thread when its session file changed recently, until the user says go", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, first } = yield* withPastTurn;
       fake.loseSession(first.sessionRef, yield* Clock.currentTimeMillis);
 
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Carry on." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Carry on." });
       yield* drain();
       const held = yield* regent.attention();
       expect(held).toEqual([
@@ -94,8 +99,8 @@ describe("a lost session", () => {
         status: "pending",
       });
 
-      // Ben's next Message tells regent to replace the session, with both Messages.
-      const sent = (yield* verbs.ben.send({
+      // The user's next Message tells regent to replace the session, with both Messages.
+      const sent = (yield* verbs.human.send({
         to: { ref: thread.id },
         body: "Nothing else uses it; go ahead.",
       })).sent;
@@ -120,11 +125,12 @@ describe("a lost session", () => {
       const fixture = yield* withPastTurn;
       const { fake, regent, verbs, drain, thread, first, wake, linkOf } = fixture;
       fake.loseSession(first.sessionRef, yield* Clock.currentTimeMillis);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Carry on." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Carry on." });
       yield* drain();
       expect(yield* regent.attention()).toHaveLength(1);
 
-      const peer = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "peer" })).thread;
+      const peer = (yield* verbs.human.create({ where: { project: "alpha" }, name: "peer" }))
+        .thread;
       const peerProcess = yield* wake(peer.id);
       const link = yield* linkOf(peerProcess);
       yield* link.send({ to: "worker", body: "Status?" });
@@ -141,13 +147,13 @@ describe("a lost session", () => {
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;
       const { fake, regent, verbs, drain, wake } = fixture;
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "worker" }))
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "worker" }))
         .thread;
       const first = yield* wake(thread.id);
       yield* first.startTurn;
       yield* first.endTurn("completed", "Done.");
       yield* first.handled;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
       yield* drain();
       expect(first.prompts).toHaveLength(2);
 
@@ -174,7 +180,7 @@ describe("a lost session", () => {
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;
       const { fake, regent, verbs, drain, wake } = fixture;
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "worker" }))
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "worker" }))
         .thread;
       const first = yield* wake(thread.id);
       // The process exits before any turn starts.
@@ -184,7 +190,7 @@ describe("a lost session", () => {
       expect((yield* regent.show(thread.id)).lease).toBeNull();
       fake.loseSession(first.sessionRef);
 
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Try again." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Try again." });
       yield* drain();
       expect(fake.processes).toHaveLength(2);
       expect(fake.latest.prompts.length).toBeGreaterThan(0);

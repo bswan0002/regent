@@ -2,7 +2,7 @@
  * The stop cascade (#44, "Cancel and stop"; #50). Stopping a Thread interrupts its turn, cancels
  * its unsettled deliveries, ends the Requests it serves or has on their way as cancelled, and
  * does the same to every live Thread below it, each Child before its Parent. Every stopped Thread
- * stays live and idle: its Inbox waits until Ben next speaks to it. `regent stop`, `regent_stop`,
+ * stays live and idle: its Inbox waits until the user next speaks to it. `regent stop`, `regent_stop`,
  * and `regent_cancel` (which stops the Request's responder) all commit one cascade in one
  * transaction, under every stopped Thread's lock.
  *
@@ -18,8 +18,8 @@
  * one `thread.stop` per thread with a derived command id. Deviations:
  * - regent commits the whole cascade in one transaction, as archive does, so a Daemon restart
  *   never leaves half a subtree stopped and the other half running.
- * - t3code's stop keeps the queue for a later Resume; regent's holds the Inbox until Ben next
- *   speaks to the Thread, the hold Ben's own stop of a turn already uses (amendment 11 of #1).
+ * - t3code's stop keeps the queue for a later Resume; regent's holds the Inbox until the user next
+ *   speaks to the Thread, the hold the user's own stop of a turn already uses (amendment 11 of #1).
  * - A Request still on its way to a stopped Thread is cancelled too, and its Message leaves the
  *   Inbox (#44: "Queued Requests in a stopped Thread's Inbox are cancelled too").
  */
@@ -38,7 +38,7 @@ import { STOP_CANCELS_EFFECTS, stopContribution } from "../headless/HeadlessModu
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
 
-/** A Thread was stopped: by whom (`ben`, `hook:<name>`, or a Thread id), and why. History only. */
+/** A Thread was stopped: by whom (`human`, `hook:<name>`, or a Thread id), and why. History only. */
 const ThreadStopped = eventDefinition("thread.stopped", {
   payload: Schema.Struct({ by: Schema.String, reason: Schema.NullOr(Schema.String) }),
 });
@@ -100,7 +100,7 @@ const cascadeOrder = Effect.fn("stop.cascadeOrder")(function* (
 });
 
 /**
- * Stops each root and every live Thread below it, for `by` (`ben`, `hook:<name>`, or the stopping
+ * Stops each root and every live Thread below it, for `by` (`human`, `hook:<name>`, or the stopping
  * Thread's id), in one command: several roots for a Batch's cancel (#148). The caller checks that
  * `by` may stop every root, and locks their subtrees. It stages each Thread's events before the
  * next Thread's reads, so a Request it already ended reads as ended.
@@ -121,7 +121,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   const quiet = new Set([...inCascade, by]);
   const names = yield* threadLabels(sql, [by]);
   const byLabel =
-    by === "ben"
+    by === "human"
       ? "the human"
       : isHookSender(by)
         ? `the human's Hook "${hookNameOf(by)}"`
@@ -192,7 +192,7 @@ const threadLabels = Effect.fn("stop.threadLabels")(function* (
   sql: SqlClient.SqlClient,
   ids: ReadonlyArray<string>,
 ) {
-  const threadIds = [...new Set(ids)].filter((id) => id !== "ben" && id !== "regent");
+  const threadIds = [...new Set(ids)].filter((id) => id !== "human" && id !== "regent");
   if (threadIds.length === 0) return new Map<string, string>();
   const rows = yield* sql<{
     readonly thread_id: string;
@@ -219,7 +219,7 @@ const noteFor = Effect.fn("stop.noteFor")(function* (
     ...input.served.map((request) => request.requester),
     ...input.sent.map((request) => request.responder),
   ]);
-  const name = (id: string) => (id === "ben" ? "the human" : (names.get(id) ?? id));
+  const name = (id: string) => (id === "human" ? "the human" : (names.get(id) ?? id));
   const lines = [
     `[regent: ${input.byLabel} stopped you${input.stoppedWith}${input.why}`,
     ...input.served.map(

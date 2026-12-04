@@ -15,7 +15,7 @@ import {
 /** A pi Parent with a live process and Adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
@@ -163,7 +163,7 @@ describe("a Delegate with several targets", () => {
   it.effect("refuses the whole call when one target fails a check, naming the target", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ roles: ROLES });
-      const lead = (yield* fixture.verbs.ben.create({
+      const lead = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
         permissionMode: "acceptEdits",
@@ -198,15 +198,15 @@ describe("a Delegate with several targets", () => {
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
       expect(yield* fixture.regent.requests()).toEqual([]);
       // The human's own Batch may override any Role field.
-      const ben = startedBatch(
-        (yield* fixture.verbs.ben.delegate({
+      const human = startedBatch(
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Go.",
           targets: [{}, { role: "reviewer", overrides: { model: "claude-haiku-5-5" } }],
           parent: { ref: lead.id },
         })).delegated,
       );
-      expect(ben.children.map((child) => child.thread.name)).toEqual(["general-1", "reviewer-1"]);
+      expect(human.children.map((child) => child.thread.name)).toEqual(["general-1", "reviewer-1"]);
     }).pipe(Effect.scoped),
   );
 
@@ -240,16 +240,16 @@ describe("a Delegate with several targets", () => {
         "lead",
         "general-1",
       ]);
-      // Ben's own Batch under the same Parent is not limited.
-      const ben = startedBatch(
-        (yield* fixture.verbs.ben.delegate({
+      // The user's own Batch under the same Parent is not limited.
+      const human = startedBatch(
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "More.",
           targets: [{}, {}],
           parent: { ref: parent.thread.id },
         })).delegated,
       );
-      expect(ben.children.map((child) => child.thread.name)).toEqual(["general-2", "general-3"]);
+      expect(human.children.map((child) => child.thread.name)).toEqual(["general-2", "general-3"]);
     }).pipe(Effect.scoped),
   );
 
@@ -263,16 +263,16 @@ describe("a Delegate with several targets", () => {
       expect(field(listed.text, "next")).toBe(
         "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
       );
-      const ben = single(
-        (yield* fixture.verbs.ben.delegate({
+      const human = single(
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Two.",
           wake: "all",
           parent: { ref: parent.thread.id },
         })).delegated,
       );
-      expect(ben).not.toHaveProperty("batchId");
-      expect(ben.thread.name).toBe("general-1");
+      expect(human).not.toHaveProperty("batchId");
+      expect(human.thread.name).toBe("general-1");
     }).pipe(Effect.scoped),
   );
 

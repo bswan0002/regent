@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the live suite against an installed tarball rather than this checkout (#398): installs it
 # into a scratch npm prefix and points the tests' CLI at it (`REGENT_TEST_BIN`, test/cliProcess.ts),
-# so each Daemon, Driver, and Adapter runs from the install. Live tests use Ben's real Harnesses,
+# so each Daemon, Driver, and Adapter runs from the install. Live tests use the user's real Harnesses,
 # Rex, and Claude plugin, as `vp run test:live` does.
 # Usage: scripts/live-package.sh [tarball] [vitest arguments...]
 #   (default tarball: the one `vp run build:package` left in dist/; default tests: every *.live.test)

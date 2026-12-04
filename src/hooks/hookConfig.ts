@@ -1,5 +1,5 @@
 /**
- * Which Hooks run for a Thread (ADR-0015): `[hooks]` tables from three layers of Ben's config,
+ * Which Hooks run for a Thread (ADR-0015): `[hooks]` tables from three layers of the user's config,
  * read on every use like the rest of it.
  *
  * - global: `config.toml`;
@@ -14,10 +14,10 @@
  * Each event's entry is read on its own: a mistake disables that entry, or one command in a named
  * table, with the file, key, and problem, and every other Hook keeps working. A script path is
  * absolute, under `~/`, or relative to the config directory in every layer, so a Hook is always a
- * file Ben keeps, never one in a repository.
+ * file the user keeps, never one in a repository.
  *
  * Prior art: Worktrunk's user and project hook layers both run, user first. Deviation: regent's
- * layers are all Ben's own files, and a Role layer replaces its global entry per event.
+ * layers are all the user's own files, and a Role layer replaces its global entry per event.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Role files are read synchronously on every use, as Config is.
 import * as NodeFS from "node:fs";

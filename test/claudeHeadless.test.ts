@@ -130,8 +130,8 @@ const watchPeek = <E>(
 /** A Thread woken by a first Message, with its process. */
 const woken = (fixture: Effect.Success<typeof setup>, body = "Say hello.") =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" } })).thread;
-    yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: body });
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+    yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: body });
     yield* fixture.drain();
     expect(fixture.fake.processes).toHaveLength(1);
     expect(fixture.fake.prompts).toHaveLength(1);
@@ -178,17 +178,17 @@ describe("a Headless Claude Thread", () => {
       expect(working.recentTurns).toMatchObject([{ origin: "regent", status: "open" }]);
       expect(working.recentMessages).toMatchObject([{ status: "delivered" }]);
 
-      yield* hooks.stop("p1", "Hello, Ben.");
+      yield* hooks.stop("p1", "Hello, the user.");
       yield* process.result({
         outcome: "completed",
-        finalText: "Hello, Ben.",
+        finalText: "Hello, the user.",
         promptRefs: process.promptRefs,
       });
       yield* process.handled;
       const detail = yield* fixture.regent.show(thread.id);
       expect(detail.turnState).toBe("idle");
       expect(detail.recentTurns).toMatchObject([
-        { origin: "regent", status: "completed", finalText: "Hello, Ben." },
+        { origin: "regent", status: "completed", finalText: "Hello, the user." },
       ]);
     }).pipe(Effect.scoped),
   );
@@ -329,7 +329,7 @@ describe("a Headless Claude Thread", () => {
       expect((yield* show()).recentTurns[0]?.status).toBe("completed");
 
       // Claude reported an API error as success: the turn counts as failed.
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
       yield* fixture.drain();
       expect(process.prompts).toHaveLength(2);
       yield* hooks.prompt("p2", "Again.");
@@ -339,7 +339,7 @@ describe("a Headless Claude Thread", () => {
       expect((yield* show()).recentTurns[0]?.status).toBe("failed");
 
       // No hook arrived at all: the result records the turn and delivers its Messages.
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Third." });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Third." });
       yield* fixture.drain();
       expect(process.prompts).toHaveLength(3);
       yield* process.result({
@@ -408,7 +408,7 @@ describe("a Headless Claude Thread", () => {
           { kind: "account-blocked", threadId: thread.id },
         ]);
 
-        yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
+        yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
         yield* fixture.drain();
         yield* hooks.prompt("p2", "Again.");
         yield* hooks.stop("p2", "Hello.");
@@ -460,7 +460,7 @@ describe("a Headless Claude Thread", () => {
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
       expect(
-        (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Next." })).sent,
+        (yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Next." })).sent,
       ).toMatchObject({ outcome: "queued" });
       yield* fixture.drain();
       expect(process.prompts).toHaveLength(1);
@@ -694,7 +694,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
       expect(
-        (yield* fixture.verbs.ben.send({
+        (yield* fixture.verbs.human.send({
           to: { ref: thread.id },
           body: "Also wave.",
           mode: "steer",
@@ -729,7 +729,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
       expect(
-        (yield* fixture.verbs.ben.send({
+        (yield* fixture.verbs.human.send({
           to: { ref: thread.id },
           body: "Also wave.",
           mode: "steer",
@@ -762,7 +762,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
-      yield* fixture.verbs.ben.send({
+      yield* fixture.verbs.human.send({
         to: { ref: thread.id },
         body: "One more thing.",
         mode: "steer",
@@ -794,7 +794,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Late one.", mode: "steer" });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Late one.", mode: "steer" });
       yield* fixture.drain();
       expect(process.steers).toHaveLength(1);
       // The turn ends before Claude reads the steer: it now waits behind the turn as a prompt.
@@ -803,7 +803,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       yield* fixture.drain();
       expect(messageOf(yield* fixture.regent.show(thread.id), "Late one.")?.outcome).toBe("queued");
       expect(
-        (yield* fixture.verbs.ben.send({
+        (yield* fixture.verbs.human.send({
           to: { ref: thread.id },
           body: "Next one.",
           mode: "steer",
@@ -823,7 +823,7 @@ describe("Delivery modes for a Headless Claude Thread", () => {
       const { thread, process, hooks } = yield* woken(fixture);
       yield* hooks.prompt("p1", "Say hello.");
       expect(
-        (yield* fixture.verbs.ben.send({
+        (yield* fixture.verbs.human.send({
           to: { ref: thread.id },
           body: "Stop.",
           mode: "interrupt",
@@ -878,7 +878,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
       readonly id: string;
     };
-    yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Say hello." });
+    yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Say hello." });
     yield* world.drain();
     yield* Effect.promise(() => fake.untilReceived(1));
     const sessionId = fake.options!.sessionId!;
@@ -915,8 +915,11 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     Effect.gen(function* () {
       const { fake, world, thread } = yield* selfStarted;
       expect(
-        (yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Also this.", mode: "steer" }))
-          .sent,
+        (yield* world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Also this.",
+          mode: "steer",
+        })).sent,
       ).toMatchObject({
         outcome: "steer-requested",
       });
@@ -943,8 +946,11 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     Effect.gen(function* () {
       const { fake, world, thread } = yield* selfStarted;
       expect(
-        (yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Stop.", mode: "interrupt" }))
-          .sent,
+        (yield* world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Stop.",
+          mode: "interrupt",
+        })).sent,
       ).toMatchObject({
         outcome: "interrupt-requested",
       });
@@ -977,7 +983,7 @@ describe("a planned Daemon stop with a Headless Claude Thread (#435)", () => {
         const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
           readonly id: string;
         };
-        yield* world.verbs.ben.send({ to: { ref: thread.id }, body: "Mid-turn when it stops." });
+        yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Mid-turn when it stops." });
         yield* world.drain();
         yield* Effect.promise(() => fake.untilReceived(1));
         yield* Effect.promise(() => fake.untilIgnoringStop());

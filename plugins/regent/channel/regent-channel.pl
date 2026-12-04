@@ -7,7 +7,7 @@
 # assumes no layout: in a session regent launched (REGENT_THREAD set) it execs the file regent
 # names in REGENT_CHANNEL_SERVER, on REGENT_NODE (the Daemon's Node).
 #
-# In any other session (Ben's own) it serves a quiet MCP server with no tools, so the plugin
+# In any other session (the user's own) it serves a quiet MCP server with no tools, so the plugin
 # never shows as failed in /mcp and costs the session nothing. It answers `initialize`,
 # `tools/list`, and `ping`, refuses other requests, and exits when stdin closes or its parent
 # dies.

@@ -14,7 +14,7 @@ const RESETS = "2026-12-03T16:10:00.000Z";
 
 const idleThread = Effect.gen(function* () {
   const fixture = yield* setupMessaging;
-  const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "a" }))
+  const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
     .thread;
   const process = yield* fixture.wake(thread.id);
   return { ...fixture, thread, process };
@@ -56,7 +56,7 @@ describe("a failed turn's failure", () => {
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* idleThread;
       yield* process.startTurn;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
       yield* drain();
       expect(process.prompts).toHaveLength(1);
       yield* process.endTurn("failed");

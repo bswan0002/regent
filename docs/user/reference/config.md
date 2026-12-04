@@ -180,7 +180,7 @@ Regent runs the Layout with the Layout request, one line of JSON, on stdin:
 | `cwd`         | The directory to start `command` in                                                              |
 | `origin`      | The Rex `block` the Attach was asked from, or `null`                                             |
 | `parent`      | The Parent's `id`, `name`, and `block` (`null` unless it's Attached), or `null` for no Parent    |
-| `requestedBy` | Who asked: `ben`, `agent`, or `hook:<name>`                                                      |
+| `requestedBy` | Who asked: `human`, `agent`, or `hook:<name>`                                                    |
 | `focus`       | Whether to take focus                                                                            |
 | `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to `regent` |
 

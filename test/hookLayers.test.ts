@@ -41,12 +41,12 @@ describe("Hook layers", () => {
           project: '[hooks]\npost-create = ["project"]',
           roles: { reviewer: '[hooks.post-create]\nfirst = ["role", "1"]\nsecond = ["role", "2"]' },
         });
-        const reviewer = (yield* fixture.verbs.ben.create({
+        const reviewer = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "rev",
           role: "reviewer",
         })).thread;
-        const plain = (yield* fixture.verbs.ben.create({
+        const plain = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "plain",
         })).thread;
@@ -69,12 +69,12 @@ describe("Hook layers", () => {
         project: '[hooks]\npre-start = ["project"]',
         roles: { reviewer: '[hooks]\npre-start = ["role"]' },
       });
-      const reviewer = (yield* fixture.verbs.ben.create({
+      const reviewer = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "rev",
         role: "reviewer",
       })).thread;
-      const plain = (yield* fixture.verbs.ben.create({
+      const plain = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "plain",
       })).thread;
@@ -95,7 +95,7 @@ describe("Hook layers", () => {
             reviewer: '[hooks]\npost-create = ["role-create"]\npost-archive = ["role-archive"]',
           },
         });
-        const reviewer = (yield* fixture.verbs.ben.create({
+        const reviewer = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "rev",
           role: "reviewer",
@@ -124,7 +124,7 @@ describe("Hook layers", () => {
         roles: { reviewer: 'hooks = "not a table"\nmodel = "pi-model"' },
       });
       // Neither config.toml nor the Project file nor the Role is disabled.
-      const thread = (yield* fixture.verbs.ben.create({
+      const thread = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "t",
         role: "reviewer",
@@ -166,7 +166,7 @@ describe("Hook layers", () => {
       const fixture = yield* setupDelegate();
       const file = NodePath.join(NodeFS.realpathSync(fixture.alpha), ".regent.toml");
       NodeFS.writeFileSync(file, '[hooks]\npost-create = ["from-the-repo"]\n');
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "t" }))
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "t" }))
         .thread;
       const list = yield* fixture.query("hook.list", { project: "alpha" });
       expect(list.hooks).toEqual([]);
@@ -258,8 +258,10 @@ describe("seeing Hooks", () => {
       const fixture = yield* setupDelegate({
         config: '[hooks]\npost-create = ["created"]\npost-request-end = ["ended"]',
       });
-      const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
-        .thread;
+      const lead = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
       const real = yield* fixture.hooks.next;
       yield* finished(fixture, lead.id, 1);
 
@@ -276,7 +278,7 @@ describe("seeing Hooks", () => {
 
       // post-request-end shows the last Request the Thread served, as its real run did.
       const delegated = single(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Say done.",
           name: "kid",
@@ -326,7 +328,7 @@ describe("seeing Hooks", () => {
             : { ok: true },
         ),
       );
-      const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "t" }))
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "t" }))
         .thread;
       const shown = yield* finished(fixture, thread.id, 2);
       expect(shown.recentHookRuns).toEqual([

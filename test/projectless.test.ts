@@ -38,7 +38,7 @@ const setup = (options: Parameters<typeof setupDelegate>[0] = {}) =>
 /** A running pi Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, input: CreateInput) =>
   Effect.gen(function* () {
-    const { thread } = yield* fixture.verbs.ben.create(input);
+    const { thread } = yield* fixture.verbs.human.create(input);
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -57,7 +57,7 @@ describe("regent new outside every Project's directories", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const first = (yield* fixture.verbs.ben.create({ where: { cwd: scratch }, ...PI })).thread;
+      const first = (yield* fixture.verbs.human.create({ where: { cwd: scratch }, ...PI })).thread;
       expect(first).toMatchObject({
         project: "~",
         name: "pi-1",
@@ -65,18 +65,22 @@ describe("regent new outside every Project's directories", () => {
         workspace: { path: scratch, provider: "shared" },
       });
       // From another directory, the next free name among Threads outside any Project.
-      const second = (yield* fixture.verbs.ben.create({ where: { cwd: outside("other") }, ...PI }))
-        .thread;
+      const second = (yield* fixture.verbs.human.create({
+        where: { cwd: outside("other") },
+        ...PI,
+      })).thread;
       expect(second).toMatchObject({ project: "~", name: "pi-2" });
       // A Project's Thread may share the name.
-      const inAlpha = (yield* fixture.verbs.ben.create({
+      const inAlpha = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "pi-1",
       })).thread;
       expect(inAlpha).toMatchObject({ project: "alpha", name: "pi-1" });
 
       expect(
-        yield* rejected(fixture.verbs.ben.create({ where: { cwd: scratch }, name: "pi-2", ...PI })),
+        yield* rejected(
+          fixture.verbs.human.create({ where: { cwd: scratch }, name: "pi-2", ...PI }),
+        ),
       ).toMatchObject({
         error: {
           message:
@@ -90,7 +94,7 @@ describe("regent new outside every Project's directories", () => {
     Effect.gen(function* () {
       const { fixture } = yield* setup();
       const refused = yield* rejected(
-        fixture.verbs.ben.create({ where: { cwd: fixture.alpha, project: "~" }, ...PI }),
+        fixture.verbs.human.create({ where: { cwd: fixture.alpha, project: "~" }, ...PI }),
       );
       expect(refused.error.message).toContain("outside every Project's directories");
     }).pipe(Effect.scoped),
@@ -101,11 +105,11 @@ describe("regent new outside every Project's directories", () => {
       const { fixture, outside } = yield* setup({ git: true });
       const worktree = NodePath.join(outside("wt"), "alpha.feature");
       gitIn(fixture.alpha, "worktree", "add", "-q", "-b", "feature", worktree);
-      const created = (yield* fixture.verbs.ben.create({ where: { cwd: worktree } })).thread;
+      const created = (yield* fixture.verbs.human.create({ where: { cwd: worktree } })).thread;
       expect(created).toMatchObject({ project: "alpha" });
       const sub = NodePath.join(worktree, "sub");
       NodeFS.mkdirSync(sub);
-      expect((yield* fixture.verbs.ben.create({ where: { cwd: sub } })).thread).toMatchObject({
+      expect((yield* fixture.verbs.human.create({ where: { cwd: sub } })).thread).toMatchObject({
         project: "alpha",
       });
       // A disabled Project still claims its worktrees, so the command is refused, not widened.
@@ -113,7 +117,7 @@ describe("regent new outside every Project's directories", () => {
       const valid = NodeFS.readFileSync(file, "utf8");
       NodeFS.writeFileSync(file, `${valid}\nbogus = 1\n`);
       expect(
-        yield* rejected(fixture.verbs.ben.create({ where: { cwd: worktree }, ...PI })),
+        yield* rejected(fixture.verbs.human.create({ where: { cwd: worktree }, ...PI })),
       ).toMatchObject({
         error: { message: expect.stringContaining('Project "alpha" is disabled') },
       });
@@ -122,7 +126,7 @@ describe("regent new outside every Project's directories", () => {
       const other = outside("other-repo");
       gitIn(other, "init", "-q");
       expect(
-        (yield* fixture.verbs.ben.create({ where: { cwd: other }, ...PI })).thread,
+        (yield* fixture.verbs.human.create({ where: { cwd: other }, ...PI })).thread,
       ).toMatchObject({
         project: "~",
       });
@@ -135,8 +139,10 @@ describe("regent new outside every Project's directories", () => {
         roles: { placed: `layout = "layouts/beside.sh"\nmodel = "m"\nharness = "pi"\n` },
       });
       const scratch = outside("scratch");
-      const helper = (yield* fixture.verbs.ben.create({ where: { cwd: scratch }, role: "helper" }))
-        .thread;
+      const helper = (yield* fixture.verbs.human.create({
+        where: { cwd: scratch },
+        role: "helper",
+      })).thread;
       expect(helper).toMatchObject({
         project: "~",
         harness: "pi",
@@ -144,7 +150,7 @@ describe("regent new outside every Project's directories", () => {
         permissionMode: "manual",
       });
       const refused = yield* rejected(
-        fixture.verbs.ben.create({ where: { cwd: scratch }, role: "placed" }),
+        fixture.verbs.human.create({ where: { cwd: scratch }, role: "placed" }),
       );
       expect(refused.error.message).toBe(
         'Role "placed"\'s layout layouts/beside.sh is a relative path, and a Thread outside any Project has no Project root to resolve it against. Make it absolute or start it with ~/.',
@@ -158,17 +164,19 @@ describe("addressing Threads outside any Project", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const loose = (yield* fixture.verbs.ben.create({
+      const loose = (yield* fixture.verbs.human.create({
         where: { cwd: scratch },
         name: "dev",
         ...PI,
       })).thread;
-      const inAlpha = (yield* fixture.verbs.ben.create({
+      const inAlpha = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "dev",
       })).thread;
-      const only = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "only" }))
-        .thread;
+      const only = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "only",
+      })).thread;
       const resolve = (input: Record<string, string>) =>
         fixture.query("thread.resolve", input as { ref: string }).pipe(Effect.map((t) => t.id));
 
@@ -290,7 +298,7 @@ describe("what an agent outside any Project reads", () => {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
       const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
-      yield* fixture.verbs.ben.create({ where: { cwd: scratch }, name: "peer", ...PI });
+      yield* fixture.verbs.human.create({ where: { cwd: scratch }, name: "peer", ...PI });
       const impl = yield* agent(fixture, { where: { project: "alpha" }, name: "impl" });
 
       const listed = yield* lead.link.threads;
@@ -314,8 +322,8 @@ describe("what an agent outside any Project reads", () => {
       expect(impl.process.prompts[1]).toContain('Thread "lead" (no Project)');
       expect(impl.process.prompts[1]).toContain('regent_send to "~/lead"');
 
-      const toBen = yield* lead.link.send({ to: "human", body: "Done here." });
-      expect(toBen.isError, toBen.text).toBe(false);
+      const toHuman = yield* lead.link.send({ to: "human", body: "Done here." });
+      expect(toHuman.isError, toHuman.text).toBe(false);
       const items = yield* fixture.regent.attention();
       expect(items).toContainEqual(
         expect.objectContaining({
@@ -333,7 +341,7 @@ describe("archiving a Thread outside any Project", () => {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
       NodeFS.writeFileSync(NodePath.join(scratch, "notes.md"), "keep\n");
-      const thread = (yield* fixture.verbs.ben.create({ where: { cwd: scratch }, ...PI })).thread;
+      const thread = (yield* fixture.verbs.human.create({ where: { cwd: scratch }, ...PI })).thread;
       yield* fixture.regent.archive(thread.id);
       expect(NodeFS.readFileSync(NodePath.join(scratch, "notes.md"), "utf8")).toBe("keep\n");
       expect(
@@ -354,7 +362,7 @@ describe("a Thread outside any Project whose directory is missing", () => {
         NodeFS.rmSync(scratch, { recursive: true });
 
         expect(
-          (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Are you there?" })).sent
+          (yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Are you there?" })).sent
             .outcome,
         ).toBe("woke");
         yield* fixture.drain();
@@ -371,13 +379,13 @@ describe("a Thread outside any Project whose directory is missing", () => {
         expect(process.exited).toBe(true);
         expect(process.prompts).toHaveLength(1);
 
-        // An agent's Message waits too. Ben's tries again: the directory is still gone, so a new
+        // An agent's Message waits too. The user's tries again: the directory is still gone, so a new
         // item opens.
         const peer = yield* agent(fixture, { where: { project: "alpha" }, name: "peer" });
         const fromPeer = yield* peer.link.send({ to: "~/pi-1", body: "From a peer." });
         expect(fromPeer.isError, fromPeer.text).toBe(false);
         expect(
-          (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Still there?" })).sent
+          (yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Still there?" })).sent
             .outcome,
         ).toBe("woke");
         yield* fixture.drain();
@@ -388,7 +396,7 @@ describe("a Thread outside any Project whose directory is missing", () => {
 
         NodeFS.mkdirSync(scratch);
         expect(
-          (yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Back now." })).sent
+          (yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Back now." })).sent
             .outcome,
         ).toBe("woke");
         yield* fixture.drain();

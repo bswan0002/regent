@@ -44,14 +44,14 @@ const setupClaude = (
 
     /** A Thread whose Headless process ran one turn and is idle. */
     const idleThread = Effect.gen(function* () {
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       const process = fake.latest;
       expect(process.spec.threadId).toBe(thread.id);
       const session = headlessSession(process);
       yield* process.startTurn;
-      yield* session.prompt("p1", "[regent: from ben]\nFirst task.", undefined);
+      yield* session.prompt("p1", "[regent: from human]\nFirst task.", undefined);
       yield* session.stop("p1", "Did it.");
       yield* process.result({
         outcome: "completed",
@@ -120,7 +120,7 @@ const setupClaude = (
     const attachRunning = (threadId: string) =>
       Effect.gen(function* () {
         const before = layout.opens.length;
-        yield* verbs.ben.attach({ thread: { ref: threadId } });
+        yield* verbs.human.attach({ thread: { ref: threadId } });
         yield* layout.opened(before + 1);
         return yield* playTui(threadId);
       });
@@ -192,7 +192,7 @@ describe("Attach for Claude", () => {
       expect(process.exited).toBe(true);
 
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello, TUI." })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Hello, TUI." })).sent,
       ).toMatchObject({ outcome: "woke" });
       yield* pushed(channel);
       const push = channel.pushes[0]!;
@@ -214,7 +214,7 @@ describe("Attach for Claude", () => {
       const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work in the TUI." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Work in the TUI." });
       yield* pushed(channel);
       yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
       yield* drain();
@@ -232,20 +232,20 @@ describe("Attach for Claude", () => {
       Effect.gen(function* () {
         const { pushed, fake, layout, regent, verbs, drain, headlessSession, playTui, peekQueue } =
           yield* setupClaude();
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
         yield* drain();
         expect(fake.processes).toHaveLength(1);
         const process = fake.latest;
         expect(process.prompts).toHaveLength(1);
         yield* process.startTurn;
-        yield* headlessSession(process).prompt("p1", "[regent: from ben]\nLong task.", undefined);
+        yield* headlessSession(process).prompt("p1", "[regent: from human]\nLong task.", undefined);
         yield* process.handled;
         yield* drain();
         expect((yield* regent.show(thread.id)).turnState).toBe("working");
 
         const peeked = yield* peekQueue(thread.id);
-        yield* verbs.ben.attach({ thread: { ref: thread.id } });
+        yield* verbs.human.attach({ thread: { ref: thread.id } });
         yield* awaitingToolBoundary(peeked);
         expect(process.interrupts).toBe(0);
         expect(layout.opens).toHaveLength(0);
@@ -274,8 +274,8 @@ describe("Attach for Claude", () => {
     Effect.gen(function* () {
       const { pushed, fake, regent, verbs, layout, drain, dispatch, headlessSession, playTui } =
         yield* setupClaude();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Write the file." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Write the file." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       const process = fake.latest;
@@ -283,7 +283,7 @@ describe("Attach for Claude", () => {
       yield* process.startTurn;
       yield* headlessSession(process).prompt(
         "p1",
-        "[regent: from ben]\nWrite the file.",
+        "[regent: from human]\nWrite the file.",
         undefined,
       );
       yield* process.requestApproval({
@@ -297,8 +297,8 @@ describe("Attach for Claude", () => {
       expect(asked.approvals).toHaveLength(1);
       const approvalId = asked.approvals[0]!.id;
 
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
-      // The call waits on Ben, so it reaches no tool boundary: the interrupt comes at once, and
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      // The call waits on the user, so it reaches no tool boundary: the interrupt comes at once, and
       // withdraws the call, as Claude's SDK does.
       yield* process.interrupted(1);
       yield* process.withdrawApproval("toolu_1");
@@ -322,7 +322,7 @@ describe("Attach for Claude", () => {
       expect(
         yield* rejected(dispatch("approval.answer", { approvalId, decision: "allow" }, thread.id)),
       ).toMatchObject({ error: { message: expect.stringContaining("superseded") } });
-      // The TUI asks Ben natively now, and the cut turn is continued there.
+      // The TUI asks the user natively now, and the cut turn is continued there.
       yield* pushed(channel);
       expect(channel.pushes[0]!.content).toMatch(/Continue where you left off/);
     }).pipe(Effect.scoped),
@@ -333,8 +333,8 @@ describe("Attach for Claude", () => {
       // `regent new --attach`: the Thread has had no Message.
       const { pushed, fake, regent, verbs, layout, drain, transcripts, runWrapper, startAdapter } =
         yield* setupClaude();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
       });
       yield* layout.opened(1);
@@ -347,7 +347,7 @@ describe("Attach for Claude", () => {
       const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
       const channel = yield* startAdapter(thread.id, env);
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." })).sent,
       ).toMatchObject({ outcome: "woke" });
       yield* pushed(channel);
       const session = claudeSession({ env, sessionId, dir: transcripts });
@@ -364,7 +364,7 @@ describe("Attach for Claude", () => {
       // Detached, it resumes that session Headless.
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       expect(fake.latest.spec).toMatchObject({ sessionRef: sessionId, mustResume: true });
@@ -382,7 +382,8 @@ describe("Attach for Claude", () => {
 
       for (const mode of ["steer", "interrupt"] as const) {
         expect(
-          (yield* verbs.ben.send({ to: { ref: thread.id }, body: `By ${mode}.`, mode: mode })).sent,
+          (yield* verbs.human.send({ to: { ref: thread.id }, body: `By ${mode}.`, mode: mode }))
+            .sent,
         ).toMatchObject({
           outcome: "queued",
           fallback: `regent cannot ${mode} an Attached claude TUI`,
@@ -427,7 +428,7 @@ describe("the Adapter of an Attached Claude TUI", () => {
       expect(registered).toMatchObject({ _tag: "Failure" });
       expect(String(registered)).toMatch(/is not Thread .*'s session/);
 
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Who gets this?" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Who gets this?" });
       yield* pushed(second);
       expect(first.channel.pushes).toHaveLength(0);
       expect(nested.pushes).toHaveLength(0);
@@ -456,7 +457,7 @@ describe("/clear in an Attached Claude TUI", () => {
         channel.client.callTool({ name: "regent_threads", arguments: {} }),
       );
       expect(listed.isError).toBeUndefined();
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the clear." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "After the clear." });
       yield* pushed(channel);
       yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
       yield* drain();
@@ -470,7 +471,7 @@ describe("/clear in an Attached Claude TUI", () => {
       // Detached, the Thread resumes the new session Headless.
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Headless again." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Headless again." });
       yield* drain();
       expect(fake.processes).toHaveLength(2);
       expect(fake.latest.spec.sessionRef).toBe(cleared);
@@ -491,7 +492,7 @@ describe("/clear in an Attached Claude TUI", () => {
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
 
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(2);
       const { tui } = yield* runWrapper;
       expect(tui.args.slice(0, 2)).toEqual(["--session-id", cleared]);
@@ -506,18 +507,18 @@ describe("turns in an Attached Claude TUI", () => {
   const attachedAfterContinuation = Effect.gen(function* () {
     const { pushed, fake, regent, verbs, layout, drain, headlessSession, playTui, peekQueue } =
       yield* setupClaude();
-    const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-    yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
+    const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+    yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
     yield* drain();
     const process = fake.latest;
     expect(process.prompts).toHaveLength(1);
     yield* process.startTurn;
-    yield* headlessSession(process).prompt("p1", "[regent: from ben]\nLong task.", undefined);
+    yield* headlessSession(process).prompt("p1", "[regent: from human]\nLong task.", undefined);
     yield* process.handled;
     yield* drain();
     expect((yield* regent.show(thread.id)).turnState).toBe("working");
     const peeked = yield* peekQueue(thread.id);
-    yield* verbs.ben.attach({ thread: { ref: thread.id } });
+    yield* verbs.human.attach({ thread: { ref: thread.id } });
     yield* awaitingToolBoundary(peeked);
     yield* process.activity({ kind: "tool-ended", tool: "Bash", isError: false });
     yield* layout.opened(1);
@@ -532,55 +533,59 @@ describe("turns in an Attached Claude TUI", () => {
     return { regent, drain, thread, session };
   });
 
-  it.effect("count as Ben's when typed, resetting the Wake budget, but not when scheduled", () =>
-    Effect.gen(function* () {
-      const { regent, drain, thread, session } = yield* attachedAfterContinuation;
+  it.effect(
+    "count as the user's when typed, resetting the Wake budget, but not when scheduled",
+    () =>
+      Effect.gen(function* () {
+        const { regent, drain, thread, session } = yield* attachedAfterContinuation;
 
-      // A scheduled wakeup's prompt reads like a typed one; its transcript row says otherwise.
-      yield* session.prompt("p3", "Check the build again.", "scheduled");
-      yield* session.stop("p3", "Still green.");
-      yield* drain();
-      const scheduled = yield* regent.show(thread.id);
-      expect(scheduled.recentTurns[0]).toMatchObject({ origin: "harness", status: "completed" });
-      expect(scheduled.wakeBudgetLeft).toBe(scheduled.wakeBudget - 1);
+        // A scheduled wakeup's prompt reads like a typed one; its transcript row says otherwise.
+        yield* session.prompt("p3", "Check the build again.", "scheduled");
+        yield* session.stop("p3", "Still green.");
+        yield* drain();
+        const scheduled = yield* regent.show(thread.id);
+        expect(scheduled.recentTurns[0]).toMatchObject({ origin: "harness", status: "completed" });
+        expect(scheduled.wakeBudgetLeft).toBe(scheduled.wakeBudget - 1);
 
-      yield* session.prompt("p4", "Now add tests.", "human");
-      yield* session.stop("p4", "Added.");
-      yield* drain();
-      const typed = yield* regent.show(thread.id);
-      expect(typed.recentTurns).toHaveLength(4);
-      expect(typed.recentTurns[0]).toMatchObject({ origin: "ben", status: "completed" });
-      expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
-    }).pipe(Effect.scoped),
+        yield* session.prompt("p4", "Now add tests.", "human");
+        yield* session.stop("p4", "Added.");
+        yield* drain();
+        const typed = yield* regent.show(thread.id);
+        expect(typed.recentTurns).toHaveLength(4);
+        expect(typed.recentTurns[0]).toMatchObject({ origin: "human", status: "completed" });
+        expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
+      }).pipe(Effect.scoped),
   );
 
-  it.effect("count as Ben's when typed while Stop hooks ran, with no UserPromptSubmit (#58)", () =>
-    Effect.gen(function* () {
-      const { regent, drain, thread, session } = yield* attachedAfterContinuation;
+  it.effect(
+    "count as the user's when typed while Stop hooks ran, with no UserPromptSubmit (#58)",
+    () =>
+      Effect.gen(function* () {
+        const { regent, drain, thread, session } = yield* attachedAfterContinuation;
 
-      // A scheduled wakeup queued the same way stays the Harness's.
-      yield* session.queued("p3", "Check the build again.", "scheduled");
-      yield* session.stop("p3", "Still green.");
-      yield* drain();
-      const scheduled = yield* regent.show(thread.id);
-      expect(scheduled.recentTurns).toHaveLength(3);
-      expect(scheduled.recentTurns[0]).toMatchObject({ origin: "harness", status: "completed" });
-      expect(scheduled.wakeBudgetLeft).toBe(scheduled.wakeBudget - 1);
+        // A scheduled wakeup queued the same way stays the Harness's.
+        yield* session.queued("p3", "Check the build again.", "scheduled");
+        yield* session.stop("p3", "Still green.");
+        yield* drain();
+        const scheduled = yield* regent.show(thread.id);
+        expect(scheduled.recentTurns).toHaveLength(3);
+        expect(scheduled.recentTurns[0]).toMatchObject({ origin: "harness", status: "completed" });
+        expect(scheduled.wakeBudgetLeft).toBe(scheduled.wakeBudget - 1);
 
-      // Ben typed while p3's Stop hooks ran: only the Stop fires, and the row says human.
-      yield* session.queued("p4", "Now add tests.");
-      yield* session.stop("p4", "Added.");
-      yield* drain();
-      const typed = yield* regent.show(thread.id);
-      expect(typed.recentTurns).toHaveLength(4);
-      expect(typed.recentTurns[0]).toMatchObject({ origin: "ben", status: "completed" });
-      expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
-    }).pipe(Effect.scoped),
+        // The user typed while p3's Stop hooks ran: only the Stop fires, and the row says human.
+        yield* session.queued("p4", "Now add tests.");
+        yield* session.stop("p4", "Added.");
+        yield* drain();
+        const typed = yield* regent.show(thread.id);
+        expect(typed.recentTurns).toHaveLength(4);
+        expect(typed.recentTurns[0]).toMatchObject({ origin: "human", status: "completed" });
+        expect(typed.wakeBudgetLeft).toBe(typed.wakeBudget);
+      }).pipe(Effect.scoped),
   );
 
-  // #114: a typed turn counts as Ben's only once its transcript row confirms it, at its end
-  // (`confirmBen`), so that is where what a Child held goes free.
-  it.effect("a turn Ben types releases what the Thread's Child held, and delivers it", () =>
+  // #114: a typed turn counts as the user's only once its transcript row confirms it, at its end
+  // (`confirmHuman`), so that is where what a Child held goes free.
+  it.effect("a turn the user types releases what the Thread's Child held, and delivers it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupClaude({ config: "wake_budget = 1\n" });
       const { fake, regent, drain } = fixture;
@@ -624,7 +629,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       yield* link.send({ to: thread.id, body: "Check the build." });
       yield* pushed(channel);
       expect(channel.pushes[0]!.content).toContain(`"${sender.thread.name}"`);
-      yield* verbs.ben.rename({ thread: { ref: sender.thread.id }, name: "renamed" });
+      yield* verbs.human.rename({ thread: { ref: sender.thread.id }, name: "renamed" });
       const before = yield* regent.show(thread.id);
       expect(before.recentMessages[0]).toMatchObject({
         body: "Check the build.",
@@ -662,7 +667,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       yield* pushed(channel);
       const question = channel.pushes[0]!;
       expect(question.content).toContain("Which branch?");
-      yield* verbs.ben.archive({ thread: { ref: kid.id } });
+      yield* verbs.human.archive({ thread: { ref: kid.id } });
       yield* drain();
       expect(yield* regent.query("request.get", { requestId: questionId })).toMatchObject({
         state: "cancelled",
@@ -683,7 +688,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
       yield* pushed(channel);
       const push = channel.pushes[0]!;
       expect((yield* regent.show(thread.id)).recentMessages[0]).toMatchObject({
@@ -721,18 +726,18 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is not matched by a prompt Ben types while it waits", () =>
+  it.effect("is not matched by a prompt the user types while it waits", () =>
     Effect.gen(function* () {
       const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
       yield* pushed(channel);
 
       yield* session.prompt("p2", "Hold on, fix the lint first.", "human");
       yield* drain();
       const detail = yield* regent.show(thread.id);
-      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "open" });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "open" });
       expect(detail.recentMessages[0]).toMatchObject({ status: "delivering" });
     }).pipe(Effect.scoped),
   );
@@ -744,14 +749,14 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       const { thread } = yield* idleThread;
       const elsewhere = yield* attachRunning(other.thread.id);
       const { session } = yield* attachRunning(thread.id);
-      yield* verbs.ben.send({ to: { ref: other.thread.id }, body: "Not yours." });
+      yield* verbs.human.send({ to: { ref: other.thread.id }, body: "Not yours." });
       yield* pushed(elsewhere.channel);
 
       const push = elsewhere.channel.pushes[0]!;
       yield* session.prompt("p2", channelPrompt({ ...push, content: "Reworded." }), "peer");
       yield* drain();
       expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
-        origin: "ben",
+        origin: "human",
         status: "open",
       });
       expect((yield* regent.show(other.thread.id)).recentMessages[0]).toMatchObject({
@@ -766,7 +771,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
       yield* pushed(channel);
       const push = channel.pushes[0]!;
       yield* session.prompt("p2", channelPrompt(push), "peer");
@@ -780,7 +785,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
       yield* session.prompt("p3", channelPrompt({ ...push, content: "Reworded." }), "peer");
       yield* drain();
       expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
-        origin: "ben",
+        origin: "human",
         status: "open",
       });
     }).pipe(Effect.scoped),
@@ -788,7 +793,7 @@ describe("a delivery's turn in an Attached Claude TUI", () => {
 });
 
 describe("Detach for Claude", () => {
-  /** An Attached Thread whose TUI is running a turn Ben typed. */
+  /** An Attached Thread whose TUI is running a turn the user typed. */
   const attachedMidTurn = Effect.gen(function* () {
     const fixture = yield* setupClaude();
     const { thread } = yield* fixture.idleThread;
@@ -813,34 +818,36 @@ describe("Detach for Claude", () => {
       expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("headless");
-      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "interrupted" });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves the Thread idle, its Inbox held, when Ben pressed Esc before closing", () =>
-    Effect.gen(function* () {
-      const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;
-      yield* session.escape("p2");
-      yield* session.end("other", "p2");
-      expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
+  it.effect(
+    "leaves the Thread idle, its Inbox held, when the user pressed Esc before closing",
+    () =>
+      Effect.gen(function* () {
+        const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;
+        yield* session.escape("p2");
+        yield* session.end("other", "p2");
+        expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
 
-      const detail = yield* regent.show(thread.id);
-      expect(detail.mode).toBe("headless");
-      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "interrupted" });
-      // Ben stopped it, so a Message waits until he next speaks to the Thread (amendment 11).
-      yield* drain({ advance: true });
-      expect(fake.processes).toHaveLength(1);
-    }).pipe(Effect.scoped),
+        const detail = yield* regent.show(thread.id);
+        expect(detail.mode).toBe("headless");
+        expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
+        // The user stopped it, so a Message waits until they next speak to the Thread (amendment 11).
+        yield* drain({ advance: true });
+        expect(fake.processes).toHaveLength(1);
+      }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps the Inbox held when Ben stops a turn again before closing", () =>
+  it.effect("keeps the Inbox held when the user stops a turn again before closing", () =>
     Effect.gen(function* () {
       const { regent, drain, thread, session, wrapper, attachRunning } = yield* attachedMidTurn;
       yield* session.escape("p2");
       yield* session.end("other", "p2");
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
 
-      // Attached again, Ben types, stops that turn too, and closes the TUI.
+      // Attached again, the user types, stops that turn too, and closes the TUI.
       const again = yield* attachRunning(thread.id);
       yield* again.session.prompt("p3", "Try another way.");
       yield* drain();
@@ -852,15 +859,15 @@ describe("Detach for Claude", () => {
   );
 
   it.effect(
-    "releases the held Inbox when Ben's queued turn fails, with no UserPromptSubmit (#58)",
+    "releases the held Inbox when the user's queued turn fails, with no UserPromptSubmit (#58)",
     () =>
       Effect.gen(function* () {
         const { pushed, fake, regent, verbs, drain, thread, session, wrapper, attachRunning } =
           yield* attachedMidTurn;
         // A peer Thread, running Headless, whose channel server sends as it.
-        const peer = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "peer" }))
+        const peer = (yield* verbs.human.create({ where: { project: "alpha" }, name: "peer" }))
           .thread;
-        yield* verbs.ben.send({ to: { ref: peer.id }, body: "Stand by." });
+        yield* verbs.human.send({ to: { ref: peer.id }, body: "Stand by." });
         yield* drain();
         expect(fake.latest.spec.threadId).toBe(peer.id);
         const peerProcess = fake.latest;
@@ -871,7 +878,7 @@ describe("Detach for Claude", () => {
         yield* session.escape("p2");
         yield* session.end("other", "p2");
         expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
-        // Not Ben's Message, so it waits behind his stop.
+        // Not the user's Message, so it waits behind their stop.
         const sent = yield* Effect.promise(() =>
           peerChannel.client.callTool({
             name: "regent_send",
@@ -888,13 +895,13 @@ describe("Detach for Claude", () => {
           "pending",
         ]);
         expect(again.channel.pushes).toHaveLength(0);
-        // Ben typed while Stop hooks ran: only the turn's end fires, and the row says human.
+        // The user typed while Stop hooks ran: only the turn's end fires, and the row says human.
         yield* again.session.queued("p3", "Try another way.");
         yield* again.session.fire("StopFailure", { prompt_id: "p3", error: "server_error" });
         yield* pushed(again.channel);
         expect(again.channel.pushes[0]!.content).toContain("Waiting note.");
         const detail = yield* regent.show(thread.id);
-        expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "failed" });
+        expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "failed" });
       }).pipe(Effect.scoped),
   );
 
@@ -977,7 +984,7 @@ describe("Detach of an Attached Claude Thread settles what its channel pushed (#
       const setup = yield* setupClaude({ readsTranscripts: true, settle: () => undefined });
       const { thread } = yield* setup.idleThread;
       const tui = yield* setup.attachRunning(thread.id);
-      yield* setup.verbs.ben.send({ to: { ref: thread.id }, body });
+      yield* setup.verbs.human.send({ to: { ref: thread.id }, body });
       yield* setup.pushed(tui.channel);
       return { ...setup, thread, ...tui };
     });
@@ -986,7 +993,7 @@ describe("Detach of an Attached Claude Thread settles what its channel pushed (#
     Effect.gen(function* () {
       const { fake, regent, thread, wrapper, session, drain } =
         yield* pushedTo("Pushed, never shown.");
-      // Ben typed while it waited; his rows say nothing of it.
+      // The user typed while it waited; their rows say nothing of it.
       yield* session.queued("p2", "Something of my own.");
 
       yield* wrapper.exited(0);

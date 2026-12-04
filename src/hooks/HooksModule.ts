@@ -1,5 +1,5 @@
 /**
- * Lifecycle Hooks (ADR-0015): commands from Ben's config that run when something happens to a
+ * Lifecycle Hooks (ADR-0015): commands from the user's config that run when something happens to a
  * Thread, with a JSON account of it on stdin. Which Hooks run, from `config.toml`, the Thread's
  * Project file, and its Role, is `hookConfig.ts`'s.
  *
@@ -16,7 +16,7 @@
  * - Who. Each run gets a credential (`HookRuns.ts`), so its `regent` calls act as `hook:<name>`
  *   at the event's causation depth plus one. Past {@link MAX_HOOK_DEPTH}, no Hook runs and one
  *   Attention item names the chain. The Threads a run creates are capped at the Permission mode
- *   of the Thread whose event ran it, or at the causing Hook's cap, or not at all when Ben
+ *   of the Thread whose event ran it, or at the causing Hook's cap, or not at all when the user
  *   caused the event (#187), so a restricted agent cannot reach a broader mode through a Hook.
  * - Failure. A non-zero exit or a timeout raises one Attention item per Hook and Thread, resolved
  *   when that Hook next succeeds for that Thread. `regent show` lists a Thread's recent runs.
@@ -113,10 +113,10 @@ const HookRunPayload = Schema.Struct({
   /** Its dotted key in `source`; absent in a run enqueued before Hook layers. */
   key: Schema.optionalKey(Schema.String),
   threadId: Schema.NullOr(Schema.String),
-  /** The event's causation depth: 0 when Ben, an agent, or regent caused it. */
+  /** The event's causation depth: 0 when the user, an agent, or regent caused it. */
   depth: Schema.Number,
   chain: Schema.Array(Schema.String),
-  /** The Permission mode capping the Threads it creates; absent when Ben caused the event. */
+  /** The Permission mode capping the Threads it creates; absent when the user caused the event. */
   cap: Schema.optionalKey(PermissionMode),
   /** `project/name`, or `regent` for an event about no Thread. */
   label: Schema.String,
@@ -213,8 +213,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       readonly maxDepth?: number;
       /** The Hook the event's causation runs back to, when not the command's own sender. */
       readonly hook?: HookPrincipal | undefined;
-      /** Ben caused the event, as the record shows: his create, Attach, Detach, or stop. */
-      readonly byBen?: boolean;
+      /** The user caused the event, as the record shows: their create, Attach, Detach, or stop. */
+      readonly byHuman?: boolean;
       /** The Thread whose event it is, when not the one the Hooks run for: a Child's Parent. */
       readonly eventThread?: string;
     } = {},
@@ -237,7 +237,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const cap =
       principal !== undefined
         ? principal.cap
-        : how.byBen === true
+        : how.byHuman === true
           ? undefined
           : yield* modeOf(how.eventThread ?? threadId);
     if (principal !== undefined && depth > MAX_HOOK_DEPTH) {
@@ -452,9 +452,9 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     attach: HookAttach,
     hook: HookPrincipal | undefined,
   ) {
-    // A TUI that closed by itself is not counted as Ben's Detach: an agent can end it too.
-    const byBen = (change === "attach" ? attach.requestedBy : attach.detachedBy) === "ben";
-    const how = { data: { attach }, hook, byBen };
+    // A TUI that closed by itself is not counted as the user's Detach: an agent can end it too.
+    const byHuman = (change === "attach" ? attach.requestedBy : attach.detachedBy) === "human";
+    const how = { data: { attach }, hook, byHuman };
     const own = yield* hooksFor(`post-${change}`, threadId, stored, cause, how);
     const children = yield* sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM threads
@@ -480,7 +480,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         ThreadCreated,
         Effect.fn("HooksModule.threadCreated")(function* (event, cause) {
           const created = event.payload;
-          const how = { byBen: created.creator === "ben" };
+          const how = { byHuman: created.creator === "human" };
           // An isolated Child's pre-start waits for its Workspace (`workspace.ready`).
           const preStart =
             created.workspaceState === "creating"
@@ -504,7 +504,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         `;
           if (rows[0] === undefined || rows[0].archived_at !== null) return [];
           return yield* hooksFor("pre-start", threadId, event, cause, {
-            byBen: rows[0].creator === "ben",
+            byHuman: rows[0].creator === "human",
           });
         }),
       ),
@@ -522,7 +522,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           if (responder === undefined) return [];
           return yield* hooksFor("post-request-end", responder, event, cause, {
             data: { requestId },
-            byBen: endedBy === "ben",
+            byHuman: endedBy === "human",
           });
         }),
       ),
@@ -560,7 +560,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         `;
           const row = rows[0];
           if (row === undefined) return [];
-          // An item about Hooks runs post-attention even past the depth cap, so Ben hears of it, but
+          // An item about Hooks runs post-attention even past the depth cap, so the user hears of it, but
           // at the cap, so nothing that Hook causes runs another. Its own items open at most once.
           const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
           return yield* hooksFor("post-attention", row.thread_id, event, cause, {

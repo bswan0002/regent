@@ -3,7 +3,7 @@
  * plugin's launcher (`plugins/regent/channel/regent-channel.pl`) runs the file regent names in
  * `REGENT_CHANNEL_SERVER`, because the plugin Claude Code reads may hold none of regent's files.
  * In a session regent launched (`REGENT_THREAD` set) it handshakes with the Daemon and serves
- * `regent_send` and `regent_threads`. In any other session it serves no tools, so Ben's own
+ * `regent_send` and `regent_threads`. In any other session it serves no tools, so the user's own
  * Claude sessions are unaffected (#1, story 56).
  *
  * It declares the `claude/channel` capability so that an Attached session receives Messages as
@@ -16,9 +16,9 @@
  *
  * Ported from the relay spike's channel server (`~/Dev/relay/spike/claude-marketplace/plugins/relay/server.ts`),
  * with its defects fixed (`docs/research/harness-integration-notes.md`):
- * - `ben` is a real recipient, so agents never report him offline (`AgentLink`).
+ * - `human` is a real recipient, so agents never report them offline (`AgentLink`).
  * - It runs with `node` on an absolute path, not `bun --cwd`, so it keeps the session's cwd.
- * - Without regent's env the launcher serves a tool-less MCP server itself, so Ben's own sessions
+ * - Without regent's env the launcher serves a tool-less MCP server itself, so the user's own sessions
  *   never start Node or show the plugin as failed.
  * - Shutdown is detected from the transport closing plus a parent-pid watchdog, never from stdin
  *   events alone, which Bun fired spuriously.

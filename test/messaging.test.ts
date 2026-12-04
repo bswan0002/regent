@@ -7,6 +7,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 import * as AgentLink from "../src/adapters/AgentLink.ts";
+import {
+  LegacyHumanInbox,
+  LegacyHumanInboxRead,
+  LegacyHumanReceive,
+} from "../src/attention/operations.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 
@@ -14,8 +19,8 @@ describe("agent-to-agent messaging", () => {
   it.effect("two Headless Threads exchange Messages by name, and each Wakes the other", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
 
       const processA = yield* wake(a.id);
       const linkA = yield* linkOf(processA);
@@ -59,8 +64,8 @@ describe("agent-to-agent messaging", () => {
   it.effect("a Message to a busy Thread is queued, and the send says so", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const processB = yield* wake(b.id);
       yield* processB.startTurn;
@@ -72,11 +77,11 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Messages queued from an agent and from ben go out together in one prompt", () =>
+  it.effect("Messages queued from an agent and from human go out together in one prompt", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const processB = yield* wake(b.id);
       yield* processB.startTurn;
@@ -84,22 +89,22 @@ describe("agent-to-agent messaging", () => {
       yield* drain();
       expect((yield* regent.show(b.id)).turnState).toBe("working");
       yield* (yield* linkOf(processA)).send({ to: "b", body: "From a." });
-      yield* verbs.ben.send({ to: { ref: b.id }, body: "From Ben." });
+      yield* verbs.human.send({ to: { ref: b.id }, body: "From the user." });
       yield* processB.endTurn("completed");
       yield* processB.handled;
       yield* drain();
       expect(processB.prompts).toHaveLength(2);
       // envelope.test owns the prompt's wording.
       expect(processB.prompts[1]).toContain("From a.");
-      expect(processB.prompts[1]).toContain("From Ben.");
+      expect(processB.prompts[1]).toContain("From the user.");
     }).pipe(Effect.scoped),
   );
 
   it.effect("addresses another Project's Thread as project/name, and fails an unknown name", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const far = (yield* verbs.ben.create({ where: { project: "beta" }, name: "far" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const far = (yield* verbs.human.create({ where: { project: "beta" }, name: "far" })).thread;
       const link = yield* linkOf(yield* wake(a.id));
 
       const unknown = yield* link.send({ to: "fra", body: "hi" });
@@ -119,8 +124,8 @@ describe("agent-to-agent messaging", () => {
   it.effect("refuses a sender that cannot prove its Thread, and a Thread messaging itself", () =>
     Effect.gen(function* () {
       const { verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" });
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      yield* verbs.human.create({ where: { project: "alpha" }, name: "b" });
       const processA = yield* wake(a.id);
 
       const forged = yield* linkOf(processA, { token: "0".repeat(64) });
@@ -139,12 +144,12 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("regent_threads lists the Project's Threads with Mode and turn state, and ben", () =>
+  it.effect("regent_threads lists the Project's Threads with Mode and turn state, and human", () =>
     Effect.gen(function* () {
       const { verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" });
-      yield* verbs.ben.create({ where: { project: "beta" }, name: "elsewhere" });
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      yield* verbs.human.create({ where: { project: "alpha" }, name: "b" });
+      yield* verbs.human.create({ where: { project: "beta" }, name: "elsewhere" });
       const listed = yield* (yield* linkOf(yield* wake(a.id))).threads;
       expect(listed.isError).toBe(false);
       expect(listed.text.split("\n")).toEqual([
@@ -181,91 +186,127 @@ describe("regent_send before the Adapter knows its session", () => {
   );
 });
 
-describe("Messages to ben", () => {
-  it.effect("are delivered to Ben's Inbox, never offline, and raise one Attention item each", () =>
-    Effect.gen(function* () {
-      const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const link = yield* linkOf(yield* wake(a.id));
+describe("Messages to human", () => {
+  it.effect(
+    "are delivered to the user's Inbox, never offline, and raise one Attention item each",
+    () =>
+      Effect.gen(function* () {
+        const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
+        const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+        const link = yield* linkOf(yield* wake(a.id));
 
-      const sent = yield* link.send({ to: "ben", body: "I need a decision on the schema." });
-      expect(sent).toEqual({
-        isError: false,
-        text: expect.stringMatching(/^Delivered to the human's Inbox/),
-      });
-      const notified = yield* notifier.next;
-      expect(notified).toMatchObject({
-        kind: "message-to-ben",
-        thread: "alpha/a",
-        summary: "alpha/a sent you a Message: I need a decision on the schema.",
-        hint: 'Read it with `regent inbox`, or answer with `regent send alpha/a "..."`.',
-      });
-      expect(yield* regent.attention()).toEqual([
-        expect.objectContaining({ id: notified.id, resolvedAt: null }),
-      ]);
-      const inbox = yield* regent.inbox();
-      expect(inbox).toEqual([
-        expect.objectContaining({ from: "alpha/a", body: "I need a decision on the schema." }),
-      ]);
+        const sent = yield* link.send({ to: "human", body: "I need a decision on the schema." });
+        expect(sent).toEqual({
+          isError: false,
+          text: expect.stringMatching(/^Delivered to the human's Inbox/),
+        });
+        const notified = yield* notifier.next;
+        expect(notified).toMatchObject({
+          kind: "message-to-human",
+          thread: "alpha/a",
+          summary: "alpha/a sent you a Message: I need a decision on the schema.",
+          hint: 'Read it with `regent inbox`, or answer with `regent send alpha/a "..."`.',
+        });
+        expect(yield* regent.attention()).toEqual([
+          expect.objectContaining({ id: notified.id, resolvedAt: null }),
+        ]);
+        const inbox = yield* regent.inbox();
+        expect(inbox).toEqual([
+          expect.objectContaining({ from: "alpha/a", body: "I need a decision on the schema." }),
+        ]);
 
-      // Reading it resolves its item.
-      yield* regent.readInbox([inbox[0]!.id]);
-      expect(yield* regent.attention()).toEqual([]);
-      expect(yield* regent.inbox()).toEqual([]);
-      expect(yield* regent.attention(true)).toEqual([
-        expect.objectContaining({ id: notified.id, resolution: "You read the Message." }),
-      ]);
-      expect(notifier.items).toHaveLength(1);
-    }).pipe(Effect.scoped),
+        // Reading it resolves its item.
+        yield* regent.readInbox([inbox[0]!.id]);
+        expect(yield* regent.attention()).toEqual([]);
+        expect(yield* regent.inbox()).toEqual([]);
+        expect(yield* regent.attention(true)).toEqual([
+          expect.objectContaining({ id: notified.id, resolution: "You read the Message." }),
+        ]);
+        expect(notifier.items).toHaveLength(1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("reach the human the same way addressed to human or to ben, the old address", () =>
     Effect.gen(function* () {
       const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const link = yield* linkOf(yield* wake(a.id));
 
       const toHuman = yield* link.send({ to: "human", body: "Sent to human." });
-      const toBen = yield* link.send({ to: "ben", body: "Sent to ben." });
-      for (const sent of [toHuman, toBen]) {
+      const toOldAddress = yield* link.send({ to: "ben", body: "Sent to the old address." });
+      for (const sent of [toHuman, toOldAddress]) {
         expect(sent).toEqual({
           isError: false,
-          text: expect.stringMatching(/^Delivered to the human's Inbox \(ben:/),
+          text: expect.stringMatching(/^Delivered to the human's Inbox \(human:/),
         });
       }
       const notified = [yield* notifier.next, yield* notifier.next];
       expect(notified).toEqual([
         expect.objectContaining({
-          kind: "message-to-ben",
+          kind: "message-to-human",
           thread: "alpha/a",
           summary: "alpha/a sent you a Message: Sent to human.",
         }),
         expect.objectContaining({
-          kind: "message-to-ben",
+          kind: "message-to-human",
           thread: "alpha/a",
-          summary: "alpha/a sent you a Message: Sent to ben.",
+          summary: "alpha/a sent you a Message: Sent to the old address.",
         }),
       ]);
       expect(yield* regent.inbox()).toEqual([
         expect.objectContaining({ from: "alpha/a", body: "Sent to human." }),
-        expect.objectContaining({ from: "alpha/a", body: "Sent to ben." }),
+        expect.objectContaining({ from: "alpha/a", body: "Sent to the old address." }),
       ]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stay open while unread, even after Ben messages the Thread", () =>
+  it.effect("reach the human from an older Adapter, and an older CLI reads them (#477)", () =>
+    Effect.gen(function* () {
+      const { dispatch, notifier, query, regent, verbs, wake } = yield* setupMessaging;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const process = yield* wake(a.id);
+      // An Adapter from before #477 sends the command under its old name.
+      const sent = yield* dispatch(
+        LegacyHumanReceive,
+        {
+          from: {
+            threadId: a.id,
+            token: process.spec.env["REGENT_TOKEN"]!,
+            session: process.sessionRef,
+          },
+          body: "From an older Adapter.",
+        },
+        a.id,
+      );
+      expect(sent).toEqual({ messageId: expect.stringMatching(/^human:/), outcome: "delivered" });
+      expect(yield* notifier.next).toMatchObject({ kind: "message-to-human", thread: "alpha/a" });
+
+      // A CLI from before #477 reads the Inbox and marks it read under the old names.
+      const { messages } = yield* query(LegacyHumanInbox, {});
+      expect(messages).toEqual([
+        expect.objectContaining({ id: sent.messageId, body: "From an older Adapter." }),
+      ]);
+      expect(yield* dispatch(LegacyHumanInboxRead, { messageIds: [sent.messageId] })).toEqual({
+        read: [sent.messageId],
+      });
+      expect(yield* regent.inbox()).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stay open while unread, even after the user messages the Thread", () =>
     Effect.gen(function* () {
       const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const link = yield* linkOf(yield* wake(a.id));
-      yield* link.send({ to: "ben", body: "Question one." });
-      yield* link.send({ to: "ben", body: "Question two." });
+      yield* link.send({ to: "human", body: "Question one." });
+      yield* link.send({ to: "human", body: "Question two." });
       yield* notifier.next;
       yield* notifier.next;
       expect(yield* regent.attention()).toHaveLength(2);
 
-      // Attention and the Inbox agree: both clear only when Ben reads the Messages.
-      yield* verbs.ben.send({ to: { ref: a.id }, body: "Answers: yes and no." });
+      // Attention and the Inbox agree: both clear only when the user reads the Messages.
+      yield* verbs.human.send({ to: { ref: a.id }, body: "Answers: yes and no." });
       expect(yield* regent.attention()).toHaveLength(2);
       const inbox = yield* regent.inbox();
       expect(inbox).toHaveLength(2);
@@ -281,7 +322,7 @@ describe("Adapter handshakes", () => {
     () =>
       Effect.gen(function* () {
         const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
-        const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+        const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
         const processA = yield* wake(a.id);
 
         const stale = yield* linkOf(processA, { protocol: PROTOCOL_VERSION - 1 });
@@ -290,7 +331,7 @@ describe("Adapter handshakes", () => {
         const item = yield* notifier.next;
         expect(item).toMatchObject({ kind: "adapter-mismatch", thread: "alpha/a" });
         expect(item.summary).toContain(`protocol ${PROTOCOL_VERSION - 1}`);
-        expect((yield* stale.send({ to: "ben", body: "hi" })).text).toMatch(
+        expect((yield* stale.send({ to: "human", body: "hi" })).text).toMatch(
           /^regent's Adapter is inert in this session/,
         );
 
@@ -316,8 +357,8 @@ describe("Adapter handshakes", () => {
         });
         yield* Effect.gen(function* () {
           const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
-          const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-          yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" });
+          const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+          yield* verbs.human.create({ where: { project: "alpha" }, name: "b" });
           const processA = yield* wake(a.id);
 
           // As after a `git pull` with the Daemon still running.
@@ -340,7 +381,7 @@ describe("Adapter handshakes", () => {
   it.effect("archiving the Thread resolves its Adapter's item", () =>
     Effect.gen(function* () {
       const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const stale = yield* linkOf(yield* wake(a.id), { protocol: PROTOCOL_VERSION - 1 });
       yield* stale.handshake;
       yield* notifier.next;
@@ -357,16 +398,16 @@ describe("Attention items for failures", () => {
   it.effect("a delivery that fails every retry raises an item; a later delivery resolves it", () =>
     Effect.gen(function* () {
       const { fake, notifier, regent, verbs, drain } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       fake.failNextStarts(5);
-      yield* verbs.ben.send({ to: { ref: a.id }, body: "This will fail." });
+      yield* verbs.human.send({ to: { ref: a.id }, body: "This will fail." });
       // Backoff waits on the TestClock: the drain moves it to each retry.
       yield* drain({ advance: true });
       expect(fake.processes).toEqual([]);
       expect(notifier.items).toHaveLength(1);
       expect(notifier.items[0]).toMatchObject({ kind: "headless-failure", thread: "alpha/a" });
 
-      yield* verbs.ben.send({ to: { ref: a.id }, body: "This one works." });
+      yield* verbs.human.send({ to: { ref: a.id }, body: "This one works." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       expect(fake.latest.prompts).toHaveLength(1);
@@ -382,18 +423,20 @@ describe("Attention items for failures", () => {
 });
 
 describe("Headless dialogs", () => {
-  it.effect("a dialog the Driver cancelled raises an item, which Ben's next Message clears", () =>
-    Effect.gen(function* () {
-      const { notifier, regent, verbs, wake } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const processA = yield* wake(a.id);
-      yield* processA.dialog("confirm", "Delete the branch?");
-      expect(yield* notifier.next).toMatchObject({
-        kind: "dialog-cancelled",
-        summary: expect.stringContaining("a confirm dialog: Delete the branch?"),
-      });
-      yield* verbs.ben.send({ to: { ref: a.id }, body: "Yes, delete it." });
-      expect(yield* regent.attention()).toEqual([]);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "a dialog the Driver cancelled raises an item, which the user's next Message clears",
+    () =>
+      Effect.gen(function* () {
+        const { notifier, regent, verbs, wake } = yield* setupMessaging;
+        const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+        const processA = yield* wake(a.id);
+        yield* processA.dialog("confirm", "Delete the branch?");
+        expect(yield* notifier.next).toMatchObject({
+          kind: "dialog-cancelled",
+          summary: expect.stringContaining("a confirm dialog: Delete the branch?"),
+        });
+        yield* verbs.human.send({ to: { ref: a.id }, body: "Yes, delete it." });
+        expect(yield* regent.attention()).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 });

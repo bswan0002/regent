@@ -21,7 +21,7 @@ import { type NewEvent, planners } from "../engine/Module.ts";
 import type { Accounts } from "./accounts.ts";
 import type { FailureClass, TurnFailure } from "./turnFailure.ts";
 
-/** The classes that block an Account until Ben fixes it. */
+/** The classes that block an Account until the user fixes it. */
 type AccountClass = Extract<FailureClass, "credentials" | "billing">;
 
 const accountKey = (failureClass: AccountClass, account: string) =>
@@ -47,7 +47,7 @@ const labelled = (failure: TurnFailure) =>
   failure.label === undefined ? "" : ` (${failure.label})`;
 
 export const make = (sql: SqlClient.SqlClient, accounts: Accounts) => {
-  /** A turn of the Thread failed: an item for a class only Ben can fix. */
+  /** A turn of the Thread failed: an item for a class only the user can fix. */
   const failed = Effect.fn("failureAttention.failed")(function* (
     commandId: string,
     threadId: string,

@@ -2,7 +2,7 @@
  * The pi Adapter: a pi extension the pi Driver loads from this repo path with `-e` (#1,
  * "Adapters"). In a session regent launched (`REGENT_THREAD` set) it registers `regent_send` and
  * `regent_threads` and handshakes with the Daemon at `session_start`. In any other session it
- * does nothing, so Ben's own pi sessions are unaffected.
+ * does nothing, so the user's own pi sessions are unaffected.
  *
  * In an Attached TUI (no `REGENT_HEADLESS`), it is also the Thread's delivery path and Turn
  * ledger (#9; #1, "Adapters"): it registers as the live Adapter, delivers pushed Messages with
@@ -18,7 +18,7 @@
  * reminder the Daemon composes as a message for the next turn.
  *
  * A TUI that is closed mid-turn (its Rex block closing sends SIGHUP) aborts the turn on the
- * way out. That abort is not Ben's Esc, so the extension reports no end for it: the turn stays
+ * way out. That abort is not the user's Esc, so the extension reports no end for it: the turn stays
  * open, and the wrapper's exit report Detaches the Thread as died mid-turn (#1, "Detach").
  *
  * Follows t3code's generated pi extension (`packages/provider-pi/src/server/mcpExtensionSource.ts`,
@@ -364,7 +364,7 @@ export const makeExtension =
       if (text(event, "outcome") === "aborted") turnAborted = true;
     });
     pi.on("agent_settled", (event, ctx) => {
-      // Going down on a signal: the turn was cut off, not finished or stopped by Ben.
+      // Going down on a signal: the turn was cut off, not finished or stopped by the user.
       if (shuttingDown || turnId === undefined) return;
       // An abort that lands after the last answer finished (a `/quit` during pi's settle) cut
       // nothing: the turn completed.
@@ -380,7 +380,7 @@ export const makeExtension =
         type: "turn-ended",
         turnId,
         outcome: aborted ? "interrupted" : failed ? "failed" : "completed",
-        ...(aborted ? { abortedBy: regentAbort ? "regent" : "ben" } : {}),
+        ...(aborted ? { abortedBy: regentAbort ? "regent" : "human" } : {}),
         ...(finalText === undefined ? {} : { finalText }),
         dropped,
       };

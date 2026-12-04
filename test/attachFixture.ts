@@ -122,8 +122,8 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
           isError: result.isError === true,
         })),
       ),
-    /** Ben types a prompt and pi starts a turn on it. */
-    benTypes: Effect.suspend(() =>
+    /** The user types a prompt and pi starts a turn on it. */
+    humanTypes: Effect.suspend(() =>
       Effect.all([
         emit("input", { source: "interactive", text: "hello" }),
         emit("before_agent_start", { messageType: "user" }),
@@ -243,8 +243,8 @@ export const setupAttach = ({
     const alpha = world.dir("alpha");
     const show = world.regent.show;
     /**
-     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as Ben,
-     * `verbs.ben`; as a Thread, `verbs.of(process)`.
+     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
+     * `verbs.human`; as a Thread, `verbs.of(process)`.
      */
     const regent = {
       query,
@@ -255,12 +255,12 @@ export const setupAttach = ({
       attention: world.regent.attention(),
       messages: world.regent.messages,
     };
-    const ben = world.verbs.ben;
+    const human = world.verbs.human;
 
     /** A Thread with a Headless process that has run one turn and is idle. */
     const idleThread = Effect.gen(function* () {
-      const { thread } = yield* ben.create({ where: { project: "alpha" } });
-      yield* ben.send({ to: { ref: thread.id }, body: "First task." });
+      const { thread } = yield* human.create({ where: { project: "alpha" } });
+      yield* human.send({ to: { ref: thread.id }, body: "First task." });
       // Not `drain`: a caller may hold effects running, such as a Hook or a Layout's open.
       const process = yield* fake.started(thread.id);
       yield* process.startTurn;
@@ -359,7 +359,7 @@ export const setupAttach = ({
     const attachRunning = (threadId: string) =>
       Effect.gen(function* () {
         const before = layout.opens.length;
-        yield* ben.attach({ thread: { ref: threadId } });
+        yield* human.attach({ thread: { ref: threadId } });
         // The open effect waits for the TUI to start, so `drain` cannot mark the open.
         yield* layout.opened(before + 1);
         const wrapper = wrapperFor(layout.opens.at(-1)!.request);
@@ -419,7 +419,7 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
     const { fake, verbs, idleThread } = fixture;
     const { thread: parent, process: parentProcess } = yield* idleThread;
     const delegated = single(
-      (yield* verbs.ben.delegate({
+      (yield* verbs.human.delegate({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",

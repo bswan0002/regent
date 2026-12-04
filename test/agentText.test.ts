@@ -1,7 +1,7 @@
 /**
- * Text only agents read never names Ben (#140): it says "the human", and teaches the address
+ * Text only agents read never names the user (#140): it says "the human", and teaches the address
  * `human`. The `regent/no-ben-in-copy` lint rule catches a literal that names Ben; this file
- * renders the text built from the stored `ben` id, which that rule cannot see.
+ * renders the text built from the stored `human` id, which that rule cannot see.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { agentInstructions, agentTools } from "../src/adapters/AgentLink.ts";
@@ -38,7 +38,7 @@ describe("text only agents read", () => {
       ["r-1", { request_id: "r-1", kind: "delegate", task: "Fix it.", state: "open" }],
       ["q-1", { request_id: "q-1", kind: "question", task: "Which port?", state: "replied" }],
     ]);
-    const fromHuman = { sender: "ben", body: "Go." };
+    const fromHuman = { sender: "human", body: "Go." };
     const prompts = [
       formatPrompt([fromHuman, fromHuman], senders, "alpha"),
       formatPrompt([{ sender: "t-a", body: "Hi." }, fromHuman], senders, "alpha"),

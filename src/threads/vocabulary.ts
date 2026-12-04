@@ -6,7 +6,7 @@
  * t3code's counterpart is `RuntimeMode` (`packages/contracts/src/providerPolicy.ts:25-32`,
  * commit 73c1866). Deviation: a Permission mode is Claude Code's own mode, passed through
  * unchanged, where t3code maps four provider-neutral modes. The default is `manual`, not
- * t3code's `full-access`, because #1 has Headless Threads ask Ben through Approvals. t3code
+ * t3code's `full-access`, because #1 has Headless Threads ask the user through Approvals. t3code
  * has no Thread names, so the name rules and suggestions follow #1's "Thread record".
  */
 import * as Schema from "effect/Schema";
@@ -25,7 +25,7 @@ export const PermissionMode = Schema.Literals([
 ]);
 export type PermissionMode = typeof PermissionMode.Type;
 
-/** A Thread's model as Ben reads it: none yet means its Harness's own default (#245). */
+/** A Thread's model as the user reads it: none yet means its Harness's own default (#245). */
 export const modelLabel = (model: string | null, harness: string) =>
   model ?? `${harness}'s default`;
 
@@ -64,17 +64,17 @@ export type CappedPermissionMode =
  * A new Thread's Permission mode under its Creator's cap (#44, "Permission modes"), as t3code's
  * `resolveRuntimeMode` (`delegatedTaskModes.ts:39-77`): an `explicit` mode broader than the
  * Creator's is refused, and an `inherited` one (the Role's or the Project's default) steps down
- * to the Creator's mode. Ben is uncapped.
+ * to the Creator's mode. The user is uncapped.
  */
 export const capPermissionMode = (options: {
-  readonly creator: PermissionMode | "ben";
+  readonly creator: PermissionMode | "human";
   readonly inherited: PermissionMode;
   readonly explicit?: PermissionMode | undefined;
   /** Whose mode the cap is, for a refusal. The creating Thread's when undefined. */
   readonly capIs?: string | undefined;
 }): CappedPermissionMode => {
   const { creator, inherited, explicit } = options;
-  if (creator === "ben") return { mode: explicit ?? inherited };
+  if (creator === "human") return { mode: explicit ?? inherited };
   if (explicit !== undefined) {
     return isNoBroaderThan(explicit, creator)
       ? { mode: explicit }
@@ -88,8 +88,8 @@ export const capPermissionMode = (options: {
 };
 
 /**
- * `auto`, so Headless Threads can work while Ben is away. A Project or Thread can choose a
- * stricter mode. Ben chose this default (review log #20).
+ * `auto`, so Headless Threads can work while the user is away. A Project or Thread can choose a
+ * stricter mode. The user chose this default (review log #20).
  */
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 

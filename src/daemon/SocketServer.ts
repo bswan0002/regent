@@ -125,7 +125,7 @@ export const listen: (
             })),
           );
         case "dispatch": {
-          if (client !== "cli" && handlers.engine.benOnly(call.command.type)) {
+          if (client !== "cli" && handlers.engine.humanOnly(call.command.type)) {
             return Effect.fail(
               new CommandRejected({
                 reason: `Only the human can send ${call.command.type}, from the regent CLI.`,
@@ -212,7 +212,7 @@ export const listen: (
               socket.end();
               return;
             }
-            // Only the protocol must match. Ben's installed plugin runs code from his checkout,
+            // Only the protocol must match. The user's installed plugin runs code from their checkout,
             // so after a pull an Adapter's build differs from a Daemon started earlier, and
             // refusing it would break the tools until the Daemon restarted. A differing
             // Adapter build is logged once per build instead.

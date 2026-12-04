@@ -74,7 +74,7 @@ describe("a Headless Codex Thread", () => {
   it.effect("is created by `regent new --harness codex`, and Wakes", () =>
     Effect.gen(function* () {
       const { verbs, wake } = yield* setupMessaging;
-      const created = (yield* verbs.ben.create({
+      const created = (yield* verbs.human.create({
         where: { project: "alpha" },
         name: "cx",
         ...CODEX,
@@ -92,7 +92,7 @@ describe("a Headless Codex Thread", () => {
       const { regent, verbs, wake, dispatch, drain } = yield* setupMessaging;
       const send = (body: string, deliveryMode: DeliveryMode) =>
         dispatch("message.send", { body, deliveryMode }, cx.id);
-      const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+      const cx = (yield* verbs.human.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
         .thread;
       const process = yield* wake(cx.id);
       yield* process.startTurn;
@@ -105,7 +105,7 @@ describe("a Headless Codex Thread", () => {
       yield* drain();
       expect(process.steers).toHaveLength(1);
       expect(process.steers[0]!.text).toContain("Now.");
-      expect((yield* verbs.ben.send({ to: { ref: cx.id }, body: "Later." })).sent).toMatchObject({
+      expect((yield* verbs.human.send({ to: { ref: cx.id }, body: "Later." })).sent).toMatchObject({
         outcome: "queued",
       });
 
@@ -127,13 +127,13 @@ describe("a Headless Codex Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records a turn Ben typed as his, which resets the Wake budget", () =>
+  it.effect("records a turn the user typed as theirs, which resets the Wake budget", () =>
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;
       const { regent, verbs, wake, linkOf, drain } = fixture;
       NodeFS.writeFileSync(NodePath.join(fixture.configDir, "config.toml"), "wake_budget = 1\n");
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const cx = (yield* verbs.human.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
         .thread;
       const processA = yield* wake(a.id);
       const processCx = yield* wake(cx.id);
@@ -151,11 +151,11 @@ describe("a Headless Codex Thread", () => {
       yield* linkA.send({ to: "cx", body: "held" });
       expect(yield* regent.show(cx.id)).toMatchObject({ wakeBudgetLeft: 0, heldCount: 1 });
 
-      yield* processCx.startTurnByBen;
+      yield* processCx.startTurnByHuman;
       yield* processCx.handled;
       const detail = yield* regent.show(cx.id);
       expect(detail).toMatchObject({ wakeBudgetLeft: 1, heldCount: 0 });
-      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "open" });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "open" });
     }).pipe(Effect.scoped),
   );
 
@@ -167,7 +167,7 @@ describe("a Headless Codex Thread", () => {
     () =>
       Effect.gen(function* () {
         const { regent, verbs, wake, notifier, drain } = yield* setupMessaging;
-        const cx = (yield* verbs.ben.create({
+        const cx = (yield* verbs.human.create({
           where: { project: "alpha" },
           name: "cx",
           ...CODEX,
@@ -212,11 +212,14 @@ describe("the Codex Adapter", () => {
     () =>
       Effect.gen(function* () {
         const { fake, verbs, wake, linkOf, socketPath, drain } = yield* setupMessaging;
-        const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+        const cx = (yield* verbs.human.create({
+          where: { project: "alpha" },
+          name: "cx",
+          ...CODEX,
+        })).thread;
+        const pi = (yield* verbs.human.create({ where: { project: "alpha" }, name: "pi-one" }))
           .thread;
-        const pi = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "pi-one" }))
-          .thread;
-        const claude = (yield* verbs.ben.create({
+        const claude = (yield* verbs.human.create({
           where: { project: "alpha" },
           name: "cl",
           harness: "claude",
@@ -271,7 +274,7 @@ describe("the Codex Adapter", () => {
   it.effect("refuses a call from another Codex thread, or one with no thread id", () =>
     Effect.gen(function* () {
       const { regent, verbs, wake, socketPath } = yield* setupMessaging;
-      const cx = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
+      const cx = (yield* verbs.human.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
         .thread;
       const processCx = yield* wake(cx.id);
       const client = yield* startAdapter(adapterEnv(socketPath, processCx));
@@ -281,7 +284,7 @@ describe("the Codex Adapter", () => {
       expect(anonymous.text).toContain("which Codex thread made this call");
 
       // A nested `codex` in the agent's shell inherits the token but calls as its own thread.
-      const send = { to: "ben", body: "Pretending to be cx." };
+      const send = { to: "human", body: "Pretending to be cx." };
       const nested = yield* call(client, "regent_send", send, "some-other-thread");
       expect(nested.isError).toBe(true);
       expect(nested.text).toContain("is not Thread alpha/cx's session");

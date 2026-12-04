@@ -23,11 +23,11 @@
  * - t3code queues each Message as its own run (`O2/QueuedRunOrder.ts:13-51`); regent delivers
  *   the Messages waiting together in one prompt (story 76).
  * - t3code cancels undelivered Messages silently on archive (`Orchestrator.ts:5910-5931`);
- *   regent fails them and returns them in the archive result, which tells `ben`. Telling
+ *   regent fails them and returns them in the archive result, which tells `human`. Telling
  *   agent senders needs a Message from regent itself, which no ticket has built yet; an agent
  *   sees the failure in `regent_threads` no longer listing the Thread.
  * - Turn origin is `regent` for a turn started by a delivery and `harness` for one pi started
- *   by itself. `ben` arrives with Attach, where Ben types (#9, #10).
+ *   by itself. `human` arrives with Attach, where the user types (#9, #10).
  *
  * The Turn ledger (`TurnLedger.ts`) decides what each turn's start and end mean. A Headless
  * process's Driver events are translated here; every other source of turns (Claude's hooks and
@@ -52,14 +52,14 @@
  *
  * Agent senders (ticket #6): a Message carries the sending Thread's credentials when an agent
  * sent it through its Adapter (`agentIdentity.ts`), and is stored by the sender's id; without
- * them the sender is `ben`. The prompt names each sender in an envelope (`envelope.ts`). A
+ * them the sender is `human`. The prompt names each sender in an envelope (`envelope.ts`). A
  * delivery that fails for good raises an Attention item, which the next delivery to reach the
  * Thread clears.
  *
  * The Wake budget (ticket #7, `wakeBudget.ts`): a send from another Thread to one whose budget is
  * spent is held, whatever the Thread is doing. Every prompt delivery runs through the Inbox
  * (`inbox.ts`), which pays one Wake for a prompt carrying unsolicited Messages and holds
- * them when no Wake is left (#35). A `ben` Message, a turn Ben typed, and `wake.budget.reset`
+ * them when no Wake is left (#35). A `human` Message, a turn the user typed, and `wake.budget.reset`
  * reset it and release what it held.
  *
  * Session changes and lost sessions (ticket #14). A Thread follows its Harness session: pi's
@@ -69,8 +69,8 @@
  * `/compact` keeps the id). The Thread follows the new id only when its own session ended that
  * way under the same Lease generation, so a nested `claude` that inherited the token cannot move
  * it. A session that cannot be resumed (`SessionLost`) is replaced by a new one whose first
- * prompt opens with a summary of the Thread's Messages and turn finals, and Ben hears of it,
- * unless the old one may still be live: then the Thread is held, and Ben's next Message tells
+ * prompt opens with a summary of the Thread's Messages and turn finals, and the user hears of it,
+ * unless the old one may still be live: then the Thread is held, and the user's next Message tells
  * regent to replace it. Prior art, t3code at commit 73c1866: a new `session_id` in `init` is
  * recorded (`ClaudeAdapterV2.ts:14590-14597`); a missing conversation moves the thread to a
  * fresh session with a context handoff (`ProviderTurnStartService.ts:2061-2160`), except when
@@ -297,7 +297,7 @@ const DIRECTORY_MISSING = "directory.missing";
  * then stops the process and waits for its exit, and reports `attach.handed-off` (#9).
  */
 export const HEADLESS_YIELD_EFFECT = "headless.yield";
-/** The Thread's session is lost but may be live, so the Thread waits for Ben. */
+/** The Thread's session is lost but may be live, so the Thread waits for the user. */
 const SessionHeld = eventDefinition("session.held", {
   payload: Schema.Struct({ sessionRef: Schema.String, detail: Schema.String }),
 });
@@ -320,7 +320,7 @@ const ContextOwed = eventDefinition("context.owed", {
 const DRIVER_EVENTS: TurnSource = {
   idleHoldsNothing: true,
   settlesApprovals: true,
-  confirmsBenAtEnd: false,
+  confirmsHumanAtEnd: false,
   endCheckedLater: false,
 };
 
@@ -333,8 +333,8 @@ export interface FailedMessage {
 const RecoverPayload = Schema.Struct({
   /** The Thread's Attached TUI is still running, so it stays Attached. */
   attachedAlive: Schema.Boolean,
-  /** The dead TUI's transcript ends in Ben's stop of its open turn. */
-  benStopped: Schema.optionalKey(Schema.Boolean),
+  /** The dead TUI's transcript ends in the user's stop of its open turn. */
+  humanStopped: Schema.optionalKey(Schema.Boolean),
 });
 const SessionLostPayload = Schema.Struct({
   deliveryId: Schema.String,
@@ -364,7 +364,7 @@ const DeliveryFailedPayload = Schema.Struct({
   error: Schema.String,
 });
 
-/** How Ben reads what a Harness asked him, by the request's method. */
+/** How the user reads what a Harness asked them, by the request's method. */
 const dialogText = (payload: typeof Reports.DialogCancelledPayload.Type): string => {
   const title = payload.title === "" ? "" : `: ${payload.title}`;
   const detail =
@@ -603,7 +603,7 @@ const ThreadNoted = eventDefinition("thread.noted", {
 /**
  * Headless's part of stopping a Thread (#50), for the stop cascade to commit in its own
  * transaction. The Thread stays live and becomes idle:
- * - its Inbox is held until Ben next speaks to it, so the stopped turn's end delivers nothing;
+ * - its Inbox is held until the user next speaks to it, so the stopped turn's end delivers nothing;
  * - the queued Messages of the Requests it no longer serves (`withdrawn`) leave its Inbox;
  * - each delivery not yet claimed is cancelled with its effect (the caller cancels the Thread's
  *   pending delivery effects), and its other Messages go back to the Inbox;
@@ -797,7 +797,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ORDER BY started_at, rowid
     `;
     const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
-      (sender) => sender !== "ben",
+      (sender) => sender !== "human",
     );
     const names = new Map(
       (senderIds.length === 0
@@ -818,7 +818,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ...messages.map((message) => ({
         at: message.delivered_at ?? message.created_at,
         text: `${when(message.delivered_at ?? message.created_at)} Message from ${
-          message.sender === "ben" ? "the human" : (names.get(message.sender) ?? message.sender)
+          message.sender === "human" ? "the human" : (names.get(message.sender) ?? message.sender)
         }:\n${clip(message.body)}`,
       })),
       ...turns.map((turn) => ({
@@ -847,7 +847,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   /**
    * A start found the Thread's session lost (#14). Unless it may still be live, the session is
    * replaced: the next start opens a new one whose first prompt carries the seed. A session that
-   * may be live holds the Thread until Ben messages it, which tells regent to replace it. The
+   * may be live holds the Thread until the user messages it, which tells regent to replace it. The
    * caller has staged putting the lost delivery back in the Inbox.
    */
   const decideLost = Effect.fn("HeadlessModule.decideLost")(function* (
@@ -875,7 +875,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ? "a process holding its Lease may still be running"
         : `its session file changed ${seconds} second${seconds === 1 ? "" : "s"} ago`;
       // regent cannot re-seed it on its own, so the Requests it serves end now (#44, story 35):
-      // Ben's word replaces the session later, but the requester should not wait for that. The
+      // The user's word replaces the session later, but the requester should not wait for that. The
       // caller staged the requeue first, so a Request Message the lost delivery carried is
       // pending here and fails with its Request (#326).
       const failed = yield* Requests.failServedRequests(
@@ -1308,7 +1308,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 };
           }
           // Only a Workspace has a provider to make it again; a Thread outside any Project runs in
-          // a directory Ben made, which regent never recreates. A running turn is left to finish.
+          // a directory the user made, which regent never recreates. A running turn is left to finish.
           if (
             thread?.project === NO_PROJECT &&
             realDirectory(thread.cwd) === undefined &&
@@ -1362,7 +1362,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
           // An agent proves which Thread it speaks for, and a Hook is itself (ADR-0015); anything
-          // else is Ben.
+          // else is the user.
           const sender =
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
           const hookSender =
@@ -1388,13 +1388,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             );
           }
           const messageId = SecureRandom.uuidV4Unsafe();
-          // A delayed Message of Ben's is his speaking to the Thread neither now nor at its time:
-          // a stop he makes meanwhile still holds it.
-          const fromBen = sender === undefined && hookSender === undefined && afterMs === undefined;
-          // Ben speaking to the Thread answers the dialogs it could not ask him. Its Messages to
-          // him stay open until he reads them, so `attention` and `inbox` always agree. Read as
+          // A delayed Message of the user's is their speaking to the Thread neither now nor at its time:
+          // a stop they make meanwhile still holds it.
+          const fromHuman =
+            sender === undefined && hookSender === undefined && afterMs === undefined;
+          // The user speaking to the Thread answers the dialogs it could not ask them. Its Messages to
+          // them stay open until they read them, so `attention` and `inbox` always agree. Read as
           // the command found them, before anything is staged.
-          const answered = fromBen
+          const answered = fromHuman
             ? [
                 ...(yield* resolveAttention(
                   sql,
@@ -1413,28 +1414,28 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   },
                   "You sent the Thread a Message.",
                 )),
-                // Ben has seen the expired Approval, so Continuation may run again.
+                // The user has seen the expired Approval, so Continuation may run again.
                 ...(yield* acknowledgeExpired(sql, threadId, "You sent the Thread a Message.")),
               ]
             : [];
-          // Ben's Message also resets the Wake budget, releases what it and his stop held, and
+          // The user's Message also resets the Wake budget, releases what it and their stop held, and
           // replaces a session held as lost (#7, #14, amendment 11 of #1): staged first, so the
           // send routes past them.
-          const ben = fromBen ? yield* inbox.benSends(thread) : { events: [], effects: [] };
-          yield* stage(ben.events);
+          const human = fromHuman ? yield* inbox.humanSends(thread) : { events: [], effects: [] };
+          yield* stage(human.events);
           const delayed = afterMs === undefined ? undefined : { ms: afterMs, dueAt: now + afterMs };
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
-            sender: sender?.thread_id ?? hookSender ?? "ben",
+            sender: sender?.thread_id ?? hookSender ?? "human",
             senderName:
-              sender === undefined ? (hookSender ?? "ben") : `${sender.project}/${sender.name}`,
+              sender === undefined ? (hookSender ?? "human") : `${sender.project}/${sender.name}`,
             body: payload.body,
             deliveryMode,
             ...(delayed === undefined ? {} : { delayed }),
           });
           yield* stage([...sent.events, ...answered]);
           return {
-            effects: [...sent.effects, ...ben.effects],
+            effects: [...sent.effects, ...human.effects],
             result: {
               messageId,
               outcome: sent.outcome,
@@ -1608,7 +1609,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The Harness refused the prompt it was sent (ADR-0017): its Messages go back to the Inbox,
       // in their arrival slots, and go out with the next delivery, not at once, so a Harness that
-      // refuses every prompt cannot loop. Ben sees why until a delivery reaches the Thread.
+      // refuses every prompt cannot loop. The user sees why until a delivery reaches the Thread.
       [DELIVERY_REFUSED]: command(DeliveryRefused, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           const requeued = yield* inbox.requeue("refused", [payload.deliveryId]);
@@ -1729,7 +1730,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           decideExited(commandId, threadId, payload, now),
       ),
       // A delivery's start found the session lost. Its Messages go back to the Inbox, and the
-      // Thread recovers in a new session or waits for Ben (#14).
+      // Thread recovers in a new session or waits for the user (#14).
       [SESSION_LOST]: command(SessionLost, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
@@ -1777,7 +1778,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               type: "turn-started",
               turnId: payload.turnId,
               ...(payload.deliveryId === undefined ? {} : { deliveryId: payload.deliveryId }),
-              byBen: payload.byBen === true,
+              byHuman: payload.byHuman === true,
             }),
       ),
       [Reports.TURN_ENDED]: command(TurnEnded, ({ commandId, threadId, payload }, { now }) =>
@@ -1788,13 +1789,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               turnId: payload.turnId,
               outcome: payload.outcome,
               ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
-              benStopped: payload.byBen === true && payload.outcome === "interrupted",
+              humanStopped: payload.byHuman === true && payload.outcome === "interrupted",
               dropped: [],
               ...(payload.failure === undefined ? {} : { failure: payload.failure }),
             }),
       ),
-      // Ben resets the Wake budget by hand; what it held goes out if the Thread is idle. His
-      // stop still holds the Inbox until he speaks to the Thread (#117).
+      // The user resets the Wake budget by hand; what it held goes out if the Thread is idle. Theirs
+      // stop still holds the Inbox until they speak to the Thread (#117).
       [WAKE_BUDGET_RESET]: command(WakeBudgetReset, ({ commandId, threadId }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A budget reset needs a Thread.");
@@ -1874,7 +1875,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // The ledger's turn, which a hook may already have ended.
           const open = yield* readModel.openTurn(threadId);
           if (open === undefined) return {};
-          // It waits for Ben's answer, which `approval-pending` already asks of him.
+          // It waits for the user's answer, which `approval-pending` already asks of them.
           if ((yield* pendingApprovals(sql, threadId)).length > 0) return {};
           const thread = yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return {};
@@ -1959,7 +1960,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             return {};
           }
           // The process that asked is gone, so its Approvals expire and hold Continuation
-          // until Ben speaks to the Thread (amendment 9 of #1).
+          // until the user speaks to the Thread (amendment 9 of #1).
           const orphaned = yield* expireApprovals(sql, commandId, now, {
             threadId,
             reason: "the Daemon restarted",
@@ -1975,7 +1976,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               attached.status === "running"
                 ? "the TUI exited while the Daemon was down"
                 : "the Daemon stopped before the TUI started",
-              { afterCrash: true, benStopped: payload.benStopped === true },
+              { afterCrash: true, humanStopped: payload.humanStopped === true },
             );
             return { effects: [...orphaned.effects, ...(detached.effects ?? [])] };
           }
@@ -2054,7 +2055,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       projector(InboxHeld, (event) =>
         sql`
           INSERT INTO inbox_holds (thread_id, held_at, reason)
-          VALUES (${event.threadId!}, ${event.occurredAt}, ${event.payload.reason ?? "ben-stopped"})
+          VALUES (${event.threadId!}, ${event.occurredAt}, ${event.payload.reason ?? "human-stopped"})
           ON CONFLICT (thread_id) DO NOTHING
         `.pipe(Effect.asVoid),
       ),
@@ -2556,7 +2557,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             threadId === undefined ? undefined : { type: ACCOUNT_RESUME, threadId, payload: {} },
           ),
       }),
-      // What Ben speaking released in a descendant goes out under the descendant's lock.
+      // What the user speaking released in a descendant goes out under the descendant's lock.
       [WakeBudget.WAKE_RELEASE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {
         processBound: false,
         execute: ({ payload }) =>
@@ -2672,7 +2673,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         ),
       );
       // A TUI that closed while the Daemon was down lost its `SessionEnd` hook, which would
-      // have said whether Ben stopped its open turn; its transcript still does.
+      // have said whether the user stopped its open turn; its transcript still does.
       const deadTuis = yield* sql<{
         readonly thread_id: string;
         readonly harness: HarnessName;
@@ -2684,14 +2685,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         WHERE a.status = 'running'
           AND EXISTS (SELECT 1 FROM turns WHERE thread_id = a.thread_id AND status = 'open')
       `;
-      const benStopped = new Set<string>();
+      const humanStopped = new Set<string>();
       for (const row of deadTuis) {
         const transcript = options.harnesses.get(row.harness)?.transcript;
         if (attachedAlive.has(row.thread_id) || row.session_ref === null) continue;
         if (transcript === undefined) continue;
         const env = scrubbedEnv(process.env, {});
-        if (yield* transcript.endedByBen({ cwd: row.cwd, sessionRef: row.session_ref, env })) {
-          benStopped.add(row.thread_id);
+        if (yield* transcript.endedByHuman({ cwd: row.cwd, sessionRef: row.session_ref, env })) {
+          humanStopped.add(row.thread_id);
         }
       }
       const bootId = SecureRandom.uuidV4Unsafe();
@@ -2703,7 +2704,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             threadId,
             payload: {
               attachedAlive: attachedAlive.has(threadId),
-              ...(benStopped.has(threadId) ? { benStopped: true } : {}),
+              ...(humanStopped.has(threadId) ? { humanStopped: true } : {}),
             },
           })
           .pipe(

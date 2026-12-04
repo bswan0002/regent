@@ -31,7 +31,7 @@ export interface CliRun {
 export interface CliOptions {
   /**
    * The shell's whole environment, beside `REGENT_STATE_DIR`, which names the world's. Nothing
-   * comes from this process's, so the shell is Ben's unless it sets an agent's or a Hook's variables.
+   * comes from this process's, so the shell is the user's unless it sets an agent's or a Hook's variables.
    */
   readonly env?: ShellEnv;
   /** Defaults to the world's root, which is in no Project. */

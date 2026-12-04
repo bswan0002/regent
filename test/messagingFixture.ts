@@ -31,11 +31,13 @@ export const setupMessagingWith = (
       show: world.regent.show,
       peek: world.regent.peek,
       attention: world.regent.attention,
-      inbox: (all = false) => query("ben.inbox", { all }).pipe(Effect.map((list) => list.messages)),
-      readInbox: (messageIds: ReadonlyArray<string>) => dispatch("ben.inbox.read", { messageIds }),
+      inbox: (all = false) =>
+        query("human.inbox", { all }).pipe(Effect.map((list) => list.messages)),
+      readInbox: (messageIds: ReadonlyArray<string>) =>
+        dispatch("human.inbox.read", { messageIds }),
     };
 
-    /** Wakes a Thread with a Message from Ben, so it has a process and a Lease. */
+    /** Wakes a Thread with a Message from the user, so it has a process and a Lease. */
     const wake = (threadId: string) => world.wake(fake, threadId);
 
     return {
@@ -45,6 +47,7 @@ export const setupMessagingWith = (
       verbs: world.verbs,
       drain: world.drain,
       dispatch,
+      query,
       wake,
       linkOf: world.linkOf,
       socketPath: world.socketPath,

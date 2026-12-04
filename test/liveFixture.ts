@@ -39,7 +39,7 @@ export const SCENARIO_TIMEOUT = 900_000;
 
 export const CLAUDE_MODEL = "claude-haiku-5-5";
 
-/** Ben's default pi model, `provider/model`, from his pi settings. */
+/** The user's default pi model, `provider/model`, from their pi settings. */
 export const piDefaultModel = (): string => {
   const settings = JSON.parse(
     NodeFS.readFileSync(NodePath.join(NodeOS.homedir(), ".pi", "agent", "settings.json"), "utf8"),
@@ -60,7 +60,7 @@ const rexLabels = () =>
 export const rexSessionsFor = (threadId: string) =>
   rexLabels().filter((label) => label.includes(threadId));
 
-/** Types a line into a Rex block, as Ben does. A block id names its session too. */
+/** Types a line into a Rex block, as the user does. A block id names its session too. */
 export const typeInto = (block: string, text: string) => {
   rex("send", "-s", block, "-b", block, text);
   // A paste and its Enter in one write read as a multi-line paste.
@@ -165,7 +165,7 @@ export const piChain = (sessionFile: string): Chain & { readonly headers: number
 };
 
 /**
- * What pi put into the turn that `prompt` started, from its session file: Ben's message, then
+ * What pi put into the turn that `prompt` started, from its session file: the user's message, then
  * each message pi added to the run, up to the turn's first answer. A custom message comes as
  * `custom:<customType>: <content>`.
  */
@@ -257,9 +257,9 @@ export interface LiveFixture {
 }
 
 /**
- * A PATH whose `pi` loads regent's Adapter and none of Ben's pi extensions (#396). pi awaits each
+ * A PATH whose `pi` loads regent's Adapter and none of the user's pi extensions (#396). pi awaits each
  * extension's `agent_end` handler before it reports `agent_end` (`AgentSession._handleAgentEvent`,
- * pi 1.8.0), so an extension's slow handler holds every turn open: Ben's `sounds` extension runs
+ * pi 1.8.0), so an extension's slow handler holds every turn open: the user's `sounds` extension runs
  * `afplay` with no timeout, in RPC mode too. It put a 2 s gap between `turn_end` and `agent_end`
  * in every turn, the window where #396 saw gaps of 6 s to 175 s.
  *

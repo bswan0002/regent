@@ -80,10 +80,10 @@ export const detach = Effect.fn("detach")(function* (
   options: {
     readonly afterCrash?: boolean;
     /**
-     * Ben stopped the open turn before the TUI closed, as its transcript shows: a `SessionEnd`
+     * The user stopped the open turn before the TUI closed, as its transcript shows: a `SessionEnd`
      * lost while the Daemon was down would have ended it so (`../claude/turns.ts`).
      */
-    readonly benStopped?: boolean;
+    readonly humanStopped?: boolean;
   } = {},
 ) {
   const { inbox } = kit;
@@ -115,18 +115,22 @@ export const detach = Effect.fn("detach")(function* (
       ? yield* inbox.requeue("recovery", { threadId })
       : { events: [], messageIds: new Set<string>() };
   const open = yield* readModel.openTurn(threadId);
-  const benStopped = open !== undefined && options.benStopped === true;
+  const humanStopped = open !== undefined && options.humanStopped === true;
   const plan: DetachPlan = {
     after: "detach",
     generation: row.attach_id,
     ...(open === undefined ? {} : { turnId: open.turn_id }),
     ...(row.cut_turn_id !== null && row.continued === 0 ? { handoffTurnId: row.cut_turn_id } : {}),
     ran: row.status === "running",
-    benStopped,
+    humanStopped,
     putBack: [...requeued.messageIds],
     detail,
   };
-  const cut = yield* cutOpenTurn(readModel, threadId, benStopped ? "the human stopped it" : detail);
+  const cut = yield* cutOpenTurn(
+    readModel,
+    threadId,
+    humanStopped ? "the human stopped it" : detail,
+  );
   yield* stage([...requeued.events, ...cut]);
   const handed = (yield* readModel.unsettledDeliveries(threadId)).filter((delivery) =>
     Decisions.handedTo(row.attach_id, delivery),
@@ -157,7 +161,7 @@ export const detach = Effect.fn("detach")(function* (
 
 /**
  * Resumes a Detached Thread by the Turn ledger (#1, "Attach / Detach"): a cut turn gets a
- * Continuation unless Ben stopped it (amendment 11 of #1), an idle Thread still serving a Request
+ * Continuation unless the user stopped it (amendment 11 of #1), an idle Thread still serving a Request
  * gets one to finish it (`servingContinuation`), and otherwise what waits goes out Headless.
  */
 export const resumeDetached = Effect.fn("resumeDetached")(function* (
@@ -175,7 +179,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   const { inbox, continuations } = kit;
   // Attached again before the verdict: the new Attach's TUI has the session.
   if ((yield* kit.decisions.anyAttachment(threadId)) !== undefined) return {};
-  if (plan.benStopped) {
+  if (plan.humanStopped) {
     yield* stage(yield* inbox.hold(threadId));
     return {
       result: { outcome: "held" satisfies DetachOutcome },
@@ -211,7 +215,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
       result: { outcome: "continued" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
-  // Ben left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
+  // The user left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
   // past the crash-loop cap, a stop. A turn the Detach cut was not left idle.
   const serving =
     cutTurnId === undefined

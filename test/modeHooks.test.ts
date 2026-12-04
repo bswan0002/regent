@@ -46,14 +46,14 @@ describe("the Mode Hooks", () => {
         parent: null,
         attach: {
           id: terminal.attachId,
-          requestedBy: "ben",
+          requestedBy: "human",
           origin: "block:origin",
           block: "block:tui",
         },
         depth: 0,
       });
 
-      yield* verbs.ben.detach({ thread: { ref: thread.id } });
+      yield* verbs.human.detach({ thread: { ref: thread.id } });
       yield* terminal.instruction;
       yield* terminal.exited(129);
       const detached = yield* hooks.next;
@@ -62,10 +62,10 @@ describe("the Mode Hooks", () => {
         thread: { id: thread.id, mode: "headless", attach: null },
         attach: {
           id: terminal.attachId,
-          requestedBy: "ben",
+          requestedBy: "human",
           origin: "block:origin",
           block: "block:tui",
-          detachedBy: "ben",
+          detachedBy: "human",
         },
         depth: 0,
       });
@@ -84,7 +84,7 @@ describe("the Mode Hooks", () => {
       const children = [];
       for (const task of ["Review it.", "Test it."]) {
         const child = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task,
             role: "general",
@@ -106,7 +106,7 @@ describe("the Mode Hooks", () => {
         expect(run.argv).toEqual(["parent-attached"]);
         expect(run.payload).toMatchObject({
           parent: { id: parent.id, mode: "attached" },
-          attach: { requestedBy: "ben", block: "block:test" },
+          attach: { requestedBy: "human", block: "block:test" },
         });
       }
 
@@ -119,7 +119,7 @@ describe("the Mode Hooks", () => {
       );
       expect(detachRuns[0]!.payload).toMatchObject({
         parent: { id: parent.id },
-        attach: { requestedBy: "ben", detachedBy: null },
+        attach: { requestedBy: "human", detachedBy: null },
       });
     }).pipe(Effect.scoped),
   );
@@ -206,9 +206,9 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
       );
       const { thread: parent } = yield* fixture.idleThread;
       yield* fixture.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
-      // Ben's own Delegate under the Parent may be broader than it.
+      // The user's own Delegate under the Parent may be broader than it.
       single(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Wait.",
           overrides: { permissionMode: "bypassPermissions" },
@@ -216,7 +216,7 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
         })).delegated,
       );
       const { wrapper } = yield* fixture.attachRunning(parent.id);
-      // The TUI closes by itself, which is not counted as Ben's Detach.
+      // The TUI closes by itself, which is not counted as the user's Detach.
       yield* wrapper.exited(0);
       yield* fixture.drain();
       expect(replies).toHaveLength(1);
@@ -236,7 +236,7 @@ describe("regent hooks test for the Mode Hooks", () => {
       });
       const { thread: parent } = yield* idleThread;
       const child = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Review it.",
           role: "general",
@@ -305,7 +305,7 @@ describe("the follow-the-Parent recipe", () => {
       }),
     ).pipe(Effect.orDie);
 
-  /** Ben opens a Parent whose Child is mid-turn on its Request: the recipe opens the Child too. */
+  /** The user opens a Parent whose Child is mid-turn on its Request: the recipe opens the Child too. */
   const childFollows = Effect.gen(function* () {
     const fixture = yield* setupAttach({
       holdInterrupts: true,
@@ -320,7 +320,7 @@ describe("the follow-the-Parent recipe", () => {
     hooks.play(follow(fixture.socketPath));
     const { thread: parent } = yield* idleThread;
     const child = single(
-      (yield* verbs.ben.delegate({
+      (yield* verbs.human.delegate({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",
@@ -381,7 +381,7 @@ describe("the follow-the-Parent recipe", () => {
       const { fixture, parent, child, childProcess, parentTui, childTui } = yield* childFollows;
       const { fake, regent, drain } = fixture;
 
-      // Ben closes the Parent: the Child closes too, and its turn continues Headless.
+      // The user closes the Parent: the Child closes too, and its turn continues Headless.
       yield* parentTui.wrapper.exited(0);
       expect(yield* childTui.instruction).toEqual({ instruction: "close" });
       yield* childTui.exited(129);

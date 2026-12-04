@@ -179,6 +179,192 @@ describe("25_turn_failures", () => {
   );
 });
 
+describe("30_human_identity", () => {
+  it.live("renames the user from ben to human in rows, CHECKs, DEFAULTs, names, and JSON", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(29));
+        // A Thread named ben, whose name is not the user.
+        yield* sql`
+          INSERT INTO threads (
+            thread_id, project, name, harness, permission_mode, cwd, created_at, creator
+          ) VALUES ('t1', 'p', 'ben', 'pi', 'auto', '/w', 0, 'ben')
+        `;
+        yield* sql`
+          INSERT INTO turns (turn_id, thread_id, origin, status, started_at)
+          VALUES ('typed', 't1', 'ben', 'completed', 0), ('sent', 't1', 'regent', 'open', 1)
+        `;
+        yield* sql`INSERT INTO inbox_holds (thread_id, held_at) VALUES ('t1', 0)`;
+        yield* sql`
+          INSERT INTO attachments (thread_id, attach_id, status, created_at, closing_by)
+          VALUES ('t1', 'a1', 'running', 0, 'ben')
+        `;
+        yield* sql`
+          INSERT INTO messages (
+            message_id, thread_id, sender, body, requested_mode, outcome, status, created_at
+          ) VALUES ('m1', 't1', 'ben', 'ben', 'auto', 'woke', 'delivered', 0)
+        `;
+        yield* sql`
+          INSERT INTO batches (batch_id, requester, wake_policy, created_at)
+          VALUES ('b1', 'ben', 'all', 0)
+        `;
+        yield* sql`
+          INSERT INTO requests (
+            request_id, kind, requester, responder, task, state, ended_by, batch_id, created_at
+          ) VALUES
+            ('r1', 'delegate', 'ben', 't1', 'Do it.', 'cancelled', 'ben', 'b1', 0),
+            ('r2', 'question', 't1', 'ben', 'Which?', 'open', NULL, NULL, 0)
+        `;
+        yield* sql`
+          INSERT INTO ben_messages (message_id, sender_thread_id, body, created_at)
+          VALUES ('ben:c1', 't1', 'Hi.', 0), ('reply:r1', 't1', 'Done.', 0)
+        `;
+        yield* sql`
+          INSERT INTO attention_items (item_id, kind, thread_id, cause_key, summary, hint, created_at)
+          VALUES
+            ('i1', 'message-to-ben', 't1', 'message-to-ben:ben:c1', 's', 'h', 0),
+            ('i2', 'message-to-ben', 't1', 'message-to-ben:reply:r1', 's', 'h', 0)
+        `;
+        const received = JSON.stringify({
+          messageId: "ben:c1",
+          senderThreadId: "t1",
+          body: "ben",
+        });
+        const created = JSON.stringify({
+          name: "ben",
+          creator: "ben",
+          attach: { requestedBy: "ben", detachedBy: null },
+          typedBy: { p1: "ben", p2: "other" },
+          reason: "ben-stopped",
+        });
+        yield* sql`
+          INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
+          VALUES
+            ('c1', 'ben', 'ben.message-received', ${received}, 0),
+            ('c2', 't1', 'thread.created', ${created}, 0),
+            ('c3', NULL, 'ben.messages-read', '{"messageIds":["ben:c1","reply:r1"]}', 0)
+        `;
+        yield* sql`
+          INSERT INTO effect_outbox (
+            effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+            created_at, updated_at
+          ) VALUES ('e1', 'c2', 't1', 'hook.run', ${created}, 'pending', 0, 0, 0)
+        `;
+        yield* sql`
+          INSERT INTO command_receipts (
+            command_id, thread_id, command_type, payload_hash, status, result_json, accepted_at
+          ) VALUES
+            ('c1', 't1', 'ben.receive', 'h', 'accepted',
+             '{"messageId":"ben:c1","outcome":"delivered"}', 0),
+            ('c4', NULL, 'question.ask', 'h', 'accepted', '{"questionId":"r2","to":"ben"}', 0)
+        `;
+
+        yield* run(migrations);
+
+        expect(yield* sql`SELECT name, creator FROM threads`).toEqual([
+          { name: "ben", creator: "human" },
+        ]);
+        expect(yield* sql`SELECT turn_id, origin FROM turns ORDER BY turn_id`).toEqual([
+          { turn_id: "sent", origin: "regent" },
+          { turn_id: "typed", origin: "human" },
+        ]);
+        expect(yield* sql`SELECT reason FROM inbox_holds`).toEqual([{ reason: "human-stopped" }]);
+        expect(yield* sql`SELECT requested_by, closing_by FROM attachments`).toEqual([
+          { requested_by: "human", closing_by: "human" },
+        ]);
+        expect(yield* sql`SELECT sender, body FROM messages`).toEqual([
+          { sender: "human", body: "ben" },
+        ]);
+        expect(yield* sql`SELECT requester FROM batches`).toEqual([{ requester: "human" }]);
+        expect(
+          yield* sql`SELECT request_id, requester, responder, ended_by FROM requests ORDER BY request_id`,
+        ).toEqual([
+          { request_id: "r1", requester: "human", responder: "t1", ended_by: "human" },
+          { request_id: "r2", requester: "t1", responder: "human", ended_by: null },
+        ]);
+        expect(yield* sql`SELECT message_id FROM human_messages ORDER BY message_id`).toEqual([
+          { message_id: "human:c1" },
+          { message_id: "reply:r1" },
+        ]);
+        expect(yield* sql`SELECT kind, cause_key FROM attention_items ORDER BY item_id`).toEqual([
+          { kind: "message-to-human", cause_key: "message-to-human:human:c1" },
+          { kind: "message-to-human", cause_key: "message-to-human:reply:r1" },
+        ]);
+        const events = yield* sql<{
+          readonly thread_id: string | null;
+          readonly event_type: string;
+          readonly payload_json: string;
+        }>`SELECT thread_id, event_type, payload_json FROM events ORDER BY sequence`;
+        const renamedCreated = {
+          name: "ben",
+          creator: "human",
+          attach: { requestedBy: "human", detachedBy: null },
+          typedBy: { p1: "human", p2: "other" },
+          reason: "human-stopped",
+        };
+        expect(
+          events.map((event) => ({ ...event, payload_json: JSON.parse(event.payload_json) })),
+        ).toEqual([
+          {
+            thread_id: "human",
+            event_type: "human.message-received",
+            payload_json: { messageId: "human:c1", senderThreadId: "t1", body: "ben" },
+          },
+          { thread_id: "t1", event_type: "thread.created", payload_json: renamedCreated },
+          {
+            thread_id: null,
+            event_type: "human.messages-read",
+            payload_json: { messageIds: ["human:c1", "reply:r1"] },
+          },
+        ]);
+        const [effect] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM effect_outbox
+        `;
+        expect(JSON.parse(effect!.payload_json)).toEqual(renamedCreated);
+        expect(
+          yield* sql`SELECT command_type, result_json FROM command_receipts ORDER BY command_id`,
+        ).toEqual([
+          {
+            command_type: "human.receive",
+            result_json: '{"messageId":"human:c1","outcome":"delivered"}',
+          },
+          { command_type: "question.ask", result_json: '{"questionId":"r2","to":"human"}' },
+        ]);
+
+        // The rebuilt tables keep their indexes, and their CHECKs and DEFAULTs name the human.
+        const rebuilt = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_schema
+          WHERE type = 'table' AND name IN ('turns', 'inbox_holds', 'attachments')
+        `;
+        expect(rebuilt).toHaveLength(3);
+        for (const table of rebuilt) expect(table.sql).not.toMatch(/'ben/);
+        const turnIndexes = yield* sql<{ readonly name: string }>`PRAGMA index_list(turns)`;
+        expect(turnIndexes.map((index) => index.name)).toContain("turns_by_thread");
+        yield* sql`INSERT INTO inbox_holds (thread_id, held_at) VALUES ('t2', 0)`;
+        yield* sql`
+          INSERT INTO attachments (thread_id, attach_id, status, created_at)
+          VALUES ('t2', 'a2', 'running', 0)
+        `;
+        expect(
+          yield* sql`
+            SELECT h.reason, a.requested_by FROM inbox_holds h
+            JOIN attachments a ON a.thread_id = h.thread_id WHERE h.thread_id = 't2'
+          `,
+        ).toEqual([{ reason: "human-stopped", requested_by: "human" }]);
+        const oldOrigin = yield* sql`
+          INSERT INTO turns (turn_id, thread_id, origin, status, started_at)
+          VALUES ('old', 't1', 'ben', 'open', 2)
+        `.pipe(Effect.flip);
+        expect(String(oldOrigin.cause)).toMatch(/ConstraintError/);
+      }),
+    ),
+  );
+});
+
 describe("the migration order check", () => {
   it("reads every migration key from the manifest's source", () => {
     const source = NodeFS.readFileSync(

@@ -3,8 +3,8 @@ import { cliConnectOptions, shellIdentity } from "../src/cli/shellIdentity.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 
 describe("the CLI in an agent's shell", () => {
-  it("is ben only with neither REGENT_THREAD nor REGENT_TOKEN set", () => {
-    expect(shellIdentity({ CLAUDE_CODE_SESSION_ID: "s" })).toEqual({ kind: "ben" });
+  it("is human only with neither REGENT_THREAD nor REGENT_TOKEN set", () => {
+    expect(shellIdentity({ CLAUDE_CODE_SESSION_ID: "s" })).toEqual({ kind: "human" });
   });
 
   it("sends as the Thread from a Claude shell, with its session", () => {
@@ -35,7 +35,7 @@ describe("the CLI in an agent's shell", () => {
     ).toEqual({ kind: "agent", from: { threadId: "t", token: "k", session: "c" } });
   });
 
-  it("refuses, never falling back to ben, when it cannot prove its Thread", () => {
+  it("refuses, never falling back to human, when it cannot prove its Thread", () => {
     for (const env of [
       { REGENT_THREAD: "t", REGENT_TOKEN: "k" },
       { REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },

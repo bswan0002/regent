@@ -4,7 +4,7 @@
  *
  * Its turn events keep the process warm and cross-check the Turn ledger, which comes from the
  * Adapter plugin's hooks (`turnLedger: "hooks"` on the registry entry, ADR-0007). The plugin is
- * loaded into every session it starts, so the ledger works whether or not Ben installed it.
+ * loaded into every session it starts, so the ledger works whether or not the user installed it.
  *
  * Follows t3code's Claude adapter (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`,
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md:
@@ -58,7 +58,7 @@
  *   included. A withdrawn request (the signal aborted) is reported, so the Daemon expires it.
  *   Deviations: AskUserQuestion and ExitPlanMode are denied at once and reported as dialogs, not
  *   held for answers, and every MCP elicitation is cancelled (t3code shows a card for some,
- *   `:13810-13970`): a Headless Thread has no one to ask, so Ben gets an Attention item instead
+ *   `:13810-13970`): a Headless Thread has no one to ask, so the user gets an Attention item instead
  *   (amendment 9 of #1).
  * - `regent set` applies a new model or Permission mode to the running query with `setModel`
  *   and `setPermissionMode`, as t3code does (`:2080-2113`).
@@ -231,7 +231,7 @@ const readResult = (
 };
 
 /**
- * Ben's answer as the SDK's permission result. Follows t3code `permissionResultFromDecision`
+ * The user's answer as the SDK's permission result. Follows t3code `permissionResultFromDecision`
  * (`ClaudeAdapterV2.ts:5020-5083`): an allow for the session turns Claude's suggestions, or a
  * rule for the tool, into session permissions.
  */
@@ -288,7 +288,7 @@ export const PLAN_DENIED =
 
 const MAX_DIALOG_DETAIL_CHARS = 2_000;
 
-/** AskUserQuestion's questions, one per line, for Ben to read. */
+/** AskUserQuestion's questions, one per line, for the user to read. */
 const questionsOf = (input: Record<string, unknown>): ReadonlyArray<string> => {
   const questions = input["questions"];
   if (!Array.isArray(questions)) return [];
@@ -457,7 +457,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
 
     // The callbacks below run as SDK promises, outside this fiber.
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-    /** Approvals waiting for Ben, by the SDK's tool-use id. */
+    /** Approvals waiting for the user, by the SDK's tool-use id. */
     const pendingApprovals = new Map<
       string,
       { readonly answer: Deferred.Deferred<ApprovalAnswer>; readonly signal: AbortSignal }
@@ -532,7 +532,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const canUseTool: CanUseTool = (toolName, toolInput, callback) =>
       runPromise(canUseToolEffect(toolName, toolInput, callback));
 
-    // MCP elicitations are cancelled, never declined: Ben made no choice (t3code
+    // MCP elicitations are cancelled, never declined: the user made no choice (t3code
     // `ClaudeAdapterV2.ts:13817-13830`).
     const onElicitation: OnElicitation = (request) =>
       runPromise(

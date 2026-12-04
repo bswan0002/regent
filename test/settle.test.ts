@@ -71,7 +71,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
 const sentTo = (daemon: Running, body = "Open a PR.") =>
   Effect.gen(function* () {
     const { thread, process } = yield* daemon.idleThread;
-    yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body });
+    yield* daemon.verbs.human.send({ to: { ref: thread.id }, body });
     yield* daemon.drain();
     expect(process.prompts).toEqual(["First task.", body]);
     return { thread, process };
@@ -175,7 +175,7 @@ describe("settling after a process exit", () => {
         yield* held.asked;
         yield* daemon.drain({ held: 1 });
 
-        const sent = yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Second." });
+        const sent = yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Second." });
         yield* daemon.drain({ held: 1 });
         expect(sent.sent).toMatchObject({ outcome: "queued" });
         expect(daemon.fake.processes).toHaveLength(1);
@@ -203,9 +203,9 @@ describe("settling after a process exit", () => {
         yield* process.handled;
         // The first steer is sent and its write held; the second waits behind it, scheduled.
         daemon.fake.holdNextWrites(1, "after-send");
-        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "S1.", mode: "steer" });
+        yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "S1.", mode: "steer" });
         yield* daemon.fake.writeHeld;
-        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "S2.", mode: "steer" });
+        yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "S2.", mode: "steer" });
 
         yield* process.exit(1);
         yield* process.released;
@@ -244,7 +244,7 @@ describe("settling after a process exit", () => {
           verdict: "unknown",
         });
 
-        yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Then rest." });
+        yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
         yield* daemon.drain();
 
         const prompt = daemon.fake.latest.prompts[0]!;
@@ -264,7 +264,7 @@ describe("settling after a process exit", () => {
       const { thread, process } = yield* daemon.idleThread;
       yield* process.startTurn;
       yield* process.handled;
-      yield* daemon.verbs.ben.send({
+      yield* daemon.verbs.human.send({
         to: { ref: thread.id },
         body: "Also this.",
         mode: "steer",
@@ -323,7 +323,7 @@ describe("settling after a Daemon restart", () => {
       // Unread after an exit, so it waits for the next delivery.
       expect(next.fake.prompts).toHaveLength(0);
       expect((yield* next.regent.show(thread.id)).inboxCount).toBe(1);
-      yield* next.verbs.ben.send({ to: { ref: thread.id }, body: "Again." });
+      yield* next.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toMatch(/Open a PR\.[\s\S]*Again\./);
@@ -423,7 +423,7 @@ describe("settling a Codex Thread through its app-server (#416)", () => {
 
       // Out of Codex's queue, so only regent's resend runs it, with the next delivery.
       expect(codexHome.queues.get(sessionRef)).toEqual([]);
-      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Then rest." });
+      yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
       yield* daemon.drain();
 
       expect(daemon.fake.processes).toHaveLength(2);
@@ -478,7 +478,7 @@ describe("settling a Codex Thread through its app-server (#416)", () => {
       yield* dying.released;
       // Every attempt fails, and the last gives the unknown verdict.
       yield* daemon.drain({ advance: true });
-      yield* daemon.verbs.ben.send({ to: { ref: thread.id }, body: "Then rest." });
+      yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
       yield* daemon.drain();
 
       expect(daemon.fake.processes).toHaveLength(2);
@@ -578,7 +578,7 @@ describe("settling what an Attached TUI was handed, at a Detach after a crash (#
       });
       const { first } = daemons;
       const { thread } = yield* first.idleThread;
-      yield* first.verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* first.verbs.human.attach({ thread: { ref: thread.id } });
       yield* first.layout.opened(1);
       const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
@@ -591,9 +591,9 @@ describe("settling what an Attached TUI was handed, at a Detach after a crash (#
         first.regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
-      yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Handed to the TUI." });
+      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Handed to the TUI." });
       yield* pi.received(1);
-      yield* first.verbs.ben.send({ to: { ref: thread.id }, body: "Scheduled for the TUI." });
+      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Scheduled for the TUI." });
       yield* first.drain();
 
       // The crash came after the second delivery was scheduled, before its effect pushed it.
