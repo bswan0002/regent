@@ -8,7 +8,7 @@ import { createElement as h, Fragment, type ReactElement } from "react";
 import type { TurnState } from "../headless/readModel.ts";
 import { hiddenAsSettled } from "../threads/operations.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
-import { STATE_GLYPHS, STATE_ROLES } from "./body.ts";
+import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { cells, clipLine, type Line, Rule, seg, TextLine } from "./line.ts";
 

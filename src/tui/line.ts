@@ -12,6 +12,7 @@ export interface Seg {
   readonly role?: Role;
   readonly bold?: boolean;
   readonly underline?: boolean;
+  readonly italic?: boolean;
 }
 
 export type Line = ReadonlyArray<Seg>;
@@ -129,6 +130,7 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
           ...(part.role === undefined ? {} : theme[part.role]),
           ...(part.bold === undefined ? {} : { bold: part.bold }),
           ...(part.underline === undefined ? {} : { underline: part.underline }),
+          ...(part.italic === undefined ? {} : { italic: part.italic }),
         },
         part.text,
       ),

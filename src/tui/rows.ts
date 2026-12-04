@@ -1,0 +1,348 @@
+/**
+ * The fleet's rows as lines (spec `docs/research/tui-redesign.md`, Rows): pure functions of the
+ * tree, the fleet, and a width, so every width is tested without a frame.
+ *
+ * A Thread's row leads with the selection bar, its tree guides, its state glyph, its name, and its
+ * badges, which always show. Optional facts are then added from the right edge while they fit: the
+ * served Request's age, the harness, and the role. The Request's first line takes the space left,
+ * and is the only part of a row that ends in `…`. There is one row for every width, as k9s admits
+ * columns by predicate (`internal/ui/table.go`) rather than switching layouts.
+ */
+import { ageOf } from "../fleet/age.ts";
+import type { TurnState } from "../headless/readModel.ts";
+import { hiddenAsSettled } from "../threads/operations.ts";
+import { projectHeading } from "../threads/vocabulary.ts";
+import {
+  type FleetThread,
+  type ProjectRow,
+  type Row,
+  rowKey,
+  type SettledRow,
+  settledKeyOf,
+  type ThreadRow,
+} from "./fleetModel.ts";
+import { cells, clipLine, type Line, padCells, type Seg, seg } from "./line.ts";
+import type { Role } from "./theme.ts";
+
+export const STATE_GLYPHS: Readonly<Record<TurnState, string>> = {
+  working: "●",
+  waiting: "◐",
+  idle: "○",
+  "cut-off": "◌",
+  "blocked-on-approval": "■",
+};
+
+export const STATE_ROLES: Readonly<Record<TurnState, Role>> = {
+  working: "ok",
+  waiting: "info",
+  idle: "muted",
+  "cut-off": "warn",
+  "blocked-on-approval": "err",
+};
+
+export const SETTLED_GLYPH = "✓";
+
+/** List widths from which the harness and the role are admitted, before checking they fit. */
+const HARNESS_FROM = 90;
+const ROLE_FROM = 110;
+/**
+ * The Request shows only where the detail area can show it whole (the strip from 72 columns, the
+ * pane from 120), since a row cuts it short. Below that, the row keeps to name, badges, and age.
+ */
+const REQUEST_FROM = 72;
+/** The fewest cells the Request text may take. */
+const REQUEST_MIN = 14;
+/** An age, right-aligned in at least 4 cells: `9m`, `12m`, `2d`. */
+const AGE_CELLS = 4;
+/** The gap between a row's parts. */
+const GAP = "  ";
+
+/** The open attention items a row's `!` badge counts, and whether one is an approval. */
+export interface Attention {
+  readonly count: number;
+  readonly approval: boolean;
+}
+
+const NONE: Attention = { count: 0, approval: false };
+
+const own = (thread: FleetThread): Attention => ({
+  count: thread.attentionCount,
+  approval:
+    thread.attentionCount > 0 &&
+    (thread.blockedOnApproval || (thread.attentionKinds ?? []).includes("approval-pending")),
+});
+
+const plus = (a: Attention, b: Attention): Attention => ({
+  count: a.count + b.count,
+  approval: a.approval || b.approval,
+});
+
+/**
+ * The attention each row's badge counts. A Thread's own, plus, while its subtree is collapsed,
+ * every hidden descendant's; a collapsed settled fold counts the Threads it holds. So a fold never
+ * hides a request for input, as Agent Deck's tree and Herdr roll state up to a folded group.
+ */
+const attentionOf = (
+  rows: ReadonlyArray<Row>,
+  threads: ReadonlyArray<FleetThread>,
+): ReadonlyMap<string, Attention> => {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const shown = new Map(
+    rows.flatMap((row) => (row.kind === "thread" ? [[row.thread.id, row] as const] : [])),
+  );
+  const keys = new Set(rows.flatMap((row) => (row.kind === "project" ? [] : [rowKey(row)])));
+  const result = new Map<string, Attention>();
+  const add = (key: string, attention: Attention) => {
+    if (attention.count === 0 || !keys.has(key)) return;
+    result.set(key, plus(result.get(key) ?? NONE, attention));
+  };
+  for (const row of shown.values()) add(row.thread.id, own(row.thread));
+  for (const thread of threads) {
+    if (shown.has(thread.id) || thread.attentionCount === 0) continue;
+    // The nearest shown ancestor in its project decides which row hides it.
+    let parent = thread.parent === null ? undefined : byId.get(thread.parent);
+    while (parent !== undefined && parent.project === thread.project && !shown.has(parent.id))
+      parent = parent.parent === null ? undefined : byId.get(parent.parent);
+    const holder =
+      parent === undefined || parent.project !== thread.project ? null : shown.get(parent.id)!;
+    add(
+      holder === null
+        ? settledKeyOf(thread.project, null)
+        : holder.collapsed
+          ? holder.thread.id
+          : settledKeyOf(thread.project, holder.thread.id),
+      own(thread),
+    );
+  }
+  return result;
+};
+
+/**
+ * Each row's tree guides, two cells a level: `├ ` or `└ ` for its own place among its siblings,
+ * after `│ ` or two spaces for each ancestor's. Roots have none.
+ */
+const guidesOf = (rows: ReadonlyArray<Row>): ReadonlyArray<string> => {
+  const depth = (row: Row) => (row.kind === "project" ? -1 : row.depth);
+  const last = rows.map((row, at) => {
+    const own = depth(row);
+    for (const next of rows.slice(at + 1)) {
+      if (depth(next) < own) return true;
+      if (depth(next) === own) return false;
+    }
+    return true;
+  });
+  // Whether the open ancestor at each depth was its siblings' last.
+  const lastAt: Array<boolean> = [];
+  return rows.map((row, at) => {
+    const own = depth(row);
+    if (own < 0) return "";
+    lastAt[own] = last[at]!;
+    if (own === 0) return "";
+    const through = lastAt
+      .slice(1, own)
+      .map((ended) => (ended ? "  " : "│ "))
+      .join("");
+    return `${through}${last[at] ? "└ " : "├ "}`;
+  });
+};
+
+const attachBadge = (thread: FleetThread): Seg | null => {
+  if (thread.attach === undefined) return thread.mode === "attached" ? seg("◆", "accent") : null;
+  if (thread.attach === null) return null;
+  return thread.attach.status === "running" ? seg("◆", "accent") : seg("◇", "muted");
+};
+
+const attentionBadge = ({ count, approval }: Attention): Seg | null =>
+  count === 0 ? null : seg(`!${count}`, approval ? "err" : "warn", true);
+
+/** The badges after a name, each after a space: `+N ◆ !N ⏸N`. */
+const badgesOf = (row: ThreadRow, attention: Attention): Line =>
+  [
+    row.collapsed && row.children > 0 ? seg(`+${row.children}`, "muted") : null,
+    attachBadge(row.thread),
+    attentionBadge(attention),
+    row.thread.heldCount > 0 ? seg(`⏸${row.thread.heldCount}`, "warn") : null,
+  ].flatMap((badge) => (badge === null ? [] : [seg(" "), badge]));
+
+const barOf = (selected: boolean): Line =>
+  selected ? [seg("▌", "accent"), seg(" ")] : [seg("  ")];
+
+export interface RowsOptions {
+  /** The list's width in cells. A row keeps one cell free at its right edge. */
+  readonly width: number;
+  /** Epoch milliseconds, for the Requests' ages. */
+  readonly now: number;
+  /** The selected row's key, from `rowKey`. */
+  readonly selected: string | null;
+  /** The fleet's Threads, for what folds hide. */
+  readonly threads: ReadonlyArray<FleetThread>;
+}
+
+/** The widest harness and role among the Thread rows, which pad to them so they align. */
+const widestOf = (rows: ReadonlyArray<Row>, field: (thread: FleetThread) => string) =>
+  Math.max(0, ...rows.flatMap((row) => (row.kind === "thread" ? [cells(field(row.thread))] : [])));
+
+interface Widths {
+  /** The list's width. */
+  readonly width: number;
+  readonly harness: number;
+  readonly role: number;
+  readonly age: number;
+}
+
+const threadLine = (
+  row: ThreadRow,
+  guides: string,
+  attention: Attention,
+  selected: boolean,
+  room: number,
+  widths: Widths,
+  now: number,
+): Line => {
+  const { thread } = row;
+  const settled = thread.settledAt != null;
+  const archived = thread.archivedAt !== null;
+  const lead: Line = [
+    ...barOf(selected),
+    seg(guides, "faint"),
+    settled
+      ? seg(SETTLED_GLYPH, "faint")
+      : seg(STATE_GLYPHS[thread.turnState], archived ? "faint" : STATE_ROLES[thread.turnState]),
+    seg(" "),
+  ];
+  const nameRole: Role | undefined = settled || archived ? "faint" : undefined;
+  const badges = badgesOf(row, attention);
+  const fixed = cells(lead) + cells(badges);
+  // A name too long for the row is cut, so glyph and badges still show.
+  const name = clipLine(
+    [seg(thread.name, nameRole, selected || attention.count > 0)],
+    room - fixed,
+    {
+      ellipsis: true,
+    },
+  );
+  let free = room - fixed - cells(name);
+  const right: Array<Seg> = [];
+  const served = thread.servedRequest;
+  if (free >= GAP.length + widths.age) {
+    const age = served === null ? "" : ageOf(served.openedAt, now);
+    right.unshift(seg(GAP), seg(" ".repeat(widths.age - cells(age)) + age, "muted"));
+    free -= GAP.length + widths.age;
+  }
+  if (widths.width >= HARNESS_FROM && free >= widths.harness + 12) {
+    right.unshift(seg(GAP), seg(padCells(thread.harness, widths.harness), "muted"));
+    free -= GAP.length + widths.harness;
+  }
+  if (widths.width >= ROLE_FROM && widths.role > 0 && free >= widths.role + 12) {
+    right.unshift(seg(GAP), seg(padCells(thread.role ?? "", widths.role), "faint"));
+    free -= GAP.length + widths.role;
+  }
+  const request =
+    served !== null && widths.width >= REQUEST_FROM && free - GAP.length >= REQUEST_MIN
+      ? clipLine([seg(served.firstLine, "muted")], free - GAP.length, { ellipsis: true })
+      : [];
+  const middle: Line = request.length === 0 ? [] : [seg(GAP), ...request];
+  const filler = " ".repeat(Math.max(0, free - cells(middle)));
+  const line: Line = [...lead, ...name, ...badges, ...middle, seg(filler), ...right];
+  // Nothing after the last visible text: a row with no facts ends at its badges.
+  return trimEnd(line);
+};
+
+/** The line without trailing spaces, so a row with no facts on its right ends at its text. */
+const trimEnd = (line: Line): Line => {
+  const kept = [...line];
+  while (kept.length > 0) {
+    const last = kept.at(-1)!;
+    const text = last.text.trimEnd();
+    if (text !== "") {
+      kept[kept.length - 1] = { ...last, text };
+      break;
+    }
+    kept.pop();
+  }
+  return kept;
+};
+
+/** A settled fold: `└ ▸ 2 settled` under a parent, `▸ settled · 2` at a project's bottom. */
+const foldLine = (
+  row: SettledRow,
+  guides: string,
+  attention: Attention,
+  selected: boolean,
+): Line => {
+  const label = `${row.collapsed ? "▸" : "▾"} ${row.parent === null ? `settled · ${row.count}` : `${row.count} settled`}`;
+  const badge = row.collapsed ? attentionBadge(attention) : null;
+  return [
+    ...barOf(selected),
+    seg(guides, "faint"),
+    { ...seg(label, "faint", selected), italic: true },
+    ...(badge === null ? [] : [seg(" "), badge]),
+  ];
+};
+
+/** A project's heading in the all-projects view: `▾ regent  7  ●3 !3`. */
+const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>): Line => {
+  const mine = threads.filter((thread) => thread.project === row.project);
+  const working = mine.filter(
+    (thread) => !hiddenAsSettled(thread) && thread.turnState === "working",
+  ).length;
+  const attention = mine.map(own).reduce(plus, NONE);
+  const tallies: Line = [
+    ...(working === 0 ? [] : [seg(" "), seg(`●${working}`, "ok")]),
+    ...(attention.count === 0 ? [] : [seg(" "), attentionBadge(attention)!]),
+  ];
+  return [
+    seg(" "),
+    seg(row.collapsed ? "▸ " : "▾ ", "faint"),
+    seg(projectHeading(row.project), "accent", true),
+    seg(GAP),
+    seg(String(row.threads), "muted"),
+    ...(tallies.length === 0 ? [] : [seg(" "), ...tallies]),
+  ];
+};
+
+/**
+ * Every row's line, at most `width - 1` cells. Measured in cells, never with `.length`, as Ink
+ * measures them (`string-width`).
+ */
+export const rowLines = (rows: ReadonlyArray<Row>, options: RowsOptions): ReadonlyArray<Line> => {
+  const { width, now, selected, threads } = options;
+  const room = Math.max(0, width - 1);
+  const guides = guidesOf(rows);
+  const attention = attentionOf(rows, threads);
+  const widths = {
+    width,
+    harness: widestOf(rows, (thread) => thread.harness),
+    role: widestOf(rows, (thread) => thread.role ?? ""),
+    age: Math.max(
+      AGE_CELLS,
+      widestOf(rows, (thread) =>
+        thread.servedRequest === null ? "" : ageOf(thread.servedRequest.openedAt, now),
+      ),
+    ),
+  };
+  return rows.map((row, at) => {
+    switch (row.kind) {
+      case "project":
+        return clipLine(projectLine(row, threads), room);
+      case "settled":
+        return clipLine(
+          foldLine(row, guides[at]!, attention.get(row.key) ?? NONE, row.key === selected),
+          room,
+        );
+      case "thread":
+        return clipLine(
+          threadLine(
+            row,
+            guides[at]!,
+            attention.get(row.thread.id) ?? NONE,
+            row.thread.id === selected,
+            room,
+            widths,
+            now,
+          ),
+          room,
+        );
+    }
+  });
+};
