@@ -25,6 +25,8 @@ Moving between them has three verbs:
 
 Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. Regent tells the Thread where it stopped. A Codex TUI joins the running turn instead, so nothing is cut off.
 
+The attach's tab opens at once. Mid-turn, it shows the command the Thread is running, and the TUI starts when that command ends. Press Ctrl-C in the tab to stop the command now, or close the tab to call the attach off and leave the turn running headless.
+
 If a Thread can't continue on its own, such as when its harness session is gone, Regent raises an [attention item](./attention-and-inbox.md) that says what happened and what to do.
 
 ## What you can do

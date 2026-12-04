@@ -11,15 +11,19 @@
  *    stop the process and wait for its exit. A Thread whose TUI cannot make its session, and
  *    whose headless start is pending, is attached once that start has made one
  *    (`attach.start-settled`, #363).
- * 2. `attach.handed-off` takes the `attached` lease and runs the layout, which starts
- *    `regent attach --here` in a Rex block (ADR-0013). Until the TUI runs, the lease holds no
- *    process; it keeps headless from starting another. An attach `--here` asked for opens no
- *    layout: its caller waits on `attach.claimable` and runs the TUI itself.
- * 3. The attached-run wrapper (`regent attach --here`, `wrapper.ts`) claims the attach, reports
+ * 2. The layout runs at once, beside the yield (#501), and starts `regent attach --here` in a Rex
+ *    block (ADR-0013). The wrapper there claims the attach and shows what the handoff waits for:
+ *    Ctrl-C hurries the yield (`attach.hurry`), and closing the pane calls the attach off
+ *    (`attach.cancel`), which stands the yield down if it has not stopped the turn yet. An attach
+ *    `--here` asked for opens no layout: its caller waits on `attach.claimable` and runs the TUI
+ *    itself.
+ * 3. `attach.handed-off` takes the `attached` lease. Until the TUI runs, the lease holds no
+ *    process; it keeps headless from starting another.
+ * 4. The attached-run wrapper (`regent attach --here`, `wrapper.ts`) claims the attach, reports
  *    `attach.wrapper-ready` (getting the TUI's command line back), starts the TUI as its child,
  *    and reports its pid (`attach.started`) and its exit (`attach.exited`). The lease holds the
  *    TUI's pid.
- * 4. The adapter inside the TUI subscribes to `adapter.deliveries` and so becomes the Thread's
+ * 5. The adapter inside the TUI subscribes to `adapter.deliveries` and so becomes the Thread's
  *    live adapter. Then a turn the attach cut off gets a continuation, and waiting Messages go
  *    out through the adapter.
  *
@@ -94,6 +98,8 @@ import { encodePrincipal } from "./detach.ts";
 import {
   ADAPTER_DELIVERIES,
   AdapterDeliveries,
+  ATTACH_CANCEL,
+  AttachCancel,
   ATTACH_CLAIMABLE,
   AttachClaimable,
   ATTACH_DRY_RUN,
@@ -101,6 +107,8 @@ import {
   AttachLaunchEnv,
   AttachDryRun,
   ATTACH_EXITED,
+  ATTACH_HURRY,
+  AttachHurry,
   ATTACH_INSTRUCTIONS,
   AttachInstructions,
   ATTACH_STARTED,
@@ -120,7 +128,8 @@ import {
   RequestedBy,
   type WrapperLaunch,
 } from "./operations.ts";
-import { HEADLESS_YIELD_EFFECT } from "../headless/HeadlessModule.ts";
+import { HEADLESS_YIELD_EFFECT, HEADLESS_YIELD_SIGNAL_EFFECT } from "../headless/HeadlessModule.ts";
+import type { AttachSignal } from "../headless/Interrupter.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import { REQUEST_STALL_WATCH_EFFECT } from "../requests/requests.ts";
@@ -211,6 +220,10 @@ const AttachHere = eventDefinition("attach.here", { payload: Schema.Struct({}) }
 const AttachServing = eventDefinition("attach.serving", {
   payload: Schema.Struct({ endpoint: Schema.String }),
 });
+/** The layout failed while the headless process was still being stopped (#501). */
+const AttachLayoutFailed = eventDefinition("attach.layout-failed", {
+  payload: Schema.Struct({ reason: Schema.String }),
+});
 /** How often the daemon checks that each running attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
 
@@ -232,16 +245,40 @@ const AttachBlockClosed = commandOperation(ATTACH_BLOCK_CLOSED, {
   result: NoResult,
 });
 
-/** The open effect, and the timer that gives the attach up if no wrapper claims it in time. */
-const openEffects = (attachId: string): ReadonlyArray<NewEffect> => [
-  { id: `effect:open:${attachId}`, type: ATTACH_OPEN_EFFECT, payload: { attachId } },
-  {
-    id: `effect:open-timeout:${attachId}`,
-    type: ATTACH_OPEN_TIMEOUT_EFFECT,
-    payload: { attachId },
-    delayMs: Duration.toMillis(OPEN_TIMEOUT),
-  },
-];
+/**
+ * The layout's open. Enqueued before the yield, which holds the Thread's queue while it waits for
+ * a tool boundary, so the pane opens first (#501).
+ */
+const openEffect = (attachId: string): NewEffect => ({
+  id: `effect:open:${attachId}`,
+  type: ATTACH_OPEN_EFFECT,
+  payload: { attachId },
+});
+
+/** The timer that gives the attach up if no wrapper claims it in time (#521). */
+const openTimeout = (attachId: string): NewEffect => ({
+  id: `effect:open-timeout:${attachId}`,
+  type: ATTACH_OPEN_TIMEOUT_EFFECT,
+  payload: { attachId },
+  delayMs: Duration.toMillis(OPEN_TIMEOUT),
+});
+
+/** The user's word to the attach's yield (#501), outside the Thread's queue, which it holds. */
+const yieldSignal = (commandId: string, attachId: string, signal: AttachSignal): NewEffect => ({
+  id: `effect:yield-signal:${commandId}`,
+  type: HEADLESS_YIELD_SIGNAL_EFFECT,
+  payload: { attachId, signal },
+  threadId: null,
+});
+
+/**
+ * Calls off a handoff's yield, if it has not stopped the turn yet. Not before the layout's wrapper
+ * has joined (`here`): ending the attach then would let its late `--here` start one of its own.
+ */
+const standDown = (commandId: string, row: Decisions.AttachmentRow): ReadonlyArray<NewEffect> =>
+  row.status === "handoff" && row.awaiting_session === 0 && row.here === 1
+    ? [yieldSignal(commandId, row.attach_id, "stand-down")]
+    : [];
 
 /** `again`: the watch after the first ended, which needs an id of its own. */
 const watchEffect = (attachId: string, threadId?: string, again?: "closing"): NewEffect => ({
@@ -627,6 +664,20 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return [...replaced, ...raised.events];
   });
 
+  /** The `attach-failed` item for a layout that failed or never started the TUI. */
+  const layoutFailure = (
+    commandId: string,
+    now: number,
+    row: Decisions.AttachmentRow,
+    thread: Decisions.ThreadRow,
+    reason: string,
+  ) =>
+    attachFailed(commandId, now, row, {
+      summary: `${describe(thread)}'s TUI did not open: ${reason}.`,
+      hint: `Fix the Thread's layout (its role's or project's \`layout\`), then run \`regent attach ${describe(thread)}\` again. \`regent attach ${describe(thread)} --here\` opens it in your terminal meanwhile.`,
+      replacedBecause: "The layout failed again.",
+    });
+
   /** The session a Thread born in its TUI starts: the harness names it. */
   const bornSession = Effect.fn("AttachModule.bornSession")(function* (
     threadId: string,
@@ -814,6 +865,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           };
           // `--here` waits on this attach (`attach.claimable`), so it needs its id.
           const forHere = (attachId: string) => (payload.here === true ? { attachId } : {});
+          // The layout opens its pane at once, while the handoff waits (#501). `--here` opens none.
+          const layoutNow = (attachId: string) =>
+            payload.here === true ? [] : [openEffect(attachId)];
           // Codex (ADR-0012): the TUI joins the headless process, which keeps the lease and its
           // turn. The process starts if none runs, and makes the session if there is none yet.
           if (attach.style === "shared") {
@@ -860,6 +914,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ]);
             return {
               effects: [
+                ...layoutNow(attachId),
                 {
                   id: `effect:after-start:${commandId}`,
                   type: ATTACH_AFTER_START_EFFECT,
@@ -889,6 +944,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ]);
           return {
             ...handingOff,
+            effects: [...layoutNow(attachId), ...handingOff.effects],
             result: {
               outcome: "attaching",
               thread: describe(thread),
@@ -899,7 +955,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           } satisfies Decision<AttachResult>;
         }),
       ),
-      [THREAD_DETACH]: command(ThreadDetach, ({ threadId, payload, hook }) =>
+      [THREAD_DETACH]: command(ThreadDetach, ({ commandId, threadId, payload, hook }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Detach needs a Thread.");
           const { requestedBy, agent } = yield* askedBy(payload, hook);
@@ -932,12 +988,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               return { result: result("kept", refusal) } satisfies Decision<DetachRequestResult>;
             }
           }
-          // A running wrapper hears it on `attach.instructions`, and one still opening hears it
-          // once its TUI starts: ending the attach before then would let the layout's late
-          // `--here` start an attach of its own. One still stopping the headless process ends
-          // at the handoff, before any layout runs.
+          // A running wrapper hears it on `attach.instructions`, one still opening once its TUI
+          // starts, and a handoff at its end, so the layout's late `--here` starts no attach of its
+          // own. A yield whose wrapper waits stands down if it has not stopped the turn yet (#501).
           yield* stage(closeTui(row, requestedBy, hook));
-          return { result: result("closing") } satisfies Decision<DetachRequestResult>;
+          return {
+            effects: standDown(commandId, row),
+            result: result("closing"),
+          } satisfies Decision<DetachRequestResult>;
         }),
       ),
       [ATTACH_HANDED_OFF]: command(AttachHandedOff, ({ commandId, threadId, payload }, { now }) =>
@@ -945,6 +1003,26 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row?.status !== "handoff") return {};
+          const thread = (yield* threadById(threadId))!;
+          const layoutFailed =
+            row.layout_failed === null
+              ? []
+              : yield* layoutFailure(commandId, now, row, thread, row.layout_failed);
+          // The attach was called off while the yield waited for a tool boundary (#501): nothing
+          // was stopped, so the Thread never left headless and its turn goes on. What the handoff
+          // put back in the inbox goes out headless again.
+          if (payload.interrupted === "stood-down") {
+            yield* stage([
+              attachEnded(
+                row,
+                row.layout_failed ?? "it was called off before its headless turn stopped",
+              ),
+              ...layoutFailed,
+            ]);
+            const next = yield* inbox.deliver(commandId, threadId, {});
+            yield* stage(next.events);
+            return { effects: next.effects };
+          }
           const lease = yield* readModel.lease(threadId);
           if (lease !== undefined) {
             // The headless process did not exit, so the TUI must not open on its session.
@@ -962,20 +1040,24 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const stopped = payload.interrupted !== undefined && payload.interrupted !== "idle";
           const latest = (yield* readModel.recentTurns(threadId, 1))[0];
           const cut = stopped && latest?.status === "interrupted" ? latest : undefined;
-          if (row.closing_by !== null) {
-            return yield* detach(
+          // A layout's wrapper that has not joined yet is told to close once its TUI starts.
+          if (row.layout_failed !== null || (row.closing_by !== null && row.here === 1)) {
+            const detached = yield* detach(
               kit,
               commandId,
               now,
               { ...row, cut_turn_id: cut?.turn_id ?? null },
-              "regent detach closed it before its TUI opened",
+              row.layout_failed ?? "regent detach closed it before its TUI opened",
             );
+            yield* stage(layoutFailed);
+            return detached;
           }
           yield* stage([
             attachedLease(payload.attachId, { pid: 0, processStart: "", tokenHash: null }),
             newEvent(AttachOpening, { cutTurnId: cut?.turn_id ?? null }),
           ]);
-          return { effects: openEffects(payload.attachId) } satisfies Decision;
+          // The layout ran when the attach was decided (#501): what is left is the wait for its TUI.
+          return { effects: [openTimeout(payload.attachId)] } satisfies Decision;
         }),
       ),
       // The Thread never left headless, so an attach given up here only ends: its turn and
@@ -1014,7 +1096,44 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row?.shared !== 1 || row.endpoint !== null) return {};
           yield* stage([newEvent(AttachServing, { endpoint: payload.endpoint })]);
-          return { effects: openEffects(payload.attachId) } satisfies Decision;
+          return {
+            effects: [
+              ...(row.here === 1 ? [] : [openEffect(payload.attachId)]),
+              openTimeout(payload.attachId),
+            ],
+          } satisfies Decision;
+        }),
+      ),
+      // Ctrl-C in the waiting wrapper (#501): the yield interrupts the turn now. One not yet
+      // running finds the word when it starts.
+      [ATTACH_HURRY]: command(AttachHurry, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const row = yield* attachmentById(threadId, payload.attachId);
+          if (row?.status !== "handoff" || row.closing_by !== null) return {};
+          return { effects: [yieldSignal(commandId, row.attach_id, "now")] };
+        }),
+      ),
+      // The waiting wrapper's pane closed (#501). While the handoff is under way, the attach
+      // closes as `regent detach` closes it then. Once it is over, no TUI will start: the wrapper
+      // that would start it is gone, so the Thread resumes headless now.
+      [ATTACH_CANCEL]: command(AttachCancel, ({ commandId, threadId, payload }, { now }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const row = yield* attachmentById(threadId, payload.attachId);
+          if (row === undefined || row.status === "running" || (yield* isTaken(row))) return {};
+          if (row.status === "opening") {
+            return yield* detach(
+              kit,
+              commandId,
+              now,
+              row,
+              "its pane closed before its TUI started",
+            );
+          }
+          if (row.closing_by !== null) return {};
+          yield* stage([newEvent(AttachClosing, { requestedBy: "human" })]);
+          return { effects: standDown(commandId, row) };
         }),
       ),
       [ATTACH_WRAPPER_READY]: command(AttachWrapperReady, ({ threadId, payload }) =>
@@ -1123,19 +1242,33 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
-          // The wrapper's exit report ends it, or the watch when the wrapper is gone first.
-          if (payload.ifUnclaimed === true && (yield* isTaken(row))) {
-            return { effects: [watchEffect(row.attach_id)] } satisfies Decision;
+          if (payload.ifUnclaimed === true) {
+            // The wrapper's exit report ends it, or the watch when the wrapper is gone first.
+            if (yield* isTaken(row)) {
+              return { effects: [watchEffect(row.attach_id)] } satisfies Decision;
+            }
+            // The layout's wrapper joined, and waits in its pane for the handoff (#501).
+            if (row.status === "handoff" && row.here === 1) return {};
+          }
+          // Only a layout's failure reaches an attach still handing off: the layout runs before the
+          // yield (#501). The yield stands down if it can; the handoff's end fails the attach.
+          if (row.status === "handoff") {
+            if (row.awaiting_session === 1) {
+              // No handoff has begun: the Thread never left headless.
+              const thread = (yield* threadById(threadId))!;
+              const failed = yield* layoutFailure(commandId, now, row, thread, payload.reason);
+              yield* stage([attachEnded(row, payload.reason), ...failed]);
+              return {};
+            }
+            if (row.layout_failed !== null) return {};
+            yield* stage([newEvent(AttachLayoutFailed, { reason: payload.reason })]);
+            return { effects: [yieldSignal(commandId, row.attach_id, "stand-down")] };
           }
           if (payload.layoutFailed !== true) {
             return yield* detach(kit, commandId, now, row, payload.reason);
           }
           const thread = (yield* threadById(threadId))!;
-          const failed = yield* attachFailed(commandId, now, row, {
-            summary: `${describe(thread)}'s TUI did not open: ${payload.reason}.`,
-            hint: `Fix the Thread's layout (its role's or project's \`layout\`), then run \`regent attach ${describe(thread)}\` again. \`regent attach ${describe(thread)} --here\` opens it in your terminal meanwhile.`,
-            replacedBecause: "The layout failed again.",
-          });
+          const failed = yield* layoutFailure(commandId, now, row, thread, payload.reason);
           const detached = yield* detach(kit, commandId, now, row, payload.reason);
           yield* stage(failed);
           return detached;
@@ -1193,6 +1326,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),
+      projector(AttachLayoutFailed, (event) =>
+        sql`
+          UPDATE attachments SET layout_failed = ${event.payload.reason}
+          WHERE thread_id = ${event.threadId!}
+        `.pipe(Effect.asVoid),
+      ),
       projector(AttachHere, (event) =>
         sql`UPDATE attachments SET here = 1 WHERE thread_id = ${event.threadId!}`.pipe(
           Effect.asVoid,
@@ -1253,13 +1392,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               : { type: ATTACH_START_SETTLED, threadId, payload: { attachId: payload.attachId } },
           ),
       }),
-      // Replay-safe: it runs the layout only while no wrapper has taken the attach.
+      // Replay-safe: it runs the layout only while no wrapper has taken the attach. It runs
+      // before the yield (#501), so the wrapper it starts waits for the handoff.
       [ATTACH_OPEN_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
         execute: Effect.fn("AttachModule.executeOpen")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
           const row = yield* attachmentById(threadId, payload.attachId);
-          if (row?.status !== "opening") return;
+          if (row === undefined || row.status === "running") return;
+          // A called-off attach still opens, for its wrapper to be told to close: ending it first
+          // would let a late `--here` start one of its own.
+          if (row.layout_failed !== null) return;
           if (yield* isTaken(row)) return;
           const abort = (reason: string, ifUnclaimed = false) => ({
             type: ATTACH_ABORT,
@@ -1305,7 +1448,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         execute: Effect.fn("AttachModule.executeOpenTimeout")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
           const row = yield* attachmentById(threadId, payload.attachId);
-          if (row === undefined || row.status === "running") return;
+          // The handoff's end arms the timer again for an attach still handing off.
+          if (row === undefined || row.status !== "opening") return;
           const within = Duration.format(OPEN_TIMEOUT);
           return {
             type: ATTACH_ABORT,

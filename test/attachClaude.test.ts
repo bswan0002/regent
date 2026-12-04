@@ -248,13 +248,13 @@ describe("Attach for Claude", () => {
         yield* verbs.human.attach({ thread: { ref: thread.id } });
         yield* awaitingToolBoundary(peeked);
         expect(process.interrupts).toBe(0);
-        expect(layout.opens).toHaveLength(0);
+        // The layout ran before the yield began to wait (#501).
+        expect(layout.opens).toHaveLength(1);
 
         // The SDK reports the tool's end; the interrupt fires, and the process is stopped. Its
         // hooks report nothing more: the turn is cut when the process is gone.
         yield* process.activity({ kind: "tool-ended", tool: "Bash", isError: false });
-        yield* layout.opened(1);
-        expect(process.interrupts).toBe(1);
+        yield* process.interrupted(1);
         const { channel, session } = yield* playTui(thread.id);
 
         yield* pushed(channel);

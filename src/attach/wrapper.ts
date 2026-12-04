@@ -5,7 +5,10 @@
  *
  * `claimHere` asks for the attach with `here`, which claims the attach a layout started for the
  * Thread or starts its own, waits until the headless process has handed it off, and reports
- * `attach.wrapper-ready` with a token it made, getting the TUI's command line back. `runTui`
+ * `attach.wrapper-ready` with a token it made, getting the TUI's command line back. The layout
+ * runs as soon as the attach is decided (#501), so in a terminal the wait shows what it waits for
+ * (`waitingPane.ts`): Ctrl-C there stops the headless turn now (`attach.hurry`), and closing the
+ * pane calls the attach off (`attach.cancel`). `runTui`
  * then starts the TUI as its child with regent's launch env, reports the TUI's pid, waits, and
  * reports its exit, which detaches the Thread. The lease thus holds a real pid, and the exit is
  * reported even when the Rex block is closed: the wrapper ignores the SIGHUP that closing it
@@ -25,9 +28,11 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The wrapper runs the TUI as a child with an inherited terminal, which only node:child_process gives.
 import * as NodeChildProcess from "node:child_process";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -37,11 +42,14 @@ import { connectOrStart } from "../client/ensureDaemon.ts";
 import { paneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { newToken } from "../headless/launchToken.ts";
+import { ThreadPeek } from "../headless/operations.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import type { StatePaths } from "../paths.ts";
 import {
+  AttachCancel,
   AttachClaimable,
   AttachExited,
+  AttachHurry,
   AttachInstructions,
   AttachLaunchEnv,
   type AttachResult,
@@ -50,6 +58,7 @@ import {
   ThreadAttach,
   type WrapperLaunch,
 } from "./operations.ts";
+import { followPeek, makeWaitingPane, type WaitingPane } from "./waitingPane.ts";
 
 /** Tries to report the TUI's exit this many times, a second apart and more. */
 const EXIT_REPORT_ATTEMPTS = 10;
@@ -60,7 +69,7 @@ const CLOSE_GRACE = Duration.seconds(10);
 /** How long the wrapper waits to listen again for instructions when the daemon is gone. */
 const LISTEN_RETRY = Duration.seconds(1);
 
-export class WrapperFailed extends Schema.TaggedError<WrapperFailed>()("WrapperFailed", {
+class WrapperFailed extends Schema.TaggedError<WrapperFailed>()("WrapperFailed", {
   detail: Schema.String,
 }) {
   override get message(): string {
@@ -91,6 +100,14 @@ export interface Elsewhere {
   readonly attach: AttachResult;
 }
 
+/** The pane closed, or the wrapper was told to stop, before the TUI started (#501). */
+export interface CalledOff {
+  readonly _tag: "CalledOff";
+  readonly attach: AttachResult;
+  /** The terminal hung up, so there is no one to tell. */
+  readonly hungUp: boolean;
+}
+
 export interface ClaimOptions {
   /** The Rex block the attach was asked from (`--rex-block`, else `REX_BLOCK`). */
   readonly origin?: string | undefined;
@@ -106,28 +123,143 @@ const askHere = (daemon: DaemonClient.DaemonClient, threadId: string, origin: st
     { threadId },
   );
 
+/** Waits until the attach is ready for its TUI: the headless process has handed it off. */
+const awaitClaimable = (daemon: DaemonClient.DaemonClient, threadId: string, attachId: string) =>
+  daemon.subscribe(AttachClaimable, { threadId, attachId }).pipe(
+    Stream.runHead,
+    Effect.flatMap((settled) =>
+      settled._tag === "None"
+        ? Effect.fail(new WrapperFailed({ detail: "The daemon ended attach.claimable early." }))
+        : settled.value.state === "ended"
+          ? Effect.fail(
+              new WrapperFailed({
+                detail: `The attach ended before its TUI started: ${settled.value.detail}.`,
+              }),
+            )
+          : Effect.void,
+    ),
+  );
+
+/** A signal the waiting pane answers: Ctrl-C hurries the handoff; a hangup or SIGTERM calls it off. */
+type PaneSignal = "hurry" | "hang-up" | "terminate";
+
+/** Until the scope closes, the pane's signals go to `signals` instead of ending the process. */
+const takeSignals = (signals: Queue.Queue<PaneSignal>, pane: WaitingPane) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const listeners = {
+        SIGINT: () => Queue.offerUnsafe(signals, "hurry"),
+        SIGHUP: () => {
+          pane.hangUp();
+          Queue.offerUnsafe(signals, "hang-up");
+        },
+        SIGTERM: () => Queue.offerUnsafe(signals, "terminate"),
+      } as const;
+      for (const [name, listener] of Object.entries(listeners)) process.on(name, listener);
+      return listeners;
+    }),
+    (listeners) =>
+      Effect.sync(() => {
+        for (const [name, listener] of Object.entries(listeners)) {
+          process.removeListener(name, listener);
+        }
+      }),
+  );
+
+/**
+ * Waits for the handoff in this terminal (#501), showing what it waits for and answering the
+ * pane's signals: Ctrl-C asks for the headless turn to stop now, and the wait goes on; a hangup
+ * (the pane closed) or SIGTERM calls the attach off. `CalledOff` then; void once it is claimable.
+ */
+const waitInPane = Effect.fn("wrapper.waitInPane")(function* (
+  daemon: DaemonClient.DaemonClient,
+  threadId: string,
+  attach: AttachResult,
+) {
+  const attachId = attach.attachId!;
+  const pane = makeWaitingPane(
+    {
+      write: (text) => {
+        process.stderr.write(text);
+      },
+      isTTY: process.stderr.isTTY === true,
+      columns: () => process.stderr.columns,
+    },
+    attach.thread,
+    yield* Clock.currentTimeMillis,
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(pane.close));
+  const signals = yield* Queue.unbounded<PaneSignal>();
+  yield* takeSignals(signals, pane);
+  const withNow = <A>(change: (now: number) => A) => Effect.map(Clock.currentTimeMillis, change);
+  // What the Thread is doing: best effort, as a daemon without the running tool shows less.
+  yield* daemon.subscribe(ThreadPeek, { threadId }).pipe(
+    Stream.runForEach((event) =>
+      withNow((now) => pane.update((wait) => followPeek(wait, event, now), now)),
+    ),
+    Effect.ignore,
+    Effect.interruptible,
+    Effect.forkScoped,
+  );
+  yield* withNow(pane.render).pipe(
+    Effect.delay(Duration.seconds(1)),
+    Effect.forever,
+    Effect.interruptible,
+    Effect.forkScoped,
+  );
+  const answer = Effect.gen(function* () {
+    while (true) {
+      const signal = yield* Queue.take(signals);
+      if (signal === "hurry") {
+        yield* withNow((now) => pane.update((wait) => ({ ...wait, hurried: wait.working }), now));
+        yield* daemon.dispatch(AttachHurry, { attachId }, { threadId }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("regent: Ctrl-C could not stop the headless turn", {
+              error: error.message,
+            }),
+          ),
+        );
+        continue;
+      }
+      yield* daemon.dispatch(AttachCancel, { attachId }, { threadId }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("regent: the attach could not be called off", {
+            error: error.message,
+          }),
+        ),
+      );
+      return {
+        _tag: "CalledOff",
+        attach,
+        hungUp: signal === "hang-up",
+      } satisfies CalledOff;
+    }
+  });
+  return yield* Effect.raceFirst(
+    Effect.interruptible(awaitClaimable(daemon, threadId, attachId)),
+    Effect.interruptible(answer),
+  );
+}, Effect.scoped);
+
 /**
  * Waits until the asked-for attach is ready for its TUI, then reports this process as its
- * wrapper with a token it makes.
+ * wrapper with a token it makes. With `pane`, the wait is shown in this terminal and answers its
+ * signals (`waitInPane`): call it uninterruptibly, as `attachHere` does.
  */
-export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
+const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
   daemon: DaemonClient.DaemonClient,
   threadId: string,
   attach: AttachResult,
   block: string | undefined,
+  options: { readonly pane?: boolean } = {},
 ) {
   if (attach.attachId === undefined) return { _tag: "Elsewhere", attach } satisfies Elsewhere;
   const attachId = attach.attachId;
-  const settled = yield* daemon
-    .subscribe(AttachClaimable, { threadId, attachId })
-    .pipe(Stream.runHead);
-  if (settled._tag === "None") {
-    return yield* new WrapperFailed({ detail: "The daemon ended attach.claimable early." });
-  }
-  if (settled.value.state === "ended") {
-    return yield* new WrapperFailed({
-      detail: `The attach ended before its TUI started: ${settled.value.detail}.`,
-    });
+  if (options.pane === true) {
+    const waited = yield* waitInPane(daemon, threadId, attach);
+    if (waited !== undefined) return waited;
+  } else {
+    yield* awaitClaimable(daemon, threadId, attachId);
   }
   const token = newToken();
   const launch = yield* daemon
@@ -161,7 +293,7 @@ export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
 
 /**
  * Claims the Thread's attach for a TUI this process runs: the client half of
- * `regent attach --here`.
+ * `regent attach --here`, without the waiting pane.
  */
 export const claimHere = (
   daemon: DaemonClient.DaemonClient,
@@ -259,7 +391,7 @@ const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
  * instead, and a pending interrupt ends the CLI only once the exit is reported. A TUI that
  * ignores SIGTERM keeps the wrapper waiting; SIGKILL to the TUI ends both.
  */
-export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed: Claimed) {
+const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed: Claimed) {
   let held:
     | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
@@ -318,7 +450,10 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
     ),
   ).pipe(
     Effect.catch((error) =>
-      Effect.logWarning("regent: the TUI's start was not recorded", { error: error.message }),
+      Effect.logWarning("regent: the TUI's start was not recorded", { error: error.message }).pipe(
+        // A refusal means the attach is over (#521): the TUI must not run on for a headless Thread.
+        Effect.andThen(error._tag === "CallFailed" ? child.close : Effect.void),
+      ),
     ),
   );
   const listening = yield* Scope.make();
@@ -350,4 +485,22 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
   }
   if (held !== undefined) yield* Scope.close(held.scope, Exit.void);
   return exit;
+}, Effect.uninterruptible);
+
+/**
+ * `regent attach --here`: waits for the handoff in the pane, then runs the TUI there. Uninterruptible,
+ * as `runMain` interrupts on SIGINT, which here is Ctrl-C's "stop the turn now" (#501), after which
+ * the TUI must still start. The wait answers its own signals (`waitInPane`).
+ */
+export const attachHere = Effect.fn("wrapper.attachHere")(function* (
+  paths: StatePaths,
+  daemon: DaemonClient.DaemonClient,
+  threadId: string,
+  attach: AttachResult,
+  block: string | undefined,
+) {
+  const claimed = yield* claimAsked(daemon, threadId, attach, block, { pane: true });
+  if (claimed._tag !== "Claimed") return claimed;
+  const exit = yield* runTui(paths, claimed);
+  return { _tag: "Exited" as const, exit };
 }, Effect.uninterruptible);

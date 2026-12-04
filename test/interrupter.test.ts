@@ -109,3 +109,54 @@ describe("the interrupter", () => {
     }),
   );
 });
+
+describe("an attach's interrupt at the next tool boundary", () => {
+  it.effect("interrupts at once when the user hurries it", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      const signal = yield* Deferred.make<"now" | "stand-down">();
+      const running = yield* Effect.forkChild(
+        interrupter.interruptForAttach(Deferred.await(signal)),
+      );
+      yield* TestClock.adjust("5 seconds");
+      expect(calls.interrupts).toBe(0);
+      yield* Deferred.succeed(signal, "now");
+      expect(yield* Fiber.join(running)).toBe("interrupted");
+      expect(calls.interrupts).toBe(1);
+    }),
+  );
+
+  it.effect("stands down without interrupting when the attach is called off", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: true });
+      const signal = yield* Deferred.make<"now" | "stand-down">();
+      const running = yield* Effect.forkChild(
+        interrupter.interruptForAttach(Deferred.await(signal)),
+      );
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.succeed(signal, "stand-down");
+      expect(yield* Fiber.join(running)).toBe("stood-down");
+      // The boundary that comes later interrupts nothing.
+      yield* interrupter.toolBoundary;
+      yield* TestClock.adjust("30 seconds");
+      expect(calls).toEqual({ interrupts: 0, kills: 0 });
+    }),
+  );
+
+  it.effect("cannot stand down an interrupt already under way", () =>
+    Effect.gen(function* () {
+      const { calls, interrupter } = yield* setup({ ack: false });
+      const signal = yield* Deferred.make<"now" | "stand-down">();
+      const running = yield* Effect.forkChild(
+        interrupter.interruptForAttach(Deferred.await(signal)),
+      );
+      yield* Effect.yieldNow;
+      yield* interrupter.toolBoundary;
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(signal, "stand-down");
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* Fiber.join(running)).toBe("killed");
+      expect(calls).toEqual({ interrupts: 1, kills: 1 });
+    }),
+  );
+});
