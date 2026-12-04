@@ -184,7 +184,7 @@ Regent runs the Layout with the Layout request, one line of JSON, on stdin:
 | `focus`       | Whether to take focus                                                                            |
 | `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to `regent` |
 
-Start `command` in the block you choose, passing each element as its own argument, not as one shell line. The block needs no PATH. Regent finds your Harness, and the agent finds your tools, on the PATH the Thread has Headless: the PATH of the shell you first ran Regent in, or the one a Role's `[launch] env` sets. A Role's PATH comes first, then the block's. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. The block needs no PATH. Regent finds your Harness, and the agent finds your tools, on the PATH the Thread has Headless: the PATH a Role's `[launch] env` sets, then your login shell's. A Role's PATH comes first, then the block's. If the Layout exits with an error, or never starts `command`, the Attach fails and an Attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example Layouts.
 
 To see the request without Attaching, run `regent attach <thread> --dry-run`. It names the Layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 

@@ -110,6 +110,20 @@ describe("regent daemon", () => {
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });
 
+  it("gives a Daemon started from a minimal PATH its login shell's PATH (#480)", async () => {
+    const env = { REGENT_STATE_DIR: newStateDir(), PATH: "/usr/bin:/bin" };
+    const shell = NodePath.join(env.REGENT_STATE_DIR, "sh");
+    NodeFS.writeFileSync(
+      shell,
+      '#!/bin/sh\nPATH=/login/bin:/usr/bin:/bin\nexport PATH\nexec /bin/sh -c "$2"\n',
+    );
+    NodeFS.chmodSync(shell, 0o755);
+    await statusOf({ ...env, SHELL: shell });
+
+    const log = NodeFS.readFileSync(NodePath.join(env.REGENT_STATE_DIR, "daemon.log"), "utf8");
+    expect(log).toContain(`PATH from login shell ${shell}: /login/bin:/usr/bin:/bin`);
+  });
+
   it("starts the Daemon detached, without the Claude session variables of the shell that started it", async () => {
     const env = {
       REGENT_STATE_DIR: newStateDir(),

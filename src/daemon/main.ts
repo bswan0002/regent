@@ -12,6 +12,7 @@ import { DaemonModules } from "../engine/Module.ts";
 import { defaultStateDir } from "../paths.ts";
 import { composeDaemon, moduleList, productionPorts } from "./composition.ts";
 import * as Daemon from "./Daemon.ts";
+import { hydratePathFromLoginShell } from "./loginShellPath.ts";
 import { ALREADY_RUNNING_EXIT_CODE } from "./OwnershipLock.ts";
 import { awaitRunnerExit, testRunnerPid } from "./runnerWatch.ts";
 import { STOP_GRACE } from "./stopGrace.ts";
@@ -34,6 +35,7 @@ process.once("SIGINT", armGraceExit);
 
 const program = Effect.scoped(
   Effect.gen(function* () {
+    yield* hydratePathFromLoginShell(process.env);
     const daemon = yield* Daemon.start({ stateDir: defaultStateDir() });
     yield* Effect.logInfo(`regent Daemon ready on ${daemon.paths.socket}`);
     yield* daemon.untilStop.pipe(

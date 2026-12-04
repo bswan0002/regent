@@ -16,7 +16,7 @@ import { resolveWorkspaceSettings } from "./workspaceConfig.ts";
 const WT_MIN_GIT_VERSION = "2.43";
 
 export const WT_GIT_FIX =
-  "Put Homebrew's git first on PATH: `brew install git`, put `$(brew --prefix)/bin` before `/usr/bin` in PATH in your shell profile, then run `regent daemon stop` so the Daemon restarts with that PATH.";
+  "Put Homebrew's git first on PATH: `brew install git`, put `$(brew --prefix)/bin` before `/usr/bin` in PATH in your shell profile, then run `regent daemon stop` so the next Daemon reads that PATH.";
 
 /** Whether the Project's Workspaces come from the wt preset. A settings problem counts as no. */
 export const usesWtPreset = (project: Config.Project): boolean => {

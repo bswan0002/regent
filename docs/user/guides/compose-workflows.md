@@ -23,7 +23,7 @@ cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
 cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
 ```
 
-The Hook scripts run with the Daemon's PATH, so `regent` and `jq` must be on the PATH of the shell you first run Regent from. Each Role or skill below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
+The Hook scripts need `regent` and `jq` on the PATH your shell profile sets. Each Role or skill below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your Harness takes, and put any other setting in `[launch]`, as [Write a Role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
 
 ## 2. A reviewer that follows its implementor
 
@@ -106,7 +106,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/roles/implementor.toml
 
-`regent delegate-to` finds the Project's orchestrator, creates it if there is none, and Delegates with it as the [Parent](../concepts/messages-and-delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH of the shell you first run Regent from, so your agents find it too:
+`regent delegate-to` finds the Project's orchestrator, creates it if there is none, and Delegates with it as the [Parent](../concepts/messages-and-delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH your shell profile sets, so your agents find it too:
 
 <<< @/examples/bin/regent-delegate-to{sh}
 
