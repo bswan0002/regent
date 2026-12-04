@@ -23,9 +23,9 @@
  * the agent escalates out of the sandbox, gets here. regent leaves the sandbox closed, because an
  * open socket would also let the agent unset these variables and speak as `human`.
  *
- * This guards the user's own CLI from an agent's shell. It is not authentication: the socket accepts
- * anything the user's processes send, and a process that unsets the agent variables is `human`.
- * The proof covers the shells a harness's own tools run. Gaps:
+ * This guards the user's own CLI from an agent's shell. It is not authentication (ADR-0018): a
+ * process that unsets the agent variables is `human`, and the harness's permission mode is what
+ * stops an agent from running one. The proof covers the shells a harness's own tools run. Gaps:
  * - A nested harness's other children, such as a pi extension's subprocesses or a Codex hook,
  *   inherit the parent's session variables unchanged.
  * - So do the shells of a harness the registry does not know, or of a package's shell tool that
