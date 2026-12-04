@@ -12,6 +12,9 @@
  *   which prints the list when it starts and again each time it changes. It runs this Regent's
  *   CLI (`REGENT_CLI`) on the Daemon's Node (`REGENT_NODE`), as the channel launcher runs the
  *   channel server, since a `regent` on PATH may be another or none.
+ * - Live descendants only (#512): the list keeps an archived Thread that holds an attention item,
+ *   such as a kept workspace, and the band drops it, as Claude Code's own list drops a finished
+ *   subagent. `regent tui` is where such a Thread waits on the user.
  * - A click runs `regent attach <child> --focus` as the agent: the session's Claude variables
  *   (`$.process.hookEnv`) prove which Thread it is, as in the agent's own shell. Agent attach
  *   reaches only the agent's descendants, while it is attached, from its own block.
@@ -34,6 +37,7 @@ interface Listed {
   readonly servedRequest: { readonly firstLine: string; readonly openedAt: string } | null;
   /** Absent from a Daemon from before #500, which the band reads as headless. */
   readonly attach?: { readonly status: AttachStatus; readonly block: string | null } | null;
+  readonly archivedAt: string | null;
 }
 
 type AttachStatus = "handoff" | "opening" | "running" | "closing";
@@ -135,7 +139,9 @@ const parseLine = (line: string): ReadonlyArray<Listed> | undefined => {
   try {
     const parsed: unknown = JSON.parse(line);
     if (typeof parsed !== "object" || parsed === null || !("threads" in parsed)) return undefined;
-    return Array.isArray(parsed.threads) ? (parsed.threads as ReadonlyArray<Listed>) : undefined;
+    if (!Array.isArray(parsed.threads)) return undefined;
+    // An archived Thread is listed only while it holds an attention item; the band never draws it.
+    return (parsed.threads as ReadonlyArray<Listed>).filter((thread) => thread.archivedAt === null);
   } catch {
     return undefined;
   }

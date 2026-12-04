@@ -241,6 +241,13 @@ describe("cleanup on archive", () => {
         expect(
           fixture.notifier.items.filter((item) => item.kind === "workspace-kept"),
         ).toHaveLength(1);
+        // `regent list` keeps the Thread in sight, and says why, as `regent tui` does (#512).
+        const { run } = makeCli(fixture);
+        const listRow = (stdout: string) =>
+          stdout.split("\n").find((line) => line.startsWith("impl "));
+        expect(listRow((yield* run(["list", "--project", "alpha"])).stdout)).toMatch(
+          /^impl\s+alpha\s+pi\s+archived · workspace kept\s/,
+        );
 
         // Without --force, regent refuses the dirty checkout and it stays kept.
         yield* fixture.regent.removeWorkspace(settled.threadId);
@@ -258,6 +265,10 @@ describe("cleanup on archive", () => {
           (candidate) => candidate.kind === "workspace-kept",
         );
         expect(item!.resolvedAt).not.toBeNull();
+        // The user's Request, which archiving failed, still waits on them.
+        expect(listRow((yield* run(["list", "--project", "alpha"])).stdout)).toMatch(
+          /^impl\s+alpha\s+pi\s+archived · needs you\s/,
+        );
       }).pipe(Effect.scoped),
   );
 

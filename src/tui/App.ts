@@ -18,7 +18,7 @@ import { Box, type DOMElement, measureElement, Text, useApp, useInput, useWindow
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
-import { projectHeading, scopeHeading } from "../threads/vocabulary.ts";
+import { modeLabel, projectHeading, scopeHeading } from "../threads/vocabulary.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import type { AttachStatus } from "./attach.ts";
 import {
@@ -135,7 +135,7 @@ const cellsOf = (row: ThreadRow, now: number): Cells => {
     name: `${branchOf(row)}${thread.name}${row.collapsed ? ` (+${row.children})` : ""}`,
     role: thread.role ?? "",
     harness: thread.harness,
-    mode: thread.archivedAt === null ? thread.mode : "archived",
+    mode: modeLabel(thread),
     state: thread.turnState,
     inbox:
       thread.heldCount === 0
@@ -453,7 +453,16 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
         "  ",
         cell.harness.padEnd(widths.harness),
         "  ",
-        h(Text, { dimColor: cell.mode === "archived" }, cell.mode.padEnd(widths.mode)),
+        h(
+          Text,
+          row.thread.archivedAt === null
+            ? {}
+            : // An archived Thread still in sight waits on the user; a bare archived one is history.
+              row.thread.attentionCount === 0
+              ? { dimColor: true }
+              : { color: "yellow" },
+          cell.mode.padEnd(widths.mode),
+        ),
         "  ",
         h(Text, colorOf(cell.state), cell.state.padEnd(widths.state)),
         "  ",
