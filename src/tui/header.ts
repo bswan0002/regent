@@ -1,12 +1,8 @@
-/**
- * The TUI's header section: one line naming the scope shown. The header ticket (#545) adds the
- * fleet's tallies and the rule under it.
- */
-import { createElement as h } from "react";
+/** The TUI's header section: one line naming the scope shown. */
+import { createElement as h, type ReactElement } from "react";
 import { projectHeading, scopeHeading } from "../threads/vocabulary.ts";
 import { seg, TextLine } from "./line.ts";
 
-/** The screen rows the header takes. */
 export const HEADER_LINES = 1;
 
 export interface HeaderProps {
@@ -17,7 +13,7 @@ export interface HeaderProps {
   readonly columns: number;
 }
 
-export const Header = ({ project, archived, narrow, columns }: HeaderProps) =>
+export const Header = ({ project, archived, narrow, columns }: HeaderProps): ReactElement =>
   h(TextLine, {
     line: [
       seg(

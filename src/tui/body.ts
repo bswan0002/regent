@@ -5,7 +5,7 @@
  * one compact line per Thread. The rows ticket (#544) replaces both with glyph-first rows.
  */
 import { Box, type DOMElement } from "ink";
-import { createElement as h, type Ref } from "react";
+import { createElement as h, type ReactElement, type Ref } from "react";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { hiddenAsSettled } from "../threads/operations.ts";
@@ -119,13 +119,63 @@ const modeRole = (mode: string): Role | undefined =>
       ? "warn"
       : undefined;
 
+type Column = (typeof COLUMNS)[number];
+
+/** Each column's style in a Thread's row. */
+const COLUMN_STYLES: Readonly<
+  Record<Column, (cell: Cells, thread: FleetThread) => { role?: Role; bold?: boolean }>
+> = {
+  name: (_cell, thread) => (hiddenAsSettled(thread) ? { role: "faint" } : {}),
+  role: () => ({ role: "faint" }),
+  harness: () => ({}),
+  mode: (cell) => {
+    const role = modeRole(cell.mode);
+    return role === undefined ? {} : { role };
+  },
+  state: (cell) => ({ role: STATE_ROLES[cell.state] }),
+  inbox: () => ({}),
+  workspace: (cell) => ({ role: cell.workspace.endsWith("(kept)") ? "warn" : "faint" }),
+  attention: () => ({ role: "warn", bold: true }),
+};
+
+/** The wide table: its heading, and a Thread's row, with columns as wide as every row needs. */
+const tableOf = (rows: ReadonlyArray<Row>, now: number) => {
+  const threadRows = rows.filter((each): each is ThreadRow => each.kind === "thread");
+  const table = new Map(threadRows.map((each) => [each.thread.id, cellsOf(each, now)]));
+  const allCells = [...table.values()];
+  const widths = Object.fromEntries(
+    COLUMNS.map((column) => [
+      column,
+      Math.max(cells(HEADINGS[column]), ...allCells.map((cell) => cells(cell[column]))),
+    ]),
+  ) as Record<Column, number>;
+  // The workspace column shows only when some row has an isolated workspace.
+  const shown = COLUMNS.filter(
+    (column) => column !== "workspace" || allCells.some((cell) => cell.workspace !== ""),
+  );
+  return {
+    heading: `  ${shown.map((column) => padCells(HEADINGS[column], widths[column])).join("  ")}  ${HEADINGS.request}`,
+    line: (row: ThreadRow, chosen: boolean): Line => {
+      const cell = table.get(row.thread.id)!;
+      return [
+        seg(chosen ? "› " : "  "),
+        ...shown.flatMap((column) => {
+          const { role, bold } = COLUMN_STYLES[column](cell, row.thread);
+          return [seg(padCells(cell[column], widths[column]), role, bold), seg("  ")];
+        }),
+        seg(cell.request, "faint"),
+      ];
+    },
+  };
+};
+
 /** The screen rows above the list: the table's heading line, when there is one. */
-export const bodyHeadingLines = (narrow: boolean, rows: number) => (narrow || rows === 0 ? 0 : 1);
+export const bodyHeadingLines = (narrow: boolean, rows: number): number =>
+  narrow || rows === 0 ? 0 : 1;
 
 export interface BodyProps {
   /** Every row of the tree; the table's columns fit them all. */
   readonly rows: ReadonlyArray<Row>;
-  /** The index of the first row shown. */
   readonly firstShown: number;
   /** The rows the list has room for. */
   readonly listHeight: number;
@@ -135,8 +185,10 @@ export interface BodyProps {
   readonly columns: number;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: number;
-  /** A notice in place of the rows, as while connecting. */
-  readonly notice: string | null;
+  /** The first snapshot has arrived. */
+  readonly loaded: boolean;
+  /** The fleet stream has ended. */
+  readonly ended: boolean;
   /** The list, which the app measures for its height. */
   readonly listRef: Ref<DOMElement>;
 }
@@ -149,11 +201,11 @@ export const Body = ({
   narrow,
   columns,
   now,
-  notice,
+  loaded,
+  ended,
   listRef,
-}: BodyProps) => {
+}: BodyProps): ReactElement => {
   const isSelected = (key: string) => key === selected;
-  const shownRows = rows.slice(firstShown, firstShown + listHeight);
   const row = (key: string, line: Line, role?: Role, bold?: boolean) =>
     h(TextLine, {
       key,
@@ -180,10 +232,8 @@ export const Body = ({
       [seg(`${isSelected(settled.key) ? "› " : "  "}${settledLineOf(settled)}`, "faint")],
       isSelected(settled.key) ? "selection" : undefined,
     );
-
-  const narrowRow = (thread: ThreadRow) => {
+  const narrowLine = (thread: ThreadRow, chosen: boolean): Line => {
     const { thread: shown } = thread;
-    const chosen = isSelected(rowKey(thread));
     const attention = shown.attentionCount === 0 ? "" : ` !${shown.attentionCount}`;
     const prefix = `${chosen ? "› " : "  "}${branchOf(thread)}`;
     const room = Math.max(1, columns - cells(prefix) - 2 - cells(attention));
@@ -192,73 +242,33 @@ export const Body = ({
       .join("");
     const settledOrArchived = shown.archivedAt !== null || hiddenAsSettled(shown);
     const mode = modeLabel(shown);
-    return row(
-      shown.id,
-      [
-        seg(prefix),
-        seg(name, settledOrArchived ? "faint" : undefined),
-        seg(" "),
-        seg(STATE_GLYPHS[shown.turnState], STATE_ROLES[shown.turnState]),
-        seg(attention, "warn", true),
-        ...(settledOrArchived ? [seg(" "), seg(mode, modeRole(mode))] : []),
-      ],
-      chosen ? "selection" : undefined,
-    );
+    return [
+      seg(prefix),
+      seg(name, settledOrArchived ? "faint" : undefined),
+      seg(" "),
+      seg(STATE_GLYPHS[shown.turnState], STATE_ROLES[shown.turnState]),
+      seg(attention, "warn", true),
+      ...(settledOrArchived ? [seg(" "), seg(mode, modeRole(mode))] : []),
+    ];
   };
-
-  const threadRows = rows.filter((each): each is ThreadRow => each.kind === "thread");
-  const table = new Map(threadRows.map((each) => [each.thread.id, cellsOf(each, now)]));
-  const allCells = [...table.values()];
-  const widths = Object.fromEntries(
-    COLUMNS.map((column) => [
-      column,
-      Math.max(cells(HEADINGS[column]), ...allCells.map((cell) => cells(cell[column]))),
-    ]),
-  ) as Record<(typeof COLUMNS)[number], number>;
-  // The workspace column shows only when some row has an isolated workspace.
-  const shownColumns = COLUMNS.filter(
-    (column) => column !== "workspace" || allCells.some((cell) => cell.workspace !== ""),
-  );
-  const wideRow = (thread: ThreadRow) => {
-    const cell = table.get(thread.thread.id)!;
-    const chosen = isSelected(thread.thread.id);
-    const pad = (column: (typeof COLUMNS)[number]) => padCells(cell[column], widths[column]);
+  const table = narrow ? null : tableOf(rows, now);
+  const threadRow = (thread: ThreadRow) => {
+    const chosen = isSelected(rowKey(thread));
     return row(
       thread.thread.id,
-      [
-        seg(chosen ? "› " : "  "),
-        seg(pad("name"), hiddenAsSettled(thread.thread) ? "faint" : undefined),
-        seg("  "),
-        seg(pad("role"), "faint"),
-        seg("  "),
-        seg(pad("harness")),
-        seg("  "),
-        seg(pad("mode"), modeRole(cell.mode)),
-        seg("  "),
-        seg(pad("state"), STATE_ROLES[cell.state]),
-        seg("  "),
-        seg(pad("inbox")),
-        seg("  "),
-        ...(shownColumns.includes("workspace")
-          ? [seg(pad("workspace"), cell.workspace.endsWith("(kept)") ? "warn" : "faint"), seg("  ")]
-          : []),
-        seg(pad("attention"), "warn", true),
-        seg("  "),
-        seg(cell.request, "faint"),
-      ],
+      table === null ? narrowLine(thread, chosen) : table.line(thread, chosen),
       chosen ? "selection" : undefined,
     );
   };
-  const heading = shownColumns
-    .map((column) => padCells(HEADINGS[column], widths[column]))
-    .join("  ");
+  const notice =
+    !loaded && !ended ? "Connecting…" : loaded && rows.length === 0 ? "No Threads." : null;
 
   return h(
     Box,
     { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
-    ...(bodyHeadingLines(narrow, rows.length) === 0
+    ...(table === null || bodyHeadingLines(narrow, rows.length) === 0
       ? []
-      : [row("heading", [seg(`  ${heading}  ${HEADINGS.request}`)], "faint")]),
+      : [row("heading", [seg(table.heading)], "faint")]),
     h(
       Box,
       {
@@ -270,10 +280,10 @@ export const Body = ({
         overflow: "hidden",
       },
       ...(notice === null ? [] : [row("notice", [seg(notice)], "faint")]),
-      ...shownRows.map((shown) => {
+      ...rows.slice(firstShown, firstShown + listHeight).map((shown) => {
         if (shown.kind === "project") return projectRow(shown);
         if (shown.kind === "settled") return settledRow(shown);
-        return narrow ? narrowRow(shown) : wideRow(shown);
+        return threadRow(shown);
       }),
     ),
   );

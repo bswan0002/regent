@@ -37,7 +37,7 @@ import {
   type SettledRow,
   treeRows,
 } from "./fleetModel.ts";
-import { bindingFor, type FleetActions, keyOf, type Selected } from "./bindings.ts";
+import { dispatch, type FleetActions, keyOf, type Selected } from "./bindings.ts";
 import { Body, bodyHeadingLines } from "./body.ts";
 import { Footer } from "./footer.ts";
 import { HEADER_LINES, Header } from "./header.ts";
@@ -305,10 +305,7 @@ export const App = ({
     },
   };
 
-  useInput((input, inkKey) => {
-    const key = keyOf(input, inkKey);
-    bindingFor("fleet", key, current)?.run(actions, current, key);
-  });
+  useInput((input, key) => dispatch("fleet", keyOf(input, key), actions, current));
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useClicks(({ row: screenRow }) => {
@@ -343,12 +340,8 @@ export const App = ({
       narrow,
       columns,
       now: clock,
-      notice:
-        !fleet.loaded && ended === null
-          ? "Connecting…"
-          : fleet.loaded && rows.length === 0
-            ? "No Threads."
-            : null,
+      loaded: fleet.loaded,
+      ended: ended !== null,
       listRef: list,
     }),
     h(Strip),

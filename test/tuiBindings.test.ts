@@ -8,8 +8,9 @@ import { createElement } from "react";
 import {
   BINDINGS,
   bindingFor,
+  dispatch,
   type FleetActions,
-  hintedIn,
+  footerBindings,
   hintText,
   keyOf,
   type KeyName,
@@ -42,7 +43,7 @@ const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
 });
 
 /** Runs a key on the fleet view and returns the actions it took, one line each. */
-const press = (key: KeyName, selected: Selected | undefined) => {
+const press = (key: KeyName | undefined, selected: Selected | undefined) => {
   const calls: Array<string> = [];
   const record =
     (name: string) =>
@@ -72,7 +73,7 @@ const press = (key: KeyName, selected: Selected | undefined) => {
     settle: record("settle"),
     unsettle: record("unsettle"),
   };
-  bindingFor("fleet", key, selected)?.run(actions, selected, key);
+  dispatch("fleet", key, actions, selected);
   return calls;
 };
 
@@ -101,6 +102,13 @@ describe("the binding table", () => {
     expect(keyOf("", ink({ rightArrow: true }))).toBe("right");
     expect(keyOf(" ", ink())).toBe("space");
     expect(keyOf("v", ink())).toBe("v");
+  });
+
+  it("takes pasted text for no key, though it spells one", () => {
+    for (const text of ["return", "escape", "ctrl+c", "space", "vs"]) {
+      expect(keyOf(text, ink())).toBeUndefined();
+      expect(press(keyOf(text, ink()), threadRow())).toEqual([]);
+    }
   });
 
   it("binds every key the TUI handled before it, for the rows it handled them on", () => {
@@ -181,13 +189,28 @@ describe("the binding table", () => {
     expect(press("return", settledRow({ collapsed: false }))).toEqual([`foldSettled ${key} true`]);
   });
 
-  it("hints the bindings with a priority, in table order, as the footer read before", () => {
-    expect(hintText(hintedIn("fleet"))).toBe(
+  it("hints today's footer bindings, in table order, as the footer read before", () => {
+    expect(hintText(footerBindings("fleet"))).toBe(
       "⏎ open  v peek  s settle  u unsettle  ↑↓ move  ←→ space fold  a archived  p scope  q quit",
     );
-    for (const binding of BINDINGS) {
-      if (binding.priority !== undefined) expect(hintedIn("fleet")).toContain(binding);
-    }
+  });
+
+  it("gives each binding the spec's priority", () => {
+    const priorities = BINDINGS.map(
+      (binding) => `${binding.hint} ${binding.label}: ${binding.priority}`,
+    );
+    expect(priorities).toEqual([
+      "⏎ open: 0",
+      "⏎ show settled: 0",
+      "v peek: 1",
+      "s settle: 2",
+      "u unsettle: 1",
+      "↑↓ move: undefined",
+      "←→ space fold: 4",
+      "a archived: 6",
+      "p scope: 5",
+      "q quit: 3",
+    ]);
   });
 
   it("builds the footer's hints from the table", () => {
@@ -195,7 +218,7 @@ describe("the binding table", () => {
     const footer = render(element);
     Object.defineProperty(footer.stdout, "columns", { value: 200, configurable: true });
     footer.rerender(element);
-    expect(footer.lastFrame()).toBe(`Attention: 2 open  ·  ${hintText(hintedIn("fleet"))}`);
+    expect(footer.lastFrame()).toBe(`Attention: 2 open  ·  ${hintText(footerBindings("fleet"))}`);
     footer.unmount();
   });
 });

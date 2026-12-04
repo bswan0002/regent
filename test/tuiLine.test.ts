@@ -51,6 +51,11 @@ describe("clipLine", () => {
     expect(text(clipLine([seg("abc")], 1, { ellipsis: true }))).toBe("…");
   });
 
+  it("cuts only visible text, keeping escape sequences whole", () => {
+    expect(clipLine([seg("\u001B[31mred\u001B[39m")], 2)).toEqual([seg("\u001B[31mre\u001B[39m")]);
+    expect(cells(fitLine([seg("\u001B[1mbold\u001B[22m")], 6))).toBe(6);
+  });
+
   it("leaves nothing at a width of 0, or less", () => {
     expect(clipLine([seg("abc")], 0)).toEqual([]);
     expect(clipLine([seg("abc")], 0, { ellipsis: true })).toEqual([]);

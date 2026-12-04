@@ -1,17 +1,14 @@
 /**
- * The TUI's one binding table (spec `docs/research/tui-redesign.md`, Key bindings and footer): each
- * binding has its keys, a label, an optional short label, a priority, the view it belongs to, and
- * a predicate on the selected row. Key handling dispatches through it, and the footer's hints are
- * read from it, so a key can't be bound without a hint or hinted without a binding.
- *
- * A binding with a priority is hinted; one without is bound but not hinted. The footer lists the
- * hinted ones in table order, whatever is selected, as it did before the redesign (#542). The
- * footer ticket (#543) fits them to the width by priority and to the selected row by `when`.
+ * The TUI's one binding table (spec `docs/research/tui-redesign.md`, Key bindings and footer). Key
+ * handling dispatches through it and the footer reads its hints from it.
  */
 import type { Key } from "ink";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
 
-/** A key as a binding names it: a character, or one of the named keys. */
+/**
+ * A key: a named key, or one typed character. Every name is longer than one character, so the two
+ * never collide.
+ */
 export type KeyName =
   | "return"
   | "escape"
@@ -23,8 +20,11 @@ export type KeyName =
   | "ctrl+c"
   | (string & {});
 
-/** The key Ink reports, by name. */
-export const keyOf = (input: string, key: Key): KeyName => {
+/**
+ * The key Ink reports. Text of more than one character, as a paste delivers, is no key: pasted
+ * `return` must not open a Thread.
+ */
+export const keyOf = (input: string, key: Key): KeyName | undefined => {
   if (key.ctrl && input === "c") return "ctrl+c";
   if (key.return) return "return";
   if (key.escape) return "escape";
@@ -33,7 +33,7 @@ export const keyOf = (input: string, key: Key): KeyName => {
   if (key.leftArrow) return "left";
   if (key.rightArrow) return "right";
   if (input === " ") return "space";
-  return input;
+  return [...input].length === 1 ? input : undefined;
 };
 
 /** The view a binding belongs to. The Inbox view (#547) adds its own. */
@@ -61,17 +61,19 @@ export interface FleetActions {
 }
 
 export interface Binding {
-  /** The keys it handles. */
   readonly keys: ReadonlyArray<KeyName>;
   /** The keys as its hint shows them. */
   readonly hint: string;
   readonly label: string;
-  /** A shorter label, for a narrow footer. */
   readonly short?: string;
-  /** Lower comes first when the footer drops hints; 0 is highest. Without one, it is not hinted. */
+  /** The spec's priority: 0 is highest, and the footer drops the lowest first. None: not hinted. */
   readonly priority?: number;
+  /**
+   * Shown in today's footer, which lists the same hints whatever is selected. The footer ticket
+   * (#543) replaces it with `priority` and `when`.
+   */
+  readonly inFooter: boolean;
   readonly view: View;
-  /** Whether it applies to the selected row, or to none. */
   readonly when: (selected: Selected | undefined) => boolean;
   readonly run: (actions: FleetActions, selected: Selected | undefined, key: KeyName) => void;
 }
@@ -123,13 +125,14 @@ const fold = (actions: FleetActions, selected: Selected | undefined, key: KeyNam
   if (selected.children > 0) actions.foldThread(selected, !selected.collapsed);
 };
 
-/** The table, in the footer's order. Dispatch takes the first binding that matches. */
+/** In the footer's order. Dispatch takes the first binding that matches. */
 export const BINDINGS: ReadonlyArray<Binding> = [
   onThread({
     keys: ["return"],
     hint: "⏎",
     label: "open",
     priority: 0,
+    inFooter: true,
     view: "fleet",
     run: (actions, row) => actions.open(row.thread),
   }),
@@ -138,6 +141,8 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "⏎",
     label: "show settled",
     short: "show",
+    priority: 0,
+    inFooter: false,
     view: "fleet",
     when: isSettled,
     run: (actions, selected) => {
@@ -149,6 +154,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "v",
     label: "peek",
     priority: 1,
+    inFooter: true,
     view: "fleet",
     run: (actions, row) => actions.peek(row.thread),
   }),
@@ -157,6 +163,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "s",
     label: "settle",
     priority: 2,
+    inFooter: true,
     view: "fleet",
     run: (actions, row) => actions.settle(row.thread),
   }),
@@ -165,6 +172,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "u",
     label: "unsettle",
     priority: 1,
+    inFooter: true,
     view: "fleet",
     run: (actions, row) => actions.unsettle(row.thread),
   }),
@@ -172,8 +180,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     keys: ["up", "k", "down", "j"],
     hint: "↑↓",
     label: "move",
-    // Hinted until the footer ticket (#543) leaves movement to help.
-    priority: 7,
+    inFooter: true,
     view: "fleet",
     when: always,
     run: (actions, _selected, key) => actions.move(key === "up" || key === "k" ? -1 : 1),
@@ -183,6 +190,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "←→ space",
     label: "fold",
     priority: 4,
+    inFooter: true,
     view: "fleet",
     when: (selected) => selected !== undefined,
     run: fold,
@@ -192,6 +200,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "a",
     label: "archived",
     priority: 6,
+    inFooter: true,
     view: "fleet",
     when: always,
     run: (actions) => actions.toggleArchived(),
@@ -201,6 +210,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "p",
     label: "scope",
     priority: 5,
+    inFooter: true,
     view: "fleet",
     when: always,
     run: (actions) => actions.toggleScope(),
@@ -210,27 +220,38 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "q",
     label: "quit",
     priority: 3,
+    inFooter: true,
     view: "fleet",
     when: always,
     run: (actions) => actions.quit(),
   },
 ];
 
-/** The binding a key runs in a view, with the selection where it is; none when no binding applies. */
+/** The binding a key runs in a view, with the selection where it is. */
 export const bindingFor = (
   view: View,
   key: KeyName,
   selected: Selected | undefined,
-  table: ReadonlyArray<Binding> = BINDINGS,
 ): Binding | undefined =>
-  table.find(
+  BINDINGS.find(
     (binding) => binding.view === view && binding.keys.includes(key) && binding.when(selected),
   );
 
-/** The bindings a view's footer hints, in table order. */
-export const hintedIn = (view: View, table: ReadonlyArray<Binding> = BINDINGS) =>
-  table.filter((binding) => binding.view === view && binding.priority !== undefined);
+/** Runs the key's binding, if one applies. */
+export const dispatch = (
+  view: View,
+  key: KeyName | undefined,
+  actions: FleetActions,
+  selected: Selected | undefined,
+): void => {
+  if (key === undefined) return;
+  bindingFor(view, key, selected)?.run(actions, selected, key);
+};
 
-/** Hints as the footer writes them: each binding's keys and label, two spaces apart. */
-export const hintText = (bindings: ReadonlyArray<Binding>) =>
+/** The bindings today's footer hints, in table order. */
+export const footerBindings = (view: View): ReadonlyArray<Binding> =>
+  BINDINGS.filter((binding) => binding.view === view && binding.inFooter);
+
+/** Hints as the footer writes them, two spaces apart. */
+export const hintText = (bindings: ReadonlyArray<Binding>): string =>
   bindings.map((binding) => `${binding.hint} ${binding.label}`).join("  ");

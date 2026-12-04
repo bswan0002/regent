@@ -1,15 +1,12 @@
 /**
- * Cell-measured lines (spec `docs/research/tui-redesign.md`, Layout and Testing): a line is a list
- * of styled segments, and the pure functions here fit and clip one to a width in terminal cells,
- * as `string-width` (which Ink uses) measures them, never `.length`. A wide glyph takes two cells
- * and is kept or dropped whole. `TextLine` is the one component that draws a line.
+ * Lines of styled segments, measured in terminal cells by `string-width`, as Ink measures them,
+ * never by `.length`. A wide glyph takes two cells and is kept or dropped whole.
  */
 import { Text } from "ink";
-import { createElement as h } from "react";
+import { createElement as h, type ReactElement } from "react";
 import stringWidth from "string-width";
 import { type Role, theme } from "./theme.ts";
 
-/** A run of text in one style. */
 export interface Seg {
   readonly text: string;
   readonly role?: Role;
@@ -32,15 +29,31 @@ export const cells = (text: string | Line): number =>
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** The longest start of `text` that takes at most `width` cells. */
+/** CSI and OSC escape sequences, which `string-width` gives no cells. */
+const ESCAPE = /(\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\))/;
+
+/**
+ * The longest start of `text` that takes at most `width` cells. Escape sequences are kept whole,
+ * those after the cut too, so a style opened is still closed.
+ */
 const clipText = (text: string, width: number) => {
   let kept = "";
   let used = 0;
-  for (const { segment } of graphemes.segment(text)) {
-    const size = stringWidth(segment);
-    if (used + size > width) break;
-    kept += segment;
-    used += size;
+  let full = false;
+  for (const piece of text.split(ESCAPE)) {
+    if (ESCAPE.test(piece)) {
+      kept += piece;
+      continue;
+    }
+    for (const { segment } of graphemes.segment(piece)) {
+      const size = stringWidth(segment);
+      if (full || used + size > width) {
+        full = true;
+        break;
+      }
+      kept += segment;
+      used += size;
+    }
   }
   return kept;
 };
@@ -67,7 +80,7 @@ export const clipLine = (line: Line, width: number, options: ClipOptions = {}): 
     const start = clipText(part.text, room);
     const last = kept.at(-1);
     // Cut at a segment's start, the mark ends the segment before, as Ink's `truncate-end` does.
-    if (start === "" && last !== undefined)
+    if (cells(start) === 0 && last !== undefined)
       kept[kept.length - 1] = { ...last, text: last.text + mark };
     else kept.push({ ...part, text: start + mark });
     break;
@@ -83,7 +96,7 @@ export const fitLine = (line: Line, width: number, options: ClipOptions = {}): L
 };
 
 /** `text` padded with spaces to at least `width` cells, as `padEnd` pads characters. */
-export const padCells = (text: string, width: number) =>
+export const padCells = (text: string, width: number): string =>
   text + " ".repeat(Math.max(0, width - cells(text)));
 
 export interface TextLineProps {
@@ -97,7 +110,7 @@ export interface TextLineProps {
 }
 
 /** Draws a line: one Ink `Text` of its segments, on one row unless it has no width to keep to. */
-export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps) =>
+export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): ReactElement =>
   h(
     Text,
     {
