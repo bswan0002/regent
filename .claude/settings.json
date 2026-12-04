@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.agents/skills/land/land.sh:*)",
+      "Bash(./.agents/skills/land/land.sh:*)"
+    ]
+  }
+}
