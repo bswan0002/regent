@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import * as Terminal from "effect/Terminal";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as CliHost from "../src/cli/CliHost.ts";
 import { runBuiltin } from "../src/cli/main.ts";
@@ -38,7 +39,25 @@ export interface CliOptions {
   readonly cwd?: string;
   /** What the CLI reads on stdin, in full. Defaults to nothing: stdin is empty. */
   readonly stdin?: string;
+  /**
+   * A terminal on stdin and stdout, which a command may ask questions on. Without one, stdin and
+   * stdout are not a terminal, and a command that asks anything dies.
+   */
+  readonly terminal?: Terminal.Terminal;
 }
+
+const noTerminal = (what: string) =>
+  Effect.die(new Error(`The command used the terminal (${what}), but stdin is not one.`));
+
+/** Not a terminal: a command must not ask anything. */
+const NO_TERMINAL = Terminal.make({
+  columns: Effect.succeed(80),
+  rows: Effect.succeed(24),
+  size: noTerminal("size"),
+  readInput: noTerminal("readInput"),
+  readLine: noTerminal("readLine"),
+  display: () => noTerminal("display"),
+});
 
 /** One line a command printed, and where. */
 export interface PrintedLine {
@@ -100,8 +119,10 @@ export const makeCli = (world: { readonly root: string; readonly stateDir: strin
             env: { ...options.env, REGENT_STATE_DIR: world.stateDir },
             cwd: options.cwd ?? world.root,
             launcher,
+            interactive: options.terminal !== undefined,
           }),
         ),
+        Effect.provideService(Terminal.Terminal, options.terminal ?? NO_TERMINAL),
         Effect.provideService(
           Console.Console,
           onLine === undefined ? console : tapped(console, onLine),

@@ -1,5 +1,9 @@
 [
   {
+    "text": "init",
+    "link": "/reference/cli/init"
+  },
+  {
     "text": "new",
     "link": "/reference/cli/new"
   },
@@ -88,12 +92,12 @@
     "link": "/reference/cli/deny"
   },
   {
-    "text": "hooks",
-    "link": "/reference/cli/hooks"
-  },
-  {
     "text": "project",
     "link": "/reference/cli/project"
+  },
+  {
+    "text": "hooks",
+    "link": "/reference/cli/hooks"
   },
   {
     "text": "tui",

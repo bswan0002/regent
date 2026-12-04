@@ -27,6 +27,11 @@ export interface Check {
   readonly summary: string;
   /** What to run or change, when the status is not ok. */
   readonly fix?: string;
+  /**
+   * The fix as a shell command to run as is, set only where `fix` is exactly that. `regent init`
+   * runs it; `fix` is text for a person, which may be prose.
+   */
+  readonly command?: string;
   /** The project a `claude-trust` check is about. */
   readonly project?: string;
 }
@@ -68,7 +73,7 @@ export const restoreFix = (host: DoctorHost, entry: Entry): string =>
 // ---------------------------------------------------------------------------------------------
 // Running a command
 
-type CommandRun =
+export type CommandRun =
   | { readonly _tag: "Missing" }
   | { readonly _tag: "TimedOut" }
   | { readonly _tag: "Failed"; readonly detail: string }
@@ -89,12 +94,14 @@ export const findOnPath = (name: string, env: DoctorHost["env"]): string | undef
   return undefined;
 };
 
+/** Runs `name`, a command on the host's PATH or an absolute path, and collects its output. */
 export const runCommand = (
   host: DoctorHost,
   name: string,
   args: ReadonlyArray<string>,
+  timeout: Duration.Duration = COMMAND_TIMEOUT,
 ): Effect.Effect<CommandRun> => {
-  const path = findOnPath(name, host.env);
+  const path = NodePath.isAbsolute(name) ? name : findOnPath(name, host.env);
   if (path === undefined) return Effect.succeed({ _tag: "Missing" });
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(host.env)) if (value !== undefined) env[key] = value;
@@ -115,7 +122,7 @@ export const runCommand = (
     return { _tag: "Ran", code: Number(code), output } satisfies CommandRun;
   }).pipe(
     Effect.scoped,
-    Effect.timeoutOption(COMMAND_TIMEOUT),
+    Effect.timeoutOption(timeout),
     Effect.map(Option.getOrElse((): CommandRun => ({ _tag: "TimedOut" }))),
     Effect.catch((error) => Effect.succeed<CommandRun>({ _tag: "Failed", detail: error.message })),
     Effect.provide(NodeServices.layer),

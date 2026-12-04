@@ -501,7 +501,8 @@ export const load = (configDir: string): LoadedConfig => {
   return { configDir, settings: loadSettings(configDir), projects, projectProblems };
 };
 
-const contains = (root: string, candidate: string) => {
+/** Whether `candidate` is `root` or a path below it. */
+export const contains = (root: string, candidate: string) => {
   const relative = NodePath.relative(root, candidate);
   return (
     relative === "" ||

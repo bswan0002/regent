@@ -21,7 +21,12 @@ if (custom === undefined) {
     Effect.flatMap((code) => Effect.sync(() => setExitCode(code))),
     Effect.provideService(
       CliHost.CliHost,
-      CliHost.make({ env: process.env, cwd: process.cwd(), launcher: processLauncher }),
+      CliHost.make({
+        env: process.env,
+        cwd: process.cwd(),
+        launcher: processLauncher,
+        interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      }),
     ),
     Effect.provide(NodeServices.layer),
     NodeRuntime.runMain,

@@ -2,7 +2,7 @@
 
 # regent project
 
-Manage projects.
+Declare, list, remove, and rename projects.
 
 ```sh
 regent project <subcommand> [flags]
@@ -10,8 +10,48 @@ regent project <subcommand> [flags]
 
 ## Subcommands
 
+- [`regent project add`](#regent-project-add): Declare a project: write `projects/<name>.toml` with its root and any defaults given, and print its path. It refuses a name that exists, a root another project already has, and your home directory or `/` as a root. Edit the file for everything else. Only you can run it, not an agent.
+- [`regent project list`](#regent-project-list): List every project, sorted by name, with its root, its number of repos when more than one, and whether it loads. A project with a bad file is listed as disabled, with the file, key, and problem.
 - [`regent project rm`](#regent-project-rm): Remove a project once its Threads are archived: move its file to &lt;name&gt;.toml.removed, which Regent does not read. Archived Threads keep its name, and come back if you declare it again.
 - [`regent project rename`](#regent-project-rename): Rename a project: move its file under projects/, and every Thread that records it, archived ones included. Its directory, workspaces, and branches stay. If you renamed the file by hand, this moves the Threads that stayed under the old name.
+
+## regent project add
+
+Declare a project: write `projects/<name>.toml` with its root and any defaults given, and print its path. It refuses a name that exists, a root another project already has, and your home directory or `/` as a root. Edit the file for everything else. Only you can run it, not an agent.
+
+```sh
+regent project add [flags] [<dir>]
+```
+
+### Arguments
+
+| Argument | Value | Description |
+| --- | --- | --- |
+| `dir` | `string, optional` | The project's directory, taken as given. Defaults to the git repository holding this one (a linked worktree's main checkout), or, outside git, this directory. |
+
+### Flags
+
+| Flag | Value | Description |
+| --- | --- | --- |
+| `--name` | `string` | The project's name. Defaults to the directory's name. |
+| `--harness` | `claude \| pi \| codex` | The harness new Threads use, as `defaults.harness`. Not set by default. |
+| `--model` | `string` | The model new Threads use, as `defaults.model`. Not set by default. |
+| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The permission mode new Threads use, as `defaults.permission_mode`. Not set by default. |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
+
+## regent project list
+
+List every project, sorted by name, with its root, its number of repos when more than one, and whether it loads. A project with a bad file is listed as disabled, with the file, key, and problem.
+
+```sh
+regent project list [flags]
+```
+
+### Flags
+
+| Flag | Value | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 ## regent project rm
 

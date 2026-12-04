@@ -12,6 +12,7 @@ Run `regent <command> --help` for the same text in your terminal.
 
 ## Commands
 
+- [`regent init`](./init): Set up Regent for a first run: declare the project here (as `project add` does, asking for anything no flag gave when run in a terminal), install Regent's Claude plugin if it is missing, then print `regent doctor`'s report and exit as it does. Run again, it keeps a project that already has this root. Only you can run it, not an agent.
 - [`regent new`](./new): Create a Thread in a project, or, outside every project's directories, one with no project that runs in this directory. With a message, the Thread runs its first turn on it, headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
 - [`regent list`](./list): List Threads with their project, harness, mode, turn state, inbox count, and Wake budget left. Inside a project's directory, lists that project's.
 - [`regent show`](./show): Show a Thread's record, harness session, lease holder, recent turns, recent Messages, and recent hook runs.
@@ -35,11 +36,13 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent inbox`](./inbox): Read the Messages Threads sent you, oldest first, and mark them read.
 - [`regent approve`](./approve): Approve a pending approval: the Thread's tool call runs. Only you can run it, not an agent.
 - [`regent deny`](./deny): Deny a pending approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
-- [`regent hooks`](./hooks): List the hooks each event runs, global first, then the project's, then each role's, with the file and key that define each. A role's hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.
-  - [`regent hooks test`](./hooks#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last attention item.
-- [`regent project`](./project): Manage projects.
+- [`regent project`](./project): Declare, list, remove, and rename projects.
+  - [`regent project add`](./project#regent-project-add): Declare a project: write `projects/<name>.toml` with its root and any defaults given, and print its path. It refuses a name that exists, a root another project already has, and your home directory or `/` as a root. Edit the file for everything else. Only you can run it, not an agent.
+  - [`regent project list`](./project#regent-project-list): List every project, sorted by name, with its root, its number of repos when more than one, and whether it loads. A project with a bad file is listed as disabled, with the file, key, and problem.
   - [`regent project rm`](./project#regent-project-rm): Remove a project once its Threads are archived: move its file to &lt;name&gt;.toml.removed, which Regent does not read. Archived Threads keep its name, and come back if you declare it again.
   - [`regent project rename`](./project#regent-project-rename): Rename a project: move its file under projects/, and every Thread that records it, archived ones included. Its directory, workspaces, and branches stay. If you renamed the file by hand, this moves the Threads that stayed under the old name.
+- [`regent hooks`](./hooks): List the hooks each event runs, global first, then the project's, then each role's, with the file and key that define each. A role's hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.
+  - [`regent hooks test`](./hooks#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last attention item.
 - [`regent tui`](./tui): Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. It changes nothing else.
 - [`regent doctor`](./doctor): Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project. Prints the fix for each problem; changes nothing.
 - [`regent daemon`](./daemon): Inspect, stop, or restart the Regent daemon.
