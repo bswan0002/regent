@@ -8,7 +8,7 @@ t3code separates "done for now" from "put away". **Settle** is the everyday verb
 
 Regent has only archive. It does both jobs at once: it hides the Thread, fails its inbox, ends its Requests, frees its name, and removes its workspace. Every finished worker therefore needs a step that can fail, that refuses attached Threads, and that cannot be undone.
 
-**Recommendation:** add a **settled** state beside archive. Settling is reversible and cheap. Anyone may settle a Thread while it is attached. It never touches the workspace. Any waking Message unsettles it. The surfaces (`regent list`, `regent tui`, the Claude band) hide settled Threads by default, the way t3code's sidebar puts them on a shelf. Keep archive as the final step after a merge. Fix its workspace cleanup so that a squash merge or a deleted branch no longer strands it. Automatic settling stays a recipe built from Hooks: a worker Role's `post-request-end` Hook runs `regent settle --if-idle`. Regent adds the verb, the Hook events, and the filters, not a policy (ADR-0013, ADR-0015).
+**Recommendation (accepted 2026-12-04; see Decided):** add a **settled** state beside archive. Settling is reversible and cheap. Anyone may settle a Thread while it is attached. It never touches the workspace. Any waking Message unsettles it. The surfaces (`regent list`, `regent tui`, the Claude band) hide settled Threads by default, the way t3code's sidebar puts them on a shelf. Keep archive as the final step after a merge. Fix its workspace cleanup so that a squash merge or a deleted branch no longer strands it. Automatic settling stays a recipe built from Hooks: a worker Role's `post-request-end` Hook runs `regent settle --if-idle`. Regent adds the verb, the Hook events, and the filters, not a policy (ADR-0013, ADR-0015).
 
 ## 1. How t3code settles
 
@@ -215,16 +215,18 @@ Everything automatic stays a recipe in Ben's Roles and skills:
 
 ADR-0015's rules carry over unchanged: Hook verbs are idempotent, and a Hook's own principal cannot close Ben's TUI.
 
-### Decisions for Ben
+### Decided (2026-12-04)
 
-1. **The name.** Recommendation: **settled**, to match t3code. GLOSSARY and ADR-0017 already say a delivery _settles_ (`regent:GLOSSARY.md:161`). Reword that entry so that Regent _resolves_ a sent delivery's outcome, and leave ADR-0017's title as history. Alternatives: `done` or `shelved`.
-2. **Alongside archive, or instead of it?** Recommendation: **alongside**. Archive stays the final step, which frees the name and reclaims the workspace.
-3. **Automatic settle on a Request's end: built in, or a recipe?** Recommendation: **a recipe** (`post-request-end` → `regent settle --if-idle`), in line with ADR-0015's `archive-when-closed`. The alternative is t3code's built-in rule, which settles every delegated child once its work is done (`ThreadSettlementService.ts:386-408`).
-4. **Should anyone but Ben be able to archive an attached Thread?** Settle removes most of the need, but the merge skill still archives workers whose tabs are open. Recommendation: Ben's `regent archive` detaches an attached Thread (closing its tab, as `regent detach` does) and then archives it. An agent's or a Hook's archive still refuses unless it passes `--force`, which matches ADR-0015's detach rule.
-5. **Do settled children count toward `max_live_children`?** Recommendation: **no**. Change the limit's message to "Settle or archive finished children" (`ThreadsModule.ts:1317`).
-6. **Does Ben's attach unsettle?** Recommendation: **yes**. Peek does not.
-7. **Where do settled Threads go in the TUI?** Recommendation: a folded `N settled` line under each live parent, and a `settled (N)` group per project for roots.
-8. **Should an archived Thread with a kept workspace stay in the tree?** Recommendation: keep it visible until the attention item resolves, labelled `archived · workspace kept`. It should never appear in the band.
+Ben accepted every recommendation.
+
+1. **The name:** **settled**, to match t3code. The GLOSSARY entry for a delivery (`regent:GLOSSARY.md:161`) changes from _settles_ to _resolves_. ADR-0017's title stays as history.
+2. **Alongside archive.** Archive stays the final step, which frees the name and reclaims the workspace.
+3. **Automatic settling is a Hook recipe:** `post-request-end` → `regent settle --if-idle`, in line with ADR-0015's `archive-when-closed`. Regent has no built-in rule like t3code's (`ThreadSettlementService.ts:386-408`).
+4. **Archiving an attached Thread:** Ben's `regent archive` closes the Thread's tab, as `regent detach` does, and then archives it. An agent's or a Hook's archive refuses unless it passes `--force`, which matches ADR-0015's detach rule.
+5. **`max_live_children`:** settled children don't count toward it. The limit's message becomes "Settle or archive finished children" (`ThreadsModule.ts:1317`).
+6. **Ben's attach unsettles a Thread.** Peek does not.
+7. **The TUI:** a folded `N settled` line under each live parent, and a `settled (N)` group per project for roots.
+8. **An archived Thread with a kept workspace** stays in the tree, labelled `archived · workspace kept`, until its attention item resolves. It never appears in the band.
 
 ## 5. Open questions
 
