@@ -1,17 +1,24 @@
 /**
  * The TUI's states (spec `docs/research/tui-redesign.md`, States): what the body says while the TUI
  * connects or the scope has no Threads, and the line under the header once the Daemon is lost.
- * Each says what to do next. Reconnecting is #549's.
+ * Each says what to do next.
  */
 import { createElement as h, type ReactElement } from "react";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
-import { type Line, seg, TextLine } from "./line.ts";
+import { cells, clipLine, type Line, seg, TextLine } from "./line.ts";
+
+/** Why the fleet stream ended, and when the feed tries the Daemon again. */
+export interface Lost {
+  readonly reason: string;
+  /** Whole seconds until the next try, or 0 while it tries. */
+  readonly retryIn: number;
+}
 
 export interface NoticeModel {
   /** The first snapshot has arrived. */
   readonly loaded: boolean;
   /** Why the fleet stream ended, or null while it runs. */
-  readonly lost: string | null;
+  readonly lost: Lost | null;
   /** The rows the tree has. */
   readonly rows: number;
   /** The one project shown, or null for every project. */
@@ -58,23 +65,33 @@ export const noticeLines = ({ loaded, lost, rows, project }: NoticeModel): Reado
 };
 
 /**
- * The line under the header once the fleet stream has ended. One row, its reason folded onto it,
- * so a click's screen row still maps to the tree's row.
+ * The line under the header once the fleet stream has ended: why, and when the feed tries again.
+ * One row, its reason folded onto it, so a click's screen row still maps to the tree's row. A long
+ * reason is cut, not the countdown, which says what happens next.
  */
-const lostLine = (reason: string): Line => [
-  seg(" "),
-  seg("✗", "err"),
-  seg(` Lost the Daemon: ${reason.replace(/\s+/g, " ").trim()}`),
-];
+const lostLine = ({ reason, retryIn }: Lost, columns: number): Line => {
+  const head: Line = [seg(" "), seg("✗", "err"), seg(" Lost the Daemon")];
+  const tail = seg(retryIn > 0 ? `  · retrying in ${retryIn}s` : "  · reconnecting…", "muted");
+  const room = columns - cells(head) - cells(": ") - cells([tail]);
+  const why = reason.replace(/\s+/g, " ").trim();
+  // A reason that fits shows whole. One cut to too few cells would say nothing, so none shows.
+  if (cells(why) > room && room < MIN_REASON) return [...head, tail];
+  return [...head, seg(": "), ...clipLine([seg(why)], room, { ellipsis: true }), tail];
+};
+
+/** The fewest cells a cut reason is shown in. */
+const MIN_REASON = 12;
 
 /** The screen rows the lost line takes under the header. */
-export const lostLines = (lost: string | null): number => (lost === null ? 0 : 1);
+export const lostLines = (lost: Lost | null): number => (lost === null ? 0 : 1);
 
 export const DaemonLost = ({
-  reason,
+  lost,
   columns,
 }: {
-  readonly reason: string | null;
+  readonly lost: Lost | null;
   readonly columns: number;
 }): ReactElement | null =>
-  reason === null ? null : h(TextLine, { line: lostLine(reason), width: columns, ellipsis: true });
+  lost === null
+    ? null
+    : h(TextLine, { line: lostLine(lost, columns), width: columns, ellipsis: true });

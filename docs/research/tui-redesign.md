@@ -430,6 +430,7 @@ One table drives key handling, the footer, and the help overlay. Each binding ha
 | `n`  | `next needing you` (short `next !`)                     | any Thread needs you         | 1        |
 | `p`  | `all projects` / `this project` (short `scope`)         | always                       | 5        |
 | `a`  | archived                                                | always                       | 6        |
+| `r`  | reconnect now                                           | the Daemon is lost           | 0        |
 | `q`  | quit                                                    | always                       | 3        |
 | `?`  | help                                                    | always, reserved             | —        |
 
@@ -511,9 +512,9 @@ Today:
    │ View                                    ○  idle                        │
    │ p      this project / all projects      ◌  cut off                     │
    │ a      show archived Threads            ■  needs approval              │
-   │ ?      this help                        ✓  settled                     │
-   │ q Esc  quit                             ◆  attached in Rex             │
-   │                                         !2 items in your inbox         │
+   │ r      reconnect to a lost Daemon now   ✓  settled                     │
+   │ ?      this help                        ◆  attached in Rex             │
+   │ q Esc  quit                             !2 items in your inbox         │
    │                                         »  a Message to you            │
    │                                         ?  a question for you          │
    ╰────────────────────────────────────────────────────────────────────────╯
@@ -543,6 +544,7 @@ Today:
  │ View                                       │
  │ p      this project / all projects         │
  │ a      show archived Threads               │
+ │ r      reconnect to a lost Daemon now      │
  │ ?      this help                           │
  │ q Esc  quit                                │
  │                                            │

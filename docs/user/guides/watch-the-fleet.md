@@ -15,7 +15,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
   └ ▸ 2 settled
   ▸ settled · 1
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ open  !1 open  v peek  s settle  p all projects  a archived  q quit   ? help
+ ⏎ open  !1 open  v peek  s settle  n next !  p scope  q quit            ? help
 ```
 
 The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item).
@@ -37,9 +37,11 @@ As the pane narrows, the role goes first, then the harness, the Request, and the
 
 [Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
-Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`. If the [daemon](../reference/glossary.md#daemon) goes away, a line under the header says `✗ Lost the Daemon:` and why, and the last tree stays on screen, dimmed.
+Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`.
+
+If the [daemon](../reference/glossary.md#daemon) goes away, such as while it restarts, the last tree stays dimmed under a line such as `✗ Lost the Daemon: socket closed  · retrying in 4s`, and the footer offers only `r`, to retry at once, and `q`. The TUI retries, waiting longer each time, until the daemon is back. It reconnects but never starts the daemon, so after `regent daemon stop`, run `regent daemon status` to start it.
 
 ## 2. Move around
 
@@ -49,6 +51,8 @@ Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A projec
 | ←, or h     | Collapse the selected row, or go to its [parent](../reference/glossary.md#parent) |
 | →, or l     | Expand the selected row                                                           |
 | Space       | Collapse or expand the selected row                                               |
+| n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind  |
+| g, or G     | Select the first or last row                                                      |
 | s           | Settle the selected Thread and select the next one in play                        |
 | u           | Unsettle the selected Thread                                                      |
 | p           | Switch between this project and every project                                     |
