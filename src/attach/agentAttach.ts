@@ -5,8 +5,10 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected } from "../engine/Module.ts";
 import * as Decisions from "../headless/decisions.ts";
+import type { Named } from "../threads/tree.ts";
 
 /**
  * The Rex block `agent`'s own TUI runs in, or a refusal of its attach of `what` (a Thread's
@@ -14,10 +16,10 @@ import * as Decisions from "../headless/decisions.ts";
  */
 export const attachedAgentBlock = Effect.fn("agentAttach.attachedAgentBlock")(function* (
   sql: SqlClient.SqlClient,
-  agent: { readonly thread_id: string; readonly project: string; readonly name: string },
+  agent: Named,
   what: string,
   consequence?: string,
-) {
+): Effect.fn.Return<string | null, CommandRejected | SqlError> {
   const own = yield* Decisions.make(sql).anyAttachment(agent.thread_id);
   if (own?.status === "running") return own.block;
   const state = own === undefined ? "is headless" : "is not attached yet";

@@ -72,21 +72,21 @@ export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
   return rows.map((row) => row.thread_id);
 });
 
-type Named = Pick<TreeThread, "thread_id" | "project" | "name">;
+/** A Thread as a refusal names it. */
+export type Named = Pick<TreeThread, "thread_id" | "project" | "name">;
 
 /**
- * Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants, or,
- * with `orCreated`, a Thread the agent created: with `regent new` from its shell (#593), or under
- * another parent.
+ * Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants. An agent
+ * may also attach a Thread it created (#593), such as with `regent new --attach` from its shell.
  */
 export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(function* (
   sql: SqlClient.SqlClient,
   agent: Named,
   target: Named,
   verb: "attach" | "detach" | "rename" | "archive" | "unarchive" | "settle" | "unsettle",
-  orCreated = false,
 ) {
   if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
+  const orCreated = verb === "attach";
   if (orCreated) {
     const created = yield* sql`
       SELECT 1 FROM threads WHERE thread_id = ${target.thread_id} AND creator = ${agent.thread_id}

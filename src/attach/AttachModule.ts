@@ -560,7 +560,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     agent: AgentThread,
     target: Decisions.ThreadRow,
   ) {
-    yield* refuseUnlessDescendant(sql, agent, target, "attach", true);
+    yield* refuseUnlessDescendant(sql, agent, target, "attach");
     return yield* attachedAgentBlock(sql, agent, describe(target));
   });
 
@@ -1003,7 +1003,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const { requestedBy, agent } = yield* askedBy(payload, hook);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          // Only the parent chain may act on a Thread, as for attach (#160) and stop.
+          // Only the parent chain may act on a Thread, as for stop; attach (#160) also admits the creator.
           if (agent !== undefined) yield* refuseUnlessDescendant(sql, agent, thread, "detach");
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
             ({

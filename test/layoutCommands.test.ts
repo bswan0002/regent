@@ -391,7 +391,7 @@ describe("an agent's attach (#160)", () => {
 
   it.effect("refuses a headless agent's create with --attach before creating anything (#593)", () =>
     Effect.gen(function* () {
-      const { layout, regent, verbs, leadProcess } = yield* family;
+      const { layout, regent, verbs, leadProcess, drain } = yield* family;
       const list = regent.query("thread.list", { project: "alpha" });
       const before = (yield* list).threads.length;
       const refusal = yield* rejected(
@@ -400,6 +400,7 @@ describe("an agent's attach (#160)", () => {
       expect(refusal.error.message).toMatch(
         /is headless, so it cannot attach .*Nothing was created/,
       );
+      yield* drain();
       expect((yield* list).threads).toHaveLength(before);
       expect(layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
