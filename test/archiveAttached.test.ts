@@ -13,7 +13,6 @@ import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { setupAttach, setupFamily } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { piTurn, single } from "./delegateFixture.ts";
-import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { rejected } from "./harness.ts";
 
 /** An attached Thread whose `post-create` hook stays running, so the test can act as that hook. */
@@ -23,7 +22,7 @@ const attachedWithHook = Effect.gen(function* () {
   fixture.hooks.play(() => Deferred.await(done));
   const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
   const { thread } = yield* fixture.idleThread;
-  const hookRun: FakeHookRun = yield* Fiber.join(run);
+  const hookRun = yield* Fiber.join(run);
   const { wrapper } = yield* fixture.attachRunning(thread.id);
   return { ...fixture, thread, wrapper, asHook: fixture.verbs.hook(hookRun.credential) };
 });

@@ -44,7 +44,7 @@ import {
   type DelegatedChild,
   parseDelegateArgs,
   type ArchiveDetaching,
-  type ArchiveResult,
+  type ArchiveDone,
   Fleet,
   type ListResult,
   RoleList,
@@ -742,12 +742,9 @@ const renameCommand = Command.make("rename", {
  */
 const ARCHIVE_BUSY_EXIT_CODE = 2;
 
-/**
- * `regent archive`'s text. `target` is the Thread asked for, which `already-archived` names.
- * `detached`: the Threads whose TUIs it closed first (#513).
- */
+/** `regent archive`'s text. `target` is the Thread asked for, which `already-archived` names. */
 const formatArchive = (
-  result: ArchiveResult,
+  result: ArchiveDone,
   target: ThreadView,
   detached: ReadonlyArray<ArchiveDetaching>,
   party: (sender: string) => string,
@@ -757,7 +754,7 @@ const formatArchive = (
 ];
 
 const formatArchived = (
-  result: ArchiveResult,
+  result: ArchiveDone,
   target: ThreadView,
   closedTuis: boolean,
   party: (sender: string) => string,
@@ -796,7 +793,7 @@ const archiveCommand = Command.make("archive", {
   thread: threadArgument,
   ifIdle: Flag.Boolean("if-idle").pipe(
     Flag.withDescription(
-      `Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, from a hook or an agent without --force, not attached. Otherwise change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
+      `Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, from a hook or an agent without --force, not attached. Otherwise archive nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
@@ -810,7 +807,7 @@ const archiveCommand = Command.make("archive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close within 30 seconds. Run from an agent's shell, it archives only that agent's own descendants.",
+    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close. Run from an agent's shell, it archives only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -818,7 +815,8 @@ const archiveCommand = Command.make("archive", {
         asCommand,
         Effect.flatMap(({ thread: target, archived: result, detached }) =>
           Effect.gen(function* () {
-            if (flags.json) yield* printJson({ ...result, detached });
+            if (flags.json)
+              yield* printJson(detached.length === 0 ? result : { ...result, detached });
             else {
               for (const line of formatArchive(result, target, detached, yield* partyHere)) {
                 yield* Console.log(line);

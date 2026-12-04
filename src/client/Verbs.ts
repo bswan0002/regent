@@ -48,7 +48,7 @@ import {
 } from "../requests/operations.ts";
 import {
   type ArchiveDetaching,
-  type ArchiveResult,
+  type ArchiveDone,
   type CreateResult,
   Fleet,
   type DelegateResult,
@@ -241,12 +241,6 @@ export interface ArchiveInput {
 /** How long an archive waits for the TUIs it closed to exit: the wrapper kills one after 10s. */
 const ARCHIVE_DETACH_TIMEOUT = Duration.seconds(30);
 
-/**
- * Times an archive closes TUIs and waits before it gives up: a Thread attached again meanwhile
- * makes it close that TUI too, but not forever.
- */
-const ARCHIVE_DETACH_ROUNDS = 3;
-
 /** The TUIs an archive closed did not exit in time, so nothing was archived. */
 class StillAttached extends Schema.TaggedError<StillAttached>()("StillAttached", {
   /** `project/name` of each Thread still attached. */
@@ -372,7 +366,7 @@ export interface Verbs<E, R> {
   readonly archive: (input: ArchiveInput) => Effect.Effect<
     {
       readonly thread: ThreadView;
-      readonly archived: ArchiveResult;
+      readonly archived: ArchiveDone;
       /** The attached Threads whose TUIs the archive closed first, children first. */
       readonly detached: ReadonlyArray<ArchiveDetaching>;
     },
@@ -599,11 +593,12 @@ export const make = <E = never, R = never>(
   });
 
   /**
-   * Waits until none of `ids` is attached, as the fleet shows them; a Thread gone from it was
-   * archived. A `dropped` marker is followed by a fresh snapshot.
+   * Waits until no Thread in `waiting` is attached, as the fleet shows them, deleting each as it
+   * detaches; a Thread gone from the fleet was archived. A `dropped` marker is followed by a fresh
+   * snapshot.
    */
-  const detachedAll = (client: DaemonClient, ids: ReadonlyArray<string>) => {
-    const waiting = new Set(ids);
+  const detachedAll = (client: DaemonClient, waiting: Set<string>) => {
+    const ids = [...waiting];
     const see = (thread: ThreadView) => {
       if (!ids.includes(thread.id)) return;
       if (thread.mode === "attached" && thread.archivedAt === null) waiting.add(thread.id);
@@ -627,23 +622,21 @@ export const make = <E = never, R = never>(
   };
 
   /**
-   * Archive (#513): an attached Thread in the subtree has its TUI closed by the daemon, and the
-   * archive runs again once every such Thread has detached, so the subtree is still archived in
-   * one transaction. Gives up after `ARCHIVE_DETACH_TIMEOUT`, having archived nothing.
+   * Archive (#513): the daemon closes the TUIs of attached Threads in the subtree, and the archive
+   * runs again once they have detached, so the subtree is still archived in one transaction.
    */
   const archive = Effect.fn("Verbs.archive")(function* (input: ArchiveInput) {
     const { from, client, thread } = yield* addressed(input.thread);
-    // A deadline, not a timeout per wait, so time spent before a wait counts toward it.
     const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(ARCHIVE_DETACH_TIMEOUT);
     const detached: Array<ArchiveDetaching> = [];
-    for (let round = 0; ; round++) {
+    for (let retry = false; ; retry = true) {
       const archived = yield* client.dispatch(
         ThreadArchive,
         {
           ...defined({
             ifIdle: input.ifIdle === true ? true : undefined,
             force: input.force === true ? true : undefined,
-            retry: round > 0 ? true : undefined,
+            retry: retry ? true : undefined,
           }),
           detach: true,
           ...from,
@@ -651,20 +644,21 @@ export const make = <E = never, R = never>(
         { threadId: thread.id },
       );
       if (archived.outcome !== "detaching") return { thread, archived, detached };
-      const detaching = archived.detaching ?? [];
-      for (const closing of detaching) {
+      for (const closing of archived.detaching) {
         if (!detached.some((seen) => seen.id === closing.id)) detached.push(closing);
       }
-      const names = () => detaching.map((closing) => closing.thread);
-      if (round + 1 >= ARCHIVE_DETACH_ROUNDS) {
-        return yield* new StillAttached({ threads: names() });
-      }
+      const waiting = new Set(archived.detaching.map((closing) => closing.id));
       const left = deadline - (yield* Clock.currentTimeMillis);
-      const waited = yield* detachedAll(
-        client,
-        detaching.map((closing) => closing.id),
-      ).pipe(Effect.timeoutOption(Duration.millis(Math.max(0, left))));
-      if (Option.isNone(waited)) return yield* new StillAttached({ threads: names() });
+      const waited = yield* detachedAll(client, waiting).pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(0, left))),
+      );
+      if (Option.isNone(waited)) {
+        return yield* new StillAttached({
+          threads: archived.detaching
+            .filter((closing) => waiting.has(closing.id))
+            .map((closing) => closing.thread),
+        });
+      }
     }
   });
 

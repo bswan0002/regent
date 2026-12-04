@@ -538,25 +538,36 @@ const ArchiveDetaching = Schema.Struct({
 });
 export type ArchiveDetaching = typeof ArchiveDetaching.Type;
 
-export const ArchiveResult = Schema.Struct({
+/** A finished archive's answer. */
+const ArchiveDone = Schema.Struct({
   /**
    * `archived`; or, only with `ifIdle` or `retry`, `already-archived` when there was nothing to
-   * do; only with `ifIdle`, `busy` when work kept every Thread live; only with `detach`,
-   * `detaching` when attached Threads kept every Thread live and their TUIs are closing.
+   * do; or, only with `ifIdle`, `busy` when work kept every Thread live.
    */
-  outcome: Schema.Literals(["archived", "busy", "already-archived", "detaching"]),
+  outcome: Schema.Literals(["archived", "busy", "already-archived"]),
   /** Every Thread archived. */
   archived: Schema.Array(ThreadView),
   /** Messages that were waiting in the inbox and will not be delivered. */
   failedMessages: Schema.Array(FailedMessage),
   /** Why nothing was archived, for each Thread the archive would reach, children first. */
   busy: Schema.Array(ArchiveBusy),
-  /**
-   * With `detaching`, the attached Threads whose TUIs are closing, children first. Archive again
-   * once each has detached.
-   */
-  detaching: Schema.optionalKey(Schema.Array(ArchiveDetaching)),
 });
+export type ArchiveDone = typeof ArchiveDone.Type;
+
+export const ArchiveResult = Schema.Union([
+  ArchiveDone,
+  /**
+   * Only with `detach`: nothing was archived, and the TUIs of these attached Threads are closing,
+   * children first. Archive again once each has detached.
+   */
+  Schema.Struct({
+    outcome: Schema.Literal("detaching"),
+    archived: Schema.Array(ThreadView),
+    failedMessages: Schema.Array(FailedMessage),
+    busy: Schema.Array(ArchiveBusy),
+    detaching: Schema.NonEmptyArray(ArchiveDetaching),
+  }),
+]);
 export type ArchiveResult = typeof ArchiveResult.Type;
 
 export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {

@@ -111,7 +111,7 @@ import {
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { HookPrincipal, NewEffect, NewEvent } from "../engine/Module.ts";
-import { AttachClosing } from "../attach/detach.ts";
+import { closeTui } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -1525,11 +1525,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ),
       // Archive cascades (#44, story 61; #50): each live child is archived, and so stopped,
       // before its parent, all in this one transaction, under every archived Thread's lock.
-      // An attached Thread in it is detached first (#513): this command closes its TUI and
-      // answers `detaching`, and the caller archives again once it has detached, so nothing is
-      // archived under a running TUI. t3code's archive detaches the thread's provider sessions
-      // in its own transaction (`Orchestrator.ts:5995-6075`, commit 73c1866), which a TUI
-      // process in a Rex tab cannot be.
+      // Nothing is archived under a running TUI (#513), where t3code detaches sessions inside
+      // its archive (`Orchestrator.ts:5995-6075`, commit 73c1866): a TUI's exit is not ours.
       [THREAD_ARCHIVE]: command(
         ThreadArchive,
         ({ commandId, threadId, payload, hook }, { now }) =>
@@ -1592,27 +1589,25 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               const attachment = attachments.find((a) => a.thread_id === thread.thread_id);
               return attachment === undefined ? [] : [{ thread, attachment }];
             });
-            if (attached.length > 0 && closes) {
-              // Each TUI closes as `regent detach` closes it; one already closing is left be.
+            const [first, ...rest] = attached;
+            if (first !== undefined && closes) {
               yield* stage(
-                attached
-                  .filter(({ attachment }) => attachment.closing_by === null)
-                  .map(({ thread }) => ({
-                    ...newEvent(AttachClosing, {
-                      requestedBy,
-                      ...(hook === undefined ? {} : { hook }),
-                    }),
+                attached.flatMap(({ thread, attachment }) =>
+                  closeTui(attachment, requestedBy, hook).map((event) => ({
+                    ...event,
                     threadId: thread.thread_id,
                   })),
+                ),
               );
+              const named = ({ thread }: (typeof attached)[number]) => ({
+                id: thread.thread_id,
+                thread: `${thread.project}/${thread.name}`,
+              });
               return {
                 result: {
                   outcome: "detaching",
                   ...empty,
-                  detaching: attached.map(({ thread }) => ({
-                    id: thread.thread_id,
-                    thread: `${thread.project}/${thread.name}`,
-                  })),
+                  detaching: [named(first), ...rest.map(named)],
                 } satisfies ArchiveResult,
               };
             }
