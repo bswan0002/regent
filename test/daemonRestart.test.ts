@@ -151,6 +151,34 @@ describe("regent daemon restart", () => {
       }).pipe(Effect.scoped),
   );
 
+  // #586: the check reads every delivering Message, not only the Thread's 10 most recent.
+  it.live("reports a stuck delivery older than the Thread's 10 most recent Messages", () =>
+    Effect.gen(function* () {
+      const { first, restart } = yield* restartable({}, Duration.seconds(3));
+      const { thread } = yield* first.idleThread;
+      const { pi } = yield* first.attachRunning(thread.id);
+      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
+      yield* first.drain();
+      yield* pi.received(1);
+      const pushed = (yield* first.regent.show(thread.id)).recentMessages[0]!;
+      for (let index = 0; index < 10; index++) {
+        yield* first.verbs.human.send({ to: { ref: thread.id }, body: `Later ${index}.` });
+      }
+      yield* first.drain();
+      const shown = yield* first.regent.show(thread.id);
+      expect(shown.recentMessages.map((message) => message.id)).not.toContain(pushed.id);
+
+      const outcome = yield* restart;
+
+      // pi's adapter takes every push, so the later Messages are delivering, and stuck, too.
+      expect(outcome._tag === "Restarted" && outcome.stuck).toContainEqual({
+        thread: label(thread),
+        message: pushed.id,
+        reason: "no-turn",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reports no stuck delivery once the TUI reads what it was pushed", () =>
     Effect.gen(function* () {
       const { first, restart } = yield* restartable({}, Duration.zero);
@@ -290,10 +318,7 @@ describe("stuckDeliveries", () => {
         mode: "attached",
         recentTurns: [{ status: "open" }],
         attach: { adapter: true },
-        recentMessages: [
-          { id: "m1", status: "delivering" },
-          { id: "m0", status: "delivered" },
-        ],
+        delivering: [{ id: "m1" }],
         ...overrides,
       },
     ]);

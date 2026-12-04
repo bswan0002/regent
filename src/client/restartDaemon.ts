@@ -86,9 +86,8 @@ interface AttachedState {
   /** Newest first: an open turn is the newest. Not `turnState`, which an unread delivery alone makes `working`. */
   readonly recentTurns: ReadonlyArray<Pick<ThreadDetail["recentTurns"][number], "status">>;
   readonly attach: { readonly adapter: boolean } | null;
-  readonly recentMessages: ReadonlyArray<
-    Pick<ThreadDetail["recentMessages"][number], "id" | "status">
-  >;
+  /** Every Message still delivering (#586); `recentMessages` can leave one out. */
+  readonly delivering: ReadonlyArray<Pick<ThreadDetail["recentMessages"][number], "id">>;
 }
 
 /**
@@ -107,9 +106,11 @@ export const stuckDeliveries = (
           ? undefined
           : ("no-turn" as const);
     if (reason === undefined) return [];
-    return thread.recentMessages
-      .filter((message) => message.status === "delivering")
-      .map((message) => ({ thread: label(thread), message: message.id, reason }));
+    return thread.delivering.map((message) => ({
+      thread: label(thread),
+      message: message.id,
+      reason,
+    }));
   });
 
 /** One line per stuck delivery, and what frees it, for a person. */
@@ -244,7 +245,15 @@ const stuckNow = Effect.fn("restartDaemon.stuckNow")(function* (daemon: DaemonCl
     list.threads.filter((thread) => thread.mode === "attached"),
     (thread) => daemon.query(ThreadShow, { ref: thread.id }),
   );
-  return stuckDeliveries(attached);
+  // The new daemon runs this CLI's build, which reports `delivering`; an older one, only recent.
+  return stuckDeliveries(
+    attached.map((detail) => ({
+      ...detail,
+      delivering:
+        detail.delivering ??
+        detail.recentMessages.filter((message) => message.status === "delivering"),
+    })),
+  );
 });
 
 /**
