@@ -6,17 +6,21 @@
   // ensureDaemon spawns the Daemon by path; tests spawn the fixtures by path.
   // Claude Code runs the channel server by path (plugins/regent/.mcp.json), and pi loads the
   // extension's default export by path (src/pi/launch.ts). Codex runs its Adapter by path
-  // (src/codex/CodexDriver.ts).
+  // (src/codex/CodexDriver.ts). Claude Code loads the plugin's mod by path
+  // (plugins/regent/hooks/hooks.json), and `claude plugin test` runs its tests.
   "entry": [
     "src/daemon/main.ts!",
     "src/adapters/claude/main.ts!",
     "src/adapters/pi/extension.ts!",
     "src/adapters/codex/main.ts!",
     "test/fixtures/**/*.ts",
+    "plugins/regent/hooks/band.tsx",
+    "plugins/regent/tests/*.test.tsx",
   ],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
-  "ignoreDependencies": ["@effect/language-service"],
+  // `claude-code` is the module Claude Code gives a mod, which no package provides.
+  "ignoreDependencies": ["@effect/language-service", "claude-code"],
   // The docs site's root is docs/user, not the repo root where knip's VitePress plugin looks.
   // Its theme lives beside that config, so knip's plugin doesn't find it either.
   "vitepress": {

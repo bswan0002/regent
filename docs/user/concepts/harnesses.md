@@ -28,6 +28,10 @@ Every new session is born headless, unless its TUI opens before its first turn: 
 
 A Codex Thread's headless process keeps running while you're attached, and the TUI is a second client of it. So `regent new --attach` starts a Codex Thread headless, and its TUI joins. To set a Codex model's reasoning effort, add it after `@` in the model name, such as `--model <model>@low`.
 
+## Claude Code lists a Thread's children
+
+An attached Claude Code Thread lists its live [children](../reference/glossary.md#child), and theirs, above the prompt, one line each: name, harness, turn state, the [Request](../reference/glossary.md#request) it works on and how long ago it arrived, and `!2` for two open [attention items](../reference/glossary.md#attention-item). Click a line to attach that child, or to focus its TUI if it's already attached. The list needs a Claude Code with plugin mods; without them, the rest of the plugin works the same. For other harnesses, `regent tui` shows the same tree.
+
 ## pi has no permission prompts
 
 pi never asks before it acts, so a pi Thread's permission mode has no effect. `regent set` says so when you give a pi Thread one.

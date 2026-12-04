@@ -44,6 +44,8 @@ import {
   type DelegatedChild,
   parseDelegateArgs,
   type ArchiveResult,
+  Fleet,
+  type ListResult,
   RoleList,
   ThreadList,
   ThreadResolve,
@@ -72,7 +74,9 @@ import {
 } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
+import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { CliHost, type CliHostShape, daemonClient, requireHuman } from "./CliHost.ts";
+import { followDaemon, Resubscribe } from "./follow.ts";
 import { ExitCode, jsonFlag, localClock, localDate, localTime, printJson } from "./output.ts";
 import {
   AgentShellRefused,
@@ -450,6 +454,92 @@ const newCommand = Command.make("new", {
   ),
 );
 
+/** The Threads of `threads` below `ancestor`, at any depth, in `threads`' order. */
+const descendantsIn = (threads: ReadonlyArray<ThreadView>, ancestor: string) => {
+  const below = new Set([ancestor]);
+  // Each pass takes the children of those found; a fleet is small.
+  for (let size = 0; size !== below.size;) {
+    size = below.size;
+    for (const thread of threads) {
+      if (thread.parent !== null && below.has(thread.parent)) below.add(thread.id);
+    }
+  }
+  return threads.filter((thread) => thread.id !== ancestor && below.has(thread.id));
+};
+
+const printList = Effect.fn("cli/threads.printList")(function* (list: ListResult, json: boolean) {
+  if (json) return yield* printJson(list);
+  for (const problem of list.problems) {
+    yield* Console.error(`regent: Project disabled: ${problem}`);
+  }
+  if (list.threads.length === 0) {
+    return yield* Console.log(
+      list.project === null ? "No Threads." : `No Threads ${scopePhrase(list.project)}.`,
+    );
+  }
+  yield* Console.log(
+    table([
+      ["NAME", "PROJECT", "HARNESS", "MODE", "TURN", "INBOX", "WAKE BUDGET"],
+      ...list.threads.map((thread) => [
+        thread.name,
+        thread.project,
+        thread.harness,
+        thread.archivedAt === null ? thread.mode : "archived",
+        thread.turnState,
+        String(thread.inboxCount),
+        String(thread.wakeBudgetLeft),
+      ]),
+    ]),
+  );
+});
+
+/** A list as `list --watch` compares it with the one it printed last. */
+const encodeList = (list: ListResult) => JSON.stringify(list);
+
+/**
+ * `list --watch` (#491): the list, then the list again each time it changes, read from the `fleet`
+ * stream `regent tui` reads, until stdout closes. The first query names the scope, as `regent tui`
+ * finds its own project (`homeProject`), and each change is the stream's fleet in that scope.
+ */
+const watchList = Effect.fn("cli/threads.watchList")(function* (
+  first: ListResult,
+  shown: (threads: ReadonlyArray<ThreadView>) => ReadonlyArray<ThreadView>,
+  archived: boolean,
+  json: boolean,
+) {
+  const { stdoutClosed } = yield* CliHost;
+  let last = "";
+  const print = (list: ListResult) =>
+    Effect.suspend(() => {
+      const encoded = encodeList(list);
+      if (encoded === last) return Effect.void;
+      // Each list after the first stands apart from the one before.
+      const gap = last === "" || json ? Effect.void : Console.log("");
+      last = encoded;
+      return Effect.andThen(gap, printList(list, json));
+    });
+  const follow = (daemon: DaemonClient) =>
+    Effect.suspend(() => {
+      // Each subscription starts with a snapshot, which replaces the fleet held.
+      let fleet = emptyFleet;
+      return daemon.subscribe(Fleet, { archived }).pipe(
+        Stream.runForEach((event) => {
+          fleet = applyFleetEvent(fleet, event);
+          if (event.type === "dropped") return Effect.void;
+          const inScope =
+            first.project === null
+              ? fleet.threads
+              : fleet.threads.filter((thread) => thread.project === first.project);
+          return print({ ...first, threads: shown(inScope) });
+        }),
+        // The fleet stream runs until the daemon goes away.
+        Effect.andThen(Effect.fail(new Resubscribe())),
+      );
+    });
+  yield* print(first);
+  yield* followDaemon(follow).pipe(Effect.raceFirst(stdoutClosed));
+});
+
 const listCommand = Command.make("list", {
   project: projectFlag,
   all: Flag.Boolean("all").pipe(
@@ -462,44 +552,44 @@ const listCommand = Command.make("list", {
     Flag.withDescription("Include archived Threads. Off by default."),
     Flag.withDefault(false),
   ),
+  descendantsOf: Flag.String("descendants-of").pipe(
+    Flag.withDescription(
+      "List only this Thread's children, their children, and so on, in every project. --project picks the project its name is found in.",
+    ),
+    Flag.optional,
+  ),
+  watch: Flag.Boolean("watch").pipe(
+    Flag.withDescription(
+      "Keep running: print the list, then print it again each time it changes, until stdout closes or Ctrl-C. With --json, each list is one line. A daemon restart does not end it. Off by default.",
+    ),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
     "List Threads with their project, harness, mode, turn state, inbox count, and Wake budget left. Inside a project's directory, lists that project's.",
   ),
   Command.withHandler((flags) =>
-    withDaemon((daemon) =>
-      Effect.gen(function* () {
-        const list = yield* daemon.query(ThreadList, {
-          ...(yield* scopeOf(flags.project)),
-          all: flags.all,
-          archived: flags.archived,
-        });
-        if (flags.json) return yield* printJson(list);
-        for (const problem of list.problems) {
-          yield* Console.error(`regent: Project disabled: ${problem}`);
-        }
-        if (list.threads.length === 0) {
-          return yield* Console.log(
-            list.project === null ? "No Threads." : `No Threads ${scopePhrase(list.project)}.`,
-          );
-        }
-        yield* Console.log(
-          table([
-            ["NAME", "PROJECT", "HARNESS", "MODE", "TURN", "INBOX", "WAKE BUDGET"],
-            ...list.threads.map((thread) => [
-              thread.name,
-              thread.project,
-              thread.harness,
-              thread.archivedAt === null ? thread.mode : "archived",
-              thread.turnState,
-              String(thread.inboxCount),
-              String(thread.wakeBudgetLeft),
-            ]),
-          ]),
-        );
-      }),
-    ),
+    Effect.gen(function* () {
+      const found = yield* withDaemon((daemon) =>
+        Effect.gen(function* () {
+          if (Option.isNone(flags.descendantsOf)) {
+            const list = yield* daemon.query(ThreadList, {
+              ...(yield* scopeOf(flags.project)),
+              all: flags.all,
+              archived: flags.archived,
+            });
+            return { list, shown: (threads: ReadonlyArray<ThreadView>) => threads };
+          }
+          const ancestor = yield* resolveThread(daemon, flags.descendantsOf.value, flags.project);
+          const shown = (threads: ReadonlyArray<ThreadView>) => descendantsIn(threads, ancestor.id);
+          const list = yield* daemon.query(ThreadList, { all: true, archived: flags.archived });
+          return { list: { ...list, threads: shown(list.threads) }, shown };
+        }),
+      );
+      if (!flags.watch) return yield* printList(found.list, flags.json);
+      yield* watchList(found.list, found.shown, flags.archived, flags.json);
+    }),
   ),
 );
 

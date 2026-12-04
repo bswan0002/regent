@@ -52,6 +52,9 @@ export const launchEnv = (input: {
     // The adapter plugin's channel launcher runs this file, from this regent's checkout or
     // package, on the daemon's own Node: a `node` on PATH may be too old.
     REGENT_CHANNEL_SERVER: entryFile("claudeChannel"),
+    // The adapter plugin's Claude band (#491) runs this regent's CLI, on REGENT_NODE, for the
+    // Thread's children: a `regent` on PATH may be another regent, or none.
+    REGENT_CLI: entryFile("cli"),
     // A launcher from before #398 reads only this. Claude reads a local plugin in place, so an
     // unpulled checkout's launcher can meet this daemon (#471). Only a checkout has its `.ts`.
     // Remove once no such launcher can run.

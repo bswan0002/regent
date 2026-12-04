@@ -95,6 +95,7 @@ describe("the attached-run wrapper", () => {
         REGENT_SOCKET: socketPath,
         REGENT_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
         REGENT_CHANNEL_SERVER: entryFile("claudeChannel"),
+        REGENT_CLI: entryFile("cli"),
         ROLE_VAR: "yes",
         REX_BLOCK: "block:own",
         REX_SERVER: "unix:///own.sock",
