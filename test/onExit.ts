@@ -9,7 +9,10 @@
  * it again, so it is in no process group or process tree of the test run, and a stop that kills
  * the run's group or tree leaves it to do its work.
  *
- * Prior art: t3code has no live suite. #371 keys test daemons to their runner's life the same way.
+ * Prior art: t3code has no live suite. This is the Rex reaper #358 added to `rexScratch.ts`, moved
+ * here so the fixture's temp folders use it too. #371 keys test daemons to their runner's life
+ * differently: the daemon polls its runner's pid (`src/daemon/runnerWatch.ts`), which a folder
+ * cannot do.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns the reaper process.
 import * as NodeChildProcess from "node:child_process";

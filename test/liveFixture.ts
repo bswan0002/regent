@@ -285,7 +285,7 @@ const piWithRegentOnly = (dir: string): string => {
 };
 
 /** What a temp folder leaves behind: itself and the harnesses' transcripts of it. */
-const leftBy = (dir: string) => [
+const cleanupPathsFor = (dir: string) => [
   dir,
   NodePath.dirname(claudeTranscriptPath({}, dir, "x")),
   piSessionDir(dir),
@@ -296,8 +296,15 @@ const leftBy = (dir: string) => [
  * reads none of the user's `~/.config/worktrunk` and writes nothing to their `~/wt` (#498).
  * `WORKTRUNK_CONFIG_PATH` and `WORKTRUNK_SYSTEM_CONFIG_PATH` override both config files' locations
  * (Worktrunk's `src/config/user/path.rs`); the system one is left missing.
+ *
+ * It first drops every `WORKTRUNK_*` variable this process inherited, as Worktrunk's own tests
+ * do (`configure_cli_command` in `src/testing/mod.rs`): one such as `WORKTRUNK_WORKTREE_PATH`
+ * outranks the config file, and every process the fixture starts inherits this one's environment.
  */
 const scratchWorktrunk = (dir: string) => {
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith("WORKTRUNK_")) delete process.env[name];
+  }
   const worktrees = NodePath.join(dir, "worktrees");
   const config = NodePath.join(dir, "config.toml");
   NodeFS.writeFileSync(
@@ -318,16 +325,15 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const mkdir = (parent: string, prefix: string) => {
     const dir = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(parent, prefix)));
     made.push(dir);
-    // A killed run never reaches `cleanup`.
-    removeOnExit(...leftBy(dir));
+    removeOnExit(...cleanupPathsFor(dir));
     return dir;
   };
   const stateDir = mkdir(NodeOS.tmpdir(), "rgl-");
   const configDir = mkdir(NodeOS.tmpdir(), "rglc-");
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
+  const worktrunk = scratchWorktrunk(mkdir(NodeOS.tmpdir(), "rglw-"));
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
-  const worktrunk = scratchWorktrunk(mkdir(NodeOS.tmpdir(), "rglw-"));
   const env: Record<string, string> = {
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
@@ -535,7 +541,8 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       });
       for (const dir of made) {
         await attempt(`remove ${dir}`, () => {
-          for (const path of leftBy(dir)) NodeFS.rmSync(path, { recursive: true, force: true });
+          for (const path of cleanupPathsFor(dir))
+            NodeFS.rmSync(path, { recursive: true, force: true });
         });
       }
       expect(failures).toEqual([]);

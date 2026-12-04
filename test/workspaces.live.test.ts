@@ -69,8 +69,6 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
   beforeAll(() => {
     live = makeLiveFixture("ws");
   });
-  // Every worktree is in a temp folder the fixture made: wt's in its scratch worktree root, a
-  // git-worktree's beside its repo.
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   const replied = async (requestId: string) => {

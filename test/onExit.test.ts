@@ -7,7 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { waitOutsideDaemon } from "./realWait.ts";
 
@@ -24,34 +24,30 @@ setInterval(() => {}, 60_000);
 describe("removeOnExit", () => {
   it.live("removes the folder when its process is killed in its own process group", () =>
     Effect.gen(function* () {
-      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgl-reap-"));
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgl-reap-"))),
+        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
       NodeFS.writeFileSync(NodePath.join(dir, "file"), "x");
       // Its own group, as a stopped run's workers are: the group kill must not reach the reaper.
-      const marker = NodeChildProcess.spawn(
-        process.execPath,
-        ["--input-type=module", "-e", MARKER, dir],
-        { detached: true, stdio: ["ignore", "pipe", "inherit"] },
-      );
-      yield* Effect.acquireRelease(
-        Effect.promise(
-          () =>
-            new Promise<void>((resolve, reject) => {
-              let out = "";
-              marker.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-                out += chunk;
-                if (out.includes("marked")) resolve();
-              });
-              marker.on("exit", (code) => reject(new Error(`The marker exited with ${code}`)));
-            }),
+      const marker = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeChildProcess.spawn(process.execPath, ["--input-type=module", "-e", MARKER, dir], {
+            detached: true,
+            stdio: ["ignore", "pipe", "inherit"],
+          }),
         ),
-        // On a failure too: the folder this test made, and the marker it spawned, by its pid.
-        () =>
+        // On a failure, the marker this test spawned, by its pid.
+        (marker) =>
           Effect.sync(() => {
             if (marker.exitCode === null && marker.signalCode === null) marker.kill("SIGKILL");
-            NodeFS.rmSync(dir, { recursive: true, force: true });
           }),
       );
-      expect(NodeFS.existsSync(dir)).toBe(true);
+      let out = "";
+      marker.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        out += chunk;
+      });
+      yield* waitOutsideDaemon("the marker process marks its folder", () => out.includes("marked"));
 
       process.kill(-marker.pid!, "SIGKILL");
       yield* waitOutsideDaemon(
