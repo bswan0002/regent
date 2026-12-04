@@ -39,6 +39,8 @@ export interface CliOptions {
   readonly cwd?: string;
   /** What the CLI reads on stdin, in full. Defaults to nothing: stdin is empty. */
   readonly stdin?: string;
+  /** Succeeds when stdout closes (`CliHost.stdoutClosed`). Defaults to never. */
+  readonly stdoutClosed?: Effect.Effect<void>;
   /**
    * A terminal on stdin and stdout, which a command may ask questions on. Without one, stdin and
    * stdout are not a terminal, and a command that asks anything dies.
@@ -120,6 +122,7 @@ export const makeCli = (world: { readonly root: string; readonly stateDir: strin
             cwd: options.cwd ?? world.root,
             launcher,
             interactive: options.terminal !== undefined,
+            ...(options.stdoutClosed === undefined ? {} : { stdoutClosed: options.stdoutClosed }),
           }),
         ),
         Effect.provideService(Terminal.Terminal, options.terminal ?? NO_TERMINAL),

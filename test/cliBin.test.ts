@@ -3,8 +3,14 @@
  * host from the process and sets its exit code. Every other CLI test runs in-process
  * (`cliInProcess.ts`). Prior art: t3code's `apps/server/src/binCli.test.ts`.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI as a subprocess, reading and closing its stdout.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { runCli } from "./cliProcess.ts";
+import { BIN, runCli } from "./cliProcess.ts";
 import { stateDirPerTest, statusOf } from "./cliFixture.ts";
 
 const { newStateDir } = stateDirPerTest();
@@ -18,5 +24,27 @@ describe("bin/regent.ts", () => {
       stdout: "",
       stderr: 'regent: No live Thread named "leda" anywhere.\n',
     });
+  });
+
+  it("ends list --watch with exit 0 and nothing on stderr once its reader closes stdout", async () => {
+    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgw-"));
+    const env = { REGENT_STATE_DIR: newStateDir(), REGENT_CONFIG_DIR: scratch };
+    expect(await statusOf(env)).toMatchObject({ threads: 0 });
+    const watch = NodeChildProcess.spawn(
+      process.execPath,
+      [BIN, "list", "--watch", "--json", "--all"],
+      { env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env }, cwd: scratch },
+    );
+    let stderr = "";
+    watch.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const exited = NodeEvents.once(watch, "close");
+    const [first] = (await NodeEvents.once(watch.stdout.setEncoding("utf8"), "data")) as [string];
+    expect(JSON.parse(first)).toMatchObject({ project: null, threads: [] });
+
+    watch.stdout.destroy();
+    // A pipe tells its writer the reader is gone only when written to: change the list.
+    expect((await runCli(["new", "--name", "one", "--json"], env, scratch)).code).toBe(0);
+    const [code] = await exited;
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
   });
 });

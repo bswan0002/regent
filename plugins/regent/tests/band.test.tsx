@@ -1,0 +1,205 @@
+/**
+ * The Claude band (`hooks/band.tsx`), run by `claude plugin test plugins/regent`. Each hook a test
+ * registers stands for the engine beneath the plugin: the environment, the watch's child process,
+ * and the `regent attach` a click runs.
+ */
+import type { On } from "claude-code";
+import { expect, mock, test } from "claude-code/testing";
+
+const NOW = Date.parse("2026-12-03T12:00:00Z");
+const LEAD = "00000000-0000-4000-8000-000000000001";
+const ENV = { REGENT_THREAD: LEAD, REGENT_NODE: "/node", REGENT_CLI: "/regent/bin/regent.ts" };
+const SESSION = { CLAUDE_CODE_SESSION_ID: "session-1" };
+
+const BAND = {
+  plugin: "regent",
+  surface: "terminal",
+  component: "AbovePrompt",
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 20,
+    bodyColumns: 60,
+    scroll: { offset: 0, bodyRows: 19 },
+    view: {},
+  },
+} as const;
+
+/** A Thread as `regent list --json` prints it, with what the band reads. */
+const thread = (id: string, name: string, fields: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  harness: "claude",
+  parent: LEAD,
+  turnState: "idle",
+  attentionCount: 0,
+  servedRequest: null,
+  ...fields,
+});
+
+/**
+ * The engine beneath the band, in a session Regent launched: each run of the watch prints its
+ * `runs` entry's lists, one line each; the last run then runs on until the clock passes an hour,
+ * and the others exit. `regent attach` answers `attach`. Returns what was spawned and run.
+ */
+const regentSession = (
+  on: On,
+  runs: ReadonlyArray<ReadonlyArray<ReadonlyArray<unknown>>>,
+  attach = { exitCode: 0, stdout: "", stderr: "" },
+) => {
+  const clock = mock.clock(on, { now: NOW });
+  mock.env(on, ENV);
+  const spawned: Array<{ argv: readonly string[]; env: unknown }> = [];
+  const ran: Array<{ argv: readonly string[]; env: unknown }> = [];
+  on("session.start", (_, e) => ({ cwd: e.cwd }));
+  on("process.hookEnv", () => ({ value: SESSION }));
+  on("ui.log", () => ({ value: undefined }));
+  on("process.spawn", async function* (_, e) {
+    spawned.push({ argv: e.argv, env: e.env });
+    const run = spawned.length - 1;
+    for (const threads of runs[run] ?? []) {
+      yield {
+        stream: "stdout",
+        text: `${JSON.stringify({ project: null, threads, problems: [] })}\n`,
+      };
+    }
+    if (run < runs.length - 1) return { value: { code: 1, signal: null } };
+    await clock.sleep(3_600_000);
+    return { value: { code: 0, signal: null } };
+  });
+  on("process.run", (_, e) => {
+    ran.push({ argv: e.argv, env: e.init?.env });
+    return { value: { ...attach, isStdoutTruncated: false, isStderrTruncated: false } };
+  });
+  return { clock, spawned, ran };
+};
+
+test("lists the Thread’s descendants as a tree, and a click attaches one as the agent", async ($, on) => {
+  const child = thread("c1", "reviewer", {
+    turnState: "working",
+    attentionCount: 2,
+    servedRequest: {
+      firstLine: "Review the parser change for edge cases",
+      openedAt: "2026-12-03T11:55:00Z",
+    },
+  });
+  const grandchild = thread("c2", "tester", { parent: "c1", harness: "codex" });
+  const { clock, spawned, ran } = regentSession(on, [[[child, grandchild]]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  expect(spawned).toEqual([
+    {
+      argv: [
+        "/node",
+        "/regent/bin/regent.ts",
+        "list",
+        "--watch",
+        "--json",
+        "--descendants-of",
+        LEAD,
+      ],
+      env: SESSION,
+    },
+  ]);
+  const ui = await $.ui.mount(BAND);
+  const rows = await ui.findAll({ type: "Button" });
+  expect(rows.map((row) => row.text)).toEqual([
+    "reviewer claude working Review the parser change for… 5m !2",
+    "  tester codex idle",
+  ]);
+
+  await ui.press({ key: "c2" });
+  expect(ran).toEqual([
+    { argv: ["/node", "/regent/bin/regent.ts", "attach", "c2", "--focus"], env: SESSION },
+  ]);
+  await ui.unmount();
+});
+
+test("shows six rows at most, the last saying how many more there are", async ($, on) => {
+  const threads = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name) => thread(name, name));
+  const { clock } = regentSession(on, [[threads]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  expect((await ui.findAll({ type: "Button" })).map((row) => row.text)).toEqual([
+    "a claude idle",
+    "b claude idle",
+    "c claude idle",
+    "d claude idle",
+    "e claude idle",
+  ]);
+  expect((await ui.find({ type: "Text", text: /more/ }))?.text).toBe("+3 more");
+  await ui.unmount();
+});
+
+test("follows the watch: the latest list replaces the last, and an empty one draws nothing", async ($, on) => {
+  const { clock } = regentSession(on, [[[thread("c1", "reviewer")], []]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  expect(await ui.find({ type: "Button" })).toBeUndefined();
+  await ui.unmount();
+});
+
+test("starts the watch again when it ends, and draws nothing until it prints", async ($, on) => {
+  const { clock, spawned } = regentSession(on, [
+    [[thread("c1", "reviewer")]],
+    [[thread("c2", "tester")]],
+  ]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ended = await $.ui.mount(BAND);
+  expect(await ended.find({ type: "Button" })).toBeUndefined();
+  await ended.unmount();
+  await clock.advance(2_000);
+  expect(spawned).toHaveLength(2);
+  const again = await $.ui.mount(BAND);
+  expect((await again.findAll({ type: "Button" })).map((row) => row.text)).toEqual([
+    "tester claude idle",
+  ]);
+  await again.unmount();
+});
+
+test("says why when the attach fails", async ($, on) => {
+  const { clock } = regentSession(on, [[[thread("c1", "reviewer")]]], {
+    exitCode: 1,
+    stdout: "",
+    stderr: "regent: reviewer is archived.\n",
+  });
+  const toasts: Array<string | undefined> = [];
+  on("ui.toast", (_, e) => {
+    toasts.push(e.text);
+    return { value: undefined };
+  });
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  await ui.press({ key: "c1" });
+  expect(toasts).toEqual(["regent: reviewer is archived."]);
+  await ui.unmount();
+});
+
+test("draws nothing and starts nothing in a session Regent did not launch", async ($, on) => {
+  mock.clock(on, { now: NOW });
+  mock.env(on, {});
+  const spawned: Array<readonly string[]> = [];
+  on("session.start", (_, e) => ({ cwd: e.cwd }));
+  on("process.spawn", async function* (_, e) {
+    spawned.push(e.argv);
+    // A hook on a stream is a generator; this one prints nothing.
+    yield* [];
+    return { value: { code: 0, signal: null } };
+  });
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+
+  const ui = await $.ui.mount(BAND);
+  expect(await ui.find({ type: "Button" })).toBeUndefined();
+  expect(spawned).toEqual([]);
+  await ui.unmount();
+});

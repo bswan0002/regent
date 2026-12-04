@@ -17,24 +17,16 @@ import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as DaemonClient from "../client/DaemonClient.ts";
+import type * as DaemonClient from "../client/DaemonClient.ts";
 import { type RequestView, RequestWait } from "../requests/operations.ts";
-import { CliHost, daemonClient } from "./CliHost.ts";
+import { CliHost } from "./CliHost.ts";
+import { followDaemon, Resubscribe } from "./follow.ts";
 import { ExitCode, jsonFlag, printJson } from "./output.ts";
-import {
-  AgentShellRefused,
-  cliConnectOptions,
-  partyNamer,
-  shellIdentity,
-} from "./shellIdentity.ts";
+import { AgentShellRefused, partyNamer, shellIdentity } from "./shellIdentity.ts";
 
 const WAIT_TIMEOUT_EXIT_CODE = 2;
-/** How long a lost daemon may take to listen again, as long as a start may take (migrations). */
-const RECONNECT_WITHIN = Duration.seconds(30);
-const RECONNECT_EVERY = Duration.millis(100);
 
 const IN_AGENT_SHELL =
   "This shell belongs to a Regent Thread, which does not wait on its Requests: each one's Reply, or why it failed, arrives as a Message that wakes you once your turn ends. End your turn instead of blocking your shell.";
@@ -44,17 +36,6 @@ class InvalidTimeout extends Schema.TaggedError<InvalidTimeout>()("InvalidTimeou
 }) {
   override get message(): string {
     return `--timeout ${this.value} is not a duration. Give a number and a unit (ms, s, m, or h), such as 30s or 5m.`;
-  }
-}
-
-/** The daemon closed the stream with a marker for events it dropped: read a fresh snapshot. */
-class Resubscribe extends Schema.TaggedError<Resubscribe>()("Resubscribe", {}) {}
-
-class DaemonGone extends Schema.TaggedError<DaemonGone>()("DaemonGone", {
-  detail: Schema.String,
-}) {
-  override get message(): string {
-    return `The connection to the Regent daemon closed, and it did not listen again within ${Duration.format(RECONNECT_WITHIN)}: ${this.detail}`;
   }
 }
 
@@ -103,7 +84,7 @@ const waitCommand = Command.make("wait", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const { env, paths } = yield* CliHost;
+      const { env } = yield* CliHost;
       const identity = shellIdentity(env);
       if (identity.kind === "agent")
         return yield* new AgentShellRefused({ reason: IN_AGENT_SHELL });
@@ -157,28 +138,7 @@ const waitCommand = Command.make("wait", {
           ),
         );
 
-      // Reconnects only: a daemon stopped meanwhile stays stopped, as `regent daemon stop` meant.
-      const reconnect = DaemonClient.connect(paths.socket, cliConnectOptions(env)).pipe(
-        Effect.retry({
-          while: (error) => error._tag === "DaemonUnreachable",
-          schedule: Schedule.spaced(RECONNECT_EVERY).pipe(
-            Schedule.upTo({ duration: RECONNECT_WITHIN }),
-          ),
-        }),
-        Effect.catchTags({
-          DaemonUnreachable: (error) => Effect.fail(new DaemonGone({ detail: error.message })),
-          ConnectionLost: (error) => Effect.fail(new DaemonGone({ detail: error.message })),
-        }),
-      );
-      const lost = (error: { readonly _tag: string }) =>
-        error._tag === "ConnectionLost" || error._tag === "Resubscribe";
-      // Spaced, so a daemon that keeps ending the stream early is not asked again at once.
-      const resumed = Effect.scoped(Effect.flatMap(reconnect, follow)).pipe(
-        Effect.retry({ while: lost, schedule: Schedule.spaced(RECONNECT_EVERY) }),
-      );
-      const wait = Effect.scoped(Effect.flatMap(daemonClient, follow)).pipe(
-        Effect.catchTags({ ConnectionLost: () => resumed, Resubscribe: () => resumed }),
-      );
+      const wait = followDaemon(follow);
 
       if (timeout === undefined) return yield* wait;
       const ended = yield* Effect.timeoutOption(wait, timeout.duration);

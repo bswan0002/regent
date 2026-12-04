@@ -4,6 +4,7 @@
  * CLI tests run `Command.runWith` (`apps/server/src/cli/doctor.test.ts`).
  */
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { connectOrStart, type DaemonLauncher } from "../client/ensureDaemon.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
 import { humanOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./shellIdentity.ts";
@@ -17,15 +18,25 @@ export interface CliHostShape {
   readonly launcher: DaemonLauncher;
   /** Stdin and stdout are both a terminal, so a command may ask the user questions. */
   readonly interactive: boolean;
+  /**
+   * Succeeds once stdout can take no more output, such as a pipe whose reader closed it. A pipe
+   * says so only when written to. A command that runs until stopped, `list --watch`, ends here.
+   */
+  readonly stdoutClosed: Effect.Effect<void>;
 }
 
 export class CliHost extends Context.Service<CliHost, CliHostShape>()("regent/cli/CliHost") {}
 
+/** `stdoutClosed` defaults to never: a test's console never closes. */
 export const make = (
-  host: Omit<CliHostShape, "paths" | "interactive"> & { readonly interactive?: boolean },
+  host: Omit<CliHostShape, "paths" | "interactive" | "stdoutClosed"> & {
+    readonly interactive?: boolean;
+    readonly stdoutClosed?: Effect.Effect<void>;
+  },
 ): CliHostShape => ({
   ...host,
   interactive: host.interactive ?? false,
+  stdoutClosed: host.stdoutClosed ?? Effect.never,
   paths: statePaths(defaultStateDir(host.env)),
 });
 
