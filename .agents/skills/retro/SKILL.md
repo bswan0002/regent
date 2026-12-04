@@ -1,16 +1,15 @@
 ---
 name: retro
-description: "Conduct a retrospective on a coding session."
-disable-model-invocation: true
+description: Retrospective on a session or Thread: what in the agent's environment would have prevented its mistakes.
 ---
 
-The user has asked for a **retrospective**. You are suggesting improvements to the coding agent's **environment** to improve future runs.
+In a **retrospective**, you suggest improvements to the coding agent's **environment** to improve future runs.
 
 ## Steps
 
 1. Call the Skill tool with `ben-writing-for-agents` for the writing style guide.
 
-2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine. If the user doesn't specify a session, default to the current one.
+2. Read the primary sources for the session you were pointed at: a session log on this machine, a Regent Thread (`regent show <thread>` names its harness session), or a doc or Request text that describes what happened. With nothing named, default to the current session.
 
 3. Look for candidates for improvement in these categories.
 
@@ -22,7 +21,7 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **No-ops**: look for instructions in steering files that don't modify the agent's behavior. _Use when_ the steering files are large and unwieldy.
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 
-4. Present these candidates to the user, in order of severity.
+4. Present these candidates in order of severity: to the user, or as your Reply when a Request asked for the retro.
 
 ## Reference
 

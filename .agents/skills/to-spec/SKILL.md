@@ -1,10 +1,9 @@
 ---
 name: to-spec
-description: "Turn the current conversation into a spec and publish it to the project issue tracker: no interview, just synthesis of what you've already discussed."
-disable-model-invocation: true
+description: Write a settled plan up as a spec in a GitHub issue.
 ---
 
-This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the user; just synthesize what you already know.
+Synthesize a spec from what is already settled, plus your understanding of the codebase. The source is the current conversation, or the text of a Request, or a doc or issue you were pointed at (read it in full, comments too). Write from that source; leave interviewing to `/grill-with-docs`.
 
 The issue tracker is described in `docs/agents/issue-tracker.md`, and the triage label vocabulary in `docs/agents/triage-labels.md`.
 
@@ -14,7 +13,7 @@ The issue tracker is described in `docs/agents/issue-tracker.md`, and the triage
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
-Check with the user that these seams match their expectations.
+Check with the user that these seams match their expectations. **Headless** (a Regent Thread with nobody at its terminal), check as `docs/agents/headless.md` says.
 
 3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
 
