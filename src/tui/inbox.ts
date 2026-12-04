@@ -371,6 +371,23 @@ const glyphSeg = (row: InboxRow) => {
   return row.item === null ? seg(glyph, "faint") : seg(glyph, role, bold);
 };
 
+/**
+ * An approval's input, whole, for the pane: what the call acts on (`callDetail`), then each other
+ * field as `key: value`. The `cwd` that `in <cwd>` shows is left out.
+ */
+const inputLines = (approval: ApprovalView): ReadonlyArray<string> => {
+  const head = callDetail(approval.input, approval.title);
+  const input = approval.input;
+  if (typeof input !== "object" || input === null || head === JSON.stringify(input)) return [head];
+  const rest = Object.entries(input).filter(([key, value]) => key !== "cwd" && value !== head);
+  return [
+    head,
+    ...rest.map(
+      ([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+    ),
+  ];
+};
+
 /** Where an approval's call runs: the directory its input names, as Codex's do, or its Thread's. */
 const whereOf = (row: InboxRow, context: ItemContext) => {
   const input = approvalOf(row, context.details)?.input;
@@ -449,7 +466,7 @@ export const itemPaneLines = (
           ? wrap([seg(flat(row.item?.summary ?? ""))])
           : [
               ...wrap([seg(approval.tool, "accent", true)], 1),
-              ...wrap([seg(callDetail(approval.input, approval.title))]),
+              ...inputLines(approval).flatMap((text) => wrap([seg(flat(text))])),
             ]),
         ...(where === null ? [] : wrap([seg(where, "muted")], 2)),
         ...(served === null
@@ -506,8 +523,15 @@ export const itemPaneLines = (
       );
     }
   }
-  // Its keys always show: the text gives way first.
-  const body = lines.slice(0, Math.max(0, height - keyLines.length));
+  // Its keys always show: the text gives way first, its last line ending in `…` where it is cut.
+  const bodyRoom = Math.max(0, height - keyLines.length);
+  const body =
+    lines.length <= bodyRoom
+      ? lines
+      : [
+          ...lines.slice(0, bodyRoom - 1),
+          [...clipLine(lines[bodyRoom - 1] ?? [], room - 1), seg("…", "muted")],
+        ].slice(0, bodyRoom);
   return [...body, ...keyLines]
     .slice(0, height)
     .map((line) => (line.length === 0 ? [] : [seg(" "), ...line]));

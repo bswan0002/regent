@@ -97,6 +97,28 @@ export const fitLine = (line: Line, width: number, options: ClipOptions = {}): L
   return room === 0 ? clipped : [...clipped, seg(" ".repeat(room))];
 };
 
+/**
+ * The line with each word wider than `widest` cells split into pieces that fit, so `wrapLine`
+ * breaks it rather than cutting it: what is shown is whole.
+ */
+export const breakingWords = (line: Line, widest: number): Line =>
+  line.flatMap((part) =>
+    part.text.split(/( +)/).flatMap((token) => {
+      if (token === "") return [];
+      if (cells(token) <= widest) return [{ ...part, text: token }];
+      const pieces: Array<Seg> = [];
+      let piece = "";
+      for (const { segment } of graphemes.segment(token)) {
+        if (piece !== "" && cells(piece) + cells(segment) > widest) {
+          pieces.push({ ...part, text: piece });
+          piece = "";
+        }
+        piece += segment;
+      }
+      return [...pieces, { ...part, text: piece }];
+    }),
+  );
+
 export interface WrapOptions {
   /** The most lines to take. The last one ends in `…` when words are left over. */
   readonly maxLines?: number;

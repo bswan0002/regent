@@ -301,11 +301,12 @@ export const App = ({
     showRead,
   };
 
-  // What the items are about, queried when the Inbox opens and when its items change. A query
-  // that fails leaves the item's summary in its place.
+  // What the items are about, queried when the Inbox opens, when its items change, and when the
+  // Daemon is back. A query that fails leaves the item's summary in its place.
   const itemIds = shown.attention.map((each) => each.id).join("\n");
+  const connected = lost === null;
   useEffect(() => {
-    if (mode !== "inbox") return;
+    if (mode !== "inbox" || !connected) return;
     let live = true;
     inbox.messages(showRead).then(
       (messages) => {
@@ -344,7 +345,7 @@ export const App = ({
       live = false;
     };
     // The items' ids say when the list changed; `items` itself changes with every query's answer.
-  }, [mode, itemIds, showRead, inbox]);
+  }, [mode, itemIds, showRead, inbox, connected]);
   // The rows the selection moves over: Threads and settled lines.
   const selectable = rows.filter(
     (row): row is FleetSelected => row.kind === "thread" || row.kind === "settled",
@@ -579,7 +580,10 @@ export const App = ({
       ? []
       : stripLines(current, detailContext, columns);
   // The composer's rows come out of the list and the pane, above the footer's rule.
-  const middleRows = screenRows - HEADER_LINES - FOOTER_LINES - composerRows(composing, columns);
+  // A long draft shows its end, and takes at most half the rows between header and footer.
+  const composerMax = Math.max(1, Math.floor((screenRows - HEADER_LINES - FOOTER_LINES) / 2) - 1);
+  const middleRows =
+    screenRows - HEADER_LINES - FOOTER_LINES - composerRows(composing, columns, composerMax);
   const layout =
     help || chosen === undefined
       ? ({ kind: "none" } as const)
@@ -727,7 +731,9 @@ export const App = ({
       Box,
       { flexDirection: "column", flexShrink: 0 },
       pane === null ? h(StatusLine, { status, columns }) : null,
-      composing === null ? null : h(Composer, { composing, columns, split: paneSplit }),
+      composing === null
+        ? null
+        : h(Composer, { composing, columns, maxLines: composerMax, split: paneSplit }),
       h(Rule, { width: columns, split: composing === null ? paneSplit : null }),
       h(Footer, { hints, columns }),
     ),

@@ -18,7 +18,9 @@ import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { App } from "../src/tui/App.ts";
 import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
-import { err, type Status } from "../src/tui/statusLine.ts";
+import type { InboxSource } from "../src/tui/inboxSource.ts";
+import { cells } from "../src/tui/line.ts";
+import { err, type Status, statusLines } from "../src/tui/statusLine.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { NO_INBOX } from "./tuiSample.ts";
 
@@ -60,7 +62,11 @@ const FLEET = [
 
 /** `regent tui` in project `regent` over a feed the test drives. */
 const renderStates = (
-  options: { readonly columns?: number; readonly attach?: () => Promise<Status> } = {},
+  options: {
+    readonly columns?: number;
+    readonly attach?: () => Promise<Status>;
+    readonly inbox?: InboxSource;
+  } = {},
 ) =>
   Effect.gen(function* () {
     /** Every fleet stream the feed subscribed to, in order: one more after each reconnect. */
@@ -98,7 +104,7 @@ const renderStates = (
             peek: () => peekResult(),
             settle: () => Promise.resolve({ message: "", done: true }),
             unsettle: () => Promise.resolve({ message: "", done: true }),
-            inbox: NO_INBOX,
+            inbox: options.inbox ?? NO_INBOX,
             home: "regent",
             all: false,
             now: () => 0,
@@ -272,6 +278,25 @@ describe("regent tui once the Daemon is lost", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("asks again what the Inbox's items are about once the Daemon is back", () =>
+    Effect.gen(function* () {
+      let asked = 0;
+      const tui = yield* renderStates({
+        inbox: { ...NO_INBOX, messages: () => (asked++, Promise.resolve([])) },
+      });
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
+      yield* tui.press("i");
+      yield* tui.renders("the Inbox's first query", () => asked === 1);
+      yield* tui.end("socket closed");
+      yield* tui.renders("the lost Daemon", () => tui.lines().join("\n").includes("retrying"));
+      yield* tui.press("r");
+      yield* tui.subscribed(2);
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the Inbox's query once the Daemon is back", () => asked === 2);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "keeps the countdown whole, and cuts a long reason or, with too little room, leaves it out",
     () =>
@@ -323,6 +348,16 @@ describe("regent tui's status line", () => {
       expect(lines.slice(status, rule).join("")).not.toContain("…");
     }).pipe(Effect.scoped),
   );
+
+  it("breaks a failure's word too long for a line rather than cutting it", () => {
+    const path = `/Users/someone/wt/${"deep/".repeat(12)}worktree-that-moved`;
+    const lines = statusLines(err(`No directory at ${path}`), 30).map((line) =>
+      line.map((part) => part.text).join(""),
+    );
+    expect(lines.every((line) => cells(line) <= 30)).toBe(true);
+    // Spaces at a break are dropped, so compare without them: every character shows.
+    expect(lines.join("").replace(/\s+/g, "")).toBe(`✗Nodirectoryat${path}`);
+  });
 
   it.effect("clears a success on the next key, and keeps a failure until the next action", () =>
     Effect.gen(function* () {

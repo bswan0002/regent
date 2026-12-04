@@ -10,6 +10,7 @@ import type { AttentionItemView } from "../src/attention/attention.ts";
 import {
   inboxLines,
   inboxRows,
+  itemPaneLines,
   itemStripLines,
   noDetails,
   summaryLine,
@@ -252,6 +253,22 @@ describe("regent tui's Inbox", () => {
         /^▌ » {2}lead/.test(tui.selectedLine() ?? ""),
       );
       expect(sent).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows a long draft's end, and keeps the footer", () =>
+    Effect.gen(function* () {
+      const { tui } = yield* inboxAt(80, 24, "style-pass");
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.lines().includes(" answer style-pass ›"));
+      yield* tui.press(`\u001B[200~${"word ".repeat(400)}end\u001B[201~`);
+      yield* tui.renders("the draft's end", () =>
+        tui.lines().some((line) => line.trimEnd().endsWith("word end")),
+      );
+      expect(tui.lines()).toHaveLength(24);
+      expect(tui.lines().at(-1)).toBe(
+        " ⏎ send  Esc cancel                                                      ? help",
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -570,6 +587,38 @@ describe("the Inbox's rows", () => {
     expect(text(itemStripLines(approval!, { now: NOW, details, homeDir: HOME_DIR }, 100))[1]).toBe(
       " Bash: make  in ~/elsewhere",
     );
+  });
+
+  it("shows an approval's whole input in the pane, not only what it acts on", () => {
+    const [approval] = rowsOf(INBOX_SAMPLE.attention);
+    const edit = {
+      ...APPROVAL,
+      tool: "Edit",
+      input: { file_path: "src/peek.ts", old_string: "a\nb", new_string: "c", cwd: "/x" },
+    };
+    const details = { ...DETAILS, approvals: new Map([[APPROVAL.id, edit]]) };
+    const pane = text(itemPaneLines(approval!, { now: NOW, details, homeDir: HOME_DIR }, [], 48));
+    expect(pane.slice(2, 7)).toEqual([
+      " Edit",
+      " src/peek.ts",
+      " old_string: a b",
+      " new_string: c",
+      " in /x",
+    ]);
+  });
+
+  it("ends a pane too short for the whole text in …, and keeps the item's keys", () => {
+    const rows = rowsOf(INBOX_SAMPLE.attention);
+    const message = rows.find((row) => row.what === "message")!;
+    const body = "word ".repeat(80).trim();
+    const details = { ...DETAILS, messages: [{ ...MESSAGES[0]!, id: message.messageId!, body }] };
+    const keys: Line = [{ text: "r reply" }];
+    const pane = text(
+      itemPaneLines(message, { now: NOW, details, homeDir: HOME_DIR }, keys, 30, 8),
+    );
+    expect(pane).toHaveLength(8);
+    expect(pane[5]!.endsWith("…")).toBe(true);
+    expect(pane.slice(6)).toEqual(["", " r reply"]);
   });
 
   it("shows where an approval's call runs, under the home directory as ~", () => {

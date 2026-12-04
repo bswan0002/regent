@@ -6,7 +6,17 @@
 import type { Key } from "ink";
 import { createElement as h, Fragment, type ReactElement } from "react";
 import type { InboxRow } from "./inbox.ts";
-import { cells, type Line, Rule, type Seg, seg, type Split, TextLine, wrapLine } from "./line.ts";
+import {
+  breakingWords,
+  cells,
+  type Line,
+  Rule,
+  type Seg,
+  seg,
+  type Split,
+  TextLine,
+  wrapLine,
+} from "./line.ts";
 
 /** What the composer's text becomes once sent. */
 export type ComposePurpose = "reply" | "answer" | "message" | "deny";
@@ -67,33 +77,19 @@ export const edited = (text: string, input: string, key: Key): string => {
   return withTyped(text, input);
 };
 
-/**
- * The text as segments, each word too wide for a line split into pieces that fit one, so it
- * wraps whole rather than being cut: what is shown is what is sent.
- */
-const textSegs = (text: string, widest: number): Line =>
-  text.split(/( +)/).flatMap((token) => {
-    if (token === "" || cells(token) <= widest) return token === "" ? [] : [seg(token)];
-    const pieces: Array<Seg> = [];
-    let piece = "";
-    for (const { segment } of graphemes.segment(token)) {
-      if (piece !== "" && cells(piece) + cells(segment) > widest) {
-        pieces.push(seg(piece));
-        piece = "";
-      }
-      piece += segment;
-    }
-    return [...pieces, seg(piece)];
-  });
-
 /** The cursor: a cell drawn inverse, at the end of the text. */
 const CURSOR: Seg = seg(" ", "cursor");
 
 /**
  * The composer's lines at `width`: its prompt and the text, wrapped at `width - 1` cells with
- * each line after the first hung under the text, and the cursor after the text.
+ * each line after the first hung under the text, and the cursor after the text. Past `maxLines`,
+ * the last ones, where the cursor is.
  */
-export const composerLines = (composing: Composing, width: number): ReadonlyArray<Line> => {
+export const composerLines = (
+  composing: Composing,
+  width: number,
+  maxLines = Number.POSITIVE_INFINITY,
+): ReadonlyArray<Line> => {
   const prompt: Line = [
     seg(" "),
     seg(PROMPTS[composing.purpose](composing.row.name), "muted"),
@@ -104,7 +100,9 @@ export const composerLines = (composing: Composing, width: number): ReadonlyArra
   const room = Math.max(1, width - 1);
   const indent: Line = [seg(" ".repeat(Math.min(cells(prompt), Math.max(0, room - 8))))];
   const lines = [
-    ...wrapLine([...prompt, ...textSegs(composing.text, room - cells(indent))], room, { indent }),
+    ...wrapLine([...prompt, ...breakingWords([seg(composing.text)], room - cells(indent))], room, {
+      indent,
+    }),
   ];
   // Wrapping drops the spaces a line ends in, which the cursor comes after.
   const trailing = composing.text === "" ? " " : (/ *$/.exec(composing.text)?.[0] ?? "");
@@ -114,28 +112,34 @@ export const composerLines = (composing: Composing, width: number): ReadonlyArra
   } else {
     lines.push([...indent, CURSOR]);
   }
-  return lines;
+  return lines.slice(-Math.max(1, maxLines));
 };
 
 /** The rows the composer takes at `width`, its rule included. */
-export const composerRows = (composing: Composing | null, width: number): number =>
-  composing === null ? 0 : 1 + composerLines(composing, width).length;
+export const composerRows = (
+  composing: Composing | null,
+  width: number,
+  maxLines = Number.POSITIVE_INFINITY,
+): number => (composing === null ? 0 : 1 + composerLines(composing, width, maxLines).length);
 
 /** The composer's rule, closing the pane with `split` when one is beside the list, then its lines. */
 export const Composer = ({
   composing,
   columns,
+  maxLines,
   split,
 }: {
   readonly composing: Composing;
   readonly columns: number;
+  /** The most lines of text it may take, so a long draft never pushes the footer away. */
+  readonly maxLines: number;
   readonly split: Split | null;
 }): ReactElement =>
   h(
     Fragment,
     {},
     h(Rule, { width: columns, split }),
-    ...composerLines(composing, columns).map((line, at) =>
+    ...composerLines(composing, columns, maxLines).map((line, at) =>
       h(TextLine, { key: at, line, width: columns }),
     ),
   );

@@ -326,7 +326,7 @@ describe("the detail's lines", () => {
 
   it("takes one line a part when the spec's wrapping is too tall, so what needs you shows", () => {
     const fix = SAMPLE.threads.find((each) => each.name === "fix-peek-scroll")!;
-    expect(text(paneLines(threadRow(fix), context(), 48, 8))).toEqual([
+    expect(text(paneLines(threadRow(fix), context(), 48, 9))).toEqual([
       " fix-peek-scroll  ■ needs approval",
       " worker · claude · claude-opus-5-5",
       " headless  ⎇ regent/fix-peek-scroll",
@@ -335,9 +335,32 @@ describe("the detail's lines", () => {
       " NEEDS YOU  i to act",
       " ! Bash wants approval: vp test run…",
       "   Approve with regent approve, or deny with…",
+      " UNDELIVERED  1 Message to it · wake 5/5",
     ]);
     // Tall enough, it wraps as the spec does.
     expect(paneLines(threadRow(fix), context(), 48, 15)).toHaveLength(15);
+  });
+
+  it("drops hints, then items, before the undelivered count, and says how many it left out", () => {
+    const fix = SAMPLE.threads.find((each) => each.name === "fix-peek-scroll")!;
+    expect(text(paneLines(threadRow(fix), context(), 48, 8)).slice(5)).toEqual([
+      " NEEDS YOU  i to act",
+      " ! Bash wants approval: vp test run…",
+      " UNDELIVERED  1 Message to it · wake 5/5",
+    ]);
+    const state: FleetState = {
+      ...SAMPLE,
+      attention: [
+        ...SAMPLE.attention,
+        item(fix, "A second item", "Its hint."),
+        item(fix, "A third item", "Its hint."),
+      ],
+    };
+    expect(text(paneLines(threadRow(fix), context(state), 48, 8)).slice(5)).toEqual([
+      " NEEDS YOU  i to act",
+      " +3 more",
+      " UNDELIVERED  1 Message to it · wake 5/5",
+    ]);
   });
 
   it("says how many settled Threads a fold holds and how to show or hide them", () => {

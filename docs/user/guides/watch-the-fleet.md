@@ -123,7 +123,7 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
  r reply  x mark read  o open Thread  i fleet  a read Messages  q quit   ? help
 ```
 
-Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows more of the selected item beside the list; a narrower one shows its first lines under it.
+Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows the whole selected item beside the list, with every argument of an approval's call, and ends in `…` when the pane is too short for it; a narrower one shows its first lines under it.
 
 | Key       | Action                                                                                                      |
 | --------- | ----------------------------------------------------------------------------------------------------------- |

@@ -161,16 +161,28 @@ const foldHint = (row: SettledRow): Line => [
   ),
 ];
 
-/** How far the pane wraps: the spec's line counts, or one line each when that is too tall. */
+/**
+ * How far the pane wraps: the spec's line counts, or one line each when that is too tall, then
+ * without the items' hints, then with fewer items and a line that says how many more the Inbox has.
+ */
 interface PaneForm {
   readonly request: number;
   readonly item: number;
   /** Blank lines between the sections. */
   readonly gaps: boolean;
+  readonly hints: boolean;
+  /** The most items shown. */
+  readonly items: number;
 }
 
-const FULL: PaneForm = { request: 3, item: 2, gaps: true };
-const COMPACT: PaneForm = { request: 1, item: 1, gaps: false };
+const FULL: PaneForm = {
+  request: 3,
+  item: 2,
+  gaps: true,
+  hints: true,
+  items: Number.POSITIVE_INFINITY,
+};
+const COMPACT: PaneForm = { ...FULL, request: 1, item: 1, gaps: false };
 
 const threadPane = (
   thread: FleetThread,
@@ -211,10 +223,17 @@ const threadPane = (
             seg("i", "accent", true),
             seg(" to act", "muted"),
           ],
-          ...items.flatMap((each) => [
-            ...wrap([...bang(each), seg(flat(each.summary))], form.item, [seg("  ")]),
-            ...wrap([seg("  "), seg(flat(each.hint), "muted")], form.item, [seg("  ")]),
-          ]),
+          ...items
+            .slice(0, form.items)
+            .flatMap((each) => [
+              ...wrap([...bang(each), seg(flat(each.summary))], form.item, [seg("  ")]),
+              ...(form.hints
+                ? wrap([seg("  "), seg(flat(each.hint), "muted")], form.item, [seg("  ")])
+                : []),
+            ]),
+          ...(items.length > form.items
+            ? wrap([seg(`+${items.length - form.items} more`, "muted")], 1)
+            : []),
         ];
   return [
     ...wrap(nameLine(thread), 1),
@@ -239,7 +258,7 @@ const threadPane = (
 
 /**
  * The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. Too
- * tall as the spec wraps them, they take one line each, so what needs you still shows.
+ * tall as the spec wraps them, they give way as `PaneForm` says, so the count still shows.
  */
 export const paneLines = (
   selected: FleetSelected,
@@ -256,8 +275,20 @@ export const paneLines = (
       height,
     );
   }
-  const full = threadPane(selected.thread, context, room, FULL);
-  const lines = full.length <= height ? full : threadPane(selected.thread, context, room, COMPACT);
+  const count = itemsOf(selected.thread, context).length;
+  const forms = [
+    FULL,
+    COMPACT,
+    ...Array.from({ length: count + 1 }, (_, dropped) => ({
+      ...COMPACT,
+      hints: false,
+      items: count - dropped,
+    })),
+  ];
+  const fitting = forms
+    .map((form) => threadPane(selected.thread, context, room, form))
+    .find((lines) => lines.length <= height);
+  const lines = fitting ?? threadPane(selected.thread, context, room, forms.at(-1)!);
   return inPane(lines).slice(0, height);
 };
 

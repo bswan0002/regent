@@ -52,6 +52,14 @@ const text = (lines: ReadonlyArray<Line>) =>
   lines.map((line) => line.map((part) => (part.role === "cursor" ? "█" : part.text)).join(""));
 
 describe("the composer", () => {
+  it("keeps the last lines, where the cursor is, past its most", () => {
+    const composing = { row: lead, purpose: "reply" as const, text: "word ".repeat(60) + "end" };
+    const all = text(composerLines(composing, 40));
+    expect(all.length).toBeGreaterThan(3);
+    expect(text(composerLines(composing, 40, 3))).toEqual(all.slice(-3));
+    expect(composerRows(composing, 40, 3)).toBe(4);
+  });
+
   it("prompts for what r does with the item, and d's reason", () => {
     const purposes = rows.map((row) => `${row.what}:${replyPurpose(row)}`);
     expect(purposes).toEqual([

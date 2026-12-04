@@ -4,7 +4,7 @@
  * action runs, `✓` when it succeeded, `✗` when it failed.
  */
 import { createElement as h, Fragment, type ReactElement } from "react";
-import { clipLine, type Line, seg, TextLine, wrapLine } from "./line.ts";
+import { breakingWords, clipLine, type Line, seg, TextLine, wrapLine } from "./line.ts";
 
 export type StatusKind = "busy" | "ok" | "err";
 
@@ -44,7 +44,10 @@ export const statusLines = (status: Status | null, columns: number): ReadonlyArr
   if (status === null) return [];
   if (status.kind !== "err") return [clipLine(statusLine(status), columns, { ellipsis: true })];
   return wrapLine(
-    statusLine({ ...status, text: status.text.replace(/\s+/g, " ").trim() }),
+    breakingWords(
+      statusLine({ ...status, text: status.text.replace(/\s+/g, " ").trim() }),
+      Math.max(1, columns),
+    ),
     columns,
   );
 };
