@@ -73,7 +73,7 @@ import {
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
 import { CliHost, type CliHostShape, daemonClient, requireHuman } from "./CliHost.ts";
-import { ExitCode, jsonFlag, printJson } from "./output.ts";
+import { ExitCode, jsonFlag, localClock, localDate, localTime, printJson } from "./output.ts";
 import {
   AgentShellRefused,
   humanOnly,
@@ -543,7 +543,7 @@ const showCommand = Command.make("show", {
                 `    due ${message.dueAt}  from ${party(message.sender)}: ${firstLine(message.body)}`,
             ),
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
-            `  created          ${thread.createdAt}`,
+            `  created          ${localTime(thread.createdAt)}`,
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
             `  Harness session  ${thread.session.current ?? none}${
               thread.session.held === true
@@ -570,7 +570,7 @@ const showCommand = Command.make("show", {
             `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
             ...thread.recentMessages.map(
               (message) =>
-                `    ${message.createdAt}  from ${party(message.sender)}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
+                `    ${localTime(message.createdAt)}  from ${party(message.sender)}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
             ),
             `  recent Hook runs ${thread.recentHookRuns.length === 0 ? none : ""}`,
             ...thread.recentHookRuns.map(
@@ -990,10 +990,7 @@ const formatFailure = (failure: FailureView | null | undefined, at: string) => {
   const label = failure.label === failure.class ? null : failure.label;
   if (failure.class === "unknown" && label === null) return undefined;
   const { resetsAt } = failure;
-  const reset =
-    resetsAt === null
-      ? ""
-      : `, resets ${resetsAt.slice(0, 10) === at.slice(0, 10) ? "" : `${resetsAt.slice(0, 10)} `}${resetsAt.slice(11, 16)}`;
+  const reset = resetsAt === null ? "" : `, resets ${resetText(resetsAt, at)}`;
   return `${FAILURE_CLASS[failure.class]}${label === null ? "" : ` (${label})`}${reset}`;
 };
 
@@ -1020,7 +1017,14 @@ const accountWait = (paused: AccountPause) =>
         : `until ${paused.until}`
   }`;
 
-const clock = (at: string) => at.slice(11, 19);
+const clock = (at: string) => localClock(new Date(at));
+
+/** A reset time to the minute, with its date only when it isn't `at`'s day. */
+const resetText = (resetsAt: string, at: string): string => {
+  const reset = new Date(resetsAt);
+  const day = localDate(reset);
+  return `${day === localDate(new Date(at)) ? "" : `${day} `}${localClock(reset).slice(0, 5)}`;
+};
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
 /** What a settle verdict means for the Messages (#413). */

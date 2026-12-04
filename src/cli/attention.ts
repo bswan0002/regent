@@ -13,14 +13,14 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import type { AttentionItemView } from "../attention/attention.ts";
 import { AttentionList, HumanInbox, HumanInboxRead } from "../attention/operations.ts";
-import { jsonFlag, printJson } from "./output.ts";
+import { jsonFlag, localTime, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 
 /** An Attention item as `regent attention` prints it, under its kind as `--json` names it. */
 export const formatAttentionItem = (item: AttentionItemView): string =>
   [
-    `${item.createdAt}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${item.resolvedAt}: ${item.resolution})`}`,
+    `${localTime(item.createdAt)}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${localTime(item.resolvedAt)}: ${item.resolution})`}`,
     `  ${item.summary}`,
     `  To resolve: ${item.hint}`,
   ].join("\n");
@@ -69,7 +69,7 @@ const inboxCommand = Command.make("inbox", {
       if (messages.length === 0) return yield* Console.log("Your Inbox is empty.");
       for (const message of messages) {
         yield* Console.log(
-          `${message.createdAt}  from ${message.from}${message.readAt === null ? "" : "  (read)"}\n${message.body
+          `${localTime(message.createdAt)}  from ${message.from}${message.readAt === null ? "" : "  (read)"}\n${message.body
             .split("\n")
             .map((line) => `  ${line}`)
             .join("\n")}`,

@@ -9,13 +9,13 @@ regent attention
 ```
 
 ```text
-2026-12-01T09:12:44.000Z  approval-pending  demo/general-2
+2026-12-01 09:12:44  approval-pending  demo/general-2
   demo/general-2 waits for your Approval 3f9c2a1b to run Bash: pnpm add zod.
   To resolve: Run `regent approve 3f9c2a1b` (add --session to allow it for the rest of the session) or `regent deny 3f9c2a1b [reason]`.
-2026-12-01T09:40:02.000Z  question-unanswered  demo/general-3
+2026-12-01 09:40:02  question-unanswered  demo/general-3
   demo/general-3 asked you a Question (question-…) that is still unanswered, because it was asked of you: Should the export include archived rows?
   To resolve: Read it with `regent requests`, and answer it with `regent answer question-… "..."`.
-2026-12-01T10:05:19.000Z  message-to-human  demo/general-1
+2026-12-01 10:05:19  message-to-human  demo/general-1
   demo/general-1 replied to your Request request-…: Reply to Request request-… ("Add tests for the date parser…
   To resolve: Read it with `regent inbox`, or answer with `regent send demo/general-1 "..."`.
 ```

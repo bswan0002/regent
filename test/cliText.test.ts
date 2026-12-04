@@ -82,7 +82,7 @@ describe("naming the human in output", () => {
     });
     expect(line).not.toMatch(/\bben\b/i);
     expect(line.split("\n")[0]).toBe(
-      "2026-12-01T10:00:00.000Z  message-to-human  app/reviewer  (resolved 2026-12-01T10:05:00.000Z: You read the Message.)",
+      "2026-12-01 10:00:00  message-to-human  app/reviewer  (resolved 2026-12-01 10:05:00: You read the Message.)",
     );
   });
 });
