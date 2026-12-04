@@ -28,6 +28,10 @@
  * - A quiet notice (#227) is regent's own note about its sender, so it has no sender note.
  * - A Message settling could not account for (#413, ADR-0017) says it may be a repeat, so the
  *   agent checks its own context before it acts on it. t3code never resends a prompt.
+ * - A delivery also has a one-line headline for a person (#504), which only the Claude channel
+ *   puts first, as Claude Code shows a channel Message by its first line alone. t3code renders
+ *   its own UI, so needs none. It goes before a leading slash command too: Claude Code wraps
+ *   channel content in `<channel>` and never parses a command in it.
  */
 
 import { firstLine } from "../requests/requests.ts";
@@ -310,4 +314,111 @@ const formatMessages = (
       return `[${index + 1}] ${from}${repeat}:\n${message.body}`;
     }),
   ].join("\n\n");
+};
+
+/**
+ * A delivery's headline (#504): one line for a person, which the Claude channel puts first,
+ * because Claude Code shows a channel Message as `← regent: <its first line>`, cut to the width.
+ * The notes that follow keep the ids it leaves out.
+ */
+export const formatHeadline = (
+  messages: ReadonlyArray<EnvelopeMessage>,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
+): string | undefined => {
+  const parts = messages.map((message) =>
+    headlinePart(message, senders, recipientProject, requests),
+  );
+  // Only a complete `all` batch's endings name their batch (`batchNotes`), with or without the
+  // endings the requester cancelled itself.
+  const batches = new Set(
+    messages.map((message) =>
+      message.request_part === "ending" && message.request_id != null
+        ? requests.get(message.request_id)?.batch?.batch_id
+        : undefined,
+    ),
+  );
+  if (batches.size === 1 && !batches.has(undefined)) {
+    const byVerb = new Map<string, Array<string>>();
+    for (const part of parts) byVerb.set(part.verb, [...(byVerb.get(part.verb) ?? []), part.who]);
+    return `batch complete: ${[...byVerb].map(([verb, who]) => `${series(who)} ${verb}`).join(", ")}`;
+  }
+  if (parts.length === 1) return parts[0]!.line;
+  return `${messages.length} messages: ${parts.map((part) => `${part.who} ${part.verb}`).join(", ")}`;
+};
+
+/** `a`, `a and b`, or `a, b, and c`. */
+const series = (names: ReadonlyArray<string>): string =>
+  names.length <= 2
+    ? names.join(" and ")
+    : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)!}`;
+
+interface HeadlinePart {
+  /** With `verb`, the Message's entry in a list of several: `touchups replied`. */
+  readonly who: string;
+  readonly verb: string;
+  /** Undefined for one Message the human typed: it reads as typed. */
+  readonly line: string | undefined;
+}
+
+const headlinePart = (
+  message: EnvelopeMessage,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest>,
+): HeadlinePart => {
+  if (fromRegent(message)) {
+    // Its text opens with its own note, which the `regent:` prefix would repeat.
+    const note = message.body
+      .trim()
+      .split("\n")[0]!
+      .replace(/^\[regent: /, "")
+      .replace(/\]$/, "");
+    return { who: "regent", verb: "wrote", line: firstLine(note) };
+  }
+  const body = firstLine(message.body);
+  const saying = (prefix: string) => (body === "" ? prefix : `${prefix}: ${body}`);
+  const sender = senders.get(message.sender);
+  if (sender?.self === true) {
+    return { who: "you", verb: "wrote earlier", line: saying("note to self") };
+  }
+  const who =
+    message.sender === "human"
+      ? "human"
+      : isHookSender(message.sender)
+        ? `hook ${hookNameOf(message.sender)}`
+        : sender === undefined
+          ? message.sender
+          : address(sender, recipientProject);
+  const request = message.request_id == null ? undefined : requests.get(message.request_id);
+  if (request !== undefined && message.request_part != null) {
+    const task = `"${firstLine(request.task, 60)}"`;
+    const question = request.kind === "question";
+    if (message.request_part === "request") {
+      const verb = question ? "asks" : "delegated";
+      return { who, verb, line: saying(`${who} ${verb}`) };
+    }
+    if (request.state === "replied") {
+      const verb = question ? "answered" : "replied";
+      return { who, verb, line: saying(`${who} ${verb}`) };
+    }
+    // An ending's sender is the responder, who did not end it unless it failed it itself.
+    if (question) {
+      return { who: "question", verb: request.state, line: `question ${request.state}: ${task}` };
+    }
+    if (request.state === "failed" && request.ended_by === message.sender) {
+      return { who, verb: "failed", line: saying(`${who} failed ${task}`) };
+    }
+    const line =
+      request.state === "failed"
+        ? saying(`request to ${who} failed ${task}`)
+        : `request to ${who} ${request.state}: ${task}`;
+    return { who: `request to ${who}`, verb: request.state, line };
+  }
+  return {
+    who,
+    verb: "wrote",
+    line: message.sender === "human" ? undefined : saying(who),
+  };
 };
