@@ -30,6 +30,10 @@ A **harness session** with turns that the **harness** can no longer resume: its 
 **on hold** (a Thread):
 A **Thread** waiting for the user because its session is **lost** but might still be live, so a new session could fork it. Its **Messages** wait in the **inbox** with outcome held. The user's next Message to it tells Regent to replace the session.
 
+**settled** (a Thread):
+A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, or the user's own **attach**, puts it back in play.
+_Avoid_: Done, closed, idle, archived
+
 **daemon**:
 The long-running Regent process that owns every **Thread** and drives **headless** ones.
 
@@ -158,7 +162,7 @@ The **Messages** addressed to a **Thread** that it has not yet received.
 _Avoid_: Queue, mailbox
 
 **delivery**:
-One attempt to give a **Thread** **Messages** from its **inbox**, as a prompt or a steer. It is _sent_ from the moment Regent starts writing it to the **harness**. Past that point Regent treats it as possibly read, and puts its Messages back in the inbox only with evidence that the harness never read them. Once the process it was sent to is gone, Regent _settles_ it on the harness's own record: read, unread, or unknown. An unknown one's Messages go again, marked as a _possible repeat_.
+One attempt to give a **Thread** **Messages** from its **inbox**, as a prompt or a steer. It is _sent_ from the moment Regent starts writing it to the **harness**. Past that point Regent treats it as possibly read, and puts its Messages back in the inbox only with evidence that the harness never read them. Once the process it was sent to is gone, Regent _resolves_ it on the harness's own record: read, unread, or unknown. An unknown one's Messages go again, marked as a _possible repeat_.
 _Avoid_: Hand-off, handing over (an **attach**'s handoff passes the **lease**, not a prompt)
 
 **delivery mode**:
@@ -180,7 +184,7 @@ Something only the user can unblock or should know, surfaced rather than left si
 _Avoid_: Notification, alert
 
 **hook**:
-A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, or archived, a **Request** it serves ends, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
+A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, settled, unsettled, or archived, a **Request** it serves ends, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
 _Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces

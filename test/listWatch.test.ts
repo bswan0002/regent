@@ -66,7 +66,12 @@ describe("regent list --watch", () => {
           lead,
         ]);
         const printed: Array<PrintedLine> = [yield* watch.next];
-        expect(JSON.parse(printed[0]!.text)).toEqual({ project: null, threads: [], problems: [] });
+        expect(JSON.parse(printed[0]!.text)).toEqual({
+          project: null,
+          threads: [],
+          problems: [],
+          settledHidden: 0,
+        });
         // The CLI reads the daemon over its socket, so a line may come after a drain: read until
         // the one expected. The children's turns print lines of their own as their states change.
         const until = (expected: ReadonlyArray<string>) =>
@@ -103,6 +108,26 @@ describe("regent list --watch", () => {
       yield* delegate(fixture, "lead");
       expect(yield* watch.next).toEqual({ to: "stdout", text: "" });
       expect((yield* watch.next).text).toMatch(/^NAME +PROJECT.*\nlead +alpha +pi /);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a Thread out once it is settled, and counts it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const advisor = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "advisor",
+      })).thread;
+      const watch = yield* makeCli(fixture).start(["list", "--watch", "--project", "alpha"]);
+      expect((yield* watch.next).text).toMatch(/^NAME +PROJECT.*\nadvisor +alpha +pi /);
+
+      yield* fixture.verbs.human.settle({ thread: { ref: advisor.id } });
+      expect(yield* watch.next).toEqual({ to: "stdout", text: "" });
+      expect(yield* watch.next).toEqual({ to: "stdout", text: "No Threads in project alpha." });
+      expect(yield* watch.next).toEqual({
+        to: "stdout",
+        text: "1 settled Thread hidden; --settled lists it.",
+      });
     }).pipe(Effect.scoped),
   );
 

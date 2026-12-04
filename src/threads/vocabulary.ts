@@ -30,12 +30,15 @@ export type PermissionMode = typeof PermissionMode.Type;
 /**
  * A Thread's mode as `regent list` and `regent tui` show it. The fleet keeps an archived Thread
  * while it holds an attention item (#53), and a bare `archived` there reads as an archive that
- * failed (#512), so the mode says what waits on the user.
+ * failed (#512), so the mode says what waits on the user. A settled Thread (#511) shows `settled`.
  */
 export const modeLabel = (
-  thread: Pick<ThreadView, "mode" | "archivedAt" | "attentionCount" | "attentionKinds">,
+  thread: Pick<
+    ThreadView,
+    "mode" | "archivedAt" | "settledAt" | "attentionCount" | "attentionKinds"
+  >,
 ): string => {
-  if (thread.archivedAt === null) return thread.mode;
+  if (thread.archivedAt === null) return thread.settledAt == null ? thread.mode : "settled";
   if (thread.attentionCount === 0) return "archived";
   return thread.attentionKinds?.includes("workspace-kept") === true
     ? "archived · workspace kept"

@@ -982,6 +982,15 @@ const humanIdentity = Effect.gen(function* () {
   yield* renameInJson("effect_outbox", "effect_id", "payload_json");
 });
 
+/**
+ * Settled Threads (#511): when a live Thread was settled, done for now and hidden from the default
+ * views, or null while it is in play. Every existing Thread starts live.
+ */
+const settled = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN settled_at INTEGER`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1013,4 +1022,5 @@ export const migrations = {
   "28_delivery_send": deliverySend,
   "29_possible_repeat": possibleRepeat,
   "30_human_identity": humanIdentity,
+  "31_settled": settled,
 };
