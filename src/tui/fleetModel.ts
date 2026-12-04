@@ -145,7 +145,7 @@ export const attachFailures = (state: FleetState, threadId: string): ReadonlyArr
 
 /**
  * The rows shown: a heading per project, then its Threads depth first. Settled Threads fold
- * (#514): a parent's settled children into one line after its live ones, and the project's settled
+ * (#514): a parent's settled children into one line after the rest, and the project's settled
  * roots into one group at its bottom. A settled Thread with a live descendant keeps its row, so
  * the tree holds.
  */
@@ -178,37 +178,41 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
     const collapsedProject = view.collapsedProjects.has(project);
     rows.push({ kind: "project", project, threads: threads.length, collapsed: collapsedProject });
     if (collapsedProject) continue;
-    const fold = (parent: string | null, folded: ReadonlyArray<FleetThread>, depth: number) => {
+    /**
+     * Siblings under `parent` (null for roots): those that hold a row, then the rest folded into
+     * one line. Inside an expanded fold every Thread is settled, so its subtree shows whole
+     * rather than folding again at each level.
+     */
+    const siblings = (
+      parent: string | null,
+      list: ReadonlyArray<FleetThread>,
+      depth: number,
+      folding: boolean,
+    ) => {
+      const folded = folding ? list.filter((thread) => !holdsRow(thread)) : [];
+      for (const thread of list) if (!folded.includes(thread)) visit(thread, depth, folding);
       if (folded.length === 0) return;
       const key = settledKeyOf(project, parent);
       const collapsed = !view.expandedSettled.has(key);
       rows.push({ kind: "settled", key, project, parent, depth, count: folded.length, collapsed });
-      if (!collapsed) for (const thread of folded) visit(thread, depth + 1);
+      if (!collapsed) for (const thread of folded) visit(thread, depth + 1, false);
     };
-    const visit = (thread: FleetThread, depth: number) => {
+    const visit = (thread: FleetThread, depth: number, folding: boolean) => {
       const own = children.get(thread.id) ?? [];
       const collapsed = view.collapsed.has(thread.id);
       rows.push({ kind: "thread", thread, depth, children: own.length, collapsed });
-      if (collapsed) return;
-      for (const child of own) if (holdsRow(child)) visit(child, depth + 1);
-      fold(
-        thread.id,
-        own.filter((child) => !holdsRow(child)),
-        depth + 1,
-      );
+      if (!collapsed) siblings(thread.id, own, depth + 1, folding);
     };
-    for (const root of roots) if (holdsRow(root)) visit(root, 0);
-    fold(
-      null,
-      roots.filter((root) => !holdsRow(root)),
-      0,
-    );
+    siblings(null, roots, 0, true);
   }
   return rows;
 };
 
+/** Whether `s` may move the selection to the Thread: it is in play, neither settled nor archived. */
+const inPlay = (thread: FleetThread) => thread.archivedAt === null && thread.settledAt == null;
+
 /**
- * Where `s` moves the selection (#514): the next live Thread after `threadId` in tree order,
+ * Where `s` moves the selection (#514): the next Thread in play after `threadId` in tree order,
  * wrapping around, or null when no other is shown. Planned before the settle, as t3code's
  * `planForwardNavigation` (`apps/web/src/components/Sidebar.tsx:1669-1690`, commit 73c1866), so
  * the Thread's own row leaving the tree cannot change it.
@@ -219,7 +223,7 @@ export const nextUnsettled = (rows: ReadonlyArray<Row>, threadId: string): strin
   if (at === -1) return null;
   for (let step = 1; step < threadRows.length; step++) {
     const { thread } = threadRows[(at + step) % threadRows.length]!;
-    if (!hiddenAsSettled(thread)) return thread.id;
+    if (inPlay(thread)) return thread.id;
   }
   return null;
 };

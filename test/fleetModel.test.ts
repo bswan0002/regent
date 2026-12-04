@@ -136,7 +136,7 @@ describe("treeRows", () => {
     ]);
   });
 
-  it("folds an expanded settled Thread's own settled children under it", () => {
+  it("shows an expanded settled Thread's subtree whole, without folding it again", () => {
     const state = fleet(
       thread("lead"),
       thread("worker", { parent: "lead", settled: true }),
@@ -151,7 +151,7 @@ describe("treeRows", () => {
       "lead",
       "  ▾ 1 settled",
       "    worker (settled)",
-      "      ▸ 1 settled",
+      "      reviewer (settled)",
     ]);
   });
 
@@ -183,7 +183,7 @@ describe("nextUnsettled", () => {
   );
   const rows = treeRows(state, view({ expandedSettled: new Set([settledKeyOf("alpha", "lead")]) }));
 
-  it("is the next live Thread in tree order, past settled rows", () => {
+  it("is the next Thread in play in tree order, past settled rows", () => {
     expect(nextUnsettled(rows, "a")).toBe("c");
   });
 
@@ -193,6 +193,19 @@ describe("nextUnsettled", () => {
 
   it("starts after a settled row too", () => {
     expect(nextUnsettled(rows, "b")).toBe("lead");
+  });
+
+  it("passes over an archived Thread, settled or not", () => {
+    const shown = treeRows(
+      fleet(
+        thread("first"),
+        thread("gone", { archived: true }),
+        thread("gone-settled", { archived: true, settled: true }),
+        thread("next"),
+      ),
+      view(),
+    );
+    expect(nextUnsettled(shown, "first")).toBe("next");
   });
 
   it("is null when no other live Thread is shown", () => {

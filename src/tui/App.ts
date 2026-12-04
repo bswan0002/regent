@@ -8,7 +8,7 @@
  * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
  * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
  * `v` opens peek through the Rex executor port (`peek`). Settled Threads fold away (#514): `s`
- * settles the selected Thread and moves on to the next live one, and `u` unsettles it
+ * settles the selected Thread and moves on to the next one in play, and `u` unsettles it
  * (`settle`). Attaching, settling, and unsettling are the only changes it makes (spec #156,
  * reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
  * line.
@@ -226,6 +226,9 @@ export const App = ({
   const [expandedSettled, setExpandedSettled] = useState<ReadonlySet<string>>(new Set());
   const [everyProject, setEveryProject] = useState(all || home === null);
   const [selected, setSelected] = useState<string | null>(null);
+  // The selection as the latest input left it, for a settle that resolves after the user moved.
+  const selectedNow = useRef(selected);
+  selectedNow.current = selected;
   const [status, setStatus] = useState<string>("");
   const [ended, setEnded] = useState<string | null>(null);
   const [clock, setClock] = useState(now);
@@ -354,12 +357,14 @@ export const App = ({
     if (key.return) return open(current.thread);
     if (input === "s") {
       const thread = current.thread;
-      // Planned before the settle, and followed only once it succeeds (#514).
+      // Planned before the settle, and followed only once it succeeds and only if the user has
+      // not moved meanwhile, as t3code's `attemptSettle` (`Sidebar.tsx:1693-1733`) does (#514).
       const next = nextUnsettled(rows, thread.id);
+      const from = selected;
       setStatus(`Settling ${thread.name}…`);
       void settle(thread).then((result) => {
         setStatus(result.message);
-        if (result.done && next !== null) setSelected(next);
+        if (result.done && next !== null && selectedNow.current === from) setSelected(next);
       });
       return;
     }

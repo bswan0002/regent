@@ -30,7 +30,7 @@ A Codex Thread's headless process keeps running while you're attached, and the T
 
 ## Claude Code lists a Thread's children
 
-An attached Claude Code Thread lists its live [children](../reference/glossary.md#child), and theirs, above the prompt, one line each: name, harness, turn state, the [Request](../reference/glossary.md#request) it works on and how long ago it arrived, and `!2` for two open [attention items](../reference/glossary.md#attention-item). Click a line to attach that child, or to focus its TUI if it's already attached. The list needs a Claude Code with plugin mods; without them, the rest of the plugin works the same. For other harnesses, `regent tui` shows the same tree.
+An attached Claude Code Thread lists its live [children](../reference/glossary.md#child), and theirs, above the prompt, one line each: name, harness, turn state, the [Request](../reference/glossary.md#request) it works on and how long ago it arrived, and `!2` for two open [attention items](../reference/glossary.md#attention-item). Click a line to attach that child, or to focus its TUI if it's already attached. The list needs a Claude Code with plugin mods; without them, the rest of the plugin works the same. Settled and archived children drop out of the list. For other harnesses, `regent tui` shows the same tree, with settled children folded.
 
 ## pi has no permission prompts
 

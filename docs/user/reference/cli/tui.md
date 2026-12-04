@@ -2,7 +2,7 @@
 
 # regent tui
 
-Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next live one; u unsettles it. Opening, settling, and unsettling are the only changes it makes.
+Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. Opening, settling, and unsettling are the only changes it makes.
 
 ```sh
 regent tui [flags]

@@ -375,7 +375,7 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "s settles the selected Thread and moves on to the next live one, wrapping, unless it is busy",
+    "s settles the selected Thread and moves on to the next one in play, wrapping, unless it is busy",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
