@@ -9,8 +9,8 @@ import { type Line, seg, TextLine } from "./line.ts";
 export type StatusKind = "busy" | "ok" | "err";
 
 /**
- * An action's outcome on the status line. The app tells statuses apart by identity: an action's
- * follow-up replaces only the status that action put up.
+ * An action's status. The app tells statuses apart by identity: an action's outcome replaces the
+ * status that action put up, or nothing, never another action's, unless the outcome is a failure.
  */
 export interface Status {
   readonly kind: StatusKind;
@@ -25,7 +25,6 @@ export const err = (text: string): Status => ({ kind: "err", text });
 export const afterKey = (status: Status | null): Status | null =>
   status?.kind === "err" ? status : null;
 
-/** The status line's text, styled. */
 const statusLine = ({ kind, text }: Status): Line => {
   switch (kind) {
     case "busy":

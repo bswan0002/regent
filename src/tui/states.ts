@@ -20,6 +20,12 @@ export interface NoticeModel {
 
 const INDENT = "   ";
 
+/** `regent new` for the scope shown, which may not be the cwd's project (`regent tui --project`). */
+const newCommand = (project: string | null) =>
+  project === null || project === NO_PROJECT
+    ? `regent new --name <name> "<task>"`
+    : `regent new --project ${project} --name <name> "<task>"`;
+
 /** Where Threads are missing from: the project, or no project. */
 const missingFrom = (project: string | null) =>
   project === null
@@ -37,7 +43,7 @@ export const noticeLines = ({ loaded, lost, rows, project }: NoticeModel): Reado
   if (rows > 0) return [];
   return [
     [seg(`${INDENT}${missingFrom(project)}`)],
-    [seg(`${INDENT}Start one with `, "muted"), seg(`regent new <name> "<task>"`)],
+    [seg(`${INDENT}Start one with `, "muted"), seg(newCommand(project))],
     // With one project shown, `p` shows every project; with every one shown, there is nowhere to go.
     ...(project === null
       ? []
@@ -51,11 +57,14 @@ export const noticeLines = ({ loaded, lost, rows, project }: NoticeModel): Reado
   ];
 };
 
-/** The line under the header once the fleet stream has ended: one row, so clicks still map. */
+/**
+ * The line under the header once the fleet stream has ended. One row, its reason folded onto it,
+ * so a click's screen row still maps to the tree's row.
+ */
 const lostLine = (reason: string): Line => [
   seg(" "),
   seg("✗", "err"),
-  seg(` Lost the Daemon: ${reason}`),
+  seg(` Lost the Daemon: ${reason.replace(/\s+/g, " ").trim()}`),
 ];
 
 /** The screen rows the lost line takes under the header. */

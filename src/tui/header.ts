@@ -1,13 +1,8 @@
 /**
- * The TUI's header section (spec `docs/research/tui-redesign.md`, Header): where you are and how
- * the fleet is doing, then a full-width rule.
- *
- * ` regent · <scope>   Fleet  Inbox 3        ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval`
- *
- * Each group is fitted whole, never cut, as Ben's pi style footer and pi's own footer treat theirs
- * (`~/Dev/pi-package/extensions/style/index.ts:273–306`, pi's `footer.js:149–249`): the tallies
- * try a long form, then a short one, then go; then the archived mark goes, then the tabs. Only the
- * scope itself is ever clipped, and only when nothing else is left.
+ * The TUI's header section (spec `docs/research/tui-redesign.md`, Header). Each group is fitted
+ * whole, never cut, as Ben's pi style footer and pi's own footer treat theirs
+ * (`~/Dev/pi-package/extensions/style/index.ts:273–306`, pi's `footer.js:149–249`). Only the scope
+ * is ever clipped, once nothing else is left.
  */
 import { createElement as h, Fragment, type ReactElement } from "react";
 import type { TurnState } from "../headless/readModel.ts";
@@ -30,7 +25,7 @@ const TALLIED: ReadonlyArray<readonly [TurnState, string]> = [
 
 export type Tallies = Readonly<Partial<Record<TurnState, number>>>;
 
-/** How many Threads are in each state, leaving out settled and archived ones. */
+/** How many Threads are in each state, leaving out settled and archived ones. Empty while none are. */
 export const talliesOf = (threads: ReadonlyArray<FleetThread>): Tallies => {
   const counts: Partial<Record<TurnState, number>> = {};
   for (const thread of threads) {
@@ -65,8 +60,8 @@ export interface HeaderModel {
   readonly view: HeaderView;
   /** The open items in the Inbox, counted on its tab when not 0. */
   readonly inbox: number;
-  /** The fleet's tallies, or null while there are none to show: connecting, or no Threads. */
-  readonly tallies: Tallies | null;
+  /** The fleet's tallies: none while it connects or has no Threads in play. */
+  readonly tallies: Tallies;
 }
 
 /** At least this many spaces between the left groups and the tallies. */
@@ -99,7 +94,7 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
     [...brand, ...archived],
     brand,
   ];
-  const rights = model.tallies === null ? [] : tallyForms(model.tallies);
+  const rights = tallyForms(model.tallies);
   for (const left of lefts) {
     for (const right of rights) {
       const room = width - MARGIN - cells(left) - cells(right);

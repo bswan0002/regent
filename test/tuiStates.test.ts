@@ -9,9 +9,8 @@ import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { App, type FleetFeed } from "../src/tui/App.ts";
-import type { AttachStatus } from "../src/tui/attach.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
-import { err } from "../src/tui/statusLine.ts";
+import { err, type Status } from "../src/tui/statusLine.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 
 const KEYS = { down: "\u001B[B", enter: "\r" };
@@ -49,7 +48,7 @@ const FLEET = [
 
 /** `regent tui` in project `regent` over a feed the test drives. */
 const renderStates = (
-  options: { readonly columns?: number; readonly attach?: () => Promise<AttachStatus> } = {},
+  options: { readonly columns?: number; readonly attach?: () => Promise<Status> } = {},
 ) =>
   Effect.gen(function* () {
     let emit: (event: FleetEvent<FleetThread>) => void = () => {};
@@ -67,8 +66,7 @@ const renderStates = (
         render(
           createElement(App, {
             feed,
-            attach:
-              options.attach ?? (() => Promise.resolve({ status: err("unused"), opening: false })),
+            attach: options.attach ?? (() => Promise.resolve(err("unused"))),
             peek: () => peekResult(),
             settle: () => Promise.resolve({ message: "", done: true }),
             unsettle: () => Promise.resolve({ message: "", done: true }),
@@ -121,7 +119,8 @@ describe("regent tui's states", () => {
         " regent · regent   Fleet  Inbox",
         RULE,
         "   No Threads in regent yet.",
-        `   Start one with regent new <name> "<task>"`,
+        // The spec's `regent new <name> "<task>"` is not regent new's syntax: the name is a flag.
+        `   Start one with regent new --project regent --name <name> "<task>"`,
         "   or press p to see every project.",
       ]);
     }).pipe(Effect.scoped),
@@ -143,6 +142,18 @@ describe("regent tui's states", () => {
       }
     }).pipe(Effect.scoped),
   );
+
+  it.effect("folds a reason of several lines onto one, so clicks still map to rows", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates();
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
+      yield* tui.end("socket closed\n  at the far end");
+      yield* tui.renders("the lost Daemon", () => tui.lines()[2]?.includes("Lost") === true);
+      expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon: socket closed at the far end");
+      expect(tui.lines()[3]).not.toContain("far end");
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("regent tui's status line", () => {
@@ -151,7 +162,7 @@ describe("regent tui's status line", () => {
       const reason = "Couldn't open band-dots: the layout command exited 1 (rex: no such window)";
       const tui = yield* renderStates({
         columns: 40,
-        attach: () => Promise.resolve({ status: err(reason), opening: false }),
+        attach: () => Promise.resolve(err(reason)),
       });
       yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
       yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
@@ -199,6 +210,15 @@ describe("regent tui's status line", () => {
       expect(text()).not.toContain("Peek failed");
       release("Opened peek again.");
       yield* tui.renders("the second success", () => text().includes(" ✓ Opened peek again."));
+
+      // A key clears a busy status, and the action's outcome still shows once it arrives.
+      yield* tui.setPeek(() => new Promise((resolve) => (release = resolve)));
+      yield* tui.press("v");
+      yield* tui.renders("the third peek running", () => text().includes(" ◌ Opening peek"));
+      yield* tui.press(KEYS.down);
+      yield* tui.renders("the busy status cleared", () => !text().includes(" ◌ Opening peek"));
+      release("Opened peek late.");
+      yield* tui.renders("the late success", () => text().includes(" ✓ Opened peek late."));
     }).pipe(Effect.scoped),
   );
 });

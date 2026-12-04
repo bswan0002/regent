@@ -53,7 +53,7 @@ describe("the TUI's header", () => {
       { ...SAMPLE, archived: true },
       { ...SAMPLE, project: null, inbox: 0 },
       { ...SAMPLE, project: "a-project-with-a-rather-long-name" },
-      { ...SAMPLE, tallies: null },
+      { ...SAMPLE, tallies: {} },
     ];
     for (const model of models) {
       for (let width = 30; width <= 140; width++) {
@@ -82,13 +82,13 @@ describe("the TUI's header", () => {
   });
 
   it("leaves the right side empty while there are no tallies, and the Inbox count off at 0", () => {
-    expect(text(headerLine({ ...SAMPLE, inbox: 0, tallies: null }, 80))).toBe(
+    expect(text(headerLine({ ...SAMPLE, inbox: 0, tallies: {} }, 80))).toBe(
       " regent · regent   Fleet  Inbox",
     );
     expect(text(headerLine({ ...SAMPLE, tallies: { idle: 4 } }, 80))).toBe(
       " regent · regent   Fleet  Inbox 3",
     );
-    expect(text(headerLine({ ...SAMPLE, project: "~", tallies: null }, 80))).toMatch(
+    expect(text(headerLine({ ...SAMPLE, project: "~", tallies: {} }, 80))).toMatch(
       /^ regent · No project {3}Fleet/,
     );
   });

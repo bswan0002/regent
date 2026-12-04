@@ -135,6 +135,6 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
     ),
   );
 
-/** A full-width `─` rule, faint, as the header and footer draw under and over the body. */
+/** A full-width rule. */
 export const Rule = ({ width }: { readonly width: number }): ReactElement =>
   h(TextLine, { line: [seg("─".repeat(Math.max(0, width)), "faint")], width });

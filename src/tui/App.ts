@@ -27,7 +27,6 @@
 import { Box, type DOMElement, measureElement, useApp, useInput, useWindowSize } from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
-import type { AttachStatus } from "./attach.ts";
 import {
   applyFleetEvent,
   attachFailures,
@@ -75,8 +74,8 @@ export interface FleetFeed {
 
 export interface AppProps {
   readonly feed: FleetFeed;
-  /** Attaches the Thread, resolving with what the status line says. */
-  readonly attach: (thread: FleetThread) => Promise<AttachStatus>;
+  /** Attaches the Thread, resolving with what the status line says: busy while it opens. */
+  readonly attach: (thread: FleetThread) => Promise<Status>;
   /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
   /** Settles the Thread unless it is busy, resolving with what the status line says (`s`). */
@@ -210,7 +209,7 @@ export const App = ({
     if (phase === "headless" && !opening.caughtUp) return;
     setOpening(null);
     const next = phase === "running" ? ok(`Opened ${opening.name}.`) : null;
-    setStatus((shown) => (shown === opening.status ? next : shown));
+    setStatus((shown) => (shown === opening.status || shown === null ? next : shown));
   }, [fleet, opening]);
 
   useEffect(() => {
@@ -253,12 +252,13 @@ export const App = ({
   const listStart = HEADER_LINES + lostLines(ended) + bodyHeadingLines(narrow, rows.length);
 
   /**
-   * Puts an action's follow-up on the status line in place of `asked`, what the action put up
-   * first: unless another status has replaced that, as a key or another action does. A failure
-   * shows whatever is up, because its reason may show nowhere else.
+   * Puts an action's outcome up in place of `asked`, its busy status, or of nothing once a key
+   * cleared that, but never over another action's status, unless the outcome is a failure.
    */
-  const follow = (asked: Status | null, next: Status | null) =>
-    setStatus((shown) => (next?.kind === "err" || shown === asked ? next : shown));
+  const follow = (asked: Status, next: Status) =>
+    setStatus((shown) => (next.kind === "err" || shown === asked || shown === null ? next : shown));
+  const settled = (result: SettleStatus) =>
+    result.done ? ok(result.message) : err(result.message);
 
   const foldSettled = (row: SettledRow, collapse: boolean) =>
     setExpandedSettled((set) => toggled(set, row.key, !collapse));
@@ -268,13 +268,13 @@ export const App = ({
     const asked = busy(`Opening ${thread.name}…`);
     setStatus(asked);
     const earlierFailures = new Set(attachFailures(fleet, thread.id));
-    void attach(thread).then((result) => {
-      follow(asked, result.status);
-      if (result.opening) {
+    void attach(thread).then((replied) => {
+      follow(asked, replied);
+      if (replied.kind === "busy") {
         setOpening({
           threadId: thread.id,
           name: thread.name,
-          status: result.status,
+          status: replied,
           earlierFailures,
           caughtUp: false,
         });
@@ -315,16 +315,14 @@ export const App = ({
       const asked = busy(`Settling ${thread.name}…`);
       setStatus(asked);
       void settle(thread).then((result) => {
-        follow(asked, result.done ? ok(result.message) : err(result.message));
+        follow(asked, settled(result));
         if (result.done && next !== null && selectedNow.current === from) setSelected(next);
       });
     },
     unsettle: (thread) => {
       const asked = busy(`Unsettling ${thread.name}…`);
       setStatus(asked);
-      void unsettle(thread).then((result) =>
-        follow(asked, result.done ? ok(result.message) : err(result.message)),
-      );
+      void unsettle(thread).then((result) => follow(asked, settled(result)));
     },
     toggleHelp: () => {
       setHelp((shown) => !shown);
@@ -353,7 +351,6 @@ export const App = ({
 
   const view = help ? "help" : "fleet";
   useInput((input, key) => {
-    // The next key clears a success or busy message; an action it runs puts up its own.
     setStatus(afterKey);
     dispatch(view, keyOf(input, key), actions, current);
   });
@@ -389,7 +386,7 @@ export const App = ({
         archived,
         view: "fleet",
         inbox: attentionCount,
-        tallies: fleet.loaded && rows.length > 0 ? talliesOf(shown.threads) : null,
+        tallies: talliesOf(shown.threads),
         columns,
       }),
       h(DaemonLost, { reason: ended, columns }),

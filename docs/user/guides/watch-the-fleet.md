@@ -50,7 +50,7 @@ In a narrow pane, such as a side pane beside your orchestrator, each Thread gets
 
 The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an [approval](../reference/glossary.md#approval). Widen the pane and the full table comes back.
 
-Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`. If the daemon goes away, a line under the header says `✗ Lost the Daemon:` and why, and the last tree stays on screen, dimmed.
+Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`. If the [daemon](../reference/glossary.md#daemon) goes away, a line under the header says `✗ Lost the Daemon:` and why, and the last tree stays on screen, dimmed.
 
 ## 2. Move around
 
