@@ -13,10 +13,14 @@
  * `v` opens peek through the Rex executor port (`peek`). `i` or Tab switches to the Inbox view (#547), which lists every open attention item in
  * scope with its Message, question, or call (`inbox.ts`), read through the Daemon's own queries
  * (`inboxSource.ts`); there `x` marks a Message read, `o` opens the item's Thread, `v` peeks at it,
- * and `a` shows the Messages already read. Settled Threads fold away (#514): `s`
- * settles the selected Thread and moves on to the next one in play, and `u` unsettles it
- * (`settle`). Attaching, settling, unsettling, and marking a Message read are the only changes it
- * makes (spec #156, reversing #44; spec #541's decision 6). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
+ * and `a` shows the Messages already read. The Inbox answers what only the user can (#548): `y` and
+ * `Y` allow an approval, `d` denies it, `r` answers a question, replies to a Message, or messages
+ * the item's Thread, and `b` resets a spent Wake budget; `r` and `d` open the composer
+ * (`composer.ts`), which takes keys as text until `⏎` sends or `Esc` cancels. Settled Threads fold
+ * away (#514): `s` settles the selected Thread and moves on to the next one in play, and `u`
+ * unsettles it (`settle`). Besides attaching, settling, and unsettling, it changes only what the
+ * user answers in the Inbox, each on a key pressed on a selected item; it never stops or archives
+ * a Thread, or sends a Message by itself (spec #156, reversing #44; spec #541's decision 6). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
  * line.
  *
  * The app holds the state and lays out the sections, each in its own module: the header
@@ -49,6 +53,7 @@ import {
 } from "./fleetModel.ts";
 import {
   type BindingContext,
+  bindingFor,
   dispatch,
   type FleetActions,
   helpEntries,
@@ -57,6 +62,7 @@ import {
   type FleetSelected,
 } from "./bindings.ts";
 import { Body, InboxBody, Pane } from "./body.ts";
+import { Composer, type Composing, composerRows, edited, sendable } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
@@ -214,6 +220,13 @@ export const App = ({
   const detailsNow = useRef(details);
   detailsNow.current = details;
   const [inboxSelected, setInboxSelected] = useState<string | null>(null);
+  const [composing, setComposingState] = useState<Composing | null>(null);
+  // The composer as the latest key left it: keys typed faster than a render each see the last.
+  const composingNow = useRef(composing);
+  const setComposing = (next: Composing | null) => {
+    composingNow.current = next;
+    setComposingState(next);
+  };
   // Where the selected item was, for the one after it once it leaves the Inbox.
   const inboxAt = useRef(0);
   const project = everyProject ? null : home;
@@ -497,6 +510,43 @@ export const App = ({
       void inbox.markRead(row).then((result) => follow(asked, result));
     },
     toggleRead: () => setShowRead((shown) => !shown),
+    answerApproval: (row, choice) => {
+      const asked = busy(`Allowing ${row.name}'s call…`);
+      setStatus(asked);
+      void inbox.answerApproval(row, choice).then((result) => follow(asked, result));
+    },
+    compose: (row, purpose) => setComposing({ row, purpose, text: "" }),
+    resetBudget: (row) => {
+      const asked = busy(`Resetting ${row.name}'s Wake budget…`);
+      setStatus(asked);
+      void inbox.resetBudget(row).then((result) => follow(asked, result));
+    },
+    send: () => {
+      const composing = composingNow.current;
+      if (composing === null || !sendable(composing)) return;
+      setComposing(null);
+      const { row, purpose } = composing;
+      const text = composing.text.trim();
+      const asked = busy(
+        purpose === "deny"
+          ? `Denying ${row.name}'s call…`
+          : purpose === "answer"
+            ? `Answering ${row.name}…`
+            : `Sending your ${purpose === "reply" ? "reply" : "Message"} to ${row.name}…`,
+      );
+      setStatus(asked);
+      const sent =
+        purpose === "deny"
+          ? inbox.answerApproval(row, {
+              decision: "deny",
+              ...(text === "" ? {} : { reason: text }),
+            })
+          : purpose === "answer"
+            ? inbox.answerQuestion(row, text)
+            : inbox.send(row, text);
+      void sent.then((result) => follow(asked, result));
+    },
+    cancelCompose: () => setComposing(null),
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);
       setStatus(asked);
@@ -512,10 +562,19 @@ export const App = ({
   };
 
   const inInbox = mode === "inbox";
-  const view = help ? "help" : mode;
+  // The composer takes every key its bindings don't as text, so it comes before help.
+  const view = composing !== null ? "compose" : help ? "help" : mode;
   const chosen = inInbox ? currentItem : current;
   useInput((input, key) => {
     setStatus(afterKey);
+    const open = composingNow.current;
+    if (open !== null) {
+      const name = keyOf(input, key);
+      const binding =
+        name === undefined ? undefined : bindingFor("compose", name, open.row, context);
+      if (binding !== undefined) return binding.run(actions, open.row, name!);
+      return setComposing({ ...open, text: edited(open.text, input, key) });
+    }
     dispatch(view, keyOf(input, key), actions, chosen, context);
   });
 
@@ -529,7 +588,8 @@ export const App = ({
     : current === undefined
       ? []
       : stripLines(current, detailContext, columns);
-  const middleRows = screenRows - HEADER_LINES - FOOTER_LINES;
+  // The composer's rows come out of the list and the pane, above the footer's rule.
+  const middleRows = screenRows - HEADER_LINES - FOOTER_LINES - composerRows(composing, columns);
   const layout =
     help || chosen === undefined
       ? ({ kind: "none" } as const)
@@ -587,14 +647,15 @@ export const App = ({
   const attentionCount = shown.attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
   const hints = hintsFor(view, chosen, context);
-  // The selected item's own keys, which its pane lists after it.
-  const itemKeys: Line = hints
+  // The selected item's own keys, which its pane lists after it, the composer open or not.
+  const itemKeys: Line = (inInbox ? hintsFor("inbox", chosen, context) : [])
     .filter((hint) => hint.forItem === true)
     .flatMap((hint, at) => [
       ...(at === 0 ? [] : [seg("  ")]),
       seg(hint.key, "accent", true),
-      seg(` ${hint.label}`, "muted"),
+      seg(` ${hint.itemLabel ?? hint.label}`, "muted"),
     ]);
+  const paneSplit = pane === null ? null : { at: listWidth, junction: "┴" as const };
 
   const body = help
     ? h(Help, {
@@ -675,7 +736,8 @@ export const App = ({
       Box,
       { flexDirection: "column", flexShrink: 0 },
       pane === null ? h(StatusLine, { status, columns }) : null,
-      h(Rule, { width: columns, split: pane === null ? null : { at: listWidth, junction: "┴" } }),
+      composing === null ? null : h(Composer, { composing, columns, split: paneSplit }),
+      h(Rule, { width: columns, split: composing === null ? paneSplit : null }),
       h(Footer, { hints, columns }),
     ),
   );

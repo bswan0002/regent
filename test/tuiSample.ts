@@ -364,11 +364,23 @@ export const NO_INBOX: InboxSource = {
   approval: (id) => Promise.reject(new Error(`No approval ${id}.`)),
   question: () => Promise.resolve(null),
   markRead: () => Promise.resolve(ok("Marked it read.")),
+  answerApproval: () => Promise.resolve(ok("Answered it.")),
+  answerQuestion: () => Promise.resolve(ok("Answered it.")),
+  send: () => Promise.resolve(ok("Sent it.")),
+  resetBudget: () => Promise.resolve(ok("Reset it.")),
 };
 
-/** The sample's Inbox source: its Messages, approval, and question, and each Message `x` marked. */
+/**
+ * The sample's Inbox source: its Messages, approval, and question, each Message `x` marked, and
+ * each write the Inbox's other keys sent, as `<what> <name>: <detail>`.
+ */
 export const sampleInbox = () => {
   const marked: Array<string> = [];
+  const sent: Array<string> = [];
+  const write = (line: string) => {
+    sent.push(line);
+    return Promise.resolve(ok(`Did ${line}.`));
+  };
   const source: InboxSource = {
     messages: (all) => Promise.resolve(all ? [READ_MESSAGE, ...MESSAGES] : MESSAGES),
     approval: (id) =>
@@ -378,6 +390,13 @@ export const sampleInbox = () => {
       marked.push(row.messageId ?? "");
       return Promise.resolve(ok(`Marked the Message from ${row.name} read.`));
     },
+    answerApproval: (row, choice) =>
+      write(
+        `approval ${row.name}: ${choice.decision === "allow" ? `allow ${choice.scope}` : `deny ${choice.reason ?? "(no reason)"}`}`,
+      ),
+    answerQuestion: (row, answer) => write(`answer ${row.name}: ${answer}`),
+    send: (row, body) => write(`send ${row.name}: ${body}`),
+    resetBudget: (row) => write(`reset ${row.name}`),
   };
-  return { source, marked };
+  return { source, marked, sent };
 };

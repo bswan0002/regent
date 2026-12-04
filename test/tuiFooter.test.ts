@@ -3,7 +3,7 @@
  * the spec's frames (`docs/research/tui-redesign.md`, Fitting the footer and Help).
  */
 import { describe, expect, it } from "@effect/vitest";
-import { type HelpEntry, type Hint, helpEntries, hintsFor } from "../src/tui/bindings.ts";
+import { type Hint, helpEntries, hintsFor } from "../src/tui/bindings.ts";
 import type { FleetThread, ThreadRow } from "../src/tui/fleetModel.ts";
 import { fitHints } from "../src/tui/footer.ts";
 import { helpLines } from "../src/tui/help.ts";
@@ -140,14 +140,6 @@ describe("the footer", () => {
   });
 });
 
-/** The Inbox keys the spec's help lists that #548 binds. */
-const LATER: ReadonlyArray<HelpEntry> = [
-  { group: "Inbox", keys: "y  Y", text: "allow / for the session" },
-  { group: "Inbox", keys: "d", text: "deny, with a reason" },
-  { group: "Inbox", keys: "r", text: "reply, or answer" },
-  { group: "Inbox", keys: "b", text: "reset the Wake budget" },
-];
-
 /**
  * The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost, and the
  * Inbox's `a` (#547), which shows the Messages you have read.
@@ -223,35 +215,13 @@ const HELP_48 = `
  ╰────────────────────────────────────────────╯
    ? or Esc closes`;
 
-/**
- * The table's entries with #548's keys in the spec's order, as its frames show them all. The
- * spec's frames have no line for the Inbox's `a`, which this build adds after `o`.
- */
-const SPEC_ENTRIES = (() => {
-  const entries = helpEntries();
-  const inbox = (keys: string) =>
-    entries.find((each) => each.group === "Inbox" && each.keys === keys)!;
-  const [both, deny, reply, budget] = LATER;
-  return [
-    ...entries.filter((each) => each.group !== "Inbox"),
-    inbox("i Tab"),
-    both!,
-    deny!,
-    reply!,
-    inbox("x"),
-    budget!,
-    inbox("o"),
-    inbox("a"),
-  ];
-})();
-
 describe("the help overlay", () => {
   it("matches the spec's frame at 80 columns, in two columns", () => {
-    expect(frame(helpLines(SPEC_ENTRIES, 80))).toEqual(HELP_80.split("\n").slice(1));
+    expect(frame(helpLines(helpEntries(), 80))).toEqual(HELP_80.split("\n").slice(1));
   });
 
   it("matches the spec's frame at 48 columns, in one column", () => {
-    expect(frame(helpLines(SPEC_ENTRIES, 48))).toEqual(HELP_48.split("\n").slice(1));
+    expect(frame(helpLines(helpEntries(), 48))).toEqual(HELP_48.split("\n").slice(1));
   });
 
   it("lists every binding in the table", () => {
@@ -264,7 +234,8 @@ describe("the help overlay", () => {
 
   it("uses two columns from 64 columns and one below, and fits every width from 30 to 140", () => {
     for (let width = 30; width <= 140; width++) {
-      for (const entries of [SPEC_ENTRIES, helpEntries()]) {
+      {
+        const entries = helpEntries();
         const lines = helpLines(entries, width);
         for (const line of lines)
           expect(cells(line), `${width}: ${text(line)}`).toBeLessThanOrEqual(width);

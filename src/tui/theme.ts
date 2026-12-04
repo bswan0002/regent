@@ -1,7 +1,8 @@
 /**
  * The TUI's theme (spec `docs/research/tui-redesign.md`, Theme): the only TUI module that names a
  * colour. Each role maps to one of the terminal's 16 ANSI colours, so the TUI follows Rex's theme
- * or any terminal's; the selection tint is the only truecolor value.
+ * or any terminal's; the selection tint is the only truecolor value. The composer's cursor (#548),
+ * a role the spec's table leaves out, swaps the terminal's own colours, so it shows in any theme.
  */
 
 export type Role =
@@ -13,12 +14,14 @@ export type Role =
   | "info"
   | "warn"
   | "err"
-  | "selection";
+  | "selection"
+  | "cursor";
 
 export interface RoleStyle {
   readonly color?: string;
   readonly backgroundColor?: string;
   readonly dimColor?: boolean;
+  readonly inverse?: boolean;
 }
 
 export const theme: Readonly<Record<Role, RoleStyle>> = {
@@ -31,4 +34,5 @@ export const theme: Readonly<Record<Role, RoleStyle>> = {
   warn: { color: "yellowBright" },
   err: { color: "redBright" },
   selection: { backgroundColor: "#2c313a" },
+  cursor: { inverse: true },
 };

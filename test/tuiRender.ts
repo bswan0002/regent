@@ -17,6 +17,9 @@ import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
 /** The selected row's Thread name, after its bar, guides, and glyph. */
 const SELECTED_NAME = /^▌ (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
 
+/** How a Rex Program Status report starts (`programStatus.ts`). */
+const PROGRAM_STATUS = "\u001B]7501;";
+
 export const KEYS = { down: "\u001B[B", up: "\u001B[A", enter: "\r", tab: "\t" };
 
 /** The frame without the ANSI styling Ink adds, each line's trailing spaces trimmed. */
@@ -86,11 +89,11 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
         app.stdout.emit("resize");
       });
     yield* resize(columns, rows);
-    /** The last frame Ink wrote, not the mouse mode written beside it. */
+    /** The last frame Ink wrote, not a mouse mode or Rex Program Status written beside it. */
     const lines = () =>
       plain(
         (app.stdout.frames as ReadonlyArray<string>).findLast(
-          (write) => write !== MOUSE_ON && write !== MOUSE_OFF,
+          (write) => write !== MOUSE_ON && write !== MOUSE_OFF && !write.startsWith(PROGRAM_STATUS),
         ) ?? "",
       );
     const renders = (what: string, check: () => boolean) =>

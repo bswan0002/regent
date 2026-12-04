@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included. Opening, settling, and unsettling a Thread, and marking a [Message](../reference/glossary.md#message) read, are the only changes `regent tui` makes.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and answers it. Besides opening, settling, and unsettling a Thread, `regent tui` changes only what you answer there, each on a key you press.
 
 ## 1. Open the tree
 
@@ -120,24 +120,42 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
  » lead  Message · 2m ago
  The date parser tests pass. Ready for you to merge.
 ────────────────────────────────────────────────────────────────────────────────
- x mark read  o open Thread  i fleet  a read Messages  q quit            ? help
+ r reply  x mark read  o open Thread  i fleet  a read Messages  q quit   ? help
 ```
 
 Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows more of the selected item beside the list; a narrower one shows its first lines under it.
 
-| Key       | Action                                |
-| --------- | ------------------------------------- |
-| x         | Mark the selected Message read        |
-| o         | Open the Thread the item is about     |
-| v         | Peek at that Thread                   |
-| a         | Show or hide the Messages you've read |
-| i, or Tab | Go back to the tree                   |
+| Key       | Action                                                                                  |
+| --------- | --------------------------------------------------------------------------------------- |
+| y         | Allow the approval's call                                                               |
+| Y         | Allow it, and the same call for the rest of the Thread's session                        |
+| d         | Deny it. Type a reason for the agent, or press Enter for none                           |
+| r         | Answer the question, reply to the Message, or else message the Thread the item is about |
+| x         | Mark the selected Message read                                                          |
+| b         | Reset a spent Wake budget, which releases the Messages it held                          |
+| o         | Open the Thread the item is about                                                       |
+| v         | Peek at that Thread, on a problem                                                       |
+| a         | Show or hide the Messages you've read                                                   |
+| i, or Tab | Go back to the tree                                                                     |
 
-Moving the selection never marks anything read. A Message leaves the Inbox tab when you press `x`, run `regent inbox`, or message its sender.
+Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer shows only the keys for the selected item.
+
+`r` and `d` open a line above the footer to type in:
+
+```text
+ reply to lead › Merged. Retry band-dots now, and settle the reviewer when it's
+                 done.
+────────────────────────────────────────────────────────────────────────────────
+ ⏎ send  Esc cancel                                                      ? help
+```
+
+Enter sends it, and Esc closes it without sending anything. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
+
+Moving the selection never marks anything read. A Message leaves the Inbox tab when you reply to it, press `x`, run `regent inbox`, or message its sender.
 
 ## 8. Act on what you see
 
-The TUI never stops, archives, messages, approves, or answers. Do those from another pane, or from the Thread's own TUI:
+The TUI never stops or archives a Thread, and never sends a Message you didn't type. Do the rest from another pane, or from the Thread's own TUI:
 
-- A `!` badge or a `■` mark means a Thread needs you. Select it: where the detail shows, it says what the Thread needs and the command that resolves it. To work through everything, see [Triage after being away](./triage.md).
-- To message a Thread, run `regent send <thread> <text>`.
+- A `!` badge or a `■` mark means a Thread needs you. Press `i` on it to answer from the Inbox tab, or read the detail, which says what the Thread needs and the command that resolves it. To work through everything, see [Triage after being away](./triage.md).
+- To message a Thread with nothing open, run `regent send <thread> <text>`.

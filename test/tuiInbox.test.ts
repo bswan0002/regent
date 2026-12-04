@@ -1,10 +1,8 @@
 /**
  * The Inbox view (#547, spec `docs/research/tui-redesign.md`, Inbox): the spec's sample Inbox
- * rendered by the app with Ink's test renderer at the spec's widths, its keys, a width sweep, and
- * its lines as pure functions of the items.
- *
- * The spec's frames show #548's keys too (`y Y d r b` and the composer). This build leaves them
- * out, so each frame is compared with its footer and the pane's key line as this build draws them.
+ * rendered by the app with Ink's test renderer at the spec's widths, its keys and composer (#548),
+ * a width sweep, and its lines as pure functions of the items. What its keys do to the Daemon is
+ * tested in `tui.test.ts`, against a real one.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -117,19 +115,33 @@ const SPEC_48 = specFrame(`
  y allow  Y session  d deny  i fleet     ? help
 `);
 
-/**
- * The spec's frame as this build draws it: without #548's keys, the footer is `footer`, and the
- * pane leaves out its line of an approval's keys.
- */
-const asBuilt = (frame: ReadonlyArray<string>, footer: string) =>
-  frame.map((line, at) =>
-    at === frame.length - 1 ? footer : line.replace(/│ y allow {2}Y for session {2}d deny$/, "│"),
-  );
+const SPEC_REPLY = specFrame(`
+ regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
+────────────────────────────────────────────────────────────────────────────────
+ For you · 4
+  ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                    4m
+  ?  style-pass       Should the footer drop the cost segment below 60 co…   6m
+▌ »  lead             Opened PR #541 for the peek fix. CI is green and th…   4m
+  »  footer-fit       The footer fits at 50 columns now: the right group …   2m
+ Problems · 2
+  ⏸  style-pass       Wake budget spent: 1 Message is held                  55m
+  ✗  band-dots        A delivery failed after every retry: claude exited 1  20m
+────────────────────────────────────────────────────────────────────────────────
+ » lead  Message · 4m ago
+ Opened PR #541 for the peek fix. CI is green and the reviewer found nothing
+ blocking, so it's ready for you to merge. band-dots is still cut off; I'll
+ retry it after the merge.
+────────────────────────────────────────────────────────────────────────────────
+ reply to lead › Merged. Retry band-dots now, and settle the reviewer when it's
+                 done.
+────────────────────────────────────────────────────────────────────────────────
+ ⏎ send  Esc cancel                                                      ? help
+`);
 
 /** The sample Inbox, every project shown, with the item whose Thread is `name` selected. */
 const inboxAt = (columns: number, rows: number, name: string) =>
   Effect.gen(function* () {
-    const { source, marked } = sampleInbox();
+    const { source, marked, sent } = sampleInbox();
     const tui = yield* renderTui(columns, rows, { all: true, inbox: source });
     yield* tui.emit(INBOX_SAMPLE);
     yield* tui.press("i");
@@ -150,7 +162,7 @@ const inboxAt = (columns: number, rows: number, name: string) =>
       yield* tui.press(KEYS.down);
       yield* tui.renders("the selection moving", () => tui.selectedLine() !== shown);
     }
-    return { tui, marked };
+    return { tui, marked, sent };
   });
 
 describe("regent tui's Inbox", () => {
@@ -160,12 +172,7 @@ describe("regent tui's Inbox", () => {
       yield* tui.renders("the approval in the pane", () =>
         tui.lines().some((line) => line.endsWith("│ in ~/wt/regent.fix-peek-scroll")),
       );
-      expect(tui.lines()).toEqual(
-        asBuilt(
-          SPEC_140,
-          " o open Thread  i fleet  a read Messages  q quit                                                                                     ? help",
-        ),
-      );
+      expect(tui.lines()).toEqual(SPEC_140);
     }).pipe(Effect.scoped),
   );
 
@@ -175,12 +182,7 @@ describe("regent tui's Inbox", () => {
       yield* tui.renders("the question in the strip", () =>
         tui.lines().some((line) => line.startsWith(" ? style-pass  question")),
       );
-      expect(tui.lines()).toEqual(
-        asBuilt(
-          SPEC_80,
-          " o open Thread  i fleet  a read Messages  q quit                         ? help",
-        ),
-      );
+      expect(tui.lines()).toEqual(SPEC_80);
     }).pipe(Effect.scoped),
   );
 
@@ -190,9 +192,7 @@ describe("regent tui's Inbox", () => {
       yield* tui.renders("the Message in the strip", () =>
         tui.lines().some((line) => line.startsWith(" » lead  Message")),
       );
-      expect(tui.lines()).toEqual(
-        asBuilt(SPEC_60, " x read  o open  i fleet  a read  q quit             ? help"),
-      );
+      expect(tui.lines()).toEqual(SPEC_60);
     }).pipe(Effect.scoped),
   );
 
@@ -202,9 +202,108 @@ describe("regent tui's Inbox", () => {
       yield* tui.renders("the approval in the strip", () =>
         tui.lines().some((line) => line.startsWith(" ■ fix-peek-scroll  approval")),
       );
-      expect(tui.lines()).toEqual(
-        asBuilt(SPEC_48, " o open  i fleet  a read  q quit         ? help"),
+      expect(tui.lines()).toEqual(SPEC_48);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("draws the spec's reply frame: the composer above the footer's rule", () =>
+    Effect.gen(function* () {
+      const { tui, sent } = yield* inboxAt(80, SPEC_REPLY.length, "lead");
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.lines().includes(" reply to lead ›"));
+      // Typed a key at a time, then pasted.
+      for (const key of "Merged.") yield* tui.press(key);
+      yield* tui.press(" Retry band-dots now, and settle the reviewer when it's done.");
+      yield* tui.renders("the reply wrapped", () =>
+        tui.lines().some((line) => line.endsWith(" done.")),
       );
+      expect(tui.lines()).toEqual(SPEC_REPLY);
+      expect(sent).toEqual([]);
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the composer closed", () => tui.lines().at(-1)!.startsWith(" r reply"));
+      expect(sent).toEqual([
+        "send lead: Merged. Retry band-dots now, and settle the reviewer when it's done.",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends nothing when Esc closes the composer, and edits its text", () =>
+    Effect.gen(function* () {
+      const { tui, sent } = yield* inboxAt(80, 24, "style-pass");
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.lines().includes(" answer style-pass ›"));
+      expect(tui.lines().at(-1)).toBe(
+        " ⏎ send  Esc cancel                                                      ? help",
+      );
+      // Keys the Inbox binds are text here; ⏎ on no text sends nothing.
+      yield* tui.press(KEYS.enter);
+      for (const key of ["y", "q", "x", "?", "i"]) yield* tui.press(key);
+      yield* tui.renders("the text", () => tui.lines().includes(" answer style-pass › yqx?i"));
+      yield* tui.press("\u007F");
+      yield* tui.press("\u007F");
+      yield* tui.renders("the text edited", () => tui.lines().includes(" answer style-pass › yqx"));
+      yield* tui.press("\u001B");
+      yield* tui.renders("the composer closed", () => tui.lines().at(-1)!.startsWith(" r answer"));
+      expect(tui.lines().join("\n")).not.toContain("answer style-pass ›");
+      // The next key goes to the Inbox again: the item's keys are unchanged, and nothing was sent.
+      yield* tui.press("d");
+      yield* tui.press(KEYS.down);
+      yield* tui.renders("the selection moving", () =>
+        /^▌ » {2}lead/.test(tui.selectedLine() ?? ""),
+      );
+      expect(sent).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("answers an approval on y and Y, and denies it with a reason on d", () =>
+    Effect.gen(function* () {
+      const { tui, sent } = yield* inboxAt(140, 24, "fix-peek-scroll");
+      yield* tui.press("y");
+      yield* tui.renders("the outcome", () =>
+        tui.lines().some((line) => line.includes("✓ Did approval fix-peek-scroll: allow once.")),
+      );
+      yield* tui.press("Y");
+      yield* tui.press("d");
+      yield* tui.renders("the composer", () =>
+        tui.lines().some((line) => line.startsWith(" deny fix-peek-scroll because ›")),
+      );
+      // The composer closes the pane with its own rule.
+      expect(tui.lines().at(-4)).toMatch(/^─+┴─+$/);
+      expect(tui.lines().at(-2)).toBe("─".repeat(140));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the composer closed", () => tui.lines().at(-1)!.startsWith(" y allow"));
+      yield* tui.press("d");
+      yield* tui.press("Not now.");
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the second denial", () => sent.length === 4);
+      expect(sent).toEqual([
+        "approval fix-peek-scroll: allow once",
+        "approval fix-peek-scroll: allow session",
+        "approval fix-peek-scroll: deny (no reason)",
+        "approval fix-peek-scroll: deny Not now.",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resets a spent budget on b, and messages a problem's Thread on r", () =>
+    Effect.gen(function* () {
+      const { tui, sent } = yield* inboxAt(80, 24, "band-dots");
+      yield* tui.press(KEYS.up);
+      yield* tui.renders("the spent budget selected", () =>
+        /^▌ ⏸ {2}style-pass/.test(tui.selectedLine() ?? ""),
+      );
+      yield* tui.press("b");
+      yield* tui.renders("the reset", () => sent.length === 1);
+      yield* tui.press(KEYS.down);
+      yield* tui.renders("the failure selected", () =>
+        /^▌ ✗ {2}band-dots/.test(tui.selectedLine() ?? ""),
+      );
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.lines().includes(" message band-dots ›"));
+      yield* tui.press("Retry it.");
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the Message", () => sent.length === 2);
+      expect(sent).toEqual(["reset style-pass", "send band-dots: Retry it."]);
     }).pipe(Effect.scoped),
   );
 
@@ -254,7 +353,7 @@ describe("regent tui's Inbox", () => {
       yield* step(KEYS.down);
       expect(marked).toEqual([]);
       expect(tui.selectedLine()).toMatch(/^▌ » {2}lead/);
-      expect(tui.lines().at(-1)).toMatch(/^ x mark read {2}o open Thread/);
+      expect(tui.lines().at(-1)).toMatch(/^ r reply {2}x mark read {2}o open Thread/);
       yield* tui.press("x");
       yield* tui.renders("the outcome", () =>
         tui.lines().some((line) => line === " ✓ Marked the Message from lead read."),
@@ -266,9 +365,11 @@ describe("regent tui's Inbox", () => {
   it.effect("opens the item's Thread with o, and peeks at a problem's with v", () =>
     Effect.gen(function* () {
       const { tui } = yield* inboxAt(140, 24, "band-dots");
-      expect(tui.lines().at(-1)).toMatch(/^ v peek {2}o open Thread {2}i fleet/);
+      expect(tui.lines().at(-1)).toMatch(
+        /^ r message Thread {2}v peek {2}o open Thread {2}i fleet/,
+      );
       // The pane lists the item's own keys after it.
-      expect(tui.lines().some((line) => line.endsWith("│ v peek"))).toBe(true);
+      expect(tui.lines().some((line) => line.endsWith("│ r message Thread  v peek"))).toBe(true);
       yield* tui.press("v");
       yield* tui.renders("the peek", () => tui.peeked.length === 1);
       yield* tui.press("o");
