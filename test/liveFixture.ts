@@ -42,6 +42,7 @@ import * as HostProcess from "../src/HostProcess.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { BIN, type CliRun, runCli } from "./cliProcess.ts";
+import { turnAfter } from "./liveTurns.ts";
 import { removeOnExit } from "./onExit.ts";
 import {
   newScratchRexSession,
@@ -535,6 +536,25 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     return thread.recentTurns[0];
   };
 
+  /**
+   * Waits until the first turn after `after` that a delivery or the user started (`turnAfter`) is
+   * listed, is open, or has ended; returns it. A turn the harness started by itself never counts.
+   */
+  const deliveredTurn = async (
+    ref: string,
+    after: string | undefined,
+    until: "listed" | "open" | "ended",
+  ) => {
+    let found: any;
+    const reached = async () => {
+      found = turnAfter((await show(ref)).recentTurns, after);
+      if (found === undefined) return false;
+      return until === "listed" || (until === "open") === (found.status === "open");
+    };
+    await expect.poll(reached, POLL).toBe(true);
+    return found;
+  };
+
   return {
     rexSession,
     project: (name, defaults, parent = NodePath.join(NodeOS.homedir(), "Dev")) => {
@@ -620,39 +640,42 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     steerAndInterrupt: async (ref, longTurn) => {
       // Headless, the steer waits for the turn's tool to start, so it lands mid-tool (`steerEarly`
       // covers one sent as the turn opens). Attached, peek has no tool activity to wait for.
+      // Turns are found by id and origin, not by place: the harness may start its own (#585).
       const headless = (await show(ref)).mode === "headless";
       const steered = await mark(ref);
       const tool1 = headless ? peekTool(ref) : undefined;
       await tool1?.ready;
       await regent("send", ref, longTurn(15));
-      await (tool1?.started ?? turnOpened(ref, steered));
+      await (tool1?.started ?? deliveredTurn(ref, steered, "open"));
       // A steer counts once the harness echoes it (amendment 3 of #1), which may land just
       // after its turn ends.
       const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
       expect(steer).toMatchObject({ outcome: "steer-requested" });
-      const message = async () =>
-        (await show(ref)).recentMessages.find(
-          (candidate: { id: string }) => candidate.id === steer.messageId,
-        );
-      await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
-      const steeredTurn = await turnEnded(ref, steered);
+      const message = async (id: string) =>
+        (await show(ref)).recentMessages.find((candidate: { id: string }) => candidate.id === id);
+      await expect
+        .poll(() => message(steer.messageId), POLL)
+        .toMatchObject({ outcome: "steered", status: "delivered" });
+      const steeredTurn = await deliveredTurn(ref, steered, "ended");
       expect(steeredTurn, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
 
       // Claude Code refuses a standalone `sleep` much past 20 s.
-      const interrupted = await mark(ref);
       const tool2 = headless ? peekTool(ref) : undefined;
       await tool2?.ready;
       await regent("send", ref, longTurn(20));
-      await (tool2?.started ?? turnOpened(ref, interrupted));
-      expect(
-        await regent("send", ref, "--mode", "interrupt", "Reply with just: after"),
-      ).toMatchObject({ outcome: "interrupt-requested" });
-      const next = await turnEnded(ref, interrupted, 2);
+      await (tool2?.started ?? deliveredTurn(ref, steeredTurn.id, "open"));
+      const interrupted = (await deliveredTurn(ref, steeredTurn.id, "listed")).id;
+      const interrupt = await regent("send", ref, "--mode", "interrupt", "Reply with just: after");
+      expect(interrupt).toMatchObject({ outcome: "interrupt-requested" });
+      const next = await deliveredTurn(ref, interrupted, "ended");
       const thread = await show(ref);
       const why = JSON.stringify(thread);
       expect(next, why).toMatchObject({ status: "completed" });
-      expect(thread.recentTurns[1], why).toMatchObject({ status: "interrupted" });
-      expect(thread.recentMessages[0], why).toMatchObject({
+      expect(
+        thread.recentTurns.find((turn: { id: string }) => turn.id === interrupted),
+        why,
+      ).toMatchObject({ status: "interrupted" });
+      expect(await message(interrupt.messageId), why).toMatchObject({
         outcome: "interrupted",
         status: "delivered",
       });
