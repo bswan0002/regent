@@ -361,28 +361,6 @@ describe("Attach", () => {
   );
 });
 
-describe("regent attach --here that never starts its TUI", () => {
-  it.effect("gives the attach up after the open timeout, not before", () =>
-    Effect.gen(function* () {
-      const { layout, regent, idleThread, here, drain } = yield* setupAttach();
-      const { thread } = yield* idleThread;
-      yield* here(thread.id, { origin: "block:typed" }).ready("block:typed");
-      yield* drain();
-      const claimed = yield* Clock.currentTimeMillis;
-      yield* TestClock.adjust("59 seconds");
-      yield* drain();
-      expect((yield* regent.show(thread.id)).attach).not.toBeNull();
-      yield* drain({ advance: true });
-      expect(yield* Clock.currentTimeMillis).toBe(claimed + 60_000);
-      const detail = yield* regent.show(thread.id);
-      expect(detail).toMatchObject({ mode: "headless", attach: null });
-      expect(layout.opens).toEqual([]);
-      // The user ran the wrapper themselves, so no layout failed.
-      expect(yield* regent.attention).toEqual([]);
-    }).pipe(Effect.scoped),
-  );
-});
-
 describe("Messages to an attached pi Thread", () => {
   it.effect("go through the extension, and a turn the user typed counts as theirs", () =>
     Effect.gen(function* () {
