@@ -60,6 +60,8 @@ const ciDone: ReadonlyArray<Run> = [{ workflowName: "CI", status: "completed" }]
 
 /** A `gh pr view` that fails, as gh does when GitHub is unreachable. */
 const unreachable = "unreachable";
+/** A `gh` call that does not answer for 60s, as gh does when GitHub hangs. */
+const hang = "hang";
 
 /**
  * Run land.sh on PR 42 against a fake gh. Each `gh pr view` answers with the next of `views`,
@@ -67,10 +69,10 @@ const unreachable = "unreachable";
  * with `merge`'s exit code and stderr.
  */
 const land = (
-  views: ReadonlyArray<object | typeof unreachable>,
+  views: ReadonlyArray<object | typeof unreachable | typeof hang>,
   options: {
     readonly runs?: ReadonlyArray<ReadonlyArray<Run>>;
-    readonly merge?: { readonly code: number; readonly stderr: string };
+    readonly merge?: { readonly code: number; readonly stderr: string } | typeof hang;
     readonly wait?: number;
   } = {},
 ) => {
@@ -81,13 +83,13 @@ const land = (
     answers.forEach((answer, i) =>
       NodeFS.writeFileSync(
         NodePath.join(bin, `${name}.${i + 1}.json`),
-        answer === unreachable ? "" : JSON.stringify(answer),
+        answer === unreachable ? "" : answer === hang ? hang : JSON.stringify(answer),
       ),
     );
   write("view", views);
   write("runs", runs);
   const merge = options.merge ?? { code: 0, stderr: "" };
-  NodeFS.writeFileSync(NodePath.join(bin, "merge.err"), merge.stderr);
+  NodeFS.writeFileSync(NodePath.join(bin, "merge.err"), merge === hang ? "" : merge.stderr);
   NodeFS.writeFileSync(
     NodePath.join(bin, "gh"),
     [
@@ -101,13 +103,16 @@ const land = (
       '  [ "$n" -le "$count" ] || n=$count',
       '  file="$dir/$name.$n.json"',
       '  [ -s "$file" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }',
+      '  [ "$(cat "$file")" = hang ] && exec sleep 60',
       '  while [ $# -gt 0 ]; do [ "$1" = --jq ] && exec jq -r "$2" "$file"; shift; done',
       '  cat "$file"',
       "}",
       'case "$1 $2" in',
       `"pr view") answer view ${views.length} "$@" ;;`,
       `"run list") answer runs ${runs.length} "$@" ;;`,
-      `"pr merge") cat "$dir/merge.err" >&2; exit ${merge.code} ;;`,
+      merge === hang
+        ? '"pr merge") exec sleep 60 ;;'
+        : `"pr merge") cat "$dir/merge.err" >&2; exit ${merge.code} ;;`,
       '*) echo "fake gh: unexpected $*" >&2; exit 99 ;;',
       "esac",
     ].join("\n"),
@@ -115,11 +120,15 @@ const land = (
   );
   const run = NodeChildProcess.spawnSync("sh", [LAND, "42"], {
     encoding: "utf8",
+    // A hung gh sleeps 60s; land.sh must end on its own (LAND_GH_TIMEOUT is 1s) before this
+    // kills it, which reads as a null exit code.
+    timeout: 20_000,
     env: {
       ...process.env,
       PATH: `${bin}:${process.env["PATH"] ?? ""}`,
       LAND_WAIT: String(options.wait ?? 0),
       LAND_POLL: "0",
+      LAND_GH_TIMEOUT: "1",
     },
   });
   const calls = NodeFS.existsSync(NodePath.join(bin, "calls"))
@@ -203,6 +212,18 @@ describe("land.sh", () => {
     const result = land([unreachable]);
     expect(result.code).toBe(2);
     expect(result.out).toContain("HTTP 502");
+  });
+
+  it("exits 75 within its budget when a gh read hangs", () => {
+    const result = land([hang]);
+    expect(result.code).toBe(75);
+    expect(result.out).toContain("gh did not answer");
+  });
+
+  it("exits 75 within its budget when the merge hangs", () => {
+    const result = land([green], { merge: hang });
+    expect(result.code).toBe(75);
+    expect(result.out).toContain("gh did not answer");
   });
 
   it("keeps both reasons when gh refuses the merge and the read-back fails", () => {
