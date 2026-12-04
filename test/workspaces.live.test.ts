@@ -6,6 +6,7 @@
  *
  * - The `wt` preset round trip: an isolated delegate makes its workspace with `wt switch`, the
  *   child replies from it, and archiving the clean, merged workspace removes it with `wt remove`.
+ *   wt reads the fixture's scratch config, so the workspace lands in its temp worktree root.
  * - A Claude child in a `git-worktree` workspace (a sibling of the repo, so inside the trusted
  *   `~/Dev`) replies to a real Claude parent, whose next turn reads the Reply.
  */
@@ -48,9 +49,16 @@ const wtGitProblem = (): string | undefined => {
   return version === undefined ? undefined : describeWtGitProblem({ version, path });
 };
 
-/** A Claude project whose root is a git repo with one commit. */
+/**
+ * A Claude project whose root is a git repo with one commit. It sits in a temp folder of its own
+ * under `~/Dev`, so a `git-worktree` workspace beside it goes when that folder does (#498).
+ */
 const gitProject = (live: LiveFixture, name: string) => {
-  const root = live.project(name, { harness: "claude", model: CLAUDE_MODEL });
+  const root = live.project(
+    name,
+    { harness: "claude", model: CLAUDE_MODEL },
+    live.scratch(NodePath.join(NodeOS.homedir(), "Dev")),
+  );
   git(root, "init", "-q", "-b", "main");
   git(root, "commit", "-q", "--allow-empty", "-m", "init");
   return root;
@@ -58,23 +66,12 @@ const gitProject = (live: LiveFixture, name: string) => {
 
 describe.skipIf(!LIVE)("isolated workspaces, live", () => {
   let live: LiveFixture;
-  const roots: Array<string> = [];
   beforeAll(() => {
     live = makeLiveFixture("ws");
   });
-  afterAll(async () => {
-    // A failed run may leave worktrees beside the repos or under wt's ~/wt.
-    for (const root of roots) {
-      for (const parent of [NodePath.dirname(root), NodePath.join(NodeOS.homedir(), "wt")]) {
-        for (const entry of NodeFS.existsSync(parent) ? NodeFS.readdirSync(parent) : []) {
-          if (entry.startsWith(`${NodePath.basename(root)}.`)) {
-            NodeFS.rmSync(NodePath.join(parent, entry), { recursive: true, force: true });
-          }
-        }
-      }
-    }
-    await live?.cleanup();
-  }, CLEANUP_TIMEOUT);
+  // Every worktree is in a temp folder the fixture made: wt's in its scratch worktree root, a
+  // git-worktree's beside its repo.
+  afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   const replied = async (requestId: string) => {
     const request = async () =>
@@ -98,7 +95,6 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
       const problem = wtGitProblem();
       if (problem !== undefined) skip(`${problem} ${WT_GIT_FIX}`);
       const root = gitProject(live, "wtpreset");
-      roots.push(root);
       live.appendProject("wtpreset", '[workspace]\npreset = "wt"\n');
       const result = await live.regent(
         "delegate",
@@ -117,6 +113,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
         branch: "regent/impl",
         state: "ready",
       });
+      expect(NodePath.dirname(path)).toBe(live.wtWorktrees);
       expect(git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/impl");
       expect((await replied(result.requestId)).outcome).toContain("regent/impl");
       await removedAfterArchive(result.thread.id);
@@ -130,7 +127,6 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
     "a Claude child in a git-worktree workspace replies to its Claude parent",
     async () => {
       const root = gitProject(live, "worktree");
-      roots.push(root);
       const lead = await live.regent(
         "new",
         "--project",

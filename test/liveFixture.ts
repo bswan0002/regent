@@ -8,7 +8,10 @@
  * which stops its headless processes; kills the scratch Rex session, which hangs up any
  * attached TUI; and removes the temp folders and the harnesses' transcripts of them. It runs on failure too.
  * When it cannot run, because the run was stopped or its worker killed, the scratch Rex session
- * still closes when the test process exits (`rexScratch.ts`, #358).
+ * still closes and the temp folders still go when the test process exits (`onExit.ts`, #358, #498).
+ *
+ * `wt` reads a scratch Worktrunk config whose worktrees land in a temp folder, never the user's
+ * own config and `~/wt` (#498).
  *
  * Prior art: t3code has no live suite. It tests its provider adapters by replaying recorded
  * provider transcripts (`packages/provider-testing/src/replayTranscript.ts`, commit 73c1866).
@@ -27,6 +30,7 @@ import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import { resolveLaunchCommand } from "../src/harness/executable.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { BIN, runCli } from "./cliProcess.ts";
+import { removeOnExit } from "./onExit.ts";
 import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
@@ -224,6 +228,8 @@ export interface LiveFixture {
   readonly configDir: string;
   /** The daemon's state directory. */
   readonly stateDir: string;
+  /** Where `wt switch` puts worktrees, under the scratch Worktrunk config. */
+  readonly wtWorktrees: string;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
   /** A temp folder outside every project, in the system's temp folder unless `parent` says. */
@@ -278,11 +284,42 @@ const piWithRegentOnly = (dir: string): string => {
   return [dir, process.env["PATH"] ?? ""].join(NodePath.delimiter);
 };
 
+/** What a temp folder leaves behind: itself and the harnesses' transcripts of it. */
+const leftBy = (dir: string) => [
+  dir,
+  NodePath.dirname(claudeTranscriptPath({}, dir, "x")),
+  piSessionDir(dir),
+];
+
+/**
+ * A Worktrunk user config in `dir` that puts `wt switch`'s worktrees in `dir`, so the wt preset
+ * reads none of the user's `~/.config/worktrunk` and writes nothing to their `~/wt` (#498).
+ * `WORKTRUNK_CONFIG_PATH` and `WORKTRUNK_SYSTEM_CONFIG_PATH` override both config files' locations
+ * (Worktrunk's `src/config/user/path.rs`); the system one is left missing.
+ */
+const scratchWorktrunk = (dir: string) => {
+  const worktrees = NodePath.join(dir, "worktrees");
+  const config = NodePath.join(dir, "config.toml");
+  NodeFS.writeFileSync(
+    config,
+    `worktree-path = "${worktrees}/{{ repo }}.{{ branch | sanitize }}"\n`,
+  );
+  return {
+    worktrees,
+    env: {
+      WORKTRUNK_CONFIG_PATH: config,
+      WORKTRUNK_SYSTEM_CONFIG_PATH: NodePath.join(dir, "system.toml"),
+    },
+  };
+};
+
 export const makeLiveFixture = (label: string): LiveFixture => {
   const made: Array<string> = [];
   const mkdir = (parent: string, prefix: string) => {
     const dir = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(parent, prefix)));
     made.push(dir);
+    // A killed run never reaches `cleanup`.
+    removeOnExit(...leftBy(dir));
     return dir;
   };
   const stateDir = mkdir(NodeOS.tmpdir(), "rgl-");
@@ -290,11 +327,13 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
+  const worktrunk = scratchWorktrunk(mkdir(NodeOS.tmpdir(), "rglw-"));
   const env: Record<string, string> = {
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
     PATH: piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-")),
+    ...worktrunk.env,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
   /** The scratch Rex session, once it is started. It closes when this process exits (#358). */
@@ -394,6 +433,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     configDir,
     stateDir,
+    wtWorktrees: worktrunk.worktrees,
     regent,
     scratch: (parent = NodeOS.tmpdir()) => mkdir(parent, "rgls-"),
     origin: () => startRex(NodeOS.homedir()),
@@ -495,12 +535,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       });
       for (const dir of made) {
         await attempt(`remove ${dir}`, () => {
-          NodeFS.rmSync(dir, { recursive: true, force: true });
-          NodeFS.rmSync(NodePath.dirname(claudeTranscriptPath({}, dir, "x")), {
-            recursive: true,
-            force: true,
-          });
-          NodeFS.rmSync(piSessionDir(dir), { recursive: true, force: true });
+          for (const path of leftBy(dir)) NodeFS.rmSync(path, { recursive: true, force: true });
         });
       }
       expect(failures).toEqual([]);
