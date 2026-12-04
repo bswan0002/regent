@@ -17,6 +17,8 @@ import {
   type Selected,
 } from "../src/tui/bindings.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
+import { type InboxRow, inboxRows, noDetails } from "../src/tui/inbox.ts";
+import { INBOX_SAMPLE } from "./tuiSample.ts";
 
 const thread = (name: string, parent: string | null = null) =>
   ({ id: name, name, parent, archivedAt: null, settledAt: null }) as unknown as FleetThread;
@@ -42,14 +44,20 @@ const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
 });
 
 /** Nothing needs you, and the Daemon is there. */
-const CALM: BindingContext = { everyProject: false, needsYou: false, lost: false };
+const CALM: BindingContext = {
+  everyProject: false,
+  needsYou: false,
+  lost: false,
+  inbox: 0,
+  showRead: false,
+};
 const LOST: BindingContext = { ...CALM, lost: true };
 
 /** Runs a key on the fleet view and returns the actions it took, one line each. */
 const press = (
   key: KeyName | undefined,
   selected: Selected | undefined,
-  view: "fleet" | "help" = "fleet",
+  view: "fleet" | "inbox" | "help" = "fleet",
   context: BindingContext = CALM,
 ) => {
   const calls: Array<string> = [];
@@ -85,12 +93,21 @@ const press = (
     nextNeedingYou: record("nextNeedingYou"),
     selectEnd: record("selectEnd"),
     reconnect: record("reconnect"),
+    showInbox: record("showInbox"),
+    showFleet: record("showFleet"),
+    markRead: record("markRead"),
+    toggleRead: record("toggleRead"),
   };
   dispatch(view, key, actions, selected, context);
   return calls;
 };
 
-const rowName = (row: Selected) => (row.kind === "thread" ? row.thread.name : row.key);
+const rowName = (row: Selected) =>
+  row.kind === "thread"
+    ? row.thread.name
+    : row.kind === "item"
+      ? `${row.what}:${row.name}`
+      : row.key;
 
 const ink = (fields: Partial<Parameters<typeof keyOf>[1]> = {}) =>
   ({
@@ -253,23 +270,29 @@ describe("the binding table", () => {
 
   it("gives each binding the spec's priority", () => {
     const priorities = BINDINGS.map(
-      (binding) => `${binding.view} ${binding.hint}: ${binding.priority}`,
+      (binding) => `${String(binding.view)} ${binding.hint}: ${binding.priority}`,
     );
     expect(priorities).toEqual([
       "fleet ⏎: 0",
       "fleet ⏎: 0",
+      "fleet i: 0",
       "fleet v: 1",
       "fleet s: 2",
       "fleet u: 1",
-      "fleet ↑↓: undefined",
+      "fleet,inbox ↑↓: undefined",
       "fleet ←→: 4",
       "fleet n: 1",
-      "fleet g: undefined",
+      "fleet,inbox g: undefined",
       "fleet p: 5",
       "fleet a: 6",
-      "fleet r: 0",
-      "fleet ?: undefined",
-      "fleet q: 3",
+      "inbox x: 1",
+      "inbox v: 1",
+      "inbox o: 2",
+      "inbox i: 0",
+      "inbox a: 6",
+      "fleet,inbox r: 0",
+      "fleet,inbox ?: undefined",
+      "fleet,inbox q: 3",
       "help Esc: 0",
       "help ↑↓: undefined",
       "help q: undefined",
@@ -336,14 +359,14 @@ describe("the footer's hints", () => {
 });
 
 describe("the help's entries", () => {
-  it("list every Fleet binding, or one on the same key", () => {
-    const entries = helpEntries("fleet");
-    for (const binding of BINDINGS.filter((each) => each.view === "fleet")) {
+  it("list every Fleet and Inbox binding, or one on the same key", () => {
+    const entries = helpEntries();
+    for (const binding of BINDINGS.filter((each) => each.view !== "help")) {
       const listed =
         binding.help ??
         BINDINGS.find(
           (other) =>
-            other.view === "fleet" &&
+            other.view !== "help" &&
             other.help !== undefined &&
             other.keys.some((key) => binding.keys.includes(key)),
         )?.help;
@@ -357,7 +380,7 @@ describe("the help's entries", () => {
       HELP_GROUPS.map((group) =>
         [
           group,
-          ...helpEntries("fleet")
+          ...helpEntries()
             .filter((each) => each.group === group)
             .map((each) => each.keys),
         ].join(": "),
@@ -366,7 +389,78 @@ describe("the help's entries", () => {
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
       "Act on the selected Thread: ⏎: v: s: u",
       "View: p: a: r: ?: q Esc",
-      "Inbox",
+      "Inbox: i Tab: x: o: a",
     ]);
+  });
+});
+
+/** The sample Inbox's rows, by what each is: an approval, a Message, a problem. */
+const items = inboxRows({
+  attention: INBOX_SAMPLE.attention,
+  threads: INBOX_SAMPLE.threads,
+  details: noDetails,
+  showRead: false,
+  project: null,
+});
+const itemOf = (what: InboxRow["what"]) => items.find((row) => row.what === what)!;
+const IN_INBOX: BindingContext = { ...CALM, inbox: items.length };
+
+const inboxHints = (selected: InboxRow, context = IN_INBOX) =>
+  hintsFor("inbox", selected, context)
+    .map((hint) => `${hint.key} ${hint.label}${hint.short === undefined ? "" : ` (${hint.short})`}`)
+    .join("  ");
+
+describe("the Inbox's bindings", () => {
+  it("switch views on i and Tab, at the selected Thread's items", () => {
+    expect(keyOf("\t", { ...ink(), tab: true })).toBe("tab");
+    expect(press("i", threadRow(), "fleet", IN_INBOX)).toEqual(["showInbox worker"]);
+    expect(press("tab", settledRow(), "fleet", IN_INBOX)).toEqual(["showInbox null"]);
+    expect(press("i", itemOf("message"), "inbox", IN_INBOX)).toEqual(["showFleet"]);
+    expect(press("tab", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["showFleet"]);
+    // Switching needs no Daemon.
+    expect(press("i", threadRow(), "fleet", { ...IN_INBOX, lost: true })).toEqual([
+      "showInbox worker",
+    ]);
+  });
+
+  it("hint i inbox N in the Fleet only while an item is open", () => {
+    expect(hints(threadRow(), false, IN_INBOX)).toMatch(/^⏎ open {2}i inbox 6 {2}v peek/);
+    expect(hints(threadRow())).not.toContain("inbox");
+  });
+
+  it("mark only an unread Message read, open the item's Thread, and peek at it", () => {
+    expect(press("x", itemOf("message"), "inbox", IN_INBOX)).toEqual(["markRead message:lead"]);
+    expect(press("x", itemOf("approval"), "inbox", IN_INBOX)).toEqual([]);
+    expect(press("x", { ...itemOf("message"), item: null }, "inbox", IN_INBOX)).toEqual([]);
+    expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["open fix-peek-scroll"]);
+    expect(press("v", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["peek band-dots"]);
+    expect(press("o", { ...itemOf("failure"), thread: null }, "inbox", IN_INBOX)).toEqual([]);
+    expect(press("a", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["toggleRead"]);
+    expect(press("down", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["move 1"]);
+    expect(press("G", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["selectEnd last"]);
+    // The Fleet's keys do nothing here.
+    for (const key of ["s", "u", "p", "n", "return", "left"]) {
+      expect(press(key, itemOf("message"), "inbox", IN_INBOX), key).toEqual([]);
+    }
+  });
+
+  it("hint the keys for the selected item's kind", () => {
+    expect(inboxHints(itemOf("approval"))).toBe(
+      "o open Thread (open)  i fleet  a read Messages (read)  q quit",
+    );
+    expect(inboxHints(itemOf("message"))).toBe(
+      "x mark read (read)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+    );
+    expect(inboxHints(itemOf("failure"))).toBe(
+      "v peek  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+    );
+    expect(inboxHints(itemOf("failure"), { ...IN_INBOX, showRead: true })).toContain(
+      "a hide read (hide read)",
+    );
+    expect(
+      hintsFor("inbox", itemOf("message"), IN_INBOX)
+        .filter((hint) => hint.forItem === true)
+        .map((hint) => hint.key),
+    ).toEqual(["x"]);
   });
 });

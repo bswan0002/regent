@@ -20,6 +20,7 @@ import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { err, type Status } from "../src/tui/statusLine.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { NO_INBOX } from "./tuiSample.ts";
 
 const KEYS = { down: "\u001B[B", left: "\u001B[D", enter: "\r" };
 
@@ -97,6 +98,7 @@ const renderStates = (
             peek: () => peekResult(),
             settle: () => Promise.resolve({ message: "", done: true }),
             unsettle: () => Promise.resolve({ message: "", done: true }),
+            inbox: NO_INBOX,
             home: "regent",
             all: false,
             now: () => 0,

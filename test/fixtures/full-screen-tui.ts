@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import { createElement } from "react";
 import { App } from "../../src/tui/App.ts";
 import { runFullScreen } from "../../src/tui/screen.ts";
+import { NO_INBOX } from "../tuiSample.ts";
 
 /** A terminal's stdin for Ink, as `ink-testing-library` fakes it. */
 class TerminalInput extends NodeEvents.EventEmitter {
@@ -68,6 +69,7 @@ NodeRuntime.runMain(
       peek: () => new Promise<never>(() => {}),
       settle: () => new Promise<never>(() => {}),
       unsettle: () => new Promise<never>(() => {}),
+      inbox: NO_INBOX,
       home: "alpha",
       all: false,
       now: () => 0,

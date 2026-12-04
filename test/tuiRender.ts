@@ -1,0 +1,132 @@
+/**
+ * `regent tui` over a feed the test drives, rendered by Ink's test renderer at a size the test
+ * sets: the spec's frame tests (`tuiDetail`, `tuiInbox`) draw the sample fleet with it.
+ */
+import * as Effect from "effect/Effect";
+import { render } from "ink-testing-library";
+import { createElement } from "react";
+import type { FleetEvent } from "../src/fleet/fleetStream.ts";
+import { App, type FleetFeed } from "../src/tui/App.ts";
+import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
+import type { InboxSource } from "../src/tui/inboxSource.ts";
+import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
+import { err } from "../src/tui/statusLine.ts";
+import { waitOutsideDaemon } from "./realWait.ts";
+import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
+
+/** The selected row's Thread name, after its bar, guides, and glyph. */
+const SELECTED_NAME = /^▌ (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
+
+export const KEYS = { down: "\u001B[B", up: "\u001B[A", enter: "\r", tab: "\t" };
+
+/** The frame without the ANSI styling Ink adds, each line's trailing spaces trimmed. */
+const plain = (frame: string) =>
+  frame
+    .replace(/\u001B\[[0-9;]*m/g, "")
+    .split("\n")
+    .map((line) => line.trimEnd());
+
+/** A spec frame's lines, from its code block in the spec. */
+export const specFrame = (text: string) =>
+  text
+    .replace(/^\n/, "")
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((line) => line.trimEnd());
+
+export interface RenderOptions {
+  readonly all?: boolean;
+  /** What an attach resolves with: a failure that says this. */
+  readonly failure?: string;
+  readonly inbox?: InboxSource;
+}
+
+/** `regent tui` over a feed the test drives, at `columns` by `rows`, in project `regent`. */
+export const renderTui = (columns: number, rows: number, options: RenderOptions = {}) =>
+  Effect.gen(function* () {
+    let emit: (event: FleetEvent<FleetThread>) => void = () => {};
+    const feed: FleetFeed = {
+      follow: (_archived, listener) => {
+        emit = listener.onEvent;
+        return { stop: () => {}, retry: () => {} };
+      },
+    };
+    const attached: Array<string> = [];
+    const peeked: Array<string> = [];
+    const app = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        render(
+          createElement(App, {
+            feed,
+            attach: (thread) => {
+              attached.push(thread.name);
+              return Promise.resolve(err(options.failure ?? "unused"));
+            },
+            peek: (thread) => {
+              peeked.push(thread.name);
+              return Promise.resolve("Opened peek.");
+            },
+            settle: () => Promise.resolve({ message: "", done: true }),
+            unsettle: () => Promise.resolve({ message: "", done: true }),
+            inbox: options.inbox ?? NO_INBOX,
+            homeDir: HOME_DIR,
+            home: "regent",
+            all: options.all ?? false,
+            now: () => NOW,
+            refreshMs: 0,
+          }),
+        ),
+      ),
+      (app) => Effect.sync(() => app.unmount()),
+    );
+    const resize = (columns: number, rows: number) =>
+      Effect.sync(() => {
+        Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(app.stdout, "rows", { value: rows, configurable: true });
+        app.stdout.emit("resize");
+      });
+    yield* resize(columns, rows);
+    /** The last frame Ink wrote, not the mouse mode written beside it. */
+    const lines = () =>
+      plain(
+        (app.stdout.frames as ReadonlyArray<string>).findLast(
+          (write) => write !== MOUSE_ON && write !== MOUSE_OFF,
+        ) ?? "",
+      );
+    const renders = (what: string, check: () => boolean) =>
+      waitOutsideDaemon(`the TUI renders ${what}`, check).pipe(
+        // The frame it timed out on, to see what rendered instead.
+        Effect.tapDefect(() => Effect.logError(lines().join("\n"))),
+      );
+    /** The selected row's line, with its accent bar. */
+    const selectedLine = () => lines().find((line) => line.startsWith("▌"));
+    // The feed is followed once the app has mounted.
+    yield* renders("connecting", () => lines().join("\n").includes("Connecting"));
+    return {
+      attached,
+      peeked,
+      lines,
+      resize,
+      renders,
+      selectedLine,
+      emit: (state: FleetState) =>
+        Effect.gen(function* () {
+          yield* Effect.sync(() =>
+            emit({ type: "snapshot", threads: state.threads, attention: state.attention }),
+          );
+          yield* renders("the tree", () => selectedLine() !== undefined);
+        }),
+      press: (key: string) => Effect.sync(() => app.stdin.write(key)),
+      /** Moves the selection with ↓ or ↑ to the Thread, a row a frame. */
+      select: (name: string, key: string = KEYS.down) =>
+        Effect.gen(function* () {
+          for (let step = 0; step < 20; step++) {
+            const shown = selectedLine();
+            if (shown !== undefined && SELECTED_NAME.exec(shown)?.[1] === name) return;
+            app.stdin.write(key);
+            yield* renders("the selection moving", () => selectedLine() !== shown);
+          }
+          throw new Error(`No row ${name} in:\n${lines().join("\n")}`);
+        }),
+    };
+  });

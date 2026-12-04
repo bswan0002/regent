@@ -6,6 +6,7 @@
 import { Box, type DOMElement } from "ink";
 import { createElement as h, type ReactElement, type Ref } from "react";
 import { type FleetThread, type Row, rowKey } from "./fleetModel.ts";
+import type { ListLine } from "./inbox.ts";
 import { fitLine, type Line, seg, TextLine } from "./line.ts";
 import { rowLines } from "./rows.ts";
 import { theme } from "./theme.ts";
@@ -54,6 +55,58 @@ export const Body = ({
       : h(TextLine, { key, line, width: columns, ...(dimmed ? { role: "faint" as const } : {}) });
   });
 
+  return h(
+    Box,
+    {
+      ref: listRef,
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 0,
+      overflow: "hidden",
+    },
+    ...notice.map((line, at) => h(TextLine, { key: `notice:${at}`, line, width: columns })),
+    ...shown,
+  );
+};
+
+export interface InboxBodyProps {
+  /** The Inbox's lines: group headings and items (`inbox.ts`). */
+  readonly lines: ReadonlyArray<ListLine>;
+  readonly firstShown: number;
+  readonly listHeight: number;
+  /** The selected item's key. */
+  readonly selected: string | null;
+  readonly columns: number;
+  /** What the body says in place of the Inbox, when it has nothing to list. */
+  readonly notice: ReadonlyArray<Line>;
+  /** The items are the last ones before the Daemon was lost, so they are dimmed. */
+  readonly dimmed: boolean;
+  readonly listRef: Ref<DOMElement>;
+}
+
+/** The Inbox view's body: its groups and items, the selected one tinted across the list's width. */
+export const InboxBody = ({
+  lines,
+  firstShown,
+  listHeight,
+  selected,
+  columns,
+  notice,
+  dimmed,
+  listRef,
+}: InboxBodyProps): ReactElement => {
+  const shown = lines.slice(firstShown, firstShown + listHeight).map(({ key, line }, at) => {
+    const id = key ?? `heading:${firstShown + at}`;
+    return key !== null && key === selected
+      ? h(TextLine, { key: id, line: fitLine(line, columns), width: columns, role: "selection" })
+      : h(TextLine, {
+          key: id,
+          line,
+          width: columns,
+          ...(dimmed ? { role: "faint" as const } : {}),
+        });
+  });
   return h(
     Box,
     {

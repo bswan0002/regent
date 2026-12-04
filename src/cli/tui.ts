@@ -1,5 +1,5 @@
 /**
- * `regent tui` (#54, #161): the live fleet tree (`src/tui/App.ts`), connected to the daemon only
+ * `regent tui` (#54, #161): the live fleet tree and the Inbox (`src/tui/App.ts`), connected to the daemon only
  * through its socket, scoped to the project of its cwd as the other commands are. With `--json` it
  * prints the scope's part of the `fleet` stream's first snapshot instead, as every command
  * supports `--json`.
@@ -10,14 +10,18 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
+import { ApprovalGet } from "../approvals/operations.ts";
 import { ThreadAttach } from "../attach/operations.ts";
+import { HumanInbox, HumanInboxRead } from "../attention/operations.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
+import { RequestGet } from "../requests/operations.ts";
 import { Fleet, ThreadList, ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed, daemonLink } from "../tui/feed.ts";
+import { inboxFromTui } from "../tui/inboxSource.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
 import { settleFromTui } from "../tui/settle.ts";
@@ -87,7 +91,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. n selects the next Thread that needs you, and N the previous. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Opening, settling, and unsettling are the only changes it makes.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. n selects the next Thread that needs you, and N the previous. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There x marks a Message read, o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Opening, settling, unsettling, and marking a Message read are the only changes it makes.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
@@ -126,6 +130,12 @@ export const tuiCommand = Command.make("tui", {
         settle: (threadId, payload) => link.current().dispatch(ThreadSettle, payload, { threadId }),
         unsettle: (threadId) => link.current().dispatch(ThreadUnsettle, {}, { threadId }),
       });
+      const inbox = inboxFromTui({
+        messages: (all) => link.current().query(HumanInbox, { all }),
+        approval: (approvalId) => link.current().query(ApprovalGet, { approvalId }),
+        request: (requestId) => link.current().query(RequestGet, { requestId }),
+        markRead: (messageIds) => link.current().dispatch(HumanInboxRead, { messageIds }),
+      });
       const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
         createElement(App, {
@@ -134,6 +144,8 @@ export const tuiCommand = Command.make("tui", {
           peek,
           settle,
           unsettle,
+          inbox,
+          ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
           home,
           all,
           now: wallClock,

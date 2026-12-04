@@ -60,8 +60,13 @@ export interface HeaderModel {
   readonly view: HeaderView;
   /** The open items in the Inbox, counted on its tab when not 0. */
   readonly inbox: number;
-  /** The fleet's tallies: none while it connects or has no Threads in play. */
+  /** The fleet's tallies, its right side in the Fleet view: none while it connects or has none. */
   readonly tallies: Tallies;
+  /**
+   * The Inbox's right side in its view, `2 Messages · 2 to answer · 2 problems`, or nothing
+   * (`summaryLine`).
+   */
+  readonly summary?: Line;
 }
 
 /** At least this many spaces between the left groups and the tallies. */
@@ -94,7 +99,12 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
     [...brand, ...archived],
     brand,
   ];
-  const rights = tallyForms(model.tallies);
+  const rights =
+    model.view === "inbox"
+      ? model.summary === undefined || model.summary.length === 0
+        ? []
+        : [model.summary]
+      : tallyForms(model.tallies);
   for (const left of lefts) {
     for (const right of rights) {
       const room = width - MARGIN - cells(left) - cells(right);

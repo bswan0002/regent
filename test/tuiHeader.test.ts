@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import { type HeaderModel, headerLine, talliesOf } from "../src/tui/header.ts";
+import { summaryLine } from "../src/tui/inbox.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
 
@@ -121,5 +122,32 @@ describe("the TUI's header", () => {
         thread("cut-off", { archivedAt: "2026-12-04T00:00:00Z" }),
       ]),
     ).toEqual({ working: 2, waiting: 1 });
+  });
+
+  it("shows the Inbox's counts in its view, in place of the tallies, or nothing", () => {
+    const inbox: HeaderModel = {
+      ...SAMPLE,
+      project: null,
+      view: "inbox",
+      inbox: 6,
+      summary: summaryLine({ messages: 2, toAnswer: 2, problems: 2 }),
+    };
+    const at = (width: number) => text(headerLine(inbox, width));
+    expect(at(140)).toMatch(
+      /^ regent · all projects {3}Fleet {2}Inbox 6 {3,}2 Messages · 2 to answer · 2 problems$/,
+    );
+    expect(cells(at(140))).toBe(139);
+    expect(at(80)).toBe(
+      " regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems",
+    );
+    expect(at(79)).toBe(" regent · all projects   Fleet  Inbox 6");
+    const line = headerLine(inbox, 80);
+    expect(line.find((part) => part.text === "Inbox")).toMatchObject({
+      role: "accent",
+      bold: true,
+      underline: true,
+    });
+    expect(line.find((part) => part.text === "Fleet")).toMatchObject({ role: "muted" });
+    expect(at(140)).not.toContain("working");
   });
 });

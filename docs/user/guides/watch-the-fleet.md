@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Opening, settling, and unsettling a Thread are the only changes `regent tui` makes.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox lists everything that needs you. Opening, settling, and unsettling a Thread, and marking a Message read, are the only changes `regent tui` makes.
 
 ## 1. Open the tree
 
@@ -18,10 +18,10 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
  general-1  ● working  general · claude
  lead · 4m  Add tests for the date parser in src/dates.ts.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ open  !1 open  v peek  s settle  n next !  p scope  q quit            ? help
+ ⏎ open  i inbox 1  v peek  s settle  n next !  p scope  q quit          ? help
 ```
 
-The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item).
+The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item): what's in your [inbox](#_7-read-your-inbox).
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
 
@@ -40,9 +40,9 @@ As the pane narrows, the role goes first, then the harness, the Request, and the
 
 [Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model; whether it's attached and its branch; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and how many Messages wait to reach it, with its Wake budget. In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection never opens a Thread: press Enter, or click it.
+The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model; whether it's attached and its branch; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and how many Messages wait to reach it (`UNDELIVERED`), with its Wake budget. In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection never opens a Thread: press Enter, or click it.
 
-The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys for the selected row, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`.
 
@@ -57,6 +57,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | →, or l     | Expand the selected row                                                           |
 | Space       | Collapse or expand the selected row                                               |
 | n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind  |
+| i, or Tab   | Switch to the Inbox. On a Thread that needs you, select its oldest item           |
 | g, or G     | Select the first or last row                                                      |
 | s           | Settle the selected Thread and select the next one in play                        |
 | u           | Unsettle the selected Thread                                                      |
@@ -102,7 +103,39 @@ question-…  demo/general-1  demo/lead        open   30s  Should the parser acc
 
 Add `--all` to include Requests that ended. For an ended Request, AGE says how long it ran, such as `ran 39s`.
 
-## 7. Act on what you see
+## 7. Read your inbox
+
+Press `i` or Tab. The Inbox lists every open attention item in the projects shown, in two groups. **For you** holds what only you can answer: [approvals](../reference/glossary.md#approval) (`■`), then [questions](../reference/glossary.md#question) (`?`), then Messages Threads sent you (`»`). **Problems** holds the rest, such as a spent Wake budget (`⏸`) or a failed delivery (`✗`). Older items come first in each group.
+
+```text
+ regent · all projects   Fleet  Inbox 4     1 Message · 2 to answer · 1 problem
+────────────────────────────────────────────────────────────────────────────────
+ For you · 3
+  ■  reviewer-1  Bash: vp test run test/dates.test.ts                        1m
+  ?  general-1   Should the parser accept two-digit years?                  30s
+▌ »  lead        The date parser tests pass. Ready for you to merge.         2m
+ Problems · 1
+  ✗  band-dots   A delivery failed after every retry: claude exited 1       20m
+────────────────────────────────────────────────────────────────────────────────
+ » lead  Message · 2m ago
+ The date parser tests pass. Ready for you to merge.
+────────────────────────────────────────────────────────────────────────────────
+ x mark read  o open Thread  i fleet  a read Messages  q quit            ? help
+```
+
+Each row shows the call an approval asks to run, the question, the Message, or what went wrong. The selected item shows in full beside the list or under it.
+
+| Key       | Action                                |
+| --------- | ------------------------------------- |
+| x         | Mark the selected Message read        |
+| o         | Open the Thread the item is about     |
+| v         | Peek at that Thread                   |
+| a         | Show or hide the Messages you've read |
+| i, or Tab | Go back to the tree                   |
+
+Moving the selection never marks anything read. A Message leaves the Inbox when you press `x`, run `regent inbox`, or message its sender.
+
+## 8. Act on what you see
 
 The TUI never stops, archives, messages, approves, or answers. Do those from another pane, or from the Thread's own TUI:
 

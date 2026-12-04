@@ -3,9 +3,14 @@
  * attention items their `!` badges count. The fleet is invented; the TUI's frame tests draw it.
  */
 import * as DateTime from "effect/DateTime";
+import type { ApprovalView } from "../src/approvals/approvals.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
+import type { HumanMessageView } from "../src/attention/operations.ts";
 import type { TurnState } from "../src/headless/readModel.ts";
+import type { RequestView } from "../src/requests/operations.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
+import type { InboxSource } from "../src/tui/inboxSource.ts";
+import { ok } from "../src/tui/statusLine.ts";
 
 export const NOW = Date.parse("2026-12-04T12:00:00Z");
 const ago = (minutes: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW - minutes * 60_000));
@@ -34,6 +39,8 @@ export interface Fields {
     readonly requester?: string;
   };
   readonly settled?: boolean;
+  /** Its directory: `/work/<name>` unless set. */
+  readonly cwd?: string;
 }
 
 export const thread = (name: string, fields: Fields = {}): FleetThread =>
@@ -45,6 +52,7 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
     role: fields.role ?? "worker",
     harness: fields.harness ?? "claude",
     model: fields.model ?? null,
+    cwd: fields.cwd ?? `/work/${name}`,
     workspace: {
       path: `/work/${name}`,
       provider: fields.branch === undefined ? "shared" : "worktrunk",
@@ -124,6 +132,7 @@ const threads = [
   thread("fix-peek-scroll", {
     parent: "lead",
     model: "claude-opus-5-5",
+    cwd: "/home/ben/wt/regent.fix-peek-scroll",
     state: "blocked-on-approval",
     branch: "regent/fix-peek-scroll",
     attention: 1,
@@ -202,4 +211,173 @@ export const SAMPLE: FleetState = {
       "attach-failed",
     ),
   ],
+};
+
+/** The user's home directory in the sample, which the Inbox shows as `~`. */
+export const HOME_DIR = "/home/ben";
+
+/** An open item as the Daemon raises it: its id ends in its cause key. */
+const raised = (
+  of: string,
+  kind: AttentionItemView["kind"],
+  cause: string,
+  minutes: number,
+  summary: string,
+  hint = "",
+): AttentionItemView => {
+  const owner = named(of);
+  return {
+    id: `attention:command-${cause}:${cause}`,
+    kind,
+    threadId: owner.id,
+    thread: `${owner.project}/${owner.name}`,
+    summary,
+    hint,
+    createdAt: ago(minutes),
+    resolvedAt: null,
+    resolution: null,
+  };
+};
+
+const message = (id: string, from: string, minutes: number, body: string): HumanMessageView => {
+  const sender = named(from);
+  return {
+    id,
+    from: `${sender.project}/${sender.name}`,
+    fromThreadId: sender.id,
+    body,
+    createdAt: ago(minutes),
+    readAt: null,
+  };
+};
+
+/** The Messages the sample's Threads sent you, unread, as `HumanInbox` lists them. */
+export const MESSAGES: ReadonlyArray<HumanMessageView> = [
+  message(
+    "human:lead-1",
+    "lead",
+    4,
+    "Opened PR #541 for the peek fix. CI is green and the reviewer found nothing blocking, so it's ready for you to merge. band-dots is still cut off; I'll retry it after the merge.",
+  ),
+  message(
+    "human:footer-fit-1",
+    "footer-fit",
+    2,
+    "The footer fits at 50 columns now: the right group wraps onto its own row below 60.",
+  ),
+];
+
+/** A Message you have read, which `a` shows. */
+export const READ_MESSAGE: HumanMessageView = {
+  ...message("human:lead-0", "lead", 90, "Started the redesign; tui-design has the spec."),
+  readAt: ago(80),
+};
+
+export const APPROVAL: ApprovalView = {
+  id: "ap-1",
+  threadId: "fix-peek-scroll",
+  tool: "Bash",
+  input: { command: "vp test run test/peek.test.ts" },
+  title: null,
+  reason: null,
+  status: "pending",
+  requestedAt: ago(4),
+};
+
+export const QUESTION = {
+  id: "request-q1",
+  kind: "question",
+  requester: "pi-package/style-pass",
+  requesterId: "style-pass",
+  responder: "human",
+  responderId: "human",
+  task: "Should the footer drop the cost segment below 60 columns, or wrap it onto a second line?",
+  firstLine:
+    "Should the footer drop the cost segment below 60 columns, or wrap it onto a second line?",
+  batchId: null,
+  state: "open",
+  outcome: null,
+  endedBy: null,
+  createdAt: ago(6),
+  endedAt: null,
+  ageSeconds: 360,
+} as unknown as RequestView;
+
+/**
+ * The spec's Inbox (`docs/research/tui-redesign.md`, Inbox): the sample fleet's 6 open items, each
+ * as the Daemon raises it, so a Thread's `!` badge counts its own.
+ */
+export const INBOX_SAMPLE: FleetState = {
+  ...SAMPLE,
+  attention: [
+    raised(
+      "style-pass",
+      "wake-budget-spent",
+      "wake-budget-spent:style-pass",
+      55,
+      "Wake budget spent: 1 Message is held",
+      "Reset it with regent budget reset style-pass.",
+    ),
+    raised(
+      "band-dots",
+      "headless-failure",
+      "headless-failure:band-dots",
+      20,
+      "A delivery failed after every retry: claude exited 1",
+      'Message it to retry: regent send band-dots "...".',
+    ),
+    raised(
+      "style-pass",
+      "question-unanswered",
+      "question-unanswered:request-q1",
+      6,
+      "pi-package/style-pass asked you a question (request-q1) that is still unanswered, because it has no parent: Should the footer drop the cost segment below 60 columns, or wrap it onto a second line?",
+    ),
+    raised(
+      "fix-peek-scroll",
+      "approval-pending",
+      "approval:ap-1",
+      4,
+      "Bash wants approval: vp test run test/peek.test.ts",
+      "Approve with regent approve, or deny with regent deny.",
+    ),
+    raised(
+      "lead",
+      "message-to-human",
+      "message-to-human:human:lead-1",
+      4,
+      "regent/lead sent you a Message: Opened PR #541 for the peek fix.",
+    ),
+    raised(
+      "footer-fit",
+      "message-to-human",
+      "message-to-human:human:footer-fit-1",
+      2,
+      "pi-package/footer-fit sent you a Message: The footer fits at 50 columns now.",
+    ),
+  ],
+};
+
+/** An Inbox source that knows of nothing: for tests that never open the Inbox. */
+export const NO_INBOX: InboxSource = {
+  messages: () => Promise.resolve([]),
+  approval: (id) => Promise.reject(new Error(`No approval ${id}.`)),
+  question: () => Promise.resolve(null),
+  markRead: () => Promise.resolve(ok("Marked it read.")),
+};
+
+/** The sample's Inbox source: its Messages, approval, and question, and each Message `x` marked. */
+export const sampleInbox = () => {
+  const marked: Array<string> = [];
+  const source: InboxSource = {
+    messages: (all) => Promise.resolve(all ? [READ_MESSAGE, ...MESSAGES] : MESSAGES),
+    approval: (id) =>
+      id === APPROVAL.id ? Promise.resolve(APPROVAL) : Promise.reject(new Error(`No ${id}.`)),
+    question: (id) => Promise.resolve(id === QUESTION.id ? QUESTION : null),
+    markRead: (row) => {
+      marked.push(row.messageId ?? "");
+      return Promise.resolve(ok(`Marked the Message from ${row.name} read.`));
+    },
+  };
+  return { source, marked };
 };
