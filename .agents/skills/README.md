@@ -4,4 +4,4 @@ These skills were forked from [mattpocock/skills](https://github.com/mattpocock/
 
 They are tuned to Regent: work runs in Regent Threads, and `code-review` sends its two reviews to pi reviewer Threads. `.claude/skills/` links each skill here for Claude Code.
 
-`ask-matt` is the router over these skills and is kept in step with them: when a skill is added, renamed, or retired, update `ask-matt` in the same PR.
+`ask-matt` routes over these skills: when a skill is added, renamed, or retired, update `ask-matt` in the same PR.

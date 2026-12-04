@@ -23,7 +23,7 @@ The route most work travels. You have an idea and want it built.
    - **`/handoff`** back what you learned, and reference it from the original idea thread.
 3. **Branch: is this a multi-session build?**
    - **Yes** → **`/to-spec`** (turn the thread into a spec), then **`/to-tickets`** to split it into tracer-bullet tickets, each declaring its **blocking edges**. Then work the tickets one of two ways:
-     - **`/implement`** per ticket, **`/clear`ing context between each one**. The tickets are GitHub issues whose edges are native blocking links, so any ticket whose blockers are done can be grabbed. Each ticket is self-contained, so the last one's context is disposable. Under Regent, the lead Thread usually **delegates** each ticket to a **`worker`** Thread (`regent delegate --role worker`), which runs `/implement` in its own worktree and opens a PR; a new Thread starts fresh, so there is nothing to clear.
+     - **`/implement`** per ticket, each in a fresh context. Under Regent, the lead Thread usually **delegates** each ticket to a **`worker`** Thread (`regent delegate --role worker`, a role in Ben's project config), which runs `/implement` in its own worktree and opens a PR. Driving tickets yourself in one session, **`/clear`** between each one. The tickets are GitHub issues whose edges are native blocking links, so any ticket whose blockers are done can be grabbed. Each ticket is self-contained, so the last one's context is disposable.
      - **`/implement-spec`** for the whole spec in one run. It reads the tickets as a **task graph**, runs implementer subagents across the ready **frontier** in parallel, and lands everything on one **integration branch**. Reach for it when you'd rather orchestrate the build than drive each ticket yourself.
    - **No** → **`/implement`** right here, in the same context window.
 
@@ -43,7 +43,7 @@ The limit on this is the **[smart zone](https://www.aihero.dev/ai-coding-diction
 
 A starting situation that generates work, then merges onto the main flow.
 
-- **Bugs and requests piling up** → **`/triage`**. It moves issues through triage roles and produces agent-ready issues, which **`/implement`** later picks up.
+- **Bugs and requests piling up** → **`/triage`**. It moves issues through triage roles and produces agent-ready issues, which a `worker` Thread later picks up with **`/implement`**.
 
   Triage is only for issues **you didn't create**: bug reports, incoming feature requests, anything that arrives raw. Tickets that `/to-tickets` produced are already agent-ready, so **don't triage them**.
 
@@ -94,4 +94,4 @@ Off the main flow entirely.
 
 ## Precondition
 
-Already met in this repo: the issue tracker, triage labels, and doc layout the other skills assume are set up in `docs/agents/` (`issue-tracker.md`, `triage-labels.md`, `domain.md`), and `AGENTS.md` points to it.
+Already met in this repo: the setup the other skills assume is in `docs/agents/`, indexed under Agent skills in `AGENTS.md`.
