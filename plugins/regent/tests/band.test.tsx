@@ -5,6 +5,7 @@
  */
 import type { On } from "claude-code";
 import { expect, mock, test, type TestBody } from "claude-code/testing";
+import { bandRow } from "./bandRow.ts";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const LEAD = "00000000-0000-4000-8000-000000000001";
@@ -266,6 +267,31 @@ test("marks each child by its attach: a dot when attached, and the attach under 
   expect((await ui.find({ type: "Text", text: " attached" }))?.props).toMatchObject({
     dimColor: false,
   });
+  await ui.unmount();
+});
+
+test("starts each row as the live test reads it: indent, the dot when attached, name, harness", async ($, on) => {
+  const threads = [
+    thread("c1", "lead-child", {
+      turnState: "working",
+      servedRequest: { firstLine: "Reply with just: ok", openedAt: "2026-12-03T11:59:00Z" },
+    }),
+    thread("c2", "nested", { parent: "c1", attach: { status: "running", block: "block:c2" } }),
+    thread("c3", "opening-one", { harness: "codex", attach: { status: "opening", block: null } }),
+    thread("c4", "attached-one", { attach: { status: "running", block: "block:c4" } }),
+  ];
+  const { clock } = regentSession(on, [[threads]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  const texts = (await ui.findAll({ type: "Button" })).map((row) => row.text);
+  expect(texts).toHaveLength(4);
+  expect(texts[0]).toMatch(bandRow("lead-child"));
+  expect(texts[1]).toMatch(bandRow("nested", { attached: true }));
+  expect(texts[2]).toMatch(bandRow("opening-one", { harness: "codex" }));
+  expect(texts[3]).toMatch(bandRow("attached-one", { attached: true }));
+  expect(texts[3]).not.toMatch(bandRow("attached-one"));
   await ui.unmount();
 });
 
