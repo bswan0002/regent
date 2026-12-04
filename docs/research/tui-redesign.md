@@ -932,19 +932,19 @@ Ben approved each of these on 2026-12-04.
 
 ## Tickets
 
-The tickets are filed as GitHub issues with native blocking links and the `ready-for-agent` label. Their numbers are added here once they're filed.
+The tickets are filed as GitHub issues with native blocking links and the `ready-for-agent` label. They are #542 to #549.
 
-Most of this work edits `src/tui/App.ts`. The first ticket splits it into sections (header, body, strip, status line, footer), each in its own module, and adds the one binding table. After that, the footer, rows, and header tickets each own a section and touch `App.ts` only to wire it, so they run in parallel. The detail ticket changes the body's layout and waits for all three.
+Most of this work edits `src/tui/App.ts`. The first ticket splits it into sections (header, body, strip, status line, footer), each in its own module, and adds the one binding table. After that, #543 (footer), #544 (rows), and #545 (header) each own a section and touch `App.ts` only to wire it, so they run in parallel. The detail ticket changes the body's layout and waits for all three.
 
-| #   | Ticket                                                                                | Spec sections                                                                                          | Blocked by |
-| --- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------- |
-| 1   | Theme roles, cell-measured lines, one binding table, and sections (no visible change) | [Layout](#layout), [Key bindings and footer](#key-bindings-and-footer), [Theme](#theme)                | #537       |
-| 2   | Footer and help                                                                       | [Key bindings and footer](#key-bindings-and-footer), [Testing](#testing)                               | 1          |
-| 3   | Rows                                                                                  | [Rows](#rows)                                                                                          | 1          |
-| 4   | Header, status line, and states                                                       | [Header](#header), [Status line and states](#status-line-and-states)                                   | 1          |
-| 5   | Detail pane and strip                                                                 | [Layout](#layout), [Detail](#detail)                                                                   | 2, 3, 4    |
-| 6   | Inbox view                                                                            | [Inbox](#inbox)                                                                                        | 5          |
-| 7   | Inbox actions                                                                         | [Inbox](#inbox)                                                                                        | 6          |
-| 8   | Navigation and reconnect                                                              | [Key bindings and footer](#key-bindings-and-footer), [Status line and states](#status-line-and-states) | 2, 3, 4    |
+| #    | Ticket                                                                                | Spec sections                                                                                          | Blocked by       |
+| ---- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------- |
+| #542 | Theme roles, cell-measured lines, one binding table, and sections (no visible change) | [Layout](#layout), [Key bindings and footer](#key-bindings-and-footer), [Theme](#theme)                | #537             |
+| #543 | Footer and help                                                                       | [Key bindings and footer](#key-bindings-and-footer), [Testing](#testing)                               | #542             |
+| #544 | Rows                                                                                  | [Rows](#rows)                                                                                          | #542             |
+| #545 | Header, status line, and states                                                       | [Header](#header), [Status line and states](#status-line-and-states)                                   | #542             |
+| #546 | Detail pane and strip                                                                 | [Layout](#layout), [Detail](#detail)                                                                   | #543, #544, #545 |
+| #547 | Inbox view                                                                            | [Inbox](#inbox)                                                                                        | #546             |
+| #548 | Inbox actions                                                                         | [Inbox](#inbox)                                                                                        | #547             |
+| #549 | Navigation and reconnect                                                              | [Key bindings and footer](#key-bindings-and-footer), [Status line and states](#status-line-and-states) | #543, #544, #545 |
 
-Ticket 8 can run beside 5, 6, and 7: it adds bindings to the table and changes the feed, not the body's layout. Every ticket updates `docs/user/guides/watch-the-fleet.md`.
+#549 can run beside #546, #547, and #548: it adds bindings to the table and changes the feed, not the body's layout. Every ticket updates `docs/user/guides/watch-the-fleet.md`.
