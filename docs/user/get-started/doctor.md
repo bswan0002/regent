@@ -28,7 +28,7 @@ warn  pi: pi (`pi`) is not on PATH, so pi Threads cannot run. No Project default
       fix: Install pi 0.84.4 or later and put it on PATH.
 …
 FAIL  rex: Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.
-      fix: Install Rex and put its `rex` command on PATH.
+      fix: Install Rex from https://superlogical.com/rex and put its `rex` command on PATH.
 …
 
 1 failed, 1 warning.

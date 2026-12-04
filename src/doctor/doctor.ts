@@ -91,7 +91,7 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
       id: "rex",
       status: "fail",
       summary: "Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.",
-      fix: "Install Rex and put its `rex` command on PATH.",
+      fix: "Install Rex from https://superlogical.com/rex and put its `rex` command on PATH.",
     } satisfies Check;
   }
   if (run._tag !== "Ran" || run.code !== 0) {
