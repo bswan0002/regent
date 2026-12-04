@@ -2,8 +2,10 @@
  * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own project or every one. One
  * tree per project, children under their parent. A wide terminal gets a row per Thread with its
  * role, harness, mode, turn state, inbox and held counts, attention marker, and the Request it
- * serves; a narrow pane gets one compact line per Thread. The footer counts open attention items,
- * and while any are open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
+ * serves; a narrow pane gets one compact line per Thread. The footer fits the selected row's key
+ * hints and the open attention count to the width, and `?` opens help in place of the body
+ * (`help.ts`). While attention items are open the TUI reports Rex Program Status `blocked`
+ * (`programStatus.ts`).
  *
  * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
  * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
@@ -15,8 +17,9 @@
  *
  * The app holds the state and lays out the sections, each in its own module: the header
  * (`header.ts`), the body (`body.ts`), the strip (`strip.ts`), the status line (`statusLine.ts`),
- * and the footer (`footer.ts`). Keys dispatch through the one binding table (`bindings.ts`), lines
- * are measured in cells (`line.ts`), and colours come from theme roles (`theme.ts`).
+ * and the footer (`footer.ts`). Keys dispatch through the one binding table (`bindings.ts`), which
+ * the footer and help read too; lines are measured in cells (`line.ts`), and colours come from
+ * theme roles (`theme.ts`).
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
@@ -37,10 +40,18 @@ import {
   type SettledRow,
   treeRows,
 } from "./fleetModel.ts";
-import { dispatch, type FleetActions, keyOf, type Selected } from "./bindings.ts";
+import {
+  dispatch,
+  type FleetActions,
+  helpEntries,
+  hintsFor,
+  keyOf,
+  type Selected,
+} from "./bindings.ts";
 import { Body, bodyHeadingLines } from "./body.ts";
-import { Footer } from "./footer.ts";
+import { Footer, withAttention } from "./footer.ts";
 import { HEADER_LINES, Header } from "./header.ts";
+import { Help, helpScrollMax } from "./help.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
@@ -155,6 +166,8 @@ export const App = ({
   const [ended, setEnded] = useState<string | null>(null);
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
+  const [help, setHelp] = useState(false);
+  const [helpOffset, setHelpOffset] = useState(0);
   const project = everyProject ? null : home;
   const narrow = columns < NARROW_BELOW;
 
@@ -295,6 +308,17 @@ export const App = ({
       setStatus(`Unsettling ${thread.name}…`);
       void unsettle(thread).then((result) => setStatus(result.message));
     },
+    toggleHelp: () => {
+      setHelp((shown) => !shown);
+      setHelpOffset(0);
+    },
+    scrollHelp: (by) =>
+      setHelpOffset((offset) =>
+        Math.min(
+          helpScrollMax(helpEntries("fleet"), columns, listHeight),
+          Math.max(0, offset + by),
+        ),
+      ),
     peek: (thread) => {
       setStatus(`Opening peek on ${thread.name}…`);
       peek(thread).then(
@@ -305,10 +329,12 @@ export const App = ({
     },
   };
 
-  useInput((input, key) => dispatch("fleet", keyOf(input, key), actions, current));
+  const view = help ? "help" : "fleet";
+  useInput((input, key) => dispatch(view, keyOf(input, key), actions, current));
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useClicks(({ row: screenRow }) => {
+    if (help) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
     const row = rows[firstShown + line];
@@ -323,6 +349,7 @@ export const App = ({
 
   const attentionCount = fleetIn(fleet, project).attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
+  const hints = hintsFor(view, current, { everyProject });
 
   return h(
     Box,
@@ -332,25 +359,33 @@ export const App = ({
       { flexDirection: "column", flexShrink: 0 },
       h(Header, { project, archived, narrow, columns }),
     ),
-    h(Body, {
-      rows,
-      firstShown,
-      listHeight,
-      selected: current === undefined ? null : rowKey(current),
-      narrow,
-      columns,
-      now: clock,
-      loaded: fleet.loaded,
-      ended: ended !== null,
-      listRef: list,
-    }),
+    help
+      ? h(Help, {
+          entries: helpEntries("fleet"),
+          columns,
+          offset: helpOffset,
+          height: listHeight,
+          boxRef: list,
+        })
+      : h(Body, {
+          rows,
+          firstShown,
+          listHeight,
+          selected: current === undefined ? null : rowKey(current),
+          narrow,
+          columns,
+          now: clock,
+          loaded: fleet.loaded,
+          ended: ended !== null,
+          listRef: list,
+        }),
     h(Strip),
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
       h(Text, {}, " "),
       h(Disconnected, { reason: ended }),
-      h(Footer, { attention: attentionCount, narrow, columns }),
+      h(Footer, { hints: help ? hints : withAttention(hints, attentionCount), columns }),
       h(StatusLine, { status }),
     ),
   );

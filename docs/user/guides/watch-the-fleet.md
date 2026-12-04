@@ -14,7 +14,7 @@ Regent fleet · Project demo
       general-1   general   claude   headless  working              0               Add tests for the date parser in src/dates.ts. · 4m from demo/lead
       reviewer-1  reviewer  claude   headless  blocked-on-approval  0           !1  Review the date parser tests · 1m from demo/lead
 
-Attention: 1 open  ·  ⏎ open  v peek  s settle  u unsettle  ↑↓ move  ←→ space fold  a archived  p scope  q quit
+ ⏎ focus  !1 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit             ? help
 ```
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
@@ -30,7 +30,7 @@ Each project is a tree. A [child](../reference/glossary.md#child) sits under its
 | `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                                                                                                                                         |
 | `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                                                                                                                                            |
 
-The footer shows how many [attention items](../reference/glossary.md#attention-item) are open in the projects shown. While any are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys for the selected row, and how many [attention items](../reference/glossary.md#attention-item) are open in the projects shown, such as `!1 open`. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
 
@@ -41,7 +41,7 @@ regent · demo
       general-1 ●
       reviewer-1 ■ !1
 
-Attention: 1 open
+ ⏎ focus  !1 open  v peek        ? help
 ```
 
 The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an [approval](../reference/glossary.md#approval). Widen the pane and the full table comes back.
@@ -60,7 +60,8 @@ The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` bl
 | a           | Show or hide the archived Threads that need nothing from you                      |
 | Enter       | Open the selected Thread, or expand a settled line                                |
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                      |
-| q, or Esc   | Quit                                                                              |
+| ?           | Show every key and what each mark means. Press ? or Esc to close it               |
+| q, or Esc   | Quit. Esc closes the help first when it's open                                    |
 
 You can also click. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
 

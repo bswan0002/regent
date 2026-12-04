@@ -1,9 +1,11 @@
 /**
  * The TUI's one binding table (spec `docs/research/tui-redesign.md`, Key bindings and footer). Key
- * handling dispatches through it and the footer reads its hints from it.
+ * handling dispatches through it, the footer reads its hints from it, and help its entries.
  */
 import type { Key } from "ink";
+import { hiddenAsSettled } from "../threads/operations.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
+import type { Role } from "./theme.ts";
 
 /**
  * A key: a named key, or one typed character. Every name is longer than one character, so the two
@@ -36,8 +38,11 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
   return [...input].length === 1 ? input : undefined;
 };
 
-/** The view a binding belongs to. The Inbox view (#547) adds its own. */
-export type View = "fleet";
+/**
+ * The view a binding belongs to: the fleet, or the help overlay over it. The Inbox view (#547) adds
+ * its own.
+ */
+export type View = "fleet" | "help";
 
 /** The row the selection is on: a Thread, or a settled fold line. */
 export type Selected = ThreadRow | SettledRow;
@@ -58,21 +63,47 @@ export interface FleetActions {
   readonly peek: (thread: FleetThread) => void;
   readonly settle: (thread: FleetThread) => void;
   readonly unsettle: (thread: FleetThread) => void;
+  /** Opens the help overlay, or closes it. */
+  readonly toggleHelp: () => void;
+  /** Scrolls the help overlay by `by` lines. */
+  readonly scrollHelp: (by: number) => void;
+}
+
+/** What a hint's label may depend on beside the selected row. */
+export interface HintContext {
+  /** Every project is shown, not only the TUI's own. */
+  readonly everyProject: boolean;
+}
+
+/** A label, fixed or read from the selection and the view's state. */
+type Label = string | ((selected: Selected | undefined, context: HintContext) => string);
+
+/** The help overlay's groups, in its order. */
+export const HELP_GROUPS = ["Move", "Act on the selected Thread", "View", "Inbox"] as const;
+
+/** A group of the help overlay. */
+export type HelpGroup = (typeof HELP_GROUPS)[number];
+
+/** A binding's line in the help overlay. */
+export interface HelpEntry {
+  readonly group: HelpGroup;
+  /** The keys as help shows them: every key the binding takes, not only the hinted ones. */
+  readonly keys: string;
+  readonly text: string;
 }
 
 export interface Binding {
   readonly keys: ReadonlyArray<KeyName>;
   /** The keys as its hint shows them. */
   readonly hint: string;
-  readonly label: string;
-  readonly short?: string;
+  readonly label: Label;
+  readonly short?: Label;
   /** The spec's priority: 0 is highest, and the footer drops the lowest first. None: not hinted. */
   readonly priority?: number;
-  /**
-   * Shown in today's footer, which lists the same hints whatever is selected. The footer ticket
-   * (#543) replaces it with `priority` and `when`.
-   */
-  readonly inFooter: boolean;
+  /** Whether the footer hints it for the selected row. Without it, whenever it runs. */
+  readonly shown?: (selected: Selected | undefined) => boolean;
+  /** Its line in the help overlay. Without it, it shares the line of a binding on the same key. */
+  readonly help?: HelpEntry;
   readonly view: View;
   readonly when: (selected: Selected | undefined) => boolean;
   readonly run: (actions: FleetActions, selected: Selected | undefined, key: KeyName) => void;
@@ -80,11 +111,23 @@ export interface Binding {
 
 const always = () => true;
 
+/** ↑ and k go back a row or line, ↓ and j forward. */
+const UP_DOWN: ReadonlyArray<KeyName> = ["up", "k", "down", "j"];
+const direction = (key: KeyName) => (key === "up" || key === "k" ? -1 : 1);
+
 const isThread = (selected: Selected | undefined): selected is ThreadRow =>
   selected?.kind === "thread";
 
 const isSettled = (selected: Selected | undefined): selected is SettledRow =>
   selected?.kind === "settled";
+
+/** A Thread that is neither settled nor archived. */
+const inPlay = (selected: Selected | undefined) =>
+  isThread(selected) && selected.thread.archivedAt === null && !hiddenAsSettled(selected.thread);
+
+/** A row with something under it to fold: a Thread's subtree, or a fold line's settled Threads. */
+const hasChildren = (selected: Selected | undefined) =>
+  selected !== undefined && (selected.kind === "settled" || selected.children > 0);
 
 /** A binding for the selected Thread. */
 const onThread = (
@@ -130,19 +173,20 @@ export const BINDINGS: ReadonlyArray<Binding> = [
   onThread({
     keys: ["return"],
     hint: "⏎",
-    label: "open",
+    label: (selected) =>
+      isThread(selected) && selected.thread.mode === "attached" ? "focus" : "open",
     priority: 0,
-    inFooter: true,
+    help: { group: "Act on the selected Thread", keys: "⏎", text: "open its TUI (focus if open)" },
     view: "fleet",
     run: (actions, row) => actions.open(row.thread),
   }),
   {
     keys: ["return"],
     hint: "⏎",
-    label: "show settled",
-    short: "show",
+    label: (selected) =>
+      isSettled(selected) && !selected.collapsed ? "hide settled" : "show settled",
+    short: (selected) => (isSettled(selected) && !selected.collapsed ? "hide" : "show"),
     priority: 0,
-    inFooter: false,
     view: "fleet",
     when: isSettled,
     run: (actions, selected) => {
@@ -154,7 +198,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "v",
     label: "peek",
     priority: 1,
-    inFooter: true,
+    help: { group: "Act on the selected Thread", keys: "v", text: "peek at its live turns" },
     view: "fleet",
     run: (actions, row) => actions.peek(row.thread),
   }),
@@ -163,7 +207,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "s",
     label: "settle",
     priority: 2,
-    inFooter: true,
+    shown: inPlay,
+    help: {
+      group: "Act on the selected Thread",
+      keys: "s",
+      text: "settle; select the next in play",
+    },
     view: "fleet",
     run: (actions, row) => actions.settle(row.thread),
   }),
@@ -172,56 +221,94 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "u",
     label: "unsettle",
     priority: 1,
-    inFooter: true,
+    shown: (selected) => isThread(selected) && hiddenAsSettled(selected.thread),
+    help: { group: "Act on the selected Thread", keys: "u", text: "unsettle" },
     view: "fleet",
     run: (actions, row) => actions.unsettle(row.thread),
   }),
   {
-    keys: ["up", "k", "down", "j"],
+    keys: UP_DOWN,
     hint: "↑↓",
     label: "move",
-    inFooter: true,
+    help: { group: "Move", keys: "↑↓ jk", text: "previous / next row" },
     view: "fleet",
     when: always,
-    run: (actions, _selected, key) => actions.move(key === "up" || key === "k" ? -1 : 1),
+    run: (actions, _selected, key) => actions.move(direction(key)),
   },
   {
     keys: ["left", "h", "right", "l", "space"],
-    hint: "←→ space",
+    hint: "←→",
     label: "fold",
     priority: 4,
-    inFooter: true,
+    shown: hasChildren,
+    help: { group: "Move", keys: "←→ hl", text: "fold / unfold, or to parent" },
     view: "fleet",
     when: (selected) => selected !== undefined,
     run: fold,
+  },
+  {
+    keys: ["p"],
+    hint: "p",
+    label: (_selected, { everyProject }) => (everyProject ? "this project" : "all projects"),
+    short: "scope",
+    priority: 5,
+    help: { group: "View", keys: "p", text: "this project / all projects" },
+    view: "fleet",
+    when: always,
+    run: (actions) => actions.toggleScope(),
   },
   {
     keys: ["a"],
     hint: "a",
     label: "archived",
     priority: 6,
-    inFooter: true,
+    help: { group: "View", keys: "a", text: "show archived Threads" },
     view: "fleet",
     when: always,
     run: (actions) => actions.toggleArchived(),
   },
   {
-    keys: ["p"],
-    hint: "p",
-    label: "scope",
-    priority: 5,
-    inFooter: true,
+    // Reserved: the footer pins `? help` at its right edge rather than fitting it as a hint.
+    keys: ["?"],
+    hint: "?",
+    label: "help",
+    help: { group: "View", keys: "?", text: "this help" },
     view: "fleet",
     when: always,
-    run: (actions) => actions.toggleScope(),
+    run: (actions) => actions.toggleHelp(),
   },
   {
     keys: ["q", "escape", "ctrl+c"],
     hint: "q",
     label: "quit",
     priority: 3,
-    inFooter: true,
+    help: { group: "View", keys: "q Esc", text: "quit" },
     view: "fleet",
+    when: always,
+    run: (actions) => actions.quit(),
+  },
+  {
+    keys: ["escape", "?"],
+    hint: "Esc",
+    label: "close help",
+    priority: 0,
+    view: "help",
+    when: always,
+    run: (actions) => actions.toggleHelp(),
+  },
+  {
+    keys: UP_DOWN,
+    hint: "↑↓",
+    label: "scroll",
+    view: "help",
+    when: always,
+    run: (actions, _selected, key) => actions.scrollHelp(direction(key)),
+  },
+  {
+    keys: ["q", "ctrl+c"],
+    hint: "q",
+    label: "quit",
+    view: "help",
     when: always,
     run: (actions) => actions.quit(),
   },
@@ -248,10 +335,41 @@ export const dispatch = (
   bindingFor(view, key, selected)?.run(actions, selected, key);
 };
 
-/** The bindings today's footer hints, in table order. */
-export const footerBindings = (view: View): ReadonlyArray<Binding> =>
-  BINDINGS.filter((binding) => binding.view === view && binding.inFooter);
+/** A key hint as the footer fits it: the key, its label and short label, and its priority. */
+export interface Hint {
+  readonly key: string;
+  readonly label: string;
+  readonly short?: string;
+  /** 0 is highest; the footer drops the lowest first. */
+  readonly priority: number;
+  /** The key's role, accent unless it says otherwise. */
+  readonly keyRole?: Role;
+}
 
-/** Hints as the footer writes them, two spaces apart. */
-export const hintText = (bindings: ReadonlyArray<Binding>): string =>
-  bindings.map((binding) => `${binding.hint} ${binding.label}`).join("  ");
+const labelOf = (label: Label, selected: Selected | undefined, context: HintContext) =>
+  typeof label === "string" ? label : label(selected, context);
+
+/** The hints a view shows for the selected row, in table order. */
+export const hintsFor = (
+  view: View,
+  selected: Selected | undefined,
+  context: HintContext,
+): ReadonlyArray<Hint> =>
+  BINDINGS.filter(
+    (binding) =>
+      binding.view === view &&
+      binding.priority !== undefined &&
+      binding.when(selected) &&
+      (binding.shown ?? binding.when)(selected),
+  ).map((binding) => ({
+    key: binding.hint,
+    label: labelOf(binding.label, selected, context),
+    ...(binding.short === undefined ? {} : { short: labelOf(binding.short, selected, context) }),
+    priority: binding.priority!,
+  }));
+
+/** The help overlay's lines for a view's bindings, in table order. */
+export const helpEntries = (view: View): ReadonlyArray<HelpEntry> =>
+  BINDINGS.flatMap((binding) =>
+    binding.view === view && binding.help !== undefined ? [binding.help] : [],
+  );
