@@ -1,0 +1,187 @@
+/**
+ * `regent archive` of an attached Thread (#513): the user's archive closes its TUI, as
+ * `regent detach` does, and archives it once it has detached; a hook's or an agent's is refused
+ * unless it passes --force, as its detach is (ADR-0015). The fake layout records each open, and
+ * `here` plays the wrapper's close and exit.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import type { HookOutcome } from "../src/hooks/HookRunner.ts";
+import { setupAttach, setupFamily } from "./attachFixture.ts";
+import { makeCli } from "./cliInProcess.ts";
+import { piTurn, single } from "./delegateFixture.ts";
+import { rejected } from "./harness.ts";
+
+/** An attached Thread whose `post-create` hook stays running, so the test can act as that hook. */
+const attachedWithHook = Effect.gen(function* () {
+  const fixture = yield* setupAttach({ config: '[hooks.post-create]\nhand = ["hand"]' });
+  const done = yield* Deferred.make<HookOutcome>();
+  fixture.hooks.play(() => Deferred.await(done));
+  const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
+  const { thread } = yield* fixture.idleThread;
+  const hookRun = yield* Fiber.join(run);
+  const { wrapper } = yield* fixture.attachRunning(thread.id);
+  return { ...fixture, thread, wrapper, asHook: fixture.verbs.hook(hookRun.credential) };
+});
+
+describe("the user's regent archive of an attached Thread", () => {
+  it.effect("closes its TUI, then archives it once it has detached", () =>
+    Effect.gen(function* () {
+      const { regent, idleThread, attachRunning, drain, dirs, alpha } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { wrapper } = yield* attachRunning(thread.id);
+      const archiving = yield* makeCli(dirs)
+        .run(["archive", thread.id], { cwd: alpha })
+        .pipe(Effect.forkScoped);
+
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      const closing = yield* regent.show(thread.id);
+      expect(closing.attach?.closingBy).toBe("human");
+      expect(closing.archivedAt).toBeNull();
+
+      yield* wrapper.exited(0);
+      const cli = yield* Fiber.join(archiving);
+      expect(cli.code).toBe(0);
+      expect(cli.stdout).toBe(
+        `Closed alpha/${thread.name}'s TUI, which detached it.\nArchived alpha/${thread.name} (${thread.id}). Read it with \`regent show ${thread.id}\`.\n`,
+      );
+      yield* drain();
+      const archived = yield* regent.show(thread.id);
+      expect(archived).toMatchObject({ mode: "headless", attach: null });
+      expect(archived.archivedAt).not.toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("closes a child's TUI, then archives the subtree in one command", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, processOf, idleThread, attachRunning } = yield* setupAttach();
+      const { thread: lead } = yield* idleThread;
+      const kid = single(
+        (yield* verbs.human.delegate({
+          where: { project: "alpha" },
+          task: "Investigate.",
+          name: "kid",
+          parent: { ref: lead.id },
+        })).delegated,
+      ).thread;
+      yield* piTurn(yield* processOf(fake, kid.id), "Halfway.", "interrupted");
+      const { wrapper } = yield* attachRunning(kid.id);
+      const archiving = yield* verbs.human
+        .archive({ thread: { ref: lead.id } })
+        .pipe(Effect.forkScoped);
+
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
+      yield* wrapper.exited(0);
+      const { archived, detached } = yield* Fiber.join(archiving);
+      expect(detached).toEqual([{ id: kid.id, thread: "alpha/kid" }]);
+      expect(archived.outcome).toBe("archived");
+      expect(archived.archived.map((thread) => thread.name)).toEqual(["kid", lead.name]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("archives nothing when a TUI does not close in time, and names the Thread", () =>
+    Effect.gen(function* () {
+      const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { wrapper } = yield* attachRunning(thread.id);
+      const archiving = yield* verbs.human
+        .archive({ thread: { ref: thread.id } })
+        .pipe(Effect.flip, Effect.forkScoped);
+
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      // The wrapper never reports its TUI's exit.
+      yield* TestClock.adjust("30 seconds");
+      const error = yield* Fiber.join(archiving);
+      expect(error.message).toBe(
+        `alpha/${thread.name} is still attached: its TUI did not close within 30 seconds, so nothing was archived. Close it, then archive again.`,
+      );
+      const after = yield* regent.show(thread.id);
+      expect(after.archivedAt).toBeNull();
+      expect(after.attach?.status).toBe("running");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("--if-idle does not count the attach as work", () =>
+    Effect.gen(function* () {
+      const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { wrapper } = yield* attachRunning(thread.id);
+      const archiving = yield* verbs.human
+        .archive({ thread: { ref: thread.id }, ifIdle: true })
+        .pipe(Effect.forkScoped);
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.exited(0);
+      expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
+      expect((yield* regent.show(thread.id)).archivedAt).not.toBeNull();
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an agent's regent archive of an attached descendant", () => {
+  it.effect("is refused with the --force hint, and --force closes its TUI and archives it", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, processOf, attachRunning, parent, child } = yield* setupFamily();
+      const asParent = verbs.of(yield* processOf(fake, parent.id));
+      const { wrapper } = yield* attachRunning(child.id);
+
+      const refused = yield* rejected(asParent.archive({ thread: { ref: child.id } }));
+      expect(refused.error.message).toBe(
+        `Thread alpha/${child.name} is attached. Close its TUI, then archive it. Or archive it with --force, which closes that TUI first.`,
+      );
+      const kept = yield* regent.show(child.id);
+      expect(kept.attach?.status).toBe("running");
+      expect(kept.attach?.closingBy).toBeUndefined();
+
+      const archiving = yield* asParent
+        .archive({ thread: { ref: child.id }, force: true })
+        .pipe(Effect.forkScoped);
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      expect((yield* regent.show(child.id)).attach?.closingBy).toBe("agent");
+      yield* wrapper.exited(0);
+      expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
+      expect((yield* regent.show(child.id)).archivedAt).not.toBeNull();
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a hook's regent archive of an attached Thread", () => {
+  it.effect("with --if-idle and no --force leaves it live and exits busy, every time", () =>
+    Effect.gen(function* () {
+      const { regent, thread, asHook } = yield* attachedWithHook;
+      for (const _replay of [1, 2]) {
+        const { archived } = yield* asHook.archive({ thread: { ref: thread.id }, ifIdle: true });
+        expect(archived.outcome).toBe("busy");
+        expect(archived.busy.map((item) => item.kind)).toEqual(["attached"]);
+      }
+      const refused = yield* rejected(
+        Effect.scoped(asHook.archive({ thread: { ref: thread.id } })),
+      );
+      expect(refused.error.message).toMatch(/Or archive it with --force/);
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("with --force closes the TUI the user opened, archives, and replays harmlessly", () =>
+    Effect.gen(function* () {
+      const { regent, thread, wrapper, asHook } = yield* attachedWithHook;
+      const archiving = yield* asHook
+        .archive({ thread: { ref: thread.id }, ifIdle: true, force: true })
+        .pipe(Effect.forkScoped);
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("hook:hand");
+      yield* wrapper.exited(0);
+      expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
+      const replay = yield* asHook.archive({
+        thread: { ref: thread.id },
+        ifIdle: true,
+        force: true,
+      });
+      expect(replay.archived.outcome).toBe("already-archived");
+      expect(replay.detached).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
