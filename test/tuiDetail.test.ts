@@ -38,9 +38,9 @@ const renderTui = (
   Effect.gen(function* () {
     let emit: (event: FleetEvent<FleetThread>) => void = () => {};
     const feed: FleetFeed = {
-      follow: (_archived, onEvent) => {
-        emit = onEvent;
-        return () => {};
+      follow: (_archived, listener) => {
+        emit = listener.onEvent;
+        return { stop: () => {}, retry: () => {} };
       },
     };
     const attached: Array<string> = [];

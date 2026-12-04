@@ -1,11 +1,12 @@
 /**
- * The tree `regent tui` shows (#514), without a terminal: `treeRows` folds settled Threads, and
- * `nextUnsettled` plans where `s` moves the selection.
+ * The tree `regent tui` shows (#514), without a terminal: `treeRows` folds settled Threads,
+ * `nextUnsettled` plans where `s` moves the selection, and `nextNeedingYou` where `n` and `N` do.
  */
 import { describe, expect, it } from "@effect/vitest";
 import {
   type FleetState,
   type FleetThread,
+  nextNeedingYou,
   nextUnsettled,
   type Row,
   settledKeyOf,
@@ -25,6 +26,8 @@ const thread = (
     readonly project?: string;
     readonly settled?: boolean;
     readonly archived?: boolean;
+    /** Its open attention items. */
+    readonly needs?: number;
   } = {},
 ): FleetThread =>
   ({
@@ -35,6 +38,7 @@ const thread = (
     createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,
     archivedAt: fields.archived === true ? SETTLED_AT : null,
     settledAt: fields.settled === true ? SETTLED_AT : null,
+    attentionCount: fields.needs ?? 0,
   }) as unknown as FleetThread;
 
 const fleet = (...threads: ReadonlyArray<FleetThread>): FleetState => ({
@@ -237,5 +241,85 @@ describe("nextUnsettled", () => {
     const alone = treeRows(fleet(thread("only"), thread("x", { settled: true })), view());
     expect(nextUnsettled(alone, "only")).toBeNull();
     expect(nextUnsettled(alone, "missing")).toBeNull();
+  });
+});
+
+describe("nextNeedingYou", () => {
+  // In tree order: lead, a (needs), b (folded under a, needs), c, settled d (needs), root (needs).
+  const state = fleet(
+    thread("lead"),
+    thread("a", { parent: "lead", needs: 1 }),
+    thread("b", { parent: "a", needs: 2 }),
+    thread("c", { parent: "lead" }),
+    thread("d", { parent: "lead", settled: true, needs: 1 }),
+    thread("e", { settled: true, needs: 1 }),
+  );
+  const folded = view({ project: "alpha", collapsed: new Set(["a"]) });
+  const step = (from: string | null, by: 1 | -1, shown = folded) =>
+    nextNeedingYou(state, shown, from, by)?.key ?? null;
+
+  it("is the next Thread with open attention items in tree order, and N the previous", () => {
+    expect(step("lead", 1)).toBe("a");
+    expect(step("c", -1)).toBe("b");
+  });
+
+  it("wraps around at either end", () => {
+    expect(step("e", 1)).toBe("a");
+    expect(step("lead", -1)).toBe("e");
+  });
+
+  it("starts from the first or last row with nothing selected", () => {
+    expect(step(null, 1)).toBe("a");
+    expect(step(null, -1)).toBe("e");
+  });
+
+  it("goes into a folded parent, and unfolds it", () => {
+    const next = nextNeedingYou(state, folded, "a", 1)!;
+    expect(next.key).toBe("b");
+    expect(next.view.collapsed.has("a")).toBe(false);
+    expect(outline(treeRows(state, next.view))).toContain("    b");
+  });
+
+  it("goes into a settled fold, and opens it", () => {
+    const next = nextNeedingYou(state, view({ project: "alpha" }), "c", 1)!;
+    expect(next.key).toBe("d");
+    expect(outline(treeRows(state, next.view))).toEqual([
+      "lead",
+      "  a",
+      "    b",
+      "  c",
+      "  ▾ 1 settled",
+      "    d (settled)",
+      "▸ settled (1)",
+    ]);
+  });
+
+  it("starts after a fold line, and opens a project's settled group", () => {
+    const shown = view({ project: "alpha" });
+    const next = nextNeedingYou(state, shown, settledKeyOf("alpha", "lead"), 1)!;
+    expect(next.key).toBe("d");
+    const last = nextNeedingYou(state, shown, "d", 1)!;
+    expect(last.key).toBe("e");
+    expect(outline(treeRows(state, last.view)).slice(-2)).toEqual([
+      "▾ settled (1)",
+      "  e (settled)",
+    ]);
+  });
+
+  it("opens only the folds that hide it, and a collapsed project", () => {
+    const shown = view({
+      collapsed: new Set(["c"]),
+      collapsedProjects: new Set(["alpha"]),
+    });
+    const next = nextNeedingYou(state, shown, null, 1)!;
+    expect(next.key).toBe("a");
+    expect(next.view.collapsedProjects.has("alpha")).toBe(false);
+    expect(next.view.collapsed).toEqual(new Set(["c"]));
+    expect(next.view.expandedSettled).toEqual(new Set());
+  });
+
+  it("is null when no Thread shown needs you", () => {
+    expect(nextNeedingYou(fleet(thread("calm")), view(), null, 1)).toBeNull();
+    expect(nextNeedingYou(state, view({ project: "beta" }), null, 1)).toBeNull();
   });
 });

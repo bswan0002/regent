@@ -16,7 +16,7 @@ import type { CommandOperation, PayloadOf, ResultOf } from "../src/engine/Operat
 import { ThreadSettle, ThreadUnsettle } from "../src/threads/operations.ts";
 import { App } from "../src/tui/App.ts";
 import { attachFromTui } from "../src/tui/attach.ts";
-import { connectionFeed } from "../src/tui/feed.ts";
+import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
@@ -53,7 +53,7 @@ const readProgramStatus = (written: string) => {
 
 /** What the TUI needs of a test world: its socket, and the fake Rex executor. */
 interface TuiWorld {
-  readonly subscribe: Parameters<typeof connectionFeed>[0];
+  readonly subscribe: DaemonLink["subscribe"];
   readonly dispatch: <Op extends CommandOperation>(
     operation: Op,
     payload: PayloadOf<Op>,
@@ -94,11 +94,13 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
      * that sends nothing shows here at once, while a drain cannot see a call still on its way.
      */
     const attaches: Array<string> = [];
+    // The world's Daemon stays up, so the feed never reconnects.
+    const feed = yield* connectionFeed({ subscribe: world.subscribe, reconnect: Effect.void });
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
           createElement(App, {
-            feed: connectionFeed(world.subscribe),
+            feed,
             attach: attachFromTui({
               dispatch: (threadId, payload) => {
                 attaches.push(threadId);
@@ -746,7 +748,8 @@ describe("regent tui", () => {
           .lines()
           .filter((line) => line.trim() !== "")
           .at(-1),
-      ).toBe(` ⏎ open  !1 open  v peek${" ".repeat(9)}? help`);
+        // greeter needs you, so `n` joins the hints, and at 40 only keys fit, as the spec's 40 does.
+      ).toBe(` ⏎ !1 v n${" ".repeat(24)}? help`);
       expect(Math.max(...tui.lines().map((line) => line.length))).toBeLessThanOrEqual(40);
 
       // Widening the pane adds the Request and the harness; narrowing it again drops them.

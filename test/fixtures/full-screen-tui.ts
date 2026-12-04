@@ -63,7 +63,7 @@ process.stdin.setEncoding("utf8").on("data", (lines: string) => {
 NodeRuntime.runMain(
   runFullScreen(
     createElement(App, {
-      feed: { follow: () => () => {} },
+      feed: { follow: () => ({ stop: () => {}, retry: () => {} }) },
       attach: () => new Promise<never>(() => {}),
       peek: () => new Promise<never>(() => {}),
       settle: () => new Promise<never>(() => {}),

@@ -7,7 +7,9 @@
  * open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
  *
  * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
- * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
+ * (`feed`). When the stream ends, the last tree stays, dimmed, under a line that says why, while the
+ * feed tries the Daemon again with backoff; `r` tries at once (#549). `n` and `N` select the next
+ * and previous Thread that needs you, opening the folds it is behind (`nextNeedingYou`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
  * `v` opens peek through the Rex executor port (`peek`). Settled Threads fold away (#514): `s`
  * settles the selected Thread and moves on to the next one in play, and `u` unsettles it
  * (`settle`). Attaching, settling, and unsettling are the only changes it makes (spec #156,
@@ -35,12 +37,15 @@ import {
   fleetIn,
   type FleetState,
   type FleetThread,
+  needsYou,
+  nextNeedingYou,
   nextUnsettled,
   rowKey,
   type SettledRow,
   treeRows,
 } from "./fleetModel.ts";
 import {
+  type BindingContext,
   dispatch,
   type FleetActions,
   helpEntries,
@@ -57,21 +62,32 @@ import { Rule } from "./line.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
-import { DaemonLost, lostLines, noticeLines } from "./states.ts";
+import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
 import { afterKey, busy, err, ok, type Status, StatusLine, statusLines } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 
+/** What the app hears from the `fleet` stream. */
+export interface FeedListener {
+  readonly onEvent: (event: FleetEvent<FleetThread>) => void;
+  /**
+   * The stream ended, unless it was stopped, and the feed is trying the Daemon again: called
+   * again as it counts down, and once more as it tries. The next event says it is back.
+   */
+  readonly onLost: (lost: Lost) => void;
+}
+
+/** A fleet followed. */
+export interface Following {
+  /** Stops following it. */
+  readonly stop: () => void;
+  /** Tries the Daemon again now, while the feed waits to. */
+  readonly retry: () => void;
+}
+
 /** The `fleet` stream, as the app follows it. */
 export interface FleetFeed {
-  /**
-   * Follows the fleet, archived Threads included or not, until the returned function is called.
-   * `onEnd` gets why the stream ended, unless it was stopped.
-   */
-  readonly follow: (
-    archived: boolean,
-    onEvent: (event: FleetEvent<FleetThread>) => void,
-    onEnd: (reason: string) => void,
-  ) => () => void;
+  /** Follows the fleet, archived Threads included or not, until `stop`. */
+  readonly follow: (archived: boolean, listener: FeedListener) => Following;
 }
 
 export interface AppProps {
@@ -163,7 +179,8 @@ export const App = ({
   const selectedNow = useRef(selected);
   selectedNow.current = selected;
   const [status, setStatus] = useState<Status | null>(null);
-  const [ended, setEnded] = useState<string | null>(null);
+  const [lost, setLost] = useState<Lost | null>(null);
+  const following = useRef<Following | null>(null);
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp] = useState(false);
@@ -172,12 +189,20 @@ export const App = ({
 
   useEffect(() => {
     setFleet(emptyFleet);
-    setEnded(null);
-    return feed.follow(
-      archived,
-      (event) => setFleet((state) => applyFleetEvent(state, event)),
-      (reason) => setEnded(reason),
-    );
+    setLost(null);
+    // Until the stream is back, the last tree stays, dimmed.
+    const followed = feed.follow(archived, {
+      onEvent: (event) => {
+        setLost(null);
+        setFleet((state) => applyFleetEvent(state, event));
+      },
+      onLost: setLost,
+    });
+    following.current = followed;
+    return () => {
+      following.current = null;
+      followed.stop();
+    };
   }, [feed, archived]);
 
   useEffect(() => {
@@ -224,6 +249,12 @@ export const App = ({
     () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
     [fleet, collapsed, collapsedProjects, expandedSettled, project],
   );
+  const shown = fleetIn(fleet, project);
+  const context: BindingContext = {
+    everyProject,
+    needsYou: shown.threads.some(needsYou),
+    lost: lost !== null,
+  };
   // The rows the selection moves over: Threads and settled lines.
   const selectable = rows.filter(
     (row): row is Selected => row.kind === "thread" || row.kind === "settled",
@@ -247,7 +278,7 @@ export const App = ({
   const firstShown = firstShownFor(lastFirstShown, selectedRow, listHeight, rows.length);
   if (firstShown !== lastFirstShown) setFirstShown(firstShown);
   // The screen rows above the list.
-  const listStart = HEADER_LINES + lostLines(ended);
+  const listStart = HEADER_LINES + lostLines(lost);
 
   /**
    * Puts an action's outcome up in place of `asked`, its busy status, or of nothing once a key
@@ -279,6 +310,8 @@ export const App = ({
       }
     });
   };
+
+  const treeView = { collapsed, collapsedProjects, expandedSettled, project };
 
   const actions: FleetActions = {
     quit: () => exit(),
@@ -333,6 +366,24 @@ export const App = ({
           Math.max(0, offset + by),
         ),
       ),
+    nextNeedingYou: (by) => {
+      const next = nextNeedingYou(
+        fleet,
+        treeView,
+        current === undefined ? null : rowKey(current),
+        by,
+      );
+      if (next === null) return;
+      setCollapsed(next.view.collapsed);
+      setCollapsedProjects(next.view.collapsedProjects);
+      setExpandedSettled(next.view.expandedSettled);
+      setSelected(next.key);
+    },
+    selectEnd: (end) => {
+      const row = end === "last" ? selectable.at(-1) : selectable[0];
+      if (row !== undefined) setSelected(rowKey(row));
+    },
+    reconnect: () => following.current?.retry(),
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);
       setStatus(asked);
@@ -350,7 +401,7 @@ export const App = ({
   const view = help ? "help" : "fleet";
   useInput((input, key) => {
     setStatus(afterKey);
-    dispatch(view, keyOf(input, key), actions, current);
+    dispatch(view, keyOf(input, key), actions, current, context);
   });
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
@@ -362,7 +413,7 @@ export const App = ({
       ? ({ kind: "none" } as const)
       : detailLayout({
           columns,
-          rowsAt: (width) => middleRows - lostLines(ended) - statusLines(status, width).length,
+          rowsAt: (width) => middleRows - lostLines(lost) - statusLines(status, width).length,
           stripLines: strip.length + 1,
         });
   const pane = layout.kind === "pane" ? layout : null;
@@ -380,13 +431,13 @@ export const App = ({
     }
     setSelected(rowKey(row));
     if (row.kind === "settled") return foldSettled(row, !row.collapsed);
-    open(row.thread);
+    // Opening needs the Daemon, as Enter does.
+    if (lost === null) open(row.thread);
   });
 
-  const shown = fleetIn(fleet, project);
   const attentionCount = shown.attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
-  const hints = hintsFor(view, current, { everyProject });
+  const hints = hintsFor(view, current, context);
 
   const body = help
     ? h(Help, {
@@ -404,8 +455,8 @@ export const App = ({
         selected: current === undefined ? null : rowKey(current),
         columns: listWidth,
         now: clock,
-        notice: noticeLines({ loaded: fleet.loaded, lost: ended, rows: rows.length, project }),
-        dimmed: ended !== null,
+        notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
+        dimmed: lost !== null,
         listRef: list,
       });
 
@@ -424,7 +475,7 @@ export const App = ({
         columns,
         split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),
-      pane === null ? h(DaemonLost, { reason: ended, columns }) : null,
+      pane === null ? h(DaemonLost, { lost, columns }) : null,
     ),
     pane === null || current === undefined
       ? body
@@ -434,7 +485,7 @@ export const App = ({
           h(
             Box,
             { flexDirection: "column", width: listWidth, flexShrink: 0 },
-            h(DaemonLost, { reason: ended, columns: listWidth }),
+            h(DaemonLost, { lost, columns: listWidth }),
             body,
             h(StatusLine, { status, columns: listWidth }),
           ),
@@ -449,7 +500,11 @@ export const App = ({
       { flexDirection: "column", flexShrink: 0 },
       pane === null ? h(StatusLine, { status, columns }) : null,
       h(Rule, { width: columns, split: pane === null ? null : { at: listWidth, junction: "┴" } }),
-      h(Footer, { hints: help ? hints : withAttention(hints, attentionCount), columns }),
+      h(Footer, {
+        // While the Daemon is lost, its attention count is as stale as the tree.
+        hints: help || lost !== null ? hints : withAttention(hints, attentionCount),
+        columns,
+      }),
     ),
   );
 };

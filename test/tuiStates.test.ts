@@ -1,19 +1,30 @@
 /**
- * The TUI's states and status line (#545, spec `docs/research/tui-redesign.md`, Status line and
- * states), rendered with Ink's test renderer over a fake fleet feed: the frames a Daemon cannot
- * produce on cue, such as a lost stream, and the status line's lifetime across keys.
+ * The TUI's states and status line (#545, #549, spec `docs/research/tui-redesign.md`, Status line
+ * and states), rendered with Ink's test renderer over the real feed on a fake Daemon link: the
+ * frames a Daemon cannot produce on cue, such as a lost stream and the retries after it, the
+ * status line's lifetime across keys, and `n` and `N` through folds. The feed's retries run on
+ * the TestClock.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
-import { App, type FleetFeed } from "../src/tui/App.ts";
+import { App } from "../src/tui/App.ts";
+import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { err, type Status } from "../src/tui/statusLine.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 
-const KEYS = { down: "\u001B[B", enter: "\r" };
+const KEYS = { down: "\u001B[B", left: "\u001B[D", enter: "\r" };
+
+/** A fleet stream the test feeds and ends. */
+type Subscription = Queue.Queue<FleetEvent<FleetThread>, Error | Cause.Done>;
 
 /** The frame without the ANSI styling Ink adds. */
 const plain = (frame: string) => frame.replace(/\u001B\[[0-9;]*m/g, "");
@@ -51,15 +62,31 @@ const renderStates = (
   options: { readonly columns?: number; readonly attach?: () => Promise<Status> } = {},
 ) =>
   Effect.gen(function* () {
-    let emit: (event: FleetEvent<FleetThread>) => void = () => {};
-    let end: (reason: string) => void = () => {};
-    const feed: FleetFeed = {
-      follow: (_archived, onEvent, onEnd) => {
-        emit = onEvent;
-        end = onEnd;
-        return () => {};
-      },
+    /** Every fleet stream the feed subscribed to, in order: one more after each reconnect. */
+    const subscriptions: Array<Subscription> = [];
+    /** Each subscription's signal, by its count: done once the feed has subscribed that often. */
+    const opened: Array<Deferred.Deferred<void>> = [];
+    const openedSignal = (count: number) => (opened[count - 1] ??= Deferred.makeUnsafe<void>());
+    /** What each reconnect does next: fail with a reason, or connect. */
+    const reconnects: Array<string | null> = [];
+    let reconnected = 0;
+    const link: DaemonLink = {
+      subscribe: (() =>
+        Stream.unwrap(
+          Effect.map(Queue.unbounded<FleetEvent<FleetThread>, Error | Cause.Done>(), (queue) => {
+            subscriptions.push(queue);
+            Deferred.doneUnsafe(openedSignal(subscriptions.length), Effect.void);
+            return Stream.fromQueue(queue);
+          }),
+        )) as unknown as DaemonLink["subscribe"],
+      reconnect: Effect.suspend(() => {
+        reconnected++;
+        const failure = reconnects.shift() ?? null;
+        return failure === null ? Effect.void : Effect.fail({ message: failure });
+      }),
     };
+    const feed = yield* connectionFeed(link);
+    const latest = () => subscriptions.at(-1)!;
     let peekResult: () => Promise<string> = () => Promise.resolve("Opened peek.");
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -79,13 +106,30 @@ const renderStates = (
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
-    Object.defineProperty(app.stdout, "columns", { value: options.columns ?? 80 });
-    Object.defineProperty(app.stdout, "rows", { value: 16 });
-    app.stdout.emit("resize");
+    const resize = (columns: number) =>
+      Effect.sync(() => {
+        Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(app.stdout, "rows", { value: 16, configurable: true });
+        app.stdout.emit("resize");
+      });
+    yield* resize(options.columns ?? 80);
     const lines = () => plain(app.lastFrame() ?? "").split("\n");
+    /** Waits for the feed's `count`th subscription. */
+    const subscribed = (count: number) => Deferred.await(openedSignal(count));
     return {
-      emit: (event: FleetEvent<FleetThread>) => Effect.sync(() => emit(event)),
-      end: (reason: string) => Effect.sync(() => end(reason)),
+      emit: (event: FleetEvent<FleetThread>) =>
+        Effect.andThen(
+          subscribed(1),
+          Effect.sync(() => Queue.offerUnsafe(latest(), event)),
+        ),
+      /** Ends the fleet stream as a dropped connection does: with an error. */
+      end: (reason: string) =>
+        Effect.sync(() => Queue.failCauseUnsafe(latest(), Cause.fail(new Error(reason)))),
+      subscribed,
+      resize,
+      /** Makes the next reconnect fail with `reason`. */
+      failNextReconnect: (reason: string) => Effect.sync(() => reconnects.push(reason)),
+      reconnected: () => reconnected,
       press: (key: string) => Effect.sync(() => app.stdin.write(key)),
       setPeek: (result: () => Promise<string>) => Effect.sync(() => (peekResult = result)),
       lines,
@@ -135,7 +179,11 @@ describe("regent tui's states", () => {
 
       yield* tui.end("socket closed");
       yield* tui.renders("the lost Daemon", () => tui.lines()[2]?.includes("Lost") === true);
-      expect(tui.lines().slice(0, 3)).toEqual([HEADER, RULE, " ✗ Lost the Daemon: socket closed"]);
+      expect(tui.lines().slice(0, 3)).toEqual([
+        HEADER,
+        RULE,
+        " ✗ Lost the Daemon: socket closed  · retrying in 1s",
+      ]);
       // The last tree stays. It is drawn dim, which Ink's test renderer, writing no colour, can't show.
       for (const name of ["lead", "band-dots", "fix-peek-scroll"]) {
         expect(tui.lines().some((line) => line.includes(name))).toBe(true);
@@ -150,8 +198,105 @@ describe("regent tui's states", () => {
       yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
       yield* tui.end("socket closed\n  at the far end");
       yield* tui.renders("the lost Daemon", () => tui.lines()[2]?.includes("Lost") === true);
-      expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon: socket closed at the far end");
+      expect(tui.lines()[2]).toBe(
+        " ✗ Lost the Daemon: socket closed at the far end  · retrying in 1s",
+      );
       expect(tui.lines()[3]).not.toContain("far end");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent tui once the Daemon is lost", () => {
+  const footer = (tui: { readonly lines: () => ReadonlyArray<string> }) =>
+    tui.lines().findLast((line) => line.endsWith("? help")) ?? "";
+  const LATE = thread("late-arrival", "idle");
+
+  it.effect("tries again when the clock reaches the retry, backs off, and goes live again", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates();
+      const text = () => tui.lines().join("\n");
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => text().includes("fix-peek-scroll"));
+
+      yield* tui.end("socket closed");
+      yield* tui.renders("the lost Daemon", () => text().includes("retrying in 1s"));
+      expect(footer(tui).trimEnd()).toBe(
+        " r reconnect now  q quit                                                 ? help",
+      );
+      expect(tui.reconnected()).toBe(0);
+
+      // The first try finds no Daemon, so the next waits twice as long.
+      yield* tui.failNextReconnect("No Regent daemon is listening");
+      yield* TestClock.adjust("1 second");
+      yield* tui.renders("the next wait", () =>
+        text().includes(" ✗ Lost the Daemon: No Regent daemon is listening  · retrying in 2s"),
+      );
+      expect(tui.reconnected()).toBe(1);
+      yield* TestClock.adjust("1 second");
+      yield* tui.renders("the countdown", () => text().includes("retrying in 1s"));
+      expect(tui.reconnected()).toBe(1);
+
+      // The second finds it: the feed follows the fleet again, and its snapshot is the tree.
+      yield* TestClock.adjust("1 second");
+      yield* tui.subscribed(2);
+      expect(tui.reconnected()).toBe(2);
+      yield* tui.renders("the try", () => text().includes("· reconnecting…"));
+      yield* tui.emit({ type: "snapshot", threads: [...FLEET, LATE], attention: [] });
+      yield* tui.renders("the live tree", () => text().includes("late-arrival"));
+      expect(text()).not.toContain("Lost the Daemon");
+      expect(tui.lines()[2]).toContain("lead");
+      expect(footer(tui)).toContain("⏎ open");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tries again at once on r", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates();
+      const text = () => tui.lines().join("\n");
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => text().includes("lead"));
+      // r does nothing while the Daemon is there.
+      yield* tui.press("r");
+      yield* tui.end("socket closed");
+      yield* tui.renders("the lost Daemon", () => text().includes("retrying in 1s"));
+      expect(tui.reconnected()).toBe(0);
+
+      yield* tui.press("r");
+      yield* tui.subscribed(2);
+      expect(tui.reconnected()).toBe(1);
+      yield* tui.emit({ type: "snapshot", threads: [...FLEET, LATE], attention: [] });
+      yield* tui.renders("the live tree", () => text().includes("late-arrival"));
+      expect(text()).not.toContain("Lost the Daemon");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps the countdown whole, and cuts a long reason or, with too little room, leaves it out",
+    () =>
+      Effect.gen(function* () {
+        const tui = yield* renderStates({ columns: 40 });
+        yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+        yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
+        yield* tui.end("No Regent daemon is listening on /a/long/path/daemon.sock (ENOENT).");
+        yield* tui.renders("the lost Daemon", () => tui.lines()[2]?.includes("Lost") === true);
+        expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon  · retrying in 1s");
+        yield* tui.resize(60);
+        yield* tui.renders("the wider line", () => tui.lines()[2]?.includes(":") === true);
+        expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon: No Regent daemon is l…  · retrying in 1s");
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent tui's lost line", () => {
+  it.effect("shows a short reason whole in a narrow pane", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates({ columns: 42 });
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
+      yield* tui.end("EOF");
+      yield* tui.renders("the lost Daemon", () => tui.lines()[2]?.includes("Lost") === true);
+      // 41 of the 42 cells: the reason fits, so it shows whole.
+      expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon: EOF  · retrying in 1s");
     }).pipe(Effect.scoped),
   );
 });
@@ -219,6 +364,74 @@ describe("regent tui's status line", () => {
       yield* tui.renders("the busy status cleared", () => !text().includes(" ◌ Opening peek"));
       release("Opened peek late.");
       yield* tui.renders("the late success", () => text().includes(" ✓ Opened peek late."));
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent tui's n and N", () => {
+  // lead ┬ worker !1 ── review !1
+  //      └ done (settled) !1
+  const TREE = [
+    thread("lead", "working"),
+    thread("worker", "working", { parent: "lead", attentionCount: 1 }),
+    thread("review", "idle", { parent: "worker", attentionCount: 1 }),
+    thread("done", "idle", {
+      parent: "lead",
+      attentionCount: 1,
+      settledAt: "2026-12-04T00:00:00Z",
+    }),
+  ];
+
+  it.effect(
+    "go to the next and previous Thread that needs you, into a folded parent and a settled fold",
+    () =>
+      Effect.gen(function* () {
+        const tui = yield* renderStates();
+        const text = () => tui.lines().join("\n");
+        const selected = (name: string) =>
+          tui.renders(`${name} selected`, () =>
+            tui
+              .lines()
+              .some((line) => line.startsWith("▌") && new RegExp(` ${name}\\b`).test(line)),
+          );
+        yield* tui.emit({ type: "snapshot", threads: TREE, attention: [] });
+        yield* tui.renders("the tree", () => text().includes("worker"));
+        expect(tui.lines().findLast((line) => line.endsWith("? help"))).toContain("n next !");
+        // Fold worker over review, and leave done in its settled fold.
+        yield* tui.press(KEYS.down);
+        yield* selected("worker");
+        yield* tui.press(KEYS.left);
+        yield* tui.renders("worker folded", () => text().includes("worker +1"));
+        expect(text()).not.toContain("review");
+        expect(text()).not.toContain("done");
+
+        yield* tui.press("n");
+        yield* selected("review");
+        expect(text()).not.toContain("worker +1");
+        yield* tui.press("n");
+        yield* selected("done");
+        expect(text()).toContain("▾ 1 settled");
+        // Past the last, n wraps to the first, and N back.
+        yield* tui.press("n");
+        yield* selected("worker");
+        yield* tui.press("N");
+        yield* selected("done");
+        yield* tui.press("N");
+        yield* selected("review");
+
+        yield* tui.press("g");
+        yield* selected("lead");
+        yield* tui.press("G");
+        yield* selected("done");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("are not offered while no Thread needs you", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates();
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
+      expect(tui.lines().findLast((line) => line.endsWith("? help"))).not.toContain("n next");
     }).pipe(Effect.scoped),
   );
 });
