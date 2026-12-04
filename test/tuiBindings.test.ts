@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   BINDINGS,
   bindingFor,
+  type Context,
   dispatch,
   type FleetActions,
   HELP_GROUPS,
@@ -40,11 +41,16 @@ const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
   ...fields,
 });
 
+/** Nothing needs you, and the Daemon is there. */
+const CALM: Context = { everyProject: false, needsYou: false, lost: false };
+const LOST: Context = { ...CALM, lost: true };
+
 /** Runs a key on the fleet view and returns the actions it took, one line each. */
 const press = (
   key: KeyName | undefined,
   selected: Selected | undefined,
   view: "fleet" | "help" = "fleet",
+  context: Context = CALM,
 ) => {
   const calls: Array<string> = [];
   const record =
@@ -76,8 +82,11 @@ const press = (
     unsettle: record("unsettle"),
     toggleHelp: record("toggleHelp"),
     scrollHelp: record("scrollHelp"),
+    nextNeedingYou: record("nextNeedingYou"),
+    edge: record("edge"),
+    reconnect: record("reconnect"),
   };
-  dispatch(view, key, actions, selected);
+  dispatch(view, key, actions, selected, context);
   return calls;
 };
 
@@ -141,22 +150,26 @@ describe("the binding table", () => {
     const onSettled: ReadonlyArray<KeyName> = ["left", "h", "right", "l", "space", "return"];
     for (const key of anywhere) {
       for (const selected of [undefined, threadRow(), settledRow()]) {
-        expect(bindingFor("fleet", key, selected), `${key} on ${selected?.kind}`).toBeDefined();
+        expect(
+          bindingFor("fleet", key, selected, CALM),
+          `${key} on ${selected?.kind}`,
+        ).toBeDefined();
       }
     }
-    for (const key of onThread) expect(bindingFor("fleet", key, threadRow()), key).toBeDefined();
+    for (const key of onThread)
+      expect(bindingFor("fleet", key, threadRow(), CALM), key).toBeDefined();
     for (const key of onSettled) {
-      expect(bindingFor("fleet", key, settledRow()), key).toBeDefined();
+      expect(bindingFor("fleet", key, settledRow(), CALM), key).toBeDefined();
     }
   });
 
   it("binds a Thread's keys to nothing on a fold line or with nothing selected", () => {
     for (const key of ["s", "u", "v"]) {
-      expect(bindingFor("fleet", key, settledRow())).toBeUndefined();
-      expect(bindingFor("fleet", key, undefined)).toBeUndefined();
+      expect(bindingFor("fleet", key, settledRow(), CALM)).toBeUndefined();
+      expect(bindingFor("fleet", key, undefined, CALM)).toBeUndefined();
     }
-    expect(bindingFor("fleet", "return", undefined)).toBeUndefined();
-    expect(bindingFor("fleet", "x", threadRow())).toBeUndefined();
+    expect(bindingFor("fleet", "return", undefined, CALM)).toBeUndefined();
+    expect(bindingFor("fleet", "x", threadRow(), CALM)).toBeUndefined();
   });
 
   it("runs what each key did on the selected row", () => {
@@ -207,6 +220,32 @@ describe("the binding table", () => {
     }
   });
 
+  it("goes to the next or previous Thread that needs you on n and N, and the first or last row on g and G", () => {
+    for (const selected of [undefined, threadRow(), settledRow()]) {
+      expect(press("n", selected)).toEqual(["nextNeedingYou 1"]);
+      expect(press("N", selected)).toEqual(["nextNeedingYou -1"]);
+      expect(press("g", selected)).toEqual(["edge false"]);
+      expect(press("G", selected)).toEqual(["edge true"]);
+    }
+  });
+
+  it("reconnects on r only while the Daemon is lost", () => {
+    expect(press("r", threadRow())).toEqual([]);
+    expect(press("r", threadRow(), "fleet", LOST)).toEqual(["reconnect"]);
+  });
+
+  it("while the Daemon is lost, moves and quits, but waits for it to act on a Thread", () => {
+    const row = threadRow();
+    for (const key of ["return", "v", "s", "u", "p", "a"]) {
+      expect(press(key, row, "fleet", LOST), key).toEqual([]);
+    }
+    expect(press("j", row, "fleet", LOST)).toEqual(["move 1"]);
+    expect(press("left", row, "fleet", LOST)).toEqual(["foldThread worker true"]);
+    expect(press("n", row, "fleet", LOST)).toEqual(["nextNeedingYou 1"]);
+    expect(press("?", row, "fleet", LOST)).toEqual(["toggleHelp"]);
+    expect(press("q", row, "fleet", LOST)).toEqual(["quit"]);
+  });
+
   it("gives each binding the spec's priority", () => {
     const priorities = BINDINGS.map(
       (binding) => `${binding.view} ${binding.hint}: ${binding.priority}`,
@@ -219,8 +258,11 @@ describe("the binding table", () => {
       "fleet u: 1",
       "fleet ↑↓: undefined",
       "fleet ←→: 4",
+      "fleet n: 1",
+      "fleet g: undefined",
       "fleet p: 5",
       "fleet a: 6",
+      "fleet r: 0",
       "fleet ?: undefined",
       "fleet q: 3",
       "help Esc: 0",
@@ -230,8 +272,8 @@ describe("the binding table", () => {
   });
 });
 
-const hints = (selected: Selected | undefined, everyProject = false) =>
-  hintsFor("fleet", selected, { everyProject })
+const hints = (selected: Selected | undefined, everyProject = false, context = CALM) =>
+  hintsFor("fleet", selected, { ...context, everyProject })
     .map((hint) => `${hint.key} ${hint.label}${hint.short === undefined ? "" : ` (${hint.short})`}`)
     .join("  ");
 
@@ -267,12 +309,22 @@ describe("the footer's hints", () => {
     expect(hints(settledRow({ collapsed: false }))).toContain("⏎ hide settled (hide)");
   });
 
+  it("offer n while a Thread needs you, short next !", () => {
+    expect(hints(threadRow(), false, { ...CALM, needsYou: true })).toBe(
+      "⏎ open  v peek  s settle  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  q quit",
+    );
+  });
+
+  it("offer only reconnecting and quitting while the Daemon is lost", () => {
+    expect(hints(threadRow(), false, { ...LOST, needsYou: true })).toBe("r reconnect now  q quit");
+  });
+
   it("with nothing selected, offer what needs no row", () => {
     expect(hints(undefined)).toBe("p all projects (scope)  a archived  q quit");
   });
 
   it("in help, offer closing it", () => {
-    expect(hintsFor("help", threadRow(), { everyProject: false })).toEqual([
+    expect(hintsFor("help", threadRow(), CALM)).toEqual([
       { key: "Esc", label: "close help", priority: 0 },
     ]);
   });
@@ -306,9 +358,9 @@ describe("the help's entries", () => {
         ].join(": "),
       ),
     ).toEqual([
-      "Move: ↑↓ jk: ←→ hl",
+      "Move: ↑↓ jk: ←→ hl: n  N: g  G",
       "Act on the selected Thread: ⏎: v: s: u",
-      "View: p: a: ?: q Esc",
+      "View: p: a: r: ?: q Esc",
       "Inbox",
     ]);
   });

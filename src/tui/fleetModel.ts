@@ -147,14 +147,24 @@ export const attachFailures = (state: FleetState, threadId: string): ReadonlyArr
     .filter((item) => item.kind === "attach-failed" && item.threadId === threadId)
     .map((item) => item.id);
 
+/** A fold the tree hides rows behind: a collapsed Thread, a collapsed settled line, or a project. */
+type Fold =
+  | { readonly kind: "thread"; readonly id: string }
+  | { readonly kind: "settled"; readonly key: string }
+  | { readonly kind: "project"; readonly project: string };
+
+/** A row of the tree, with the closed folds it sits behind. */
+interface Placed {
+  readonly row: Row;
+  readonly behind: ReadonlyArray<Fold>;
+}
+
 /**
- * The rows shown: a heading per project, unless one project is shown, then its Threads depth first. Settled Threads fold
- * (#514): a parent's settled children into one line after the rest, and the project's settled
- * roots into one group at its bottom. A settled Thread with a live descendant keeps its row, so
- * the tree holds.
+ * The tree's rows, each with the closed folds it sits behind. With `everyRow`, the rows behind a
+ * closed fold are placed too, so a Thread's place in tree order holds whether or not it is shown.
  */
-export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> => {
-  const rows: Array<Row> = [];
+const placeRows = (state: FleetState, view: TreeView, everyRow: boolean): ReadonlyArray<Placed> => {
+  const placed: Array<Placed> = [];
   for (const project of projectsOf(state)) {
     if (view.project !== null && view.project !== project) continue;
     const threads = state.threads.filter((thread) => thread.project === project);
@@ -182,14 +192,17 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
     // One project shown has no heading: the header names it.
     const collapsedProject = view.project === null && view.collapsedProjects.has(project);
     if (view.project === null) {
-      rows.push({
-        kind: "project",
-        project,
-        threads: threads.filter((thread) => !hiddenAsSettled(thread)).length,
-        collapsed: collapsedProject,
+      placed.push({
+        row: {
+          kind: "project",
+          project,
+          threads: threads.filter((thread) => !hiddenAsSettled(thread)).length,
+          collapsed: collapsedProject,
+        },
+        behind: [],
       });
     }
-    if (collapsedProject) continue;
+    if (collapsedProject && !everyRow) continue;
     /**
      * Siblings under `parent` (null for roots): those that hold a row, then the rest folded into
      * one line. Inside an expanded fold every Thread is settled, so its subtree shows whole
@@ -200,24 +213,92 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
       list: ReadonlyArray<FleetThread>,
       depth: number,
       folding: boolean,
+      behind: ReadonlyArray<Fold>,
     ) => {
       const folded = folding ? list.filter((thread) => !holdsRow(thread)) : [];
-      for (const thread of list) if (!folded.includes(thread)) visit(thread, depth, folding);
+      for (const thread of list) {
+        if (!folded.includes(thread)) visit(thread, depth, folding, behind);
+      }
       if (folded.length === 0) return;
       const key = settledKeyOf(project, parent);
       const collapsed = !view.expandedSettled.has(key);
-      rows.push({ kind: "settled", key, project, parent, depth, count: folded.length, collapsed });
-      if (!collapsed) for (const thread of folded) visit(thread, depth + 1, false);
+      placed.push({
+        row: { kind: "settled", key, project, parent, depth, count: folded.length, collapsed },
+        behind,
+      });
+      if (collapsed && !everyRow) return;
+      const inside = collapsed ? [...behind, { kind: "settled" as const, key }] : behind;
+      for (const thread of folded) visit(thread, depth + 1, false, inside);
     };
-    const visit = (thread: FleetThread, depth: number, folding: boolean) => {
+    const visit = (
+      thread: FleetThread,
+      depth: number,
+      folding: boolean,
+      behind: ReadonlyArray<Fold>,
+    ) => {
       const own = children.get(thread.id) ?? [];
       const collapsed = view.collapsed.has(thread.id);
-      rows.push({ kind: "thread", thread, depth, children: own.length, collapsed });
-      if (!collapsed) siblings(thread.id, own, depth + 1, folding);
+      placed.push({
+        row: { kind: "thread", thread, depth, children: own.length, collapsed },
+        behind,
+      });
+      if (collapsed && !everyRow) return;
+      const inside = collapsed ? [...behind, { kind: "thread" as const, id: thread.id }] : behind;
+      siblings(thread.id, own, depth + 1, folding, inside);
     };
-    siblings(null, roots, 0, true);
+    siblings(null, roots, 0, true, collapsedProject ? [{ kind: "project", project }] : []);
   }
-  return rows;
+  return placed;
+};
+
+/**
+ * The rows shown: a heading per project, unless one project is shown, then its Threads depth
+ * first. Settled Threads fold (#514): a parent's settled children into one line after the rest,
+ * and the project's settled roots into one group at its bottom. A settled Thread with a live
+ * descendant keeps its row, so the tree holds.
+ */
+export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> =>
+  placeRows(state, view, false).map((placed) => placed.row);
+
+/** Whether a Thread needs you: it has open attention items. */
+export const needsYou = (thread: FleetThread) => thread.attentionCount > 0;
+
+/** The view with every fold open that hides a row behind `behind`. */
+const opening = (view: TreeView, behind: ReadonlyArray<Fold>): TreeView => {
+  if (behind.length === 0) return view;
+  const collapsed = new Set(view.collapsed);
+  const collapsedProjects = new Set(view.collapsedProjects);
+  const expandedSettled = new Set(view.expandedSettled);
+  for (const fold of behind) {
+    if (fold.kind === "thread") collapsed.delete(fold.id);
+    else if (fold.kind === "project") collapsedProjects.delete(fold.project);
+    else expandedSettled.add(fold.key);
+  }
+  return { ...view, collapsed, collapsedProjects, expandedSettled };
+};
+
+/**
+ * Where `n` (`by` 1) or `N` (-1) moves the selection: the next Thread that needs you after the row
+ * keyed `from` in tree order, wrapping around, and the view with the folds that hide it opened, as
+ * fleet's `n` jumps to the next session that needs input. From no row, `n` starts at the top and
+ * `N` at the bottom. Null when no Thread shown needs you.
+ */
+export const nextNeedingYou = (
+  state: FleetState,
+  view: TreeView,
+  from: string | null,
+  by: 1 | -1,
+): { readonly key: string; readonly view: TreeView } | null => {
+  const placed = placeRows(state, view, true);
+  const at = placed.findIndex(({ row }) => row.kind !== "project" && rowKey(row) === from);
+  const start = at === -1 ? (by === 1 ? -1 : placed.length) : at;
+  for (let step = 1; step <= placed.length; step++) {
+    const { row, behind } = placed[(start + by * step + placed.length * 2) % placed.length]!;
+    if (row.kind === "thread" && needsYou(row.thread)) {
+      return { key: row.thread.id, view: opening(view, behind) };
+    }
+  }
+  return null;
 };
 
 /** Whether `s` may move the selection to the Thread: it is in play, neither settled nor archived. */

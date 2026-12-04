@@ -15,7 +15,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
   └ ▸ 2 settled
   ▸ settled · 1
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ open  !1 open  v peek  s settle  p all projects  a archived  q quit   ? help
+ ⏎ open  !1 open  v peek  s settle  n next !  p scope  q quit            ? help
 ```
 
 The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item).
@@ -35,11 +35,13 @@ Each row leads with what you need most, so it reads at any width:
 
 As the pane narrows, the role goes first, then the harness, the Request, and the age. The mark, name, and badges always show. In a pane narrower than 72 columns, such as a side pane beside your orchestrator, the Request is left out.
 
-[Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
+[Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you. Press `n` to go straight to the next Thread that needs you.
 
 The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
-Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`. If the [daemon](../reference/glossary.md#daemon) goes away, a line under the header says `✗ Lost the Daemon:` and why, and the last tree stays on screen, dimmed.
+Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`.
+
+If the [daemon](../reference/glossary.md#daemon) goes away, such as while it restarts, the last tree stays on screen, dimmed, under a line such as `✗ Lost the Daemon: socket closed  · retrying in 4s`. The TUI keeps trying, waiting longer each time, and the tree goes live again once the daemon is back. Press `r` to try at once. The TUI doesn't start a daemon itself, so after `regent daemon stop`, start one with any `regent` command.
 
 ## 2. Move around
 
@@ -49,6 +51,8 @@ Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A projec
 | ←, or h     | Collapse the selected row, or go to its [parent](../reference/glossary.md#parent) |
 | →, or l     | Expand the selected row                                                           |
 | Space       | Collapse or expand the selected row                                               |
+| n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind  |
+| g, or G     | Select the first or last row                                                      |
 | s           | Settle the selected Thread and select the next one in play                        |
 | u           | Unsettle the selected Thread                                                      |
 | p           | Switch between this project and every project                                     |

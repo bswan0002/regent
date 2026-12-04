@@ -11,19 +11,19 @@ import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import { ThreadAttach } from "../attach/operations.ts";
-import type { DaemonClient } from "../client/DaemonClient.ts";
+import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList, ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
-import { connectionFeed } from "../tui/feed.ts";
+import { connectionFeed, daemonLink } from "../tui/feed.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
 import { settleFromTui } from "../tui/settle.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
-import { AgentShellRefused, humanOnly, type ShellEnv } from "./shellIdentity.ts";
+import { AgentShellRefused, cliConnectOptions, humanOnly, type ShellEnv } from "./shellIdentity.ts";
 
 /**
  * This regent, as peek's command runs it. Rex starts a block's command in its own environment,
@@ -45,7 +45,11 @@ const rexBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
  * The TUI's own project: `--project`, checked by the daemon, or the one whose directory holds the
  * cwd, resolved as `regent list` resolves it. Null outside any project.
  */
-const homeProject = (daemon: DaemonClient, cwd: string, project: Option.Option<string>) =>
+const homeProject = (
+  daemon: DaemonClient.DaemonClient,
+  cwd: string,
+  project: Option.Option<string>,
+) =>
   daemon
     .query(ThreadList, {
       cwd,
@@ -83,7 +87,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. Opening, settling, and unsettling are the only changes it makes.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. n selects the next Thread that needs you, and N the previous. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Opening, settling, and unsettling are the only changes it makes.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
@@ -100,6 +104,11 @@ export const tuiCommand = Command.make("tui", {
         const { threads, attention } = fleetIn(applyFleetEvent(emptyFleet, first.value), shown);
         return yield* printJson({ project: shown, threads, attention });
       }
+      // A Daemon restart drops the connection, so the TUI's commands go on whichever is open now.
+      const link = yield* daemonLink(
+        daemon,
+        DaemonClient.connect(paths.socket, cliConnectOptions(env)),
+      );
       const block = rexBlock(env);
       const peek = peekFromTui({
         // Rex's own, when this pane's PATH lacks it, as the daemon's layouts find it (#534).
@@ -109,17 +118,18 @@ export const tuiCommand = Command.make("tui", {
         configDir: defaultConfigDir(env),
       });
       const attach = attachFromTui({
-        dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),
+        dispatch: (threadId, payload) =>
+          link.current().dispatch(ThreadAttach, payload, { threadId }),
         origin: block,
       });
       const { settle, unsettle } = settleFromTui({
-        settle: (threadId, payload) => daemon.dispatch(ThreadSettle, payload, { threadId }),
-        unsettle: (threadId) => daemon.dispatch(ThreadUnsettle, {}, { threadId }),
+        settle: (threadId, payload) => link.current().dispatch(ThreadSettle, payload, { threadId }),
+        unsettle: (threadId) => link.current().dispatch(ThreadUnsettle, {}, { threadId }),
       });
       const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
         createElement(App, {
-          feed: connectionFeed(daemon.subscribe),
+          feed: yield* connectionFeed(link),
           attach,
           peek,
           settle,

@@ -61,7 +61,10 @@ const selected: ThreadRow = {
 };
 
 /** The footer's hints from the binding table, with three attention items open. */
-const tableHints = withAttention(hintsFor("fleet", selected, { everyProject: false }), 3);
+const tableHints = withAttention(
+  hintsFor("fleet", selected, { everyProject: false, needsYou: false, lost: false }),
+  3,
+);
 
 describe("the footer", () => {
   it.each(LADDER)("matches the spec's ladder at $width columns", ({ width, footer }) => {
@@ -72,7 +75,7 @@ describe("the footer", () => {
     for (const hints of [
       SPEC_HINTS,
       tableHints,
-      hintsFor("help", selected, { everyProject: false }),
+      hintsFor("help", selected, { everyProject: false, needsYou: false, lost: false }),
     ]) {
       for (let width = 30; width <= 140; width++) {
         const line = fitHints(hints, width);
@@ -134,10 +137,8 @@ describe("the footer", () => {
   });
 });
 
-/** The keys the spec's help lists that later tickets bind (#547, #549). */
+/** The keys the spec's help lists that later tickets bind (#547). */
 const LATER: ReadonlyArray<HelpEntry> = [
-  { group: "Move", keys: "n  N", text: "next / previous that needs you" },
-  { group: "Move", keys: "g  G", text: "first / last row" },
   { group: "Inbox", keys: "i Tab", text: "fleet ⇄ inbox" },
   { group: "Inbox", keys: "y  Y", text: "allow / for the session" },
   { group: "Inbox", keys: "d", text: "deny, with a reason" },
@@ -147,6 +148,7 @@ const LATER: ReadonlyArray<HelpEntry> = [
   { group: "Inbox", keys: "o", text: "open its Thread" },
 ];
 
+/** The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost. */
 const HELP_80 = `
    ╭─ Keys ─────────────────────────────────────────────────────────────────╮
    │ Move                                    Inbox                          │
@@ -164,9 +166,9 @@ const HELP_80 = `
    │ View                                    ○  idle                        │
    │ p      this project / all projects      ◌  cut off                     │
    │ a      show archived Threads            ■  needs approval              │
-   │ ?      this help                        ✓  settled                     │
-   │ q Esc  quit                             ◆  attached in Rex             │
-   │                                         !2 items in your inbox         │
+   │ r      reconnect to a lost Daemon now   ✓  settled                     │
+   │ ?      this help                        ◆  attached in Rex             │
+   │ q Esc  quit                             !2 items in your inbox         │
    │                                         »  a Message to you            │
    │                                         ?  a question for you          │
    ╰────────────────────────────────────────────────────────────────────────╯
@@ -189,6 +191,7 @@ const HELP_48 = `
  │ View                                       │
  │ p      this project / all projects         │
  │ a      show archived Threads               │
+ │ r      reconnect to a lost Daemon now      │
  │ ?      this help                           │
  │ q Esc  quit                                │
  │                                            │
