@@ -172,6 +172,31 @@ describe("treeRows", () => {
       "  ▸ 1 settled",
     ]);
   });
+
+  it("counts in a project's heading the Threads `regent list` shows: not settled, but archived and kept in sight", () => {
+    const state = fleet(
+      thread("lead"),
+      thread("done-1", { parent: "lead", settled: true }),
+      thread("done-2", { settled: true }),
+      thread("kept", { archived: true }),
+      thread("kept-settled", { archived: true, settled: true }),
+      thread("other", { project: "beta", settled: true }),
+    );
+    const headings = (tree: TreeView) =>
+      treeRows(state, tree).flatMap((row) =>
+        row.kind === "project" ? [`${row.project} (${row.threads})`] : [],
+      );
+    expect(headings(view())).toEqual(["alpha (3)", "beta (0)"]);
+    // Neither folding nor expanding changes what the heading counts.
+    expect(headings(view({ collapsedProjects: new Set(["alpha"]) }))).toEqual([
+      "alpha (3)",
+      "beta (0)",
+    ]);
+    expect(headings(view({ expandedSettled: new Set([settledKeyOf("alpha", null)]) }))).toEqual([
+      "alpha (3)",
+      "beta (0)",
+    ]);
+  });
 });
 
 describe("nextUnsettled", () => {
