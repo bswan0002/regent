@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import packageJson from "../../package.json" with { type: "json" };
 import { describeBuild, orderBuilds } from "../buildIdentity.ts";
+import { findRex, withRex } from "../attach/rexInstall.ts";
 import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Config from "../config/Config.ts";
@@ -85,39 +86,57 @@ const nodeCheck = (host: DoctorHost): Check =>
         fix: `Install Node ${MIN_NODE_VERSION} or later, for example \`nvm install 24\`.`,
       };
 
-const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
-  const run = yield* runCommand(host, "rex", ["version"]);
-  if (run._tag === "Missing") {
+/**
+ * `rex` on the daemon's PATH (#534), which its layouts run: not this shell's, which a Rex pane
+ * gives `rex` when the daemon may lack it. With no daemon, on this shell's PATH plus Rex's install
+ * directory, which a daemon started now adds (`../attach/rexInstall.ts`).
+ */
+const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost, where: ToolPath) {
+  const search = { home: host.home, systemRoot: host.systemRoot, platform: host.platform };
+  const env = where.daemon ? where.env : withRex({ ...search, env: where.env });
+  const found = findRex({ ...search, env });
+  if (found._tag === "Added") {
     return {
       id: "rex",
       status: "fail",
-      summary: "Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.",
-      fix: "Install Rex from https://superlogical.com/rex and put its `rex` command on PATH.",
+      summary: `rex is not on ${where.name}, so attach cannot open a Thread's TUI in a Rex tab. It is in ${found.directory}, which a daemon started now adds to its PATH.`,
+      fix: "regent daemon restart",
     } satisfies Check;
   }
+  if (found._tag === "Missing") {
+    return {
+      id: "rex",
+      status: "fail",
+      summary: `rex is not on ${where.name}, nor in ${found.searched.length === 0 ? "a Rex install directory" : found.searched.join(", ")}. Attach opens a Thread's TUI in a Rex tab.`,
+      fix: `Install Rex from https://superlogical.com/rex, or ${ON_DAEMON_PATH}`,
+    } satisfies Check;
+  }
+  const probe = { ...host, env };
+  const run = yield* runCommand(probe, found.path, ["version"]);
   if (run._tag !== "Ran" || run.code !== 0) {
     return {
       id: "rex",
       status: "fail",
-      summary: describeRunFailure("rex version", run),
+      summary:
+        run._tag === "Missing" ? `${found.path} is gone.` : describeRunFailure("rex version", run),
       fix: "Run `rex version` to see what is wrong.",
     } satisfies Check;
   }
   const version = /^rex\s+(\S+)/m.exec(run.output)?.[1] ?? run.output.trim().split("\n")[0];
   // `--autostart=false`: doctor reports a stopped server; it does not start one.
-  const server = yield* runCommand(host, "rex", ["ls", "-q", "--autostart=false"]);
+  const server = yield* runCommand(probe, found.path, ["ls", "-q", "--autostart=false"]);
   if (server._tag !== "Ran" || server.code !== 0) {
     return {
       id: "rex",
       status: "warn",
-      summary: `Rex ${version} is installed, but its server is not reachable (${server._tag === "Missing" ? "rex is missing" : describeRunFailure("rex ls", server)}). Attach fails until it runs.`,
+      summary: `Rex ${version} is installed, but its server is not reachable (${server._tag === "Missing" ? "rex is gone" : describeRunFailure("rex ls", server)}). Attach fails until it runs.`,
       fix: "Open the Rex app, or run `rex ls` to start its server.",
     } satisfies Check;
   }
   return {
     id: "rex",
     status: "ok",
-    summary: `Rex ${version}, server reachable.`,
+    summary: `Rex ${version} (${found.path}), on ${where.name}, server reachable.`,
   } satisfies Check;
 });
 
@@ -128,6 +147,8 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
  */
 interface ToolPath {
   readonly env: DoctorHost["env"];
+  /** Whether it is a running daemon's. */
+  readonly daemon: boolean;
   /** How a summary names it. */
   readonly name: string;
 }
@@ -138,8 +159,8 @@ const ON_DAEMON_PATH =
 
 const toolPath = (host: DoctorHost, daemonPath: string | undefined): ToolPath =>
   daemonPath === undefined
-    ? { env: host.env, name: "this shell's PATH (no daemon reported its own)" }
-    : { env: { ...host.env, PATH: daemonPath }, name: "the daemon's PATH" };
+    ? { env: host.env, daemon: false, name: "this shell's PATH (no daemon reported its own)" }
+    : { env: { ...host.env, PATH: daemonPath }, daemon: true, name: "the daemon's PATH" };
 
 /**
  * The git first on the daemon's PATH (#82, #497). Isolated workspaces need git; the wt preset
@@ -352,19 +373,22 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   const defaults = new Set(
     projects.map((project) => project.defaults.harness ?? harnesses[0]?.name),
   );
-  const [perHarness, rex, [daemon, tools]] = yield* Effect.all(
+  const [perHarness, [rex, daemon, tools]] = yield* Effect.all(
     [
       Effect.forEach(
         harnesses,
         (harness) => harnessChecks(host, harness, projects, defaults.has(harness.name)),
         { concurrency: "unbounded" },
       ),
-      rexCheck(host),
       daemonCheck(host).pipe(
         Effect.flatMap((daemon) => {
           const where = toolPath(host, daemon.path);
-          return gitCheck(host, wtProjects, where).pipe(
-            Effect.map((git) => [daemon.check, [git, ...wtCheck(wtProjects, where)]] as const),
+          return Effect.all([rexCheck(host, where), gitCheck(host, wtProjects, where)], {
+            concurrency: "unbounded",
+          }).pipe(
+            Effect.map(
+              ([rex, git]) => [rex, daemon.check, [git, ...wtCheck(wtProjects, where)]] as const,
+            ),
           );
         }),
       ),

@@ -61,6 +61,7 @@ import {
 import type { FailureClass, FailureView } from "../headless/turnFailure.ts";
 import {
   AttachDryRun,
+  AttachOpened,
   type AttachResult,
   type ChosenLayout,
   type DetachRequestResult,
@@ -185,6 +186,54 @@ const refuseClosedBlock = Effect.fn("cli/threads.refuseClosedBlock")(function* (
   const open = yield* rex.blockOpen(attach.block).pipe(Effect.orElseSucceed(() => true));
   if (!open) {
     return yield* new AttachedInClosedBlock({ thread: attach.thread, block: attach.block });
+  }
+});
+
+/** The attach's layout failed, so its TUI did not open (#534): the `attach-failed` item's words. */
+class AttachLayoutFailed extends Schema.TaggedError<AttachLayoutFailed>()("AttachLayoutFailed", {
+  summary: Schema.String,
+  hint: Schema.String,
+}) {
+  override get message(): string {
+    return `${this.summary} ${this.hint}`;
+  }
+}
+
+/** The attach ended before its layout opened its pane, such as by `regent detach`. */
+class AttachEndedEarly extends Schema.TaggedError<AttachEndedEarly>()("AttachEndedEarly", {
+  thread: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return `${this.thread}'s attach ended before its TUI opened: ${this.detail}.`;
+  }
+}
+
+/**
+ * Waits until an attach's layout has opened its pane, and fails with why when it could not (#534),
+ * so an attach that opens nothing is never silent. A layout runs in the Thread's queue, and fails
+ * within the daemon's layout timeout. A hook's attach does not wait: a pre-start hook holds the
+ * Thread's queue, so its layout runs only once the hook ends, and its failure raises
+ * `attach-failed`, as a click's does.
+ */
+const awaitLayout = Effect.fn("cli/threads.awaitLayout")(function* (
+  threadId: string,
+  attach: AttachResult,
+) {
+  if (attach.outcome !== "attaching" || attach.attachId === undefined) return;
+  const { env } = yield* CliHost;
+  if (shellIdentity(env).kind === "hook") return;
+  const { attachId } = attach;
+  const outcome = yield* withDaemon((daemon) =>
+    daemon.subscribe(AttachOpened, { threadId, attachId }).pipe(Stream.runHead),
+  );
+  if (Option.isNone(outcome)) return;
+  const ended = outcome.value;
+  if (ended.state === "failed") {
+    return yield* new AttachLayoutFailed({ summary: ended.summary, hint: ended.hint });
+  }
+  if (ended.state === "ended") {
+    return yield* new AttachEndedEarly({ thread: attach.thread, detail: ended.detail });
   }
 });
 
@@ -478,6 +527,9 @@ const newCommand = Command.make("new", {
           });
           if (attached !== undefined && flags.here) {
             yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, true));
+          } else if (attached !== undefined) {
+            // The Thread exists whatever its layout does, so it is printed first.
+            yield* awaitLayout(thread.id, attached);
           }
           return;
         }
@@ -489,7 +541,10 @@ const newCommand = Command.make("new", {
         if (attached !== undefined && flags.here) {
           return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));
         }
-        if (attached !== undefined) yield* Console.log(describeAttach(attached));
+        if (attached !== undefined) {
+          yield* awaitLayout(thread.id, attached);
+          yield* Console.log(describeAttach(attached));
+        }
       }),
     ),
   ),
@@ -1100,7 +1155,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI through its layout, or with --here in this terminal. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
+    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(
@@ -1120,8 +1175,11 @@ const attachCommand = Command.make("attach", {
             );
             return yield* withDaemon((daemon) => runHere(daemon, target.id, attached, flags.json));
           }
-          const { attached } = yield* asCommand(verbs.attach({ thread, origin, focus }));
+          const { thread: target, attached } = yield* asCommand(
+            verbs.attach({ thread, origin, focus }),
+          );
           yield* refuseClosedBlock(attached);
+          yield* awaitLayout(target.id, attached);
           if (flags.json) return yield* printJson(attached);
           yield* Console.log(describeAttach(attached));
         }),

@@ -6,6 +6,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { putRexOnPath } from "../attach/rexInstall.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import { scrubProcessEnv } from "../env.ts";
 import { DaemonModules } from "../engine/Module.ts";
@@ -36,6 +37,7 @@ process.once("SIGINT", armGraceExit);
 const program = Effect.scoped(
   Effect.gen(function* () {
     yield* hydratePathFromLoginShell(process.env);
+    yield* putRexOnPath(process.env);
     const daemon = yield* Daemon.start({ stateDir: defaultStateDir() });
     yield* Effect.logInfo(`Regent daemon ready on ${daemon.paths.socket}`);
     yield* daemon.untilStop.pipe(

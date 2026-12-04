@@ -162,6 +162,8 @@ describe("regent detach", () => {
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
+      // The idle Thread's handoff is over, so the attach waits only for its wrapper.
+      yield* drain();
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });

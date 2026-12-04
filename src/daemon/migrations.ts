@@ -1000,6 +1000,15 @@ const attachmentsLayoutFailed = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN layout_failed TEXT`;
 });
 
+/**
+ * An attach's layout that placed its pane (#534), for `regent attach` to wait on: the layout's
+ * outcome, not its wrapper's claim, which waits for the handoff.
+ */
+const attachmentsLayoutOpened = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN layout_opened INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1033,4 +1042,5 @@ export const migrations = {
   "30_human_identity": humanIdentity,
   "31_settled": settled,
   "32_attachments_layout_failed": attachmentsLayoutFailed,
+  "33_attachments_layout_opened": attachmentsLayoutOpened,
 };
