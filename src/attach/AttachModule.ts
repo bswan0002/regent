@@ -130,7 +130,7 @@ import { threadLaunchSettings } from "../roles/Roles.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
-import { ThreadUnsettled } from "../threads/ThreadsModule.ts";
+import { unsettle } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
@@ -162,11 +162,11 @@ const ATTACH_OPEN_EFFECT = "attach.open";
 const ATTACH_AFTER_START_EFFECT = "attach.after-start";
 const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
-/** Gives up an attach whose TUI is not running `OPEN_TIMEOUT` after it began to open. */
+/** Gives up an attach that no wrapper has claimed `OPEN_TIMEOUT` after it began to open. */
 const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
-/** Watches a running attach's TUI pid, every `PID_WATCH_INTERVAL`, until the attach ends. */
+/** Watches a claimed attach's pid, every `PID_WATCH_INTERVAL`, until the attach ends. */
 const ATTACH_WATCH_EFFECT = "attach.watch";
-/** At daemon start, watches every running attach, including one an older build left unwatched. */
+/** At daemon start, watches every claimed attach, including one an older build left unwatched. */
 const ATTACH_WATCH_ALL = "attach.watch-all";
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
@@ -214,7 +214,7 @@ const AttachServing = eventDefinition("attach.serving", {
 /** How often the daemon checks that each running attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
 
-/** How long the layout has to get the wrapper's TUI running before the attach is given up. */
+/** How long the layout has to get a wrapper to claim the attach before it is given up. */
 const OPEN_TIMEOUT = Duration.seconds(60);
 
 /** This regent's CLI, which a layout's command runs. */
@@ -232,7 +232,7 @@ const AttachBlockClosed = commandOperation(ATTACH_BLOCK_CLOSED, {
   result: NoResult,
 });
 
-/** The open effect, and the timer that gives the attach up if its TUI is not running in time. */
+/** The open effect, and the timer that gives the attach up if no wrapper claims it in time. */
 const openEffects = (attachId: string): ReadonlyArray<NewEffect> => [
   { id: `effect:open:${attachId}`, type: ATTACH_OPEN_EFFECT, payload: { attachId } },
   {
@@ -262,8 +262,9 @@ const AbortPayload = Schema.Struct({
   /** The layout failed or never started the TUI: the user's to fix, so an attention item says why. */
   layoutFailed: Schema.optionalKey(Schema.Boolean),
   /**
-   * The layout exited with an error, which ends the attach only while no wrapper has claimed
-   * it: one that started `command` before a later step failed has a TUI running.
+   * Ends the attach only while no wrapper has claimed it: one that claimed it may have its TUI
+   * running or starting, and is watched instead. A layout that started `command` before a later
+   * step failed, and an open timeout that fires as the TUI starts (#521).
    */
   ifUnclaimed: Schema.optionalKey(Schema.Boolean),
 });
@@ -709,7 +710,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   return {
     name: "attach",
-    // Watches every running attach, as an attach that ran on across a daemon restart has none
+    // Watches every claimed attach, as an attach that ran on across a daemon restart has none
     // from an older build. A watch already enqueued is kept, its id being the attach's.
     recover: engine
       .dispatch({
@@ -728,10 +729,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     commands: {
       [ATTACH_WATCH_ALL]: command(AttachWatchAll, () =>
         Effect.gen(function* () {
-          const running = yield* sql<{ readonly thread_id: string; readonly attach_id: string }>`
-            SELECT thread_id, attach_id FROM attachments WHERE status = 'running'
+          // Claimed but not yet running: the watch follows the wrapper's pid (#521).
+          const watchable = yield* sql<{ readonly thread_id: string; readonly attach_id: string }>`
+            SELECT a.thread_id, a.attach_id FROM attachments a
+            WHERE a.status = 'running' OR (a.status = 'opening' AND EXISTS (
+              SELECT 1 FROM leases l
+              WHERE l.thread_id = a.thread_id AND l.generation = a.attach_id
+                AND l.token_hash IS NOT NULL
+            ))
           `;
-          return { effects: running.map((row) => watchEffect(row.attach_id, row.thread_id)) };
+          return { effects: watchable.map((row) => watchEffect(row.attach_id, row.thread_id)) };
         }),
       ),
       // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
@@ -760,9 +767,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const asked = yield* askFor(asker, payload, thread);
           // The user's own attach puts a settled Thread back in play (#511); an agent's or a
           // hook's does not, as only the user's makes the TUI theirs. A refusal below undoes it.
-          if (asked.requestedBy === "human" && thread.settled_at !== null) {
-            yield* stage([newEvent(ThreadUnsettled, { cause: "attach" })]);
-          }
+          if (asked.requestedBy === "human") yield* stage(unsettle(thread, "attach"));
           const focus = asked.focus;
           const project = projectOf(thread);
           // Outside any project, the default layout opens beside the origin, in its session.
@@ -1118,7 +1123,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
-          if (payload.ifUnclaimed === true && (yield* isTaken(row))) return {};
+          // The wrapper's exit report ends it, or the watch when the wrapper is gone first.
+          if (payload.ifUnclaimed === true && (yield* isTaken(row))) {
+            return { effects: [watchEffect(row.attach_id)] } satisfies Decision;
+          }
           if (payload.layoutFailed !== true) {
             return yield* detach(kit, commandId, now, row, payload.reason);
           }
@@ -1290,7 +1298,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         }),
       }),
       // Replay-safe: it reads the attach first. Enqueued with the open effect, so the layout and
-      // the wait for its `--here` share one timeout.
+      // the wait for its `--here` share one timeout. A wrapper can claim the attach between this
+      // read and the abort, so the abort decides that (#521).
       [ATTACH_OPEN_TIMEOUT_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
         execute: Effect.fn("AttachModule.executeOpenTimeout")(function* ({ threadId, payload }) {
@@ -1308,6 +1317,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                   ? `regent attach --here did not start the TUI within ${within}`
                   : `the layout did not start the TUI within ${within}`,
               ...(row.here === 0 ? { layoutFailed: true } : {}),
+              ifUnclaimed: true,
             },
           };
         }),
@@ -1322,7 +1332,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           function* ({ threadId, payload }) {
             if (threadId === undefined) return;
             const row = yield* attachmentById(threadId, payload.attachId);
-            if (row?.status !== "running") return;
+            // Before its TUI runs, a claimed attach's lease holds its wrapper's pid.
+            if (row === undefined || row.status === "handoff") return;
+            const running = row.status === "running";
             const watched = (yield* sql<{
               readonly pid: number;
               readonly process_start: string;
@@ -1337,7 +1349,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 AND pid IS NOT NULL AND process_start IS NOT NULL
             `)[0];
             if (watched === undefined || isSameProcess(watched.pid, watched.process_start)) {
-              if (yield* blockClosed(row)) {
+              if (running && (yield* blockClosed(row))) {
                 return {
                   type: ATTACH_BLOCK_CLOSED,
                   threadId,
@@ -1354,7 +1366,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               threadId,
               payload: {
                 attachId: payload.attachId,
-                reason: `the TUI (pid ${watched.pid}) is gone, and its wrapper reported no exit`,
+                reason: running
+                  ? `the TUI (pid ${watched.pid}) is gone, and its wrapper reported no exit`
+                  : `the wrapper (pid ${watched.pid}) is gone, and reported no TUI`,
               },
             };
           },

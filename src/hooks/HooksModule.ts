@@ -69,12 +69,8 @@ import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
 import { RequestEnded } from "../requests/requests.ts";
-import {
-  ThreadArchived,
-  ThreadCreated,
-  ThreadSettled,
-  ThreadUnsettled,
-} from "../threads/ThreadsModule.ts";
+import { ThreadArchived, ThreadCreated, ThreadSettled } from "../threads/ThreadsModule.ts";
+import { ThreadUnsettled } from "../threads/unsettled.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import { WorkspaceReady } from "../workspaces/workspaces.ts";
 import { allHooks, threadHooks } from "./hookConfig.ts";
@@ -520,6 +516,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         hooksFor("post-settle", event.threadId ?? null, event, cause),
       ),
       // Only the user's own attach unsettles a Thread by attaching it, so the user caused that one.
+      // A prompt typed in its TUI may be a Claude wakeup that reads as typed (#526), so not that.
       reaction(ThreadUnsettled, (event, cause) =>
         hooksFor("post-unsettle", event.threadId ?? null, event, cause, {
           byHuman: event.payload.cause === "attach",

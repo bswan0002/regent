@@ -78,4 +78,5 @@ It prints each Reply, or why a Request failed, as it ends. It exits 0 once every
 
 - To ask for more, run `regent send general-1 "<text>"`. The child keeps everything from its earlier turns.
 - To review its work in person, run `regent attach general-1`.
+- To set it aside until its branch is merged, run `regent settle general-1`. `regent list` leaves it out, and it keeps its workspace. A Message you send brings it back. A role can settle each child once it replies: see [Settle a worker when it replies](../concepts/hooks.md#settle-a-worker-when-it-replies).
 - When you've merged its branch, run `regent archive general-1`. Regent removes the isolated workspace if no work would be lost.

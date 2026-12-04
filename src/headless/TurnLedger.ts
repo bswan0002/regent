@@ -31,6 +31,7 @@ import {
 import { newEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
+import { unsettle } from "../threads/unsettled.ts";
 import {
   DeliverySent,
   REGENT_SENDER,
@@ -335,6 +336,10 @@ export const make = (
         ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
       }),
       ...(yield* Requests.responderStarted(sql, threadId)),
+      // The user's prompt puts a settled Thread back in play (#526) when its turn starts, before a
+      // `confirmsHumanAtEnd` source confirms it, so the Thread shows while it works. A delivery's
+      // turn is not the user's: the delivery unsettles it (`ThreadsModule`).
+      ...(turn.origin === "human" ? unsettle(yield* threadById(threadId), "prompt") : []),
     ];
   });
 
@@ -644,7 +649,7 @@ export const make = (
   /** The user spoke to the Thread outside any turn. */
   const humanSpokeOutside = Effect.fn("TurnLedger.humanSpokeOutside")(function* (threadId: string) {
     const spoke = yield* humanSpoke(threadId);
-    yield* stage(spoke.events);
+    yield* stage([...spoke.events, ...unsettle(yield* threadById(threadId), "prompt")]);
     return { effects: spoke.effects };
   });
 
