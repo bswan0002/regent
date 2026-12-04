@@ -140,6 +140,7 @@ import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants, refuseUnlessDescendant } from "./tree.ts";
+import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import { ThreadUnsettled } from "./unsettled.ts";
 import {
@@ -1301,6 +1302,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const { config, settings } = yield* loadValidConfig;
           const home = yield* homeForNewThread(config, payload);
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
+          // The attach that follows would refuse an agent that is not attached: refuse it now,
+          // so nothing is left created and headless (#593).
+          if (payload.attach === true && caller !== undefined) {
+            yield* attachedAgentBlock(sql, caller, "a Thread it creates", "Nothing was created.");
+          }
           const planned = yield* planThread({
             settings,
             home,

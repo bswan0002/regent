@@ -776,6 +776,7 @@ export const make = <E = never, R = never>(
     const thread = yield* client.dispatch(ThreadCreate, {
       ...where,
       ...defined(settings),
+      ...(attach === undefined ? {} : { attach: true }),
       ...from,
     });
     const send =
