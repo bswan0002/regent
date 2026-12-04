@@ -91,6 +91,9 @@ const formatResult = (result: UpgradeResult): string => {
               : `It replaces ${describeBuild(from.build)}, which stays installed: \`regent upgrade ${from.id}\` switches back.`,
         ]),
     ...(result.pruned.length > 0 ? [`Removed old builds: ${result.pruned.join(", ")}.`] : []),
+    ...(result.inUse.length > 0
+      ? [`Kept old builds a running process still runs from: ${result.inUse.join(", ")}.`]
+      : []),
     ...(result.restart === undefined
       ? ["The daemon was not restarted; `regent daemon restart` moves it to the new build."]
       : restartLines(result, result.restart)),
@@ -110,7 +113,7 @@ export const upgradeCommand = Command.make("upgrade", {
   ),
   keep: Flag.Int("keep").pipe(
     Flag.withDescription(
-      `How many builds to keep installed, the live one among them. Defaults to ${DEFAULT_KEEP}.`,
+      `How many builds to keep installed, the live one among them. A build a running daemon or attached TUI still runs from is never removed, and counts toward it. Defaults to ${DEFAULT_KEEP}.`,
     ),
     Flag.withDefault(DEFAULT_KEEP),
   ),

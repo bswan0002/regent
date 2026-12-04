@@ -204,6 +204,47 @@ describe("regent upgrade", () => {
     }),
   );
 
+  it.live(
+    "keeps a build a running adapter still runs from, and removes the next oldest instead",
+    () =>
+      Effect.gen(function* () {
+        const { source, paths, request } = yield* setup;
+        const [first, second, third, fourth] = ["0.0.1", "0.0.2", "0.0.3", "0.0.4"].map((version) =>
+          source.commit(version).slice(0, 12),
+        ) as [string, string, string, string];
+        yield* upgrade(request(first, { restart: false }));
+        // A TUI attached now runs the first build's channel server, as the daemon named it.
+        const server = NodePath.join(
+          NodeFS.realpathSync(versionDir(paths, first)),
+          "lib",
+          "node_modules",
+          "regent",
+          "channel-server.js",
+        );
+        NodeFS.writeFileSync(server, "setInterval(() => {}, 1000);\n");
+        const adapter = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeChildProcess.spawn(process.execPath, [server], { stdio: "ignore" }),
+          ),
+          // The pid this test spawned, and no other.
+          (child) => Effect.sync(() => child.kill()),
+        );
+        yield* Effect.callback<void>((resume) => {
+          adapter.once("spawn", () => resume(Effect.void));
+        });
+        yield* upgrade(request(second, { restart: false }));
+        yield* upgrade(request(third, { restart: false }));
+
+        const last = yield* upgrade(request(fourth, { restart: false }));
+
+        expect(last.pruned).toEqual([second]);
+        expect(last.inUse).toEqual([first]);
+        expect(NodeFS.readdirSync(paths.versions).toSorted()).toEqual(
+          [first, third, fourth].toSorted(),
+        );
+      }),
+  );
+
   it.live("keeps the build it replaced even with --keep 1, so the rollback it names exists", () =>
     Effect.gen(function* () {
       const { source, paths, request } = yield* setup;
