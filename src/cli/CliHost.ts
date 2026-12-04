@@ -15,12 +15,17 @@ export interface CliHostShape {
   readonly paths: StatePaths;
   /** Starts a daemon when a command finds none running, and stops one `restart` replaces. */
   readonly launcher: DaemonLauncher;
+  /** Stdin and stdout are both a terminal, so a command may ask the user questions. */
+  readonly interactive: boolean;
 }
 
 export class CliHost extends Context.Service<CliHost, CliHostShape>()("regent/cli/CliHost") {}
 
-export const make = (host: Omit<CliHostShape, "paths">): CliHostShape => ({
+export const make = (
+  host: Omit<CliHostShape, "paths" | "interactive"> & { readonly interactive?: boolean },
+): CliHostShape => ({
   ...host,
+  interactive: host.interactive ?? false,
   paths: statePaths(defaultStateDir(host.env)),
 });
 

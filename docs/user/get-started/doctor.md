@@ -1,6 +1,6 @@
 # Check your setup
 
-`regent doctor` checks everything Regent needs and tells you how to fix what's wrong. It changes nothing. It only reads and reports.
+`regent doctor` checks everything Regent needs and tells you how to fix what's wrong. It changes nothing. It only reads and reports. [`regent init`](/get-started/first-thread#_1-set-up-a-project) runs it last, so you've seen this report if you started there.
 
 ```sh
 regent doctor

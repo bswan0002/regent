@@ -1,26 +1,25 @@
 # Your first Thread
 
-This walkthrough starts a Claude Code Thread, [peeks](../reference/glossary.md#peek) at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, [`regent doctor`](/get-started/doctor) passes for Claude Code and Rex, and Rex is open.
+This walkthrough starts a Claude Code Thread, [peeks](../reference/glossary.md#peek) at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, Claude Code and Rex are installed, and Rex is open.
 
-## 1. Declare a project
+## 1. Set up a project
 
-A Thread belongs to a [project](../reference/glossary.md#project), which is a directory that Regent knows about. Create a file for it, `~/.config/regent/projects/demo.toml`:
+A Thread belongs to a [project](../reference/glossary.md#project), which is a directory that Regent knows about. Declare your repository as one:
 
-```toml
-root = "~/code/demo"
-
-[defaults]
-model = "sonnet"
+```sh
+cd ~/code/demo
+regent init --model sonnet
 ```
 
-The file name is the project's name. `root` is the directory, which must already exist, and `defaults.model` is the model new Threads use. Leave it out to use your [harness](../reference/glossary.md#harness)'s own default model. [Config files](/reference/config) lists the other keys.
+`regent init` writes `~/.config/regent/projects/demo.toml`, installs Regent's plugin for Claude Code if it's missing, and ends with the [`regent doctor`](/get-started/doctor) report. `--model` sets the model new Threads use. Leave it out to use your [harness](../reference/glossary.md#harness)'s own default model. In a terminal, `regent init` asks for anything you didn't pass as a flag. Press Enter to take each default.
+
+Fix any `FAIL` the report shows before you go on.
 
 ## 2. Start a Thread
 
 From inside the project's directory, give Regent a task:
 
 ```sh
-cd ~/code/demo
 regent new "Add a README that explains how to run the tests"
 ```
 

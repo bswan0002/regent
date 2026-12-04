@@ -1,5 +1,9 @@
 [
   {
+    "text": "init",
+    "link": "/reference/cli/init"
+  },
+  {
     "text": "new",
     "link": "/reference/cli/new"
   },
@@ -86,6 +90,10 @@
   {
     "text": "deny",
     "link": "/reference/cli/deny"
+  },
+  {
+    "text": "project",
+    "link": "/reference/cli/project"
   },
   {
     "text": "hooks",

@@ -38,24 +38,35 @@ export const formatReport = (report: Report): string => {
   return lines.join("\n");
 };
 
+/** The machine doctor checks: this process's, with the CLI host's environment and directories. */
+export const cliDoctorHost = Effect.gen(function* () {
+  const { env, paths } = yield* CliHost;
+  return yield* currentHost({
+    env,
+    // As `NodeOS.homedir()` reads it, but from the host's environment.
+    home: env["HOME"] ?? NodeOS.homedir(),
+    nodeVersion: process.versions.node,
+    stateDir: paths.stateDir,
+    configDir: defaultConfigDir(env),
+  });
+});
+
+/** Prints doctor's report, and exits nonzero when a check failed. */
+export const printReport = Effect.fn("cli/doctor.printReport")(function* (
+  report: Report,
+  json: boolean,
+) {
+  yield* json ? printJson(report) : Console.log(formatReport(report));
+  if (!report.ok) return yield* new ExitCode({ code: 1 });
+});
+
 export const doctorCommand = Command.make("doctor", { json: jsonFlag }).pipe(
   Command.withDescription(
     "Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project. Prints the fix for each problem; changes nothing.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      const { env, paths } = yield* CliHost;
-      const host = yield* currentHost({
-        env,
-        // As `NodeOS.homedir()` reads it, but from the host's environment.
-        home: env["HOME"] ?? NodeOS.homedir(),
-        nodeVersion: process.versions.node,
-        stateDir: paths.stateDir,
-        configDir: defaultConfigDir(env),
-      });
-      const report = yield* runDoctor(host);
-      yield* json ? printJson(report) : Console.log(formatReport(report));
-      if (!report.ok) return yield* new ExitCode({ code: 1 });
+      yield* printReport(yield* runDoctor(yield* cliDoctorHost), json);
     }),
   ),
 );

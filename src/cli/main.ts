@@ -17,6 +17,7 @@ import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./outpu
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { hooksCommand } from "./hooks.ts";
+import { initCommand, projectCommand } from "./project.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
 import { waitCommands } from "./wait.ts";
@@ -181,10 +182,12 @@ const cli = Command.make("regent").pipe(
     "Orchestrate coding agents as durable Threads. Any other `regent <name>` runs `regent-<name>` from your PATH with the remaining arguments, as git runs `git-<name>`. A built-in command always wins.",
   ),
   Command.withSubcommands([
+    initCommand,
     ...threadCommands,
     ...waitCommands,
     ...attentionCommands,
     ...approvalCommands,
+    projectCommand,
     hooksCommand,
     tuiCommand,
     doctorCommand,

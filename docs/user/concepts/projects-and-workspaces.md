@@ -2,11 +2,11 @@
 
 A project is the code a group of Threads works on: one git repository, or several that change together. A workspace is the one directory a Thread runs in. Most Threads share the project's directory. A [child](../reference/glossary.md#child) whose work could collide with others' can get an isolated one.
 
-## A project is a file you write
+## A project is a file
 
-Each project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent` by default). It names the root directory, any other repos, and the project's defaults, such as [harness](../reference/glossary.md#harness), model, and Rex session. See [Config files](../reference/config.md) for every key.
+Each project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent` by default). It names the root directory, any other repos, and the project's defaults, such as [harness](../reference/glossary.md#harness), model, and Rex session. `regent project add` declares the repository you're in, with any defaults you pass as flags. Edit the file for everything else. [Config files](../reference/config.md) lists every key.
 
-A project whose file has a mistake is disabled, and a command run against it names the file, key, and problem.
+`regent project list` shows every project. A project whose file has a mistake is disabled, and the list and any command run against it name the file, key, and problem.
 
 ## Regent finds the project from where you are
 

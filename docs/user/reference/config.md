@@ -110,7 +110,7 @@ A script path is relative to the config directory wherever the hook is. A reposi
 
 ## `projects/<name>.toml`
 
-The file name is the project's name. [Projects and workspaces](../concepts/projects-and-workspaces.md) explains what a project is.
+The file name is the project's name. `regent project add` or `regent init` writes one with `root` and any `[defaults]` you pass as flags. Add the other keys by hand. [Projects and workspaces](../concepts/projects-and-workspaces.md) explains what a project is.
 
 | Key                  | Default                      | What it sets                                                                     |
 | -------------------- | ---------------------------- | -------------------------------------------------------------------------------- |
