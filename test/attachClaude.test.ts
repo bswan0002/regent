@@ -12,7 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
-import { type ChannelPush, claudeSession, startChannel } from "./claudeSession.ts";
+import { type ChannelPush, channelPrompt, claudeSession, startChannel } from "./claudeSession.ts";
 import { rejected, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
@@ -160,12 +160,6 @@ const awaitingToolBoundary = (events: Queue.Queue<PeekEvent>) =>
       if ("kind" in event && event.kind === "awaiting-tool-boundary") return;
     }
   });
-
-/** The prompt Claude Code makes of a channel push: its source is the plugin's server name. */
-const channelPrompt = (push: { readonly content: string; readonly meta: Record<string, string> }) =>
-  `<channel source="plugin:regent:regent"${Object.entries(push.meta)
-    .map(([key, value]) => ` ${key}="${value}"`)
-    .join("")}>\n${push.content}\n</channel>`;
 
 describe("Attach for Claude", () => {
   it.effect("opens claude --resume on the Thread's session, and the channel wakes the TUI", () =>
@@ -957,6 +951,53 @@ describe("a delivery's turn in an attached Claude TUI", () => {
       yield* drain();
       expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
         origin: "human",
+        status: "open",
+      });
+    }).pipe(Effect.scoped),
+  );
+});
+
+// #553: Claude Code shows a channel push that arrives mid-turn at the turn's next tool boundary,
+// inside that turn, and fires no UserPromptSubmit for it.
+describe("a delivery an attached Claude TUI takes into a running turn", () => {
+  it.effect("is read when that turn ends, and the next Message goes out then", () =>
+    Effect.gen(function* () {
+      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      const { channel, session } = yield* attachRunning(thread.id);
+      const message = (body: string) =>
+        regent
+          .show(thread.id)
+          .pipe(
+            Effect.map((detail) =>
+              detail.recentMessages.find((candidate) => candidate.body === body),
+            ),
+          );
+
+      // The push reaches the idle TUI just as the user starts a turn of their own.
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
+      yield* pushed(channel);
+      yield* session.prompt("p2", "Refactor the parser.", "human");
+      yield* session.absorbed(channelPrompt(channel.pushes[0]!));
+      yield* drain();
+      const second = yield* verbs.human.send({ to: { ref: thread.id }, body: "Then the docs." });
+      expect(second.sent).toMatchObject({ outcome: "queued" });
+      yield* drain();
+      expect(channel.pushes).toHaveLength(1);
+
+      yield* session.stop("p2", "Refactored, and the build is green.");
+      yield* drain();
+      expect(yield* message("Check the build.")).toMatchObject({ status: "delivered" });
+      yield* waitOutsideDaemon(
+        "the channel server pushes the next Message to Claude Code",
+        () => channel.pushes.length === 2,
+      );
+      expect(channel.pushes[1]!.content).toContain("Then the docs.");
+      yield* session.prompt("p3", channelPrompt(channel.pushes[1]!), "peer");
+      yield* drain();
+      expect(yield* message("Then the docs.")).toMatchObject({ status: "delivered" });
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        origin: "regent",
         status: "open",
       });
     }).pipe(Effect.scoped),

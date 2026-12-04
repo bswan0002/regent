@@ -8,6 +8,7 @@
 import * as NodeFS from "node:fs";
 import type { DeliveryVerdict, SentDelivery } from "../harness/HarnessDefinition.ts";
 import { channelDeliveryId } from "./channelWrapper.ts";
+import { queuedCommandPrompt } from "./transcript.ts";
 
 interface Prompt {
   readonly at: number;
@@ -33,12 +34,7 @@ const contentText = (content: unknown): string | undefined => {
 /** The text of a row that put a prompt in front of the model, if `row` is one. */
 const promptText = (row: Record<string, unknown>): string | undefined => {
   if (row["type"] === "user") return contentText(record(row["message"])?.["content"]);
-  const attachment = record(row["attachment"]);
-  if (row["type"] === "attachment" && attachment?.["type"] === "queued_command") {
-    const prompt = attachment["prompt"];
-    return typeof prompt === "string" ? prompt : undefined;
-  }
-  return undefined;
+  return queuedCommandPrompt(row);
 };
 
 /** The transcript's prompts, or why it has none to read. */

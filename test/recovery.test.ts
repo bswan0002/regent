@@ -15,7 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
-import { claudeSession, startChannel } from "./claudeSession.ts";
+import { channelPrompt, claudeSession, startChannel } from "./claudeSession.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
@@ -664,6 +664,66 @@ describe("an attached Claude TUI across a daemon crash", () => {
       expect(channel.pushes[0]!.content).toContain("Next step.");
       expect(next.fake.processes).toEqual([]);
     }).pipe(Effect.scoped),
+  );
+
+  // #553: a restart mid-turn left a delivery the turn took in `delivering`, and every later
+  // Message pending behind it.
+  it.effect(
+    "settles a delivery in flight when the turn that took it in ends, and holds the rest until then",
+    () =>
+      Effect.gen(function* () {
+        const { daemons, thread, tui, env } = yield* attachedClaude(true);
+        const channel = yield* startChannel(env);
+        yield* readOutsideDaemon(
+          "the channel server registers as the Thread's adapter",
+          daemons.first.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* tui.stop("p2", "Refactored.");
+        yield* daemons.first.drain();
+        // The push reaches the idle TUI just as the user starts a turn, which takes it in.
+        yield* daemons.first.verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
+        yield* daemons.first.drain();
+        yield* waitOutsideDaemon(
+          "the channel server pushes the Message to Claude Code",
+          () => channel.pushes.length === 1,
+        );
+        yield* tui.prompt("p3", "Now add tests.");
+        yield* tui.absorbed(channelPrompt(channel.pushes[0]!));
+        const queued = yield* daemons.first.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Then the docs.",
+        });
+        expect(queued.sent).toMatchObject({ outcome: "queued" });
+
+        const next = yield* daemons.stop();
+        yield* readOutsideDaemon(
+          "the channel server reconnects, after its real-time backoff",
+          next.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* next.drain();
+        const message = (body: string) =>
+          next.regent
+            .show(thread.id)
+            .pipe(
+              Effect.map((detail) =>
+                detail.recentMessages.find((candidate) => candidate.body === body),
+              ),
+            );
+        // The turn still runs, so the reconnect pushes nothing into it.
+        expect(channel.pushes).toHaveLength(1);
+        expect(yield* message("Then the docs.")).toMatchObject({ status: "pending" });
+
+        yield* tui.stop("p3", "Added.");
+        yield* next.drain();
+        expect(yield* message("Check the build.")).toMatchObject({ status: "delivered" });
+        yield* waitOutsideDaemon(
+          "the channel server pushes the next Message to Claude Code",
+          () => channel.pushes.length === 2,
+        );
+        expect(channel.pushes[1]!.content).toContain("Then the docs.");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("resumes headless with a continuation when the TUI closed mid-turn meanwhile", () =>

@@ -3,8 +3,16 @@
  * the user stopped the last turn, and who started each prompt. The rows are shaped as Claude Code
  * 2.1.333 writes them (live probe on Haiku, recorded in the ticket's PR).
  */
-import { describe, expect, it } from "@effect/vitest";
-import { promptOrigins, endsWithUserInterrupt } from "../src/claude/transcript.ts";
+// @effect-diagnostics nodeBuiltinImport:off -- Writes transcripts to files, as Claude Code does.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { afterAll, describe, expect, it } from "@effect/vitest";
+import {
+  absorbedDeliveries,
+  endsWithUserInterrupt,
+  promptOrigins,
+} from "../src/claude/transcript.ts";
 
 const meta = (type: string) => JSON.stringify({ type, sessionId: "s" });
 const user = (content: unknown, extra: Record<string, unknown> = {}) =>
@@ -86,5 +94,68 @@ describe("promptOrigins", () => {
       pushed: "peer",
       scheduled: "scheduled",
     });
+  });
+});
+
+describe("absorbedDeliveries", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "regent-transcript-"));
+  afterAll(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+  let files = 0;
+  const transcript = (lines: ReadonlyArray<string>) => {
+    const path = NodePath.join(dir, `${files++}.jsonl`);
+    NodeFS.writeFileSync(path, `${lines.join("\n")}\n`);
+    return path;
+  };
+  // As Claude Code 2.1.337 wrote it when a channel push arrived mid-turn (#553): queued, then
+  // taken in at the next tool result, with no user row, no prompt id, and no UserPromptSubmit.
+  const queued = (prompt: string) =>
+    JSON.stringify({
+      type: "attachment",
+      attachment: { type: "queued_command", prompt, origin: { kind: "channel" } },
+      timestamp: "2026-12-04T20:32:36.312Z",
+    });
+  const pushed = (id: string) =>
+    `<channel source="plugin:regent:regent" delivery_id="${id}">\nkid replied: Done.\n</channel>`;
+  const toolResult = (promptId: string, content = "ok") =>
+    user([{ type: "tool_result", content }], { promptId });
+
+  it("lists the channel pushes the turn took in since it started, and nothing else", () => {
+    const path = transcript([
+      user("Earlier.", { promptId: "p1", turnOrigin: "human" }),
+      queued(pushed("earlier")),
+      toolResult("p1"),
+      user("Refactor the parser.", { promptId: "p2", turnOrigin: "human" }),
+      JSON.stringify({ type: "queue-operation", operation: "enqueue", content: pushed("d0") }),
+      assistant([{ type: "tool_use", name: "Bash" }]),
+      toolResult("p2"),
+      queued(pushed("d1")),
+      queued("Also fix the tests."),
+      JSON.stringify({ type: "attachment", attachment: { type: "hook_success" } }),
+      queued(pushed("d2")),
+      "{broken",
+    ]);
+    expect([...absorbedDeliveries(path, "p2")].sort()).toEqual(["d1", "d2"]);
+  });
+
+  it("reads back past the last 2 MiB to a turn that started before them", () => {
+    const output = "x".repeat(64 * 1024);
+    const path = transcript([
+      user("Earlier.", { promptId: "p1", turnOrigin: "human" }),
+      queued(pushed("earlier")),
+      user("Read every log.", { promptId: "p2", turnOrigin: "human" }),
+      queued(pushed("d1")),
+      ...Array.from({ length: 40 }, () => toolResult("p2", output)),
+    ]);
+    expect(NodeFS.statSync(path).size).toBeGreaterThan(2 * 1024 * 1024);
+    expect(absorbedDeliveries(path, "p2")).toEqual(["d1"]);
+  });
+
+  it("reads the whole transcript of a session's first turn", () => {
+    const path = transcript([
+      user("First.", { promptId: "p1", turnOrigin: "human" }),
+      queued(pushed("d1")),
+    ]);
+    expect(absorbedDeliveries(path, "p1")).toEqual(["d1"]);
+    expect(absorbedDeliveries(NodePath.join(dir, "missing.jsonl"), "p1")).toEqual([]);
   });
 });

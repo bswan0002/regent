@@ -43,6 +43,12 @@ export interface ChannelPush {
   readonly meta: Record<string, string>;
 }
 
+/** The prompt Claude Code makes of a channel push: its source is the plugin's server name. */
+export const channelPrompt = (push: ChannelPush) =>
+  `<channel source="plugin:regent:regent"${Object.entries(push.meta)
+    .map(([key, value]) => ` ${key}="${value}"`)
+    .join("")}>\n${push.content}\n</channel>`;
+
 /**
  * A Claude Code session: its hooks, its transcript (written by the test, as Claude Code writes
  * it), and optionally its channel server.
@@ -107,6 +113,14 @@ export const claudeSession = (options: {
           turnOrigin: origin,
           message: { role: "user", content: prompt },
         }),
+      ),
+    /**
+     * A prompt Claude Code took into the running turn at a tool boundary, such as a channel push
+     * that arrived mid-turn: a `queued_command` attachment, and no `UserPromptSubmit` (#553).
+     */
+    absorbed: (prompt: string) =>
+      Effect.sync(() =>
+        write({ type: "attachment", attachment: { type: "queued_command", prompt } }),
       ),
     stop: (promptId: string, text: string) =>
       Effect.sync(() =>

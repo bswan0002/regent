@@ -84,6 +84,8 @@ const HookPayload = Schema.Struct({
     Schema.Struct({
       origins: Schema.Record(Schema.String, Schema.String),
       userInterrupted: Schema.Boolean,
+      /** Absent from a command recorded before #553. */
+      absorbed: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
 });
@@ -305,6 +307,9 @@ export const claudeTurns: TurnTranslator = ({
             // An interrupt holds nothing: what waits is delivered as to an idle Thread (#494).
             humanStopped: false,
             dropped: [],
+            // Deliveries an attached TUI took into the turn while it ran were read in it, and
+            // start no turn of their own (#553). Headless, the SDK result lists what was read.
+            ...(attached ? { read: payload.transcript?.absorbed ?? [] } : {}),
             backgroundPending: Requests.backgroundHolds(
               (input as { readonly background_tasks?: unknown }).background_tasks,
             ),

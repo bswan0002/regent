@@ -31,6 +31,9 @@ const READS_TRANSCRIPT: ReadonlySet<string> = new Set([
   "SessionEnd",
 ]);
 
+/** Events that end a turn: their command also carries what the turn took in while it ran (#553). */
+const ENDS_TURN: ReadonlySet<string> = new Set(["Stop", "StopFailure", "Interrupt"]);
+
 export const CLAUDE_HOOK = "claude.hook";
 
 /** The hook events the plugin registers. Anything else is ignored. */
@@ -84,7 +87,12 @@ export const hookCommand = (call: ClaudeHookCall): CommandEnvelope => {
       token: call.token,
       input,
       ...(transcriptPath !== undefined && READS_TRANSCRIPT.has(call.event)
-        ? { transcript: transcriptFacts(transcriptPath) }
+        ? {
+            transcript: transcriptFacts(
+              transcriptPath,
+              ENDS_TURN.has(call.event) ? hookString(input, "prompt_id") : undefined,
+            ),
+          }
         : {}),
     },
   };
